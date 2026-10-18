@@ -73,8 +73,7 @@ const filtered = computed(() => {
 
 <style scoped>
 .customers-page {
-  max-width: 1200px;
-  margin: 0 auto;
+  width: 100%;
 }
 
 .page-title {

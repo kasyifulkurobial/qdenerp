@@ -114,8 +114,7 @@ function openCustomers() {
 
 <style scoped>
 .sales-overview-page {
-  max-width: 1200px;
-  margin: 0 auto;
+  width: 100%;
 }
 
 .overview-title {

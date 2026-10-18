@@ -181,8 +181,7 @@ function backToOrders() {
 
 <style scoped>
 .order-detail-page {
-  max-width: 1100px;
-  margin: 0 auto;
+  width: 100%;
 }
 
 .back-btn {

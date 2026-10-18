@@ -25,8 +25,7 @@
 
 <style scoped>
 .reports-page {
-  max-width: 1000px;
-  margin: 0 auto;
+  width: 100%;
 }
 
 .page-title {

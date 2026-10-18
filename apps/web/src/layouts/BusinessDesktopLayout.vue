@@ -7,8 +7,8 @@ import CommandPalette from '@/components/shell/CommandPalette.vue';
 </script>
 
 <template>
-  <div class="business-os-canvas pa-2 pa-sm-4 pa-md-6 d-flex justify-center">
-    <!-- Main Framed Business Container (matching reference image) -->
+  <div class="business-os-canvas pa-2 pa-sm-3 d-flex justify-center">
+    <!-- Main Framed Business Container (Full Width) -->
     <div class="workspace-main-frame d-flex flex-column">
       <!-- 1. Global Topbar -->
       <GlobalTopbar />
@@ -43,15 +43,14 @@ import CommandPalette from '@/components/shell/CommandPalette.vue';
 
 .workspace-main-frame {
   width: 100%;
-  max-width: 1060px;
   background-color: var(--erp-surface);
   border: 1px solid var(--erp-border);
-  border-radius: 16px;
+  border-radius: 12px;
   box-shadow: 0 4px 20px rgba(52, 76, 64, 0.04);
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 48px);
-  max-height: calc(100vh - 48px);
+  height: calc(100vh - 24px);
+  max-height: calc(100vh - 24px);
   overflow: hidden;
 }
 
