@@ -194,6 +194,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return tabs.value.find((t) => t.id === activeTabId.value) || tabs.value[0]!;
   }
 
+  function resetToDefault() {
+    tabs.value = [...defaultTabs];
+    activeTabId.value = 'workspace:home';
+  }
+
   return {
     tabs,
     activeTabId,
@@ -201,5 +206,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     closeTab,
     setActiveTab,
     getActiveTab,
+    resetToDefault,
   };
 });

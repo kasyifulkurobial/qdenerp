@@ -1,5 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import WorkspaceHome from '@/views/WorkspaceHome.vue';
+import LoginView from '@/views/auth/LoginView.vue';
+import UserManagementView from '@/views/admin/UserManagementView.vue';
+import CompanyManagementView from '@/views/admin/CompanyManagementView.vue';
 import SalesOrdersList from '@/modules/sales-demo/SalesOrdersList.vue';
 import SalesOrderDetail from '@/modules/sales-demo/SalesOrderDetail.vue';
 import SalesOverview from '@/modules/sales-demo/SalesOverview.vue';
@@ -9,14 +12,35 @@ import SalesReports from '@/modules/sales-demo/SalesReports.vue';
 import InventoryOverview from '@/modules/inventory-demo/InventoryOverview.vue';
 import CrmOverview from '@/modules/crm-demo/CrmOverview.vue';
 import SystemHealthView from '@/views/SystemHealthView.vue';
+import { useAuthStore } from '@/stores/auth';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/login',
+      name: 'login',
+      component: LoginView,
+      meta: { layout: 'auth', public: true },
+    },
+    {
       path: '/',
       name: 'workspace-home',
       component: WorkspaceHome,
+    },
+    {
+      path: '/admin/users',
+      name: 'admin-users',
+      component: UserManagementView,
+      meta: { permission: 'users.read' },
+    },
+    {
+      path: '/admin/companies',
+      name: 'admin-companies',
+      component: CompanyManagementView,
+      meta: { permission: 'companies.read' },
     },
     {
       path: '/sales/orders',
@@ -70,8 +94,37 @@ const router = createRouter({
   ],
 });
 
-import { useWorkspaceStore } from '@/stores/workspace';
-import { useModuleRegistryStore } from '@/stores/moduleRegistry';
+router.beforeEach(async (to) => {
+  const authStore = useAuthStore();
+
+  if (!authStore.isInitialized) {
+    await authStore.fetchMe();
+  }
+
+  const isPublic = to.meta.public === true;
+
+  if (isPublic) {
+    if (authStore.isAuthenticated) {
+      const redirectPath = (to.query.redirect as string) || '/';
+      return redirectPath;
+    }
+    return true;
+  }
+
+  if (!authStore.isAuthenticated) {
+    return {
+      path: '/login',
+      query: { redirect: to.fullPath },
+    };
+  }
+
+  const requiredPermission = to.meta.permission as string | undefined;
+  if (requiredPermission && !authStore.hasPermission(requiredPermission)) {
+    return '/';
+  }
+
+  return true;
+});
 
 router.afterEach((to) => {
   try {
@@ -87,6 +140,24 @@ router.afterEach((to) => {
         icon: 'mdi-home-outline',
         path: '/',
         closable: false,
+      });
+    } else if (to.name === 'admin-users') {
+      moduleRegistry.setActiveModule('workspace');
+      workspaceStore.openTab({
+        moduleId: 'workspace',
+        viewId: 'admin-users',
+        title: 'Manajemen Pengguna',
+        icon: 'mdi-account-group-outline',
+        path: to.fullPath,
+      });
+    } else if (to.name === 'admin-companies') {
+      moduleRegistry.setActiveModule('workspace');
+      workspaceStore.openTab({
+        moduleId: 'workspace',
+        viewId: 'admin-companies',
+        title: 'Manajemen Entitas',
+        icon: 'mdi-domain',
+        path: to.fullPath,
       });
     } else if (to.name === 'sales-order-detail') {
       const id = (to.params.id as string) || 'SO-001';

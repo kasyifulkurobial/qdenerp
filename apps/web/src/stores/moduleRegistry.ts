@@ -37,6 +37,8 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
       defaultPath: '/',
       navigation: [
         { id: 'workspace-home', label: 'Beranda', path: '/', icon: 'mdi-home-outline' },
+        { id: 'workspace-users', label: 'Pengguna', path: '/admin/users', icon: 'mdi-account-group-outline' },
+        { id: 'workspace-companies', label: 'Entitas Bisnis', path: '/admin/companies', icon: 'mdi-domain' },
         { id: 'workspace-health', label: 'Diagnostik Core', path: '/system/health', icon: 'mdi-heart-pulse' },
       ],
     },

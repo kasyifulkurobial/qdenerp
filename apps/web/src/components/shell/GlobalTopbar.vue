@@ -1,12 +1,31 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed } from 'vue';
+import { useRouter } from 'vue-router';
 import { useAppStore } from '@/stores/app';
-import { useTenantStore } from '@/stores/tenant';
+import { useAuthStore } from '@/stores/auth';
 
+const router = useRouter();
 const appStore = useAppStore();
-const tenantStore = useTenantStore();
+const authStore = useAuthStore();
 
-const hasUnreadNotifications = ref(true);
+const activeCompany = computed(() => authStore.activeCompany);
+const userDisplayName = computed(() => authStore.user?.fullName || authStore.user?.email || 'Pengguna');
+const userEmail = computed(() => authStore.user?.email || '');
+const userRoleName = computed(() => {
+  const roles = authStore.activeMembership?.roles;
+  if (!roles || roles.length === 0) return 'Pengguna';
+  return roles.map((r: { id: string; code: string; name: string }) => r.name).join(', ');
+});
+
+async function handleSwitchCompany(companyId: string) {
+  if (companyId === authStore.activeCompanyId) return;
+  await authStore.switchCompany(companyId);
+}
+
+async function handleLogout() {
+  await authStore.logout();
+  router.push('/login');
+}
 </script>
 
 <template>
@@ -34,34 +53,50 @@ const hasUnreadNotifications = ref(true);
             <button
               v-bind="props"
               type="button"
-              class="company-selector-btn text-start d-flex align-center"
+              class="company-selector-btn text-start d-flex align-center cursor-pointer"
               title="Ganti Entitas Bisnis"
             >
-              <span class="company-name">{{ tenantStore.getActiveCompany().name }}</span>
+              <span class="company-name font-weight-medium">
+                {{ activeCompany?.name || 'Pilih Entitas' }}
+              </span>
+              <v-icon icon="mdi-chevron-down" size="14" class="ml-1 text-muted" />
             </button>
           </template>
 
-          <v-list density="compact" class="company-dropdown-menu pa-1" elevation="2">
+          <v-list density="compact" class="company-dropdown-menu pa-1" elevation="2" min-width="220">
             <v-list-subheader class="text-caption font-weight-bold text-muted px-3">
               ENTITAS BISNIS AKTIF
             </v-list-subheader>
             <v-list-item
-              v-for="company in tenantStore.companies"
-              :key="company.id"
-              :active="tenantStore.activeCompanyId === company.id"
+              v-for="company in authStore.companies"
+              :key="company.companyId"
+              :active="authStore.activeCompanyId === company.companyId"
               rounded="md"
-              class="mb-1"
-              @click="tenantStore.switchCompany(company.id)"
+              class="mb-1 cursor-pointer"
+              @click="handleSwitchCompany(company.companyId)"
             >
               <template #prepend>
                 <v-icon icon="mdi-domain" size="16" class="mr-2 text-primary" />
               </template>
               <v-list-item-title class="text-caption font-weight-semibold">
-                {{ company.name }}
+                {{ company.companyName }}
               </v-list-item-title>
               <v-list-item-subtitle class="text-caption text-muted">
-                Kode: {{ company.code }} · {{ company.currency }}
+                Kode: {{ company.companyCode }} &bull; {{ company.currency }}
               </v-list-item-subtitle>
+            </v-list-item>
+
+            <v-divider v-if="authStore.hasPermission('companies.read')" class="my-1" />
+            <v-list-item
+              v-if="authStore.hasPermission('companies.read')"
+              rounded="md"
+              prepend-icon="mdi-domain-plus"
+              class="cursor-pointer"
+              @click="router.push('/admin/companies')"
+            >
+              <v-list-item-title class="text-caption text-primary font-weight-medium">
+                Kelola Entitas Bisnis
+              </v-list-item-title>
             </v-list-item>
           </v-list>
         </v-menu>
@@ -97,25 +132,65 @@ const hasUnreadNotifications = ref(true);
           <button
             v-bind="props"
             type="button"
-            class="icon-action-btn"
+            class="user-profile-btn d-flex align-center ga-2 pa-1 cursor-pointer"
             aria-label="Menu Profil Pengguna"
             title="Profil Pengguna"
           >
-            <v-icon icon="mdi-account-circle-outline" size="24" />
+            <div class="user-avatar-mini d-flex align-center justify-center font-weight-bold">
+              {{ userDisplayName.charAt(0).toUpperCase() }}
+            </div>
+            <div class="d-none d-sm-flex flex-column text-start">
+              <span class="user-name-label">{{ userDisplayName }}</span>
+              <span class="user-role-label">{{ userRoleName }}</span>
+            </div>
+            <v-icon icon="mdi-chevron-down" size="14" class="text-muted d-none d-sm-block" />
           </button>
         </template>
-        <v-list density="compact" class="profile-dropdown-menu pa-1" elevation="2" width="200">
+        <v-list density="compact" class="profile-dropdown-menu pa-1" elevation="2" min-width="220">
           <v-list-item class="mb-1">
             <v-list-item-title class="text-caption font-weight-bold text-primary">
-              Admin Operasional
+              {{ userDisplayName }}
             </v-list-item-title>
             <v-list-item-subtitle class="text-caption text-muted">
-              admin@nusantara.co.id
+              {{ userEmail }}
+            </v-list-item-subtitle>
+            <v-list-item-subtitle class="text-caption font-weight-medium text-primary mt-1">
+              Peran: {{ userRoleName }}
             </v-list-item-subtitle>
           </v-list-item>
           <v-divider class="my-1" />
-          <v-list-item rounded="md" prepend-icon="mdi-cog-outline" title="Pengaturan Akun" />
-          <v-list-item rounded="md" prepend-icon="mdi-logout" title="Keluar" />
+
+          <v-list-item
+            v-if="authStore.hasPermission('users.read')"
+            rounded="md"
+            prepend-icon="mdi-account-group-outline"
+            class="cursor-pointer"
+            @click="router.push('/admin/users')"
+          >
+            <v-list-item-title class="text-caption">Manajemen Pengguna</v-list-item-title>
+          </v-list-item>
+
+          <v-list-item
+            v-if="authStore.hasPermission('companies.read')"
+            rounded="md"
+            prepend-icon="mdi-domain"
+            class="cursor-pointer"
+            @click="router.push('/admin/companies')"
+          >
+            <v-list-item-title class="text-caption">Manajemen Entitas</v-list-item-title>
+          </v-list-item>
+
+          <v-divider class="my-1" />
+          <v-list-item
+            rounded="md"
+            prepend-icon="mdi-logout"
+            class="cursor-pointer text-error"
+            @click="handleLogout()"
+          >
+            <v-list-item-title class="text-caption font-weight-medium text-error">
+              Keluar
+            </v-list-item-title>
+          </v-list-item>
         </v-list>
       </v-menu>
     </div>
@@ -132,6 +207,41 @@ const hasUnreadNotifications = ref(true);
 .topbar-divider-inset {
   height: 1px;
   background-color: var(--erp-divider);
+}
+
+.user-profile-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--erp-radius-md);
+  transition: all 0.15s ease;
+}
+
+.user-profile-btn:hover {
+  background-color: var(--erp-hover);
+  border-color: var(--erp-border);
+}
+
+.user-avatar-mini {
+  width: 28px;
+  height: 28px;
+  background-color: #EAF3EB;
+  color: var(--erp-primary);
+  border-radius: 50%;
+  font-size: 12px;
+  border: 1px solid #D5E4D8;
+}
+
+.user-name-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--erp-text-primary);
+  line-height: 1.2;
+}
+
+.user-role-label {
+  font-size: 10px;
+  color: var(--erp-text-secondary);
+  line-height: 1.1;
 }
 
 .launcher-trigger-box {

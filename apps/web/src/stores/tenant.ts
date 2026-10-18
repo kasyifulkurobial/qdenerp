@@ -1,57 +1,58 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed } from 'vue';
 import type { CompanyContext, TenantInfo } from '@nusa-erp/core-manifest';
+import { useAuthStore } from './auth';
 
 export const useTenantStore = defineStore('tenant', () => {
-  const currentTenant = ref<TenantInfo>({
-    id: 't-demo-001',
-    slug: 'pt-nusantara-digital',
-    name: 'PT Nusantara Digital',
+  const authStore = useAuthStore();
+
+  const fallbackTenant: TenantInfo = {
+    id: 'nusa-dev',
+    slug: 'nusa-dev',
+    name: 'PT Nusa Teknologi Mandiri',
     isActive: true,
     edition: 'community',
+  };
+
+  const fallbackCompany: CompanyContext = {
+    id: 'HQ',
+    tenantId: 'nusa-dev',
+    code: 'HQ',
+    name: 'PT Nusa Teknologi Mandiri',
+    currency: 'IDR',
+    country: 'ID',
+    isDefault: true,
+  };
+
+  const currentTenant = computed<TenantInfo>(() => {
+    return authStore.tenant || fallbackTenant;
   });
 
-  const companies = ref<CompanyContext[]>([
-    {
-      id: 'c-hq-001',
-      tenantId: 't-demo-001',
-      code: 'HQ',
-      name: 'PT Nusantara Digital',
-      currency: 'IDR',
-      country: 'ID',
-      isDefault: true,
-    },
-    {
-      id: 'c-branch-002',
-      tenantId: 't-demo-001',
-      code: 'SBY',
-      name: 'Cabang Jawa Timur (Surabaya)',
-      currency: 'IDR',
-      country: 'ID',
-      isDefault: false,
-    },
-    {
-      id: 'c-branch-003',
-      tenantId: 't-demo-001',
-      code: 'CAB-BDG',
-      name: 'Cabang Jawa Barat (Bandung)',
-      currency: 'IDR',
-      country: 'ID',
-      isDefault: false,
-    },
-  ]);
-
-  const activeCompanyId = ref<string>('c-hq-001');
-
-  function switchCompany(companyId: string) {
-    const target = companies.value.find((c) => c.id === companyId);
-    if (target) {
-      activeCompanyId.value = companyId;
+  const companies = computed<CompanyContext[]>(() => {
+    if (authStore.companies.length > 0) {
+      return authStore.companies.map((m) => ({
+        id: m.companyId,
+        tenantId: authStore.tenant?.id || 'nusa-dev',
+        code: m.companyCode,
+        name: m.companyName,
+        currency: m.currency,
+        country: m.country,
+        isDefault: m.isDefault,
+      }));
     }
+    return [fallbackCompany];
+  });
+
+  const activeCompanyId = computed<string>(() => {
+    return authStore.activeCompany?.id || fallbackCompany.id;
+  });
+
+  async function switchCompany(companyId: string): Promise<boolean> {
+    return authStore.switchCompany(companyId);
   }
 
   function getActiveCompany(): CompanyContext {
-    return companies.value.find((c) => c.id === activeCompanyId.value) || companies.value[0]!;
+    return authStore.activeCompany || fallbackCompany;
   }
 
   return {

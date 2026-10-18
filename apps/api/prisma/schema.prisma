@@ -7,6 +7,9 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// -------------------------------------------------------------
+// 1. TENANT & MULTI-TENANCY
+// -------------------------------------------------------------
 model Tenant {
   id        String   @id @default(uuid())
   slug      String   @unique
@@ -16,14 +19,21 @@ model Tenant {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  companies      Company[]
-  users          User[]
+  companies        Company[]
+  users            User[]
+  memberships      Membership[]
+  roles            Role[]
+  permissions      Permission[]
+  sessions         Session[]
+  auditLogs        AuditLog[]
   installedModules ModuleRecord[]
-  auditLogs      AuditLog[]
 
   @@map("core_tenants")
 }
 
+// -------------------------------------------------------------
+// 2. COMPANY (Business entity within a tenant)
+// -------------------------------------------------------------
 model Company {
   id        String   @id @default(uuid())
   tenantId  String
@@ -32,32 +42,201 @@ model Company {
   currency  String   @default("IDR")
   country   String   @default("ID")
   isDefault Boolean  @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  auditLogs AuditLog[]
-
-  @@unique([tenantId, code])
-  @@map("core_companies")
-}
-
-model User {
-  id        String   @id @default(uuid())
-  tenantId  String
-  email     String
-  fullName  String
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  auditLogs AuditLog[]
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships Membership[]
+  auditLogs   AuditLog[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("core_companies")
+}
+
+// -------------------------------------------------------------
+// 3. USER (Authenticated human identity in tenant)
+// -------------------------------------------------------------
+model User {
+  id           String    @id @default(uuid())
+  tenantId     String
+  email        String
+  passwordHash String
+  fullName     String
+  avatarUrl    String?
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  memberships Membership[]
+  sessions    Session[]
+  auditLogs   AuditLog[]
 
   @@unique([tenantId, email])
+  @@index([tenantId])
   @@map("core_users")
 }
 
+// -------------------------------------------------------------
+// 4. MEMBERSHIP (User's access to a specific company)
+// -------------------------------------------------------------
+model Membership {
+  id        String   @id @default(uuid())
+  tenantId  String
+  userId    String
+  companyId String
+  isDefault Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company  Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  roles    MembershipRole[]
+
+  @@unique([userId, companyId])
+  @@index([tenantId])
+  @@index([userId])
+  @@index([companyId])
+  @@map("core_memberships")
+}
+
+// -------------------------------------------------------------
+// 5. ROLE (Scoped to tenant)
+// -------------------------------------------------------------
+model Role {
+  id          String   @id @default(uuid())
+  tenantId    String
+  code        String   // "system-admin", "company-admin", "employee"
+  name        String
+  description String?
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  permissions RolePermission[]
+  memberships MembershipRole[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("core_roles")
+}
+
+// -------------------------------------------------------------
+// 6. PERMISSION (System actions scoped to tenant)
+// -------------------------------------------------------------
+model Permission {
+  id          String   @id @default(uuid())
+  tenantId    String
+  code        String   // "users.read", "users.manage", "companies.read", "companies.manage", "roles.read", "roles.manage"
+  name        String
+  category    String   @default("core")
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  roles  RolePermission[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("core_permissions")
+}
+
+// -------------------------------------------------------------
+// 7. ROLE_PERMISSION (Join table)
+// -------------------------------------------------------------
+model RolePermission {
+  id           String   @id @default(uuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+  @@map("core_role_permissions")
+}
+
+// -------------------------------------------------------------
+// 8. MEMBERSHIP_ROLE (Assign roles to memberships)
+// -------------------------------------------------------------
+model MembershipRole {
+  id           String   @id @default(uuid())
+  membershipId String
+  roleId       String
+  createdAt    DateTime @default(now())
+
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, roleId])
+  @@index([membershipId])
+  @@index([roleId])
+  @@map("core_membership_roles")
+}
+
+// -------------------------------------------------------------
+// 9. SESSION (Secure server-side session handling)
+// -------------------------------------------------------------
+model Session {
+  id              String   @id @default(uuid())
+  tenantId        String
+  userId          String
+  activeCompanyId String?
+  tokenHash       String   @unique
+  ipAddress       String?
+  userAgent       String?
+  expiresAt       DateTime
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("core_sessions")
+}
+
+// -------------------------------------------------------------
+// 10. AUDIT_LOG
+// -------------------------------------------------------------
+model AuditLog {
+  id        String   @id @default(uuid())
+  tenantId  String
+  companyId String?
+  userId    String?
+  action    String   // AUTH_LOGIN_SUCCESS, AUTH_LOGIN_FAILED, USER_CREATED, etc.
+  entity    String   // User, Company, Role, Membership
+  entityId  String?
+  payload   Json?
+  ipAddress String?
+  userAgent String?
+  timestamp DateTime @default(now())
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, timestamp])
+  @@index([userId])
+  @@index([action])
+  @@map("core_audit_logs")
+}
+
+// -------------------------------------------------------------
+// MODULE RECORDS
+// -------------------------------------------------------------
 model ModuleRecord {
   id           String   @id @default(uuid())
   tenantId     String
@@ -69,27 +248,8 @@ model ModuleRecord {
   installedAt  DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, moduleId])
   @@map("core_installed_modules")
-}
-
-model AuditLog {
-  id        String   @id @default(uuid())
-  tenantId  String
-  companyId String?
-  userId    String?
-  action    String   // CREATE, UPDATE, DELETE, ACCESS
-  entity    String   // table or resource name
-  entityId  String?
-  payload   Json?
-  timestamp DateTime @default(now())
-
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company   Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
-  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-
-  @@index([tenantId, timestamp])
-  @@map("core_audit_logs")
 }
