@@ -21,7 +21,7 @@ function handleClose(tab: WorkspaceTab, event: MouseEvent) {
 </script>
 
 <template>
-  <div class="workspace-tabs-bar px-6 py-2 d-flex align-center ga-2 overflow-x-auto" role="tablist">
+  <div class="workspace-tabs-bar px-4 px-md-6 py-2 d-flex align-center ga-2 overflow-x-auto" role="tablist">
     <div
       v-for="tab in workspaceStore.tabs"
       :key="tab.id"

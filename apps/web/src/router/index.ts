@@ -68,4 +68,47 @@ const router = createRouter({
   ],
 });
 
+import { useWorkspaceStore } from '@/stores/workspace';
+import { useModuleRegistryStore } from '@/stores/moduleRegistry';
+
+router.afterEach((to) => {
+  try {
+    const workspaceStore = useWorkspaceStore();
+    const moduleRegistry = useModuleRegistryStore();
+
+    if (to.name === 'sales-order-detail') {
+      const id = (to.params.id as string) || 'SO-001';
+      moduleRegistry.setActiveModule('sales');
+      workspaceStore.openTab({
+        moduleId: 'sales',
+        viewId: 'order-detail',
+        recordId: id,
+        title: id,
+        icon: 'mdi-file-document-outline',
+        path: to.fullPath,
+      });
+    } else if (to.name === 'sales-orders') {
+      moduleRegistry.setActiveModule('sales');
+      workspaceStore.openTab({
+        moduleId: 'sales',
+        viewId: 'orders',
+        title: 'Orders',
+        icon: 'mdi-clipboard-list-outline',
+        path: to.fullPath,
+      });
+    } else if (to.name === 'sales-overview') {
+      moduleRegistry.setActiveModule('sales');
+      workspaceStore.openTab({
+        moduleId: 'sales',
+        viewId: 'overview',
+        title: 'Sales Overview',
+        icon: 'mdi-view-dashboard-outline',
+        path: to.fullPath,
+      });
+    }
+  } catch {
+    // safe guard
+  }
+});
+
 export default router;

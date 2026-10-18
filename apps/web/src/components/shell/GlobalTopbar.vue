@@ -10,7 +10,7 @@ const hasUnreadNotifications = ref(true);
 </script>
 
 <template>
-  <header class="global-topbar d-flex align-center justify-space-between px-6 pt-5 pb-3">
+  <header class="global-topbar d-flex align-center justify-space-between px-4 px-md-6 pt-4 pt-md-5 pb-3">
     <!-- Left: App Launcher & Workspace Brand -->
     <div class="d-flex align-center ga-3">
       <!-- App Launcher Trigger (2x2 Grid Icon in Sage Rounded Box) -->
@@ -118,7 +118,7 @@ const hasUnreadNotifications = ref(true);
       </v-menu>
     </div>
   </header>
-  <div class="topbar-divider-inset mx-6" />
+  <div class="topbar-divider-inset mx-4 mx-md-6" />
 </template>
 
 <style scoped>

@@ -12,9 +12,8 @@ import BusinessDesktopLayout from '@/layouts/BusinessDesktopLayout.vue';
 /* avoid-ai-design-ignore: T1 */
 /* Clean application viewport */
 #app {
-  width: 100vw;
-  height: 100vh;
-  overflow: hidden;
+  width: 100%;
+  min-height: 100vh;
   background-color: var(--erp-background);
 }
 </style>

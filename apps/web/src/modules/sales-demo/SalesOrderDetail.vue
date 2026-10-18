@@ -259,6 +259,16 @@ function backToOrders() {
   color: var(--erp-text-primary);
 }
 
+.table-responsive {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.line-items-table {
+  min-width: 540px;
+}
+
 .border-top-divider {
   border-top: 1px solid var(--erp-divider);
 }
@@ -266,6 +276,20 @@ function backToOrders() {
 .total-row {
   border-top: 1px solid var(--erp-border);
   font-size: 14px;
+}
+
+@media (max-width: 600px) {
+  .order-detail-page {
+    padding: 12px !important;
+  }
+  .info-row {
+    flex-direction: column !important;
+    gap: 2px;
+  }
+  .info-value {
+    max-width: 100% !important;
+    text-align: start !important;
+  }
 }
 
 .action-btn-secondary {

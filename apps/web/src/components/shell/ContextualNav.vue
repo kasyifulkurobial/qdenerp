@@ -29,7 +29,7 @@ function handleMenuClick(item: ContextualMenuItem) {
 </script>
 
 <template>
-  <nav class="contextual-nav px-6 pt-5 pb-3" aria-label="Navigasi Modul Kontekstual">
+  <nav class="contextual-nav px-4 px-md-6 pt-3 pt-md-4 pb-2" aria-label="Navigasi Modul Kontekstual">
     <!-- Breadcrumb: Module Icon + Module Name > Sub-view -->
     <div class="breadcrumb-row d-flex align-center ga-2 mb-3">
       <v-icon :icon="moduleRegistry.activeModule.icon" size="22" color="var(--erp-text-primary)" />
