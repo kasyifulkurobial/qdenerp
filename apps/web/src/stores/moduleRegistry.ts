@@ -1,114 +1,125 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
-import type { ModuleManifest, NavigationItem } from '@nusa-erp/core-manifest';
-import { useAppStore } from './app';
+import { ref, computed } from 'vue';
+
+export interface ContextualMenuItem {
+  id: string;
+  label: string;
+  icon?: string;
+  path: string;
+  badge?: string;
+  children?: ContextualMenuItem[];
+}
+
+export interface ErpModuleMetadata {
+  id: string;
+  name: string;
+  category: string;
+  summary: string;
+  icon: string;
+  isInstalled: boolean;
+  edition: 'community' | 'enterprise';
+  defaultPath: string;
+  navigation: ContextualMenuItem[];
+}
 
 export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
-  const appStore = useAppStore();
+  const activeModuleId = ref<string>('sales');
 
-  const manifests = ref<ModuleManifest[]>([
+  const modules = ref<ErpModuleMetadata[]>([
     {
-      id: 'core.system',
-      name: 'Sistem & Konfigurasi',
-      version: '1.0.0',
-      summary: 'Manajemen konfigurasi, status platform, dan audit log',
-      author: 'Nusa ERP Core Team',
+      id: 'sales',
+      name: 'Sales',
+      category: 'Komersial',
+      summary: 'Manajemen penawaran, pesanan penjualan, dan faktur pelanggan',
+      icon: 'mdi-cart-outline',
+      isInstalled: true,
       edition: 'community',
-      category: 'system',
-      sequence: 1,
-      isCore: true,
-      dependencies: [],
-      permissions: [
-        {
-          code: 'system:view',
-          name: 'Lihat Konfigurasi Sistem',
-          description: 'Akses melihat status dan konfigurasi sistem',
-          category: 'Sistem',
-        },
-      ],
+      defaultPath: '/sales/orders',
       navigation: [
-        {
-          id: 'nav.system.overview',
-          label: 'Ringkasan Sistem',
-          icon: 'mdi-monitor-dashboard',
-          path: '/system/overview',
-          order: 10,
-        },
-        {
-          id: 'nav.system.modules',
-          label: 'Modul Terpasang',
-          icon: 'mdi-view-grid-plus-outline',
-          path: '/system/modules',
-          order: 20,
-        },
+        { id: 'sales-overview', label: 'Overview', path: '/sales/overview', icon: 'mdi-view-dashboard-outline' },
+        { id: 'sales-quotations', label: 'Quotations', path: '/sales/quotations', icon: 'mdi-file-document-outline' },
+        { id: 'sales-orders', label: 'Orders', path: '/sales/orders', icon: 'mdi-clipboard-list-outline' },
+        { id: 'sales-customers', label: 'Customers', path: '/sales/customers', icon: 'mdi-account-group-outline' },
+        { id: 'sales-reports', label: 'Reports', path: '/sales/reports', icon: 'mdi-chart-box-outline' },
       ],
-      icon: 'mdi-cog-outline',
-      color: '#0D9488',
     },
     {
-      id: 'core.company',
-      name: 'Struktur Perusahaan & Cabang',
-      version: '1.0.0',
-      summary: 'Pengelolaan multi-perusahaan, divisi cabang, dan mata uang',
-      author: 'Nusa ERP Core Team',
+      id: 'inventory',
+      name: 'Inventory',
+      category: 'Operasional',
+      summary: 'Pelacakan stok multi-gudang, mutasi barang, dan barcode penerimaan',
+      icon: 'mdi-package-variant-closed',
+      isInstalled: true,
       edition: 'community',
-      category: 'core',
-      sequence: 2,
-      isCore: true,
-      dependencies: ['core.system'],
-      permissions: [
-        {
-          code: 'company:view',
-          name: 'Lihat Data Perusahaan',
-          description: 'Akses melihat profil dan cabang perusahaan',
-          category: 'Perusahaan',
-        },
-      ],
+      defaultPath: '/inventory/overview',
       navigation: [
-        {
-          id: 'nav.company.list',
-          label: 'Daftar Entitas',
-          icon: 'mdi-domain',
-          path: '/company/list',
-          order: 10,
-        },
+        { id: 'inv-overview', label: 'Overview', path: '/inventory/overview', icon: 'mdi-view-dashboard-outline' },
+        { id: 'inv-products', label: 'Products', path: '/inventory/products', icon: 'mdi-barcode' },
+        { id: 'inv-operations', label: 'Operations', path: '/inventory/operations', icon: 'mdi-swap-horizontal' },
+        { id: 'inv-stock', label: 'Stock', path: '/inventory/stock', icon: 'mdi-warehouse' },
+        { id: 'inv-reports', label: 'Reporting', path: '/inventory/reports', icon: 'mdi-chart-line' },
       ],
-      icon: 'mdi-domain',
-      color: '#38BDF8',
+    },
+    {
+      id: 'crm',
+      name: 'CRM',
+      category: 'Komersial',
+      summary: 'Pipeline prospek bisnis, funnel penjualan, dan log interaksi klien',
+      icon: 'mdi-account-multiple-outline',
+      isInstalled: true,
+      edition: 'community',
+      defaultPath: '/crm/overview',
+      navigation: [
+        { id: 'crm-overview', label: 'Overview', path: '/crm/overview', icon: 'mdi-view-dashboard-outline' },
+        { id: 'crm-leads', label: 'Leads', path: '/crm/leads', icon: 'mdi-account-filter-outline' },
+        { id: 'crm-pipeline', label: 'Pipeline', path: '/crm/pipeline', icon: 'mdi-view-column-outline' },
+        { id: 'crm-customers', label: 'Customers', path: '/crm/customers', icon: 'mdi-card-account-details-outline' },
+      ],
+    },
+    {
+      id: 'purchase',
+      name: 'Purchase',
+      category: 'Operasional',
+      summary: 'Pengadaan barang, purchase order vendor, dan tagihan masuk',
+      icon: 'mdi-truck-outline',
+      isInstalled: false, // Explicitly uninstalled placeholder as per spec
+      edition: 'enterprise',
+      defaultPath: '/purchase/overview',
+      navigation: [
+        { id: 'po-overview', label: 'Overview', path: '/purchase/overview' },
+        { id: 'po-orders', label: 'Purchase Orders', path: '/purchase/orders' },
+        { id: 'po-vendors', label: 'Vendors', path: '/purchase/vendors' },
+      ],
     },
   ]);
 
-  const isLoading = ref(false);
+  const activeModule = computed(() => {
+    return modules.value.find((m) => m.id === activeModuleId.value) || modules.value[0]!;
+  });
 
-  async function syncWithBackend() {
-    isLoading.value = true;
-    try {
-      const res = await fetch(`${appStore.apiBaseUrl}/health/modules`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.modules && Array.isArray(data.modules)) {
-          manifests.value = data.modules;
-        }
-      }
-    } catch {
-      // Fallback to local default manifests if API is unreachable
-    } finally {
-      isLoading.value = false;
+  const contextualNavigation = computed(() => {
+    return activeModule.value.navigation;
+  });
+
+  function setActiveModule(moduleId: string) {
+    const target = modules.value.find((m) => m.id === moduleId);
+    if (target && target.isInstalled) {
+      activeModuleId.value = moduleId;
+      return target;
     }
+    return null;
   }
 
-  function getAllNavigation(): NavigationItem[] {
-    const list: NavigationItem[] = [];
-    for (const m of manifests.value) {
-      list.push(...m.navigation);
-    }
-    return list.sort((a, b) => a.order - b.order);
+  function getModuleById(moduleId: string) {
+    return modules.value.find((m) => m.id === moduleId);
   }
 
   return {
-    manifests,
-    isLoading,
-    syncWithBackend,
-    getAllNavigation,
+    modules,
+    activeModuleId,
+    activeModule,
+    contextualNavigation,
+    setActiveModule,
+    getModuleById,
   };
 });

@@ -5,8 +5,8 @@ import type { CompanyContext, TenantInfo } from '@nusa-erp/core-manifest';
 export const useTenantStore = defineStore('tenant', () => {
   const currentTenant = ref<TenantInfo>({
     id: 't-demo-001',
-    slug: 'pt-nusa-sejahtera',
-    name: 'PT Nusa Sejahtera Bersama',
+    slug: 'pt-nusantara-digital',
+    name: 'PT Nusantara Digital',
     isActive: true,
     edition: 'community',
   });
@@ -15,8 +15,8 @@ export const useTenantStore = defineStore('tenant', () => {
     {
       id: 'c-hq-001',
       tenantId: 't-demo-001',
-      code: 'HQ-JKT',
-      name: 'Kantor Pusat Jakarta',
+      code: 'HQ',
+      name: 'PT Nusantara Digital',
       currency: 'IDR',
       country: 'ID',
       isDefault: true,
@@ -24,7 +24,7 @@ export const useTenantStore = defineStore('tenant', () => {
     {
       id: 'c-branch-002',
       tenantId: 't-demo-001',
-      code: 'CAB-SBY',
+      code: 'SBY',
       name: 'Cabang Jawa Timur (Surabaya)',
       currency: 'IDR',
       country: 'ID',

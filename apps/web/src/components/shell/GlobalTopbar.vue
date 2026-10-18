@@ -1,0 +1,221 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import { useAppStore } from '@/stores/app';
+import { useTenantStore } from '@/stores/tenant';
+
+const appStore = useAppStore();
+const tenantStore = useTenantStore();
+
+const hasUnreadNotifications = ref(true);
+</script>
+
+<template>
+  <header class="global-topbar d-flex align-center justify-space-between px-6 pt-5 pb-3">
+    <!-- Left: App Launcher & Workspace Brand -->
+    <div class="d-flex align-center ga-3">
+      <!-- App Launcher Trigger (2x2 Grid Icon in Sage Rounded Box) -->
+      <button
+        type="button"
+        class="launcher-trigger-box d-flex align-center justify-center cursor-pointer"
+        aria-label="Buka App Launcher"
+        title="App Launcher"
+        @click="appStore.toggleAppLauncher()"
+      >
+        <v-icon icon="mdi-view-grid-outline" size="20" color="#FFFFFF" />
+      </button>
+
+      <!-- Workspace Title & Active Business Entity Subtitle -->
+      <div class="d-flex flex-column">
+        <h1 class="topbar-title mb-0">ERP Workspace</h1>
+        <v-menu location="bottom start">
+          <template #activator="{ props }">
+            <button
+              v-bind="props"
+              type="button"
+              class="company-selector-btn text-start d-flex align-center"
+              title="Ganti Entitas Bisnis"
+            >
+              <span class="company-name">{{ tenantStore.getActiveCompany().name }}</span>
+            </button>
+          </template>
+
+          <v-list density="compact" class="company-dropdown-menu pa-1" elevation="2">
+            <v-list-subheader class="text-caption font-weight-bold text-muted px-3">
+              ENTITAS BISNIS AKTIF
+            </v-list-subheader>
+            <v-list-item
+              v-for="company in tenantStore.companies"
+              :key="company.id"
+              :active="tenantStore.activeCompanyId === company.id"
+              rounded="md"
+              class="mb-1"
+              @click="tenantStore.switchCompany(company.id)"
+            >
+              <template #prepend>
+                <v-icon icon="mdi-domain" size="16" class="mr-2 text-primary" />
+              </template>
+              <v-list-item-title class="text-caption font-weight-semibold">
+                {{ company.name }}
+              </v-list-item-title>
+              <v-list-item-subtitle class="text-caption text-muted">
+                Kode: {{ company.code }} · {{ company.currency }}
+              </v-list-item-subtitle>
+            </v-list-item>
+          </v-list>
+        </v-menu>
+      </div>
+    </div>
+
+    <!-- Right: Global Actions (Search, Notification, Profile) -->
+    <div class="d-flex align-center ga-3">
+      <!-- Global Search / Command Palette Trigger -->
+      <button
+        type="button"
+        class="icon-action-btn"
+        aria-label="Cari atau Buka Command Palette (Ctrl+K)"
+        title="Cari (Ctrl+K)"
+        @click="appStore.openCommandPalette()"
+      >
+        <v-icon icon="mdi-magnify" size="22" />
+      </button>
+
+      <!-- Notification Bell -->
+      <button
+        type="button"
+        class="icon-action-btn"
+        aria-label="Pemberitahuan Sistem"
+        title="Pemberitahuan"
+      >
+        <v-icon icon="mdi-bell-outline" size="22" />
+      </button>
+
+      <!-- User Profile -->
+      <v-menu location="bottom end">
+        <template #activator="{ props }">
+          <button
+            v-bind="props"
+            type="button"
+            class="icon-action-btn"
+            aria-label="Menu Profil Pengguna"
+            title="Profil Pengguna"
+          >
+            <v-icon icon="mdi-account-circle-outline" size="24" />
+          </button>
+        </template>
+        <v-list density="compact" class="profile-dropdown-menu pa-1" elevation="2" width="200">
+          <v-list-item class="mb-1">
+            <v-list-item-title class="text-caption font-weight-bold text-primary">
+              Admin Operasional
+            </v-list-item-title>
+            <v-list-item-subtitle class="text-caption text-muted">
+              admin@nusantara.co.id
+            </v-list-item-subtitle>
+          </v-list-item>
+          <v-divider class="my-1" />
+          <v-list-item rounded="md" prepend-icon="mdi-cog-outline" title="Pengaturan Akun" />
+          <v-list-item rounded="md" prepend-icon="mdi-logout" title="Keluar" />
+        </v-list>
+      </v-menu>
+    </div>
+  </header>
+  <div class="topbar-divider-inset mx-6" />
+</template>
+
+<style scoped>
+.global-topbar {
+  min-height: 64px;
+  background-color: var(--erp-surface);
+}
+
+.topbar-divider-inset {
+  height: 1px;
+  background-color: var(--erp-divider);
+}
+
+.launcher-trigger-box {
+  width: 36px;
+  height: 36px;
+  background-color: var(--erp-primary);
+  border: none;
+  border-radius: var(--erp-radius-md);
+  transition: background-color 0.15s ease;
+}
+
+.launcher-trigger-box:hover {
+  background-color: var(--erp-primary-hover);
+}
+
+.launcher-trigger-box:focus-visible,
+.company-selector-btn:focus-visible,
+.icon-action-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
+}
+
+.topbar-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--erp-text-primary);
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.company-selector-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--erp-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  line-height: 1.2;
+  margin-top: 2px;
+}
+
+.company-selector-btn:hover .company-name {
+  color: var(--erp-text-primary);
+  text-decoration: underline;
+}
+
+.company-dropdown-menu,
+.profile-dropdown-menu,
+.notification-card {
+  background-color: var(--erp-surface) !important;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-lg);
+  box-shadow: var(--erp-shadow-md);
+}
+
+.icon-action-btn {
+  width: 36px;
+  height: 36px;
+  background: transparent;
+  border: none;
+  border-radius: var(--erp-radius-md);
+  color: var(--erp-text-primary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.icon-action-btn:hover {
+  background-color: var(--erp-hover);
+  color: var(--erp-primary-active);
+}
+
+.notification-indicator {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  background-color: var(--erp-primary);
+  border-radius: 50%;
+  border: 1px solid var(--erp-surface);
+}
+
+.bg-hover {
+  background-color: var(--erp-hover);
+}
+</style>

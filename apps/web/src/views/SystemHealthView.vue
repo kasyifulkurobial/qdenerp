@@ -30,7 +30,6 @@ async function refreshHealth() {
 
 onMounted(() => {
   refreshHealth();
-  registryStore.syncWithBackend();
 });
 </script>
 
@@ -43,11 +42,12 @@ onMounted(() => {
           icon="mdi-arrow-left"
           variant="tonal"
           size="small"
-          to="/"
+          color="primary"
+          to="/sales/orders"
         />
         <div>
-          <h1 class="text-h5 font-weight-bold mb-0 text-white">Diagnostik Sistem & Database</h1>
-          <p class="text-caption text-medium-emphasis mb-0">
+          <h1 class="text-h5 font-weight-bold mb-0 text-primary">Diagnostik Sistem & Database</h1>
+          <p class="text-caption text-secondary mb-0">
             Pemeriksaan integritas koneksi NestJS Core, PostgreSQL, dan Module Registry
           </p>
         </div>
@@ -56,7 +56,7 @@ onMounted(() => {
       <v-btn
         prepend-icon="mdi-refresh"
         color="primary"
-        variant="tonal"
+        variant="flat"
         :loading="loading"
         @click="refreshHealth"
       >
@@ -69,7 +69,7 @@ onMounted(() => {
       v-if="errorMsg"
       type="warning"
       variant="tonal"
-      class="mb-6 rounded-lg"
+      class="mb-6 rounded-md"
       icon="mdi-alert-circle-outline"
     >
       {{ errorMsg }} — Periksa apakah backend API di <code>{{ appStore.apiBaseUrl }}</code> sedang berjalan.
@@ -78,83 +78,83 @@ onMounted(() => {
     <!-- Health Metrics Grid -->
     <v-row class="mb-6">
       <v-col cols="12" sm="6" md="3">
-        <v-card class="pa-4 status-box" rounded="xl">
-          <div class="text-caption text-medium-emphasis mb-1">Status Layanan Core</div>
+        <div class="pa-4 status-box rounded-md">
+          <div class="text-caption text-muted mb-1">Status Layanan Core</div>
           <div class="d-flex align-center ga-2">
             <v-icon
               :icon="health?.status === 'ok' ? 'mdi-check-circle' : 'mdi-alert-circle'"
-              :color="health?.status === 'ok' ? 'success' : 'warning'"
+              :color="health?.status === 'ok' ? 'var(--erp-status-success)' : 'var(--erp-status-warning)'"
               size="20"
             />
-            <span class="text-h6 font-weight-bold text-white text-uppercase">
+            <span class="text-h6 font-weight-bold text-uppercase">
               {{ health?.status || 'OFFLINE' }}
             </span>
           </div>
-          <div class="text-caption text-medium-emphasis mt-2">
+          <div class="text-caption text-muted mt-2">
             Versi: {{ health?.version || '-' }}
           </div>
-        </v-card>
+        </div>
       </v-col>
 
       <v-col cols="12" sm="6" md="3">
-        <v-card class="pa-4 status-box" rounded="xl">
-          <div class="text-caption text-medium-emphasis mb-1">Database PostgreSQL</div>
+        <div class="pa-4 status-box rounded-md">
+          <div class="text-caption text-muted mb-1">Database PostgreSQL</div>
           <div class="d-flex align-center ga-2">
             <v-icon
               :icon="health?.database?.status === 'connected' ? 'mdi-database-check' : 'mdi-database-alert'"
-              :color="health?.database?.status === 'connected' ? 'success' : 'warning'"
+              :color="health?.database?.status === 'connected' ? 'var(--erp-status-success)' : 'var(--erp-status-warning)'"
               size="20"
             />
-            <span class="text-h6 font-weight-bold text-white text-uppercase">
+            <span class="text-h6 font-weight-bold text-uppercase">
               {{ health?.database?.status || 'DISCONNECTED' }}
             </span>
           </div>
-          <div class="text-caption text-medium-emphasis mt-2">
+          <div class="text-caption text-muted mt-2">
             Latensi: {{ health?.database?.latencyMs ? `${health.database.latencyMs} ms` : 'N/A' }}
           </div>
-        </v-card>
+        </div>
       </v-col>
 
       <v-col cols="12" sm="6" md="3">
-        <v-card class="pa-4 status-box" rounded="xl">
-          <div class="text-caption text-medium-emphasis mb-1">Runtime Uptime</div>
+        <div class="pa-4 status-box rounded-md">
+          <div class="text-caption text-muted mb-1">Runtime Uptime</div>
           <div class="d-flex align-center ga-2">
-            <v-icon icon="mdi-clock-outline" color="secondary" size="20" />
-            <span class="text-h6 font-weight-bold text-white">
+            <v-icon icon="mdi-clock-outline" color="var(--erp-primary)" size="20" />
+            <span class="text-h6 font-weight-bold">
               {{ health ? `${health.uptime}s` : '-' }}
             </span>
           </div>
-          <div class="text-caption text-medium-emphasis mt-2">
+          <div class="text-caption text-muted mt-2">
             Env: {{ health?.environment || 'development' }}
           </div>
-        </v-card>
+        </div>
       </v-col>
 
       <v-col cols="12" sm="6" md="3">
-        <v-card class="pa-4 status-box" rounded="xl">
-          <div class="text-caption text-medium-emphasis mb-1">Modul Terdaftar</div>
+        <div class="pa-4 status-box rounded-md">
+          <div class="text-caption text-muted mb-1">Modul Terdaftar</div>
           <div class="d-flex align-center ga-2">
-            <v-icon icon="mdi-view-grid" color="primary" size="20" />
-            <span class="text-h6 font-weight-bold text-white">
-              {{ registryStore.manifests.length }}
+            <v-icon icon="mdi-view-grid" color="var(--erp-primary)" size="20" />
+            <span class="text-h6 font-weight-bold">
+              {{ registryStore.modules.length }}
             </span>
           </div>
-          <div class="text-caption text-medium-emphasis mt-2">
+          <div class="text-caption text-muted mt-2">
             Modular Monolith Manifest v1
           </div>
-        </v-card>
+        </div>
       </v-col>
     </v-row>
 
     <!-- Module Manifests Table -->
-    <v-card class="pa-5 status-box rounded-xl">
+    <div class="pa-5 status-box rounded-md">
       <div class="d-flex align-center justify-space-between mb-4">
         <div>
-          <h2 class="text-subtitle-1 font-weight-bold mb-0 text-white">
-            Daftar Kontrak Manifest Modul
+          <h2 class="text-subtitle-1 font-weight-bold mb-0">
+            Daftar Modul Aplikasi Terdaftar
           </h2>
-          <p class="text-caption text-medium-emphasis mb-0">
-            Modul bisnis terdaftar secara independen melalui schema manifest standar Nusa ERP
+          <p class="text-caption text-muted mb-0">
+            Modul bisnis terdaftar secara independen melalui kontrak manifest standar Nusa ERP
           </p>
         </div>
       </div>
@@ -164,39 +164,34 @@ onMounted(() => {
           <tr>
             <th class="text-left">ID Modul</th>
             <th class="text-left">Nama Modul</th>
-            <th class="text-left">Versi</th>
             <th class="text-left">Edisi</th>
             <th class="text-left">Kategori</th>
-            <th class="text-left">Dependensi</th>
-            <th class="text-left">Izin (Permissions)</th>
+            <th class="text-left">Status</th>
+            <th class="text-left">Rute Default</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="mod in registryStore.manifests" :key="mod.id">
+          <tr v-for="mod in registryStore.modules" :key="mod.id">
             <td class="font-weight-mono text-primary text-caption">{{ mod.id }}</td>
-            <td class="font-weight-medium text-white">{{ mod.name }}</td>
-            <td class="text-caption">v{{ mod.version }}</td>
+            <td class="font-weight-medium">{{ mod.name }}</td>
             <td>
-              <v-chip
-                size="x-small"
-                :color="mod.edition === 'enterprise' ? 'accent' : 'primary'"
-                variant="tonal"
-                class="text-uppercase font-weight-bold"
-              >
+              <span class="text-caption font-weight-bold text-uppercase">
                 {{ mod.edition }}
-              </v-chip>
+              </span>
             </td>
             <td class="text-caption text-uppercase">{{ mod.category }}</td>
-            <td class="text-caption">
-              {{ mod.dependencies && mod.dependencies.length > 0 ? mod.dependencies.join(', ') : 'None' }}
+            <td>
+              <span class="text-caption" :class="mod.isInstalled ? 'text-success' : 'text-muted'">
+                {{ mod.isInstalled ? 'Terpasang' : 'Belum Dipasang' }}
+              </span>
             </td>
-            <td class="text-caption">
-              {{ mod.permissions ? mod.permissions.map(p => p.code).join(', ') : '-' }}
+            <td class="text-caption text-muted">
+              {{ mod.defaultPath }}
             </td>
           </tr>
         </tbody>
       </v-table>
-    </v-card>
+    </div>
   </div>
 </template>
 
@@ -206,22 +201,24 @@ onMounted(() => {
 }
 
 .status-box {
-  background: #111827 !important;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  box-shadow: var(--erp-shadow-sm);
 }
 
 .manifest-table th {
-  color: #94A3B8 !important;
+  color: var(--erp-text-muted) !important;
   font-size: 0.75rem !important;
   text-transform: uppercase;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-bottom: 1px solid var(--erp-divider) !important;
 }
 
 .manifest-table td {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
+  border-bottom: 1px solid var(--erp-divider) !important;
+  color: var(--erp-text-primary);
 }
 
 .font-weight-mono {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 </style>

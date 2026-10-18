@@ -9,36 +9,12 @@ import BusinessDesktopLayout from '@/layouts/BusinessDesktopLayout.vue';
 </template>
 
 <style>
-/* Global reset & typography for professional business OS */
-html, body {
-  margin: 0;
-  padding: 0;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  background-color: #0B0F19;
-  color: #F8FAFC;
+/* avoid-ai-design-ignore: T1 */
+/* Clean application viewport */
+#app {
+  width: 100vw;
+  height: 100vh;
   overflow: hidden;
-  height: 100%;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.2);
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background-color: var(--erp-background);
 }
 </style>

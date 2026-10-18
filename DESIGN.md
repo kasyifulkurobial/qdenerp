@@ -1,0 +1,86 @@
+---
+version: alpha
+name: Nusa ERP — Sage & Ivory Design System
+description: Independent modular ERP platform for Indonesian SMEs and enterprises, conveying visual calm, crisp legibility, and professional operational efficiency.
+colors:
+  ground: "#FAFAF6"        # Ivory Background (main application background)
+  surface: "#FFFFFF"       # White Surface (cards, tables, forms, active tabs)
+  ink: "#344C40"           # Deep Sage Text (primary text, titles, headings)
+  muted: "#63776B"         # Secondary Text (subtitles, inactive tabs, table headers)
+  signal: "#79A88B"        # Sage Primary (brand accent, active items, primary buttons)
+  signal-soft: "#EAF3EB"   # Soft Sage (active navigation pills, subtle highlights)
+  border: "#E4EAE3"        # Subtle neutral border for cards, inputs, and tabs
+  divider: "#EEF1EC"       # Subtle divider lines
+  hover: "#F2F6F0"         # Hover state for rows, tabs, and menu buttons
+typography:
+  display:
+    fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    fontSize: "22px"
+    fontWeight: "700"
+    letterSpacing: "-0.01em"
+  body:
+    fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    fontSize: "14px"
+    lineHeight: "1.5"
+rounded:
+  sm: "6px"
+  md: "8px"
+  lg: "12px"
+  xl: "16px"
+spacing:
+  xs: "4px"
+  sm: "8px"
+  md: "12px"
+  lg: "16px"
+  xl: "24px"
+components:
+  button-primary:
+    backgroundColor: "{colors.signal}"
+    textColor: "#FFFFFF"
+    rounded: "{rounded.md}"
+    padding: "8px 16px"
+  tab-active:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.ink}"
+    borderColor: "{colors.border}"
+    rounded: "{rounded.md}"
+  tab-inactive:
+    backgroundColor: "{colors.hover}"
+    textColor: "{colors.muted}"
+    rounded: "{rounded.md}"
+---
+
+## Overview
+Nusa ERP is a modular business management system tailored for Indonesian businesses (SMEs/UMKM to mid-market).
+The visual direction departs entirely from typical saturated dark dashboards, purple SaaS templates, and Odoo copies.
+Instead, it utilizes a tranquil **Sage & Ivory** palette inspired by Indonesian natural botanicals, clean parchment paper, and modern architecture.
+
+## Colors
+- **Ground (`#FAFAF6`):** Calming, warm ivory that reduces eye strain during 8-hour workday operations.
+- **Surface (`#FFFFFF`):** High-clarity white for data tables, transaction forms, and active workspace cards.
+- **Ink (`#344C40`):** Deep botanical sage, delivering 7.8:1 contrast on ground and 9.4:1 on white surface (exceeding WCAG AAA).
+- **Muted (`#63776B`):** Supporting secondary tone for column headers and subtitles (5.1:1 contrast on white).
+- **Signal (`#79A88B`):** Restrained sage primary for call-to-actions, active indicators, and app launcher identity.
+- **Soft Sage (`#EAF3EB`):** Subtle pill highlight for current contextual navigation and soft status chips.
+
+## Typography
+- System font stack prioritizing Inter with modern OS native fallbacks (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `Roboto`).
+- Restrained scale: Page titles (22px), Section titles (16px), Body (14px), Tables & Subtitles (12-13px).
+
+## Layout & Navigation Architecture
+- **No permanent traditional sidebar**: Maximizes horizontal viewport for dense financial and sales data.
+- **Contextual Topbar Navigation**: Header with App Launcher, Company Context, Search, Notifications, and Profile.
+- **Contextual Module Navigation**: Module breadcrumb with horizontal sub-menu pills (`Overview`, `Quotations`, `Orders`, etc.).
+- **Business Desktop Workspace Tabs**: Multi-document tab bar allowing parallel multitasking without losing state.
+- **Contained Canvas**: Clean white workspace container on the ivory ground.
+
+## Elevation & Depth
+- Flat, tactile borders (`#E4EAE3`) preferred over artificial dropshadows.
+- Minimal, diffused shadow only for floating dropdowns and modals (`0 8px 24px rgba(52, 76, 64, 0.08)`).
+
+## Do's and Don'ts
+- Do use the exact Sage & Ivory design tokens across all views and components.
+- Do ensure all interactive controls declare explicit `:focus-visible` styling (`outline: 2px solid #79A88B`).
+- Don't use dark navigation bars or dark page backgrounds.
+- Don't use purple gradients, neon accents, or glassmorphism.
+- Don't hardcode arbitrary colors outside the central design system tokens.
