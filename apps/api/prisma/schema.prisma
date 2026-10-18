@@ -1,0 +1,95 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Tenant {
+  id        String   @id @default(uuid())
+  slug      String   @unique
+  name      String
+  edition   String   @default("community") // community | enterprise
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  companies      Company[]
+  users          User[]
+  installedModules ModuleRecord[]
+  auditLogs      AuditLog[]
+
+  @@map("core_tenants")
+}
+
+model Company {
+  id        String   @id @default(uuid())
+  tenantId  String
+  code      String   // e.g. "HQ", "JKT01"
+  name      String
+  currency  String   @default("IDR")
+  country   String   @default("ID")
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  auditLogs AuditLog[]
+
+  @@unique([tenantId, code])
+  @@map("core_companies")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  tenantId  String
+  email     String
+  fullName  String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  auditLogs AuditLog[]
+
+  @@unique([tenantId, email])
+  @@map("core_users")
+}
+
+model ModuleRecord {
+  id           String   @id @default(uuid())
+  tenantId     String
+  moduleId     String   // e.g. "core.system", "core.company"
+  name         String
+  version      String
+  isInstalled  Boolean  @default(true)
+  isEnterprise Boolean  @default(false)
+  installedAt  DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, moduleId])
+  @@map("core_installed_modules")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  tenantId  String
+  companyId String?
+  userId    String?
+  action    String   // CREATE, UPDATE, DELETE, ACCESS
+  entity    String   // table or resource name
+  entityId  String?
+  payload   Json?
+  timestamp DateTime @default(now())
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company   Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, timestamp])
+  @@map("core_audit_logs")
+}

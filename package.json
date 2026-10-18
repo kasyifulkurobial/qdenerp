@@ -1,0 +1,24 @@
+{
+  "name": "nusa-erp-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Nusa ERP — Modular ERP Platform for Indonesian Businesses",
+  "packageManager": "pnpm@9.15.5",
+  "scripts": {
+    "dev:api": "pnpm --filter @nusa-erp/api start:dev",
+    "dev:web": "pnpm --filter @nusa-erp/web dev",
+    "build:manifest": "pnpm --filter @nusa-erp/core-manifest build",
+    "build:api": "pnpm --filter @nusa-erp/api build",
+    "build:web": "pnpm --filter @nusa-erp/web build",
+    "build": "pnpm build:manifest && pnpm build:api && pnpm build:web",
+    "typecheck": "pnpm -r --stream typecheck",
+    "lint": "pnpm -r --stream lint",
+    "db:generate": "pnpm --filter @nusa-erp/api db:generate",
+    "db:push": "pnpm --filter @nusa-erp/api db:push",
+    "db:studio": "pnpm --filter @nusa-erp/api db:studio",
+    "clean": "pnpm -r --parallel exec rm -rf dist node_modules"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4"
+  }
+}
