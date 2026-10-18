@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
+import WorkspaceHome from '@/views/WorkspaceHome.vue';
 import SalesOrdersList from '@/modules/sales-demo/SalesOrdersList.vue';
 import SalesOrderDetail from '@/modules/sales-demo/SalesOrderDetail.vue';
 import SalesOverview from '@/modules/sales-demo/SalesOverview.vue';
@@ -14,7 +15,8 @@ const router = createRouter({
   routes: [
     {
       path: '/',
-      redirect: '/sales/orders',
+      name: 'workspace-home',
+      component: WorkspaceHome,
     },
     {
       path: '/sales/orders',
@@ -63,7 +65,7 @@ const router = createRouter({
     },
     {
       path: '/:pathMatch(.*)*',
-      redirect: '/sales/orders',
+      redirect: '/',
     },
   ],
 });
@@ -76,7 +78,17 @@ router.afterEach((to) => {
     const workspaceStore = useWorkspaceStore();
     const moduleRegistry = useModuleRegistryStore();
 
-    if (to.name === 'sales-order-detail') {
+    if (to.name === 'workspace-home' || to.path === '/') {
+      moduleRegistry.setActiveModule('workspace');
+      workspaceStore.openTab({
+        moduleId: 'workspace',
+        viewId: 'home',
+        title: 'Beranda',
+        icon: 'mdi-home-outline',
+        path: '/',
+        closable: false,
+      });
+    } else if (to.name === 'sales-order-detail') {
       const id = (to.params.id as string) || 'SO-001';
       moduleRegistry.setActiveModule('sales');
       workspaceStore.openTab({
@@ -103,6 +115,33 @@ router.afterEach((to) => {
         viewId: 'overview',
         title: 'Sales Overview',
         icon: 'mdi-view-dashboard-outline',
+        path: to.fullPath,
+      });
+    } else if (to.name === 'inventory-overview') {
+      moduleRegistry.setActiveModule('inventory');
+      workspaceStore.openTab({
+        moduleId: 'inventory',
+        viewId: 'overview',
+        title: 'Inventory Overview',
+        icon: 'mdi-view-dashboard-outline',
+        path: to.fullPath,
+      });
+    } else if (to.name === 'crm-overview') {
+      moduleRegistry.setActiveModule('crm');
+      workspaceStore.openTab({
+        moduleId: 'crm',
+        viewId: 'overview',
+        title: 'CRM Overview',
+        icon: 'mdi-account-group-outline',
+        path: to.fullPath,
+      });
+    } else if (to.name === 'system-health') {
+      moduleRegistry.setActiveModule('workspace');
+      workspaceStore.openTab({
+        moduleId: 'workspace',
+        viewId: 'health',
+        title: 'Diagnostik Core',
+        icon: 'mdi-heart-pulse',
         path: to.fullPath,
       });
     }

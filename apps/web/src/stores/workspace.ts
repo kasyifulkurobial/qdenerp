@@ -12,11 +12,20 @@ export interface WorkspaceTab {
   closable: boolean;
 }
 
-const STORAGE_KEY = 'nusa_erp_workspace_tabs_v2';
+const STORAGE_KEY = 'nusa_erp_workspace_tabs_v3';
 
 export const useWorkspaceStore = defineStore('workspace', () => {
-  // Default tabs matching the user's screenshot: Sales Overview, Orders (active), SO-001
+  // Default tabs: Beranda (Home), Sales Overview, Orders, SO-001
   const defaultTabs: WorkspaceTab[] = [
+    {
+      id: 'workspace:home',
+      moduleId: 'workspace',
+      viewId: 'home',
+      title: 'Beranda',
+      icon: 'mdi-home-outline',
+      path: '/',
+      closable: false,
+    },
     {
       id: 'sales:overview',
       moduleId: 'sales',
@@ -74,7 +83,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     } catch {
       // Fallback if parsing fails
     }
-    return { tabs: defaultTabs, activeId: 'sales:orders' };
+    return { tabs: defaultTabs, activeId: 'workspace:home' };
   }
 
   const initial = loadPersistedTabs();
@@ -158,13 +167,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       } else {
         // Fallback default tab if all closed
         const fallback: WorkspaceTab = {
-          id: 'sales:orders',
-          moduleId: 'sales',
-          viewId: 'orders',
-          title: 'Orders',
-          icon: 'mdi-clipboard-list-outline',
-          path: '/sales/orders',
-          closable: true,
+          id: 'workspace:home',
+          moduleId: 'workspace',
+          viewId: 'home',
+          title: 'Beranda',
+          icon: 'mdi-home-outline',
+          path: '/',
+          closable: false,
         };
         tabs.value.push(fallback);
         activeTabId.value = fallback.id;

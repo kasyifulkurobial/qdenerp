@@ -26,7 +26,9 @@ const hasUnreadNotifications = ref(true);
 
       <!-- Workspace Title & Active Business Entity Subtitle -->
       <div class="d-flex flex-column">
-        <h1 class="topbar-title mb-0">ERP Workspace</h1>
+        <router-link to="/" class="text-decoration-none" title="Ke Beranda ERP">
+          <h1 class="topbar-title mb-0 cursor-pointer">ERP Workspace</h1>
+        </router-link>
         <v-menu location="bottom start">
           <template #activator="{ props }">
             <button

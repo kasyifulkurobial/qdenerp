@@ -27,6 +27,20 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
 
   const modules = ref<ErpModuleMetadata[]>([
     {
+      id: 'workspace',
+      name: 'Workspace',
+      category: 'Sistem',
+      summary: 'Beranda operasional, ringkasan lintas modul, dan diagnostik sistem',
+      icon: 'mdi-view-dashboard-outline',
+      isInstalled: true,
+      edition: 'community',
+      defaultPath: '/',
+      navigation: [
+        { id: 'workspace-home', label: 'Beranda', path: '/', icon: 'mdi-home-outline' },
+        { id: 'workspace-health', label: 'Diagnostik Core', path: '/system/health', icon: 'mdi-heart-pulse' },
+      ],
+    },
+    {
       id: 'sales',
       name: 'Sales',
       category: 'Komersial',
