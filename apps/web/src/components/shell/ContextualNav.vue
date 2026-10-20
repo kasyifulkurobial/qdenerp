@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useRouter } from 'vue-router';
 import { useModuleRegistryStore, type ContextualMenuItem } from '@/stores/moduleRegistry';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 const moduleRegistry = useModuleRegistryStore();
 const workspaceStore = useWorkspaceStore();
+const router = useRouter();
 
 // Compute active submenu based on active tab in workspace store
 const activeMenuItem = computed(() => {
@@ -12,7 +14,7 @@ const activeMenuItem = computed(() => {
   if (!currentTab) return moduleRegistry.contextualNavigation[0];
 
   const matched = moduleRegistry.contextualNavigation.find(
-    (item) => item.path === currentTab.path || currentTab.id.includes(item.id.replace('sales-', '')),
+    (item) => item.path === currentTab.path || currentTab.id.includes(item.id.replace(`${moduleRegistry.activeModuleId}-`, '')),
   );
   return matched || moduleRegistry.contextualNavigation[0];
 });
@@ -25,6 +27,7 @@ function handleMenuClick(item: ContextualMenuItem) {
     icon: item.icon,
     path: item.path,
   });
+  router.push(item.path);
 }
 </script>
 

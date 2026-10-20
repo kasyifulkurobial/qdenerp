@@ -1,0 +1,88 @@
+import { ModuleManifest } from '@nusa-erp/core-manifest';
+
+export const salesManifest: ModuleManifest = {
+  id: 'sales',
+  name: 'Sales',
+  version: '1.0.0',
+  summary: 'Manajemen penawaran harga, pesanan penjualan, dan faktur komersial',
+  description: 'Alur pesanan komersial terpadu mulai dari penawaran harga (quotation) hingga sales order.',
+  author: 'Nusa ERP Commercial Team',
+  edition: 'community',
+  category: 'sales',
+  sequence: 30,
+  isCore: false,
+  dependencies: ['contacts', 'products'],
+  capabilities: ['sales.quotations', 'sales.orders', 'sales.reports'],
+  icon: 'mdi-cart-outline',
+  color: '#79A88B',
+  permissions: [
+    {
+      code: 'sales.read',
+      name: 'Lihat Penjualan',
+      description: 'Melihat dokumen penawaran harga dan pesanan penjualan',
+      category: 'Penjualan',
+    },
+    {
+      code: 'sales.create',
+      name: 'Buat Penjualan',
+      description: 'Membuat penawaran harga dan pesanan baru',
+      category: 'Penjualan',
+    },
+    {
+      code: 'sales.update',
+      name: 'Ubah Penjualan',
+      description: 'Memperbarui rincian penawaran harga',
+      category: 'Penjualan',
+    },
+    {
+      code: 'sales.confirm',
+      name: 'Konfirmasi Pesanan',
+      description: 'Mengonfirmasi penawaran menjadi sales order resmi',
+      category: 'Penjualan',
+    },
+    {
+      code: 'sales.cancel',
+      name: 'Batalkan Pesanan',
+      description: 'Membatalkan penawaran atau pesanan penjualan',
+      category: 'Penjualan',
+    },
+    {
+      code: 'sales.manage',
+      name: 'Kelola Penjualan Lengkap',
+      description: 'Akses administratif penuh terhadap operasional penjualan',
+      category: 'Penjualan',
+    },
+    {
+      code: 'sales.reports.read',
+      name: 'Lihat Laporan Penjualan',
+      description: 'Melihat ringkasan kinerja dan analitik penjualan',
+      category: 'Penjualan',
+    },
+  ],
+  navigation: [
+    {
+      id: 'sales-overview',
+      label: 'Overview',
+      icon: 'mdi-view-dashboard-outline',
+      path: '/sales/overview',
+      order: 10,
+      permissions: ['sales.read'],
+    },
+    {
+      id: 'sales-quotations',
+      label: 'Penawaran (Quotations)',
+      icon: 'mdi-file-document-outline',
+      path: '/sales/quotations',
+      order: 20,
+      permissions: ['sales.read'],
+    },
+    {
+      id: 'sales-orders',
+      label: 'Pesanan Penjualan (Orders)',
+      icon: 'mdi-clipboard-list-outline',
+      path: '/sales/orders',
+      order: 30,
+      permissions: ['sales.read'],
+    },
+  ],
+};

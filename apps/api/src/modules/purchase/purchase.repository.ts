@@ -1,0 +1,544 @@
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../../core/prisma/prisma.service.js';
+import { Prisma, PurchaseOrderStatus } from '@prisma/client';
+import type {
+  PurchaseOrderDetailDto,
+  PurchaseOrderListItemDto,
+  VendorProductPriceDto,
+  PurchaseOverviewKpiDto,
+  PriceComparisonGroupDto,
+  PriceComparisonItemDto,
+} from '@nusa-erp/core-manifest';
+
+@Injectable()
+export class PurchaseRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Concurrency-safe atomic sequence generator using CompanyDocumentSequence
+   * e.g., "PO/2026/000001"
+   */
+  async generateDocumentNumber(
+    tenantId: string,
+    companyId: string,
+    year: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<string> {
+    const client = tx || this.prisma;
+    const seq = await client.companyDocumentSequence.upsert({
+      where: {
+        companyId_type_year: {
+          companyId,
+          type: 'PURCHASE_ORDER',
+          year,
+        },
+      },
+      create: {
+        tenantId,
+        companyId,
+        type: 'PURCHASE_ORDER',
+        year,
+        lastNumber: 1,
+      },
+      update: {
+        lastNumber: { increment: 1 },
+      },
+    });
+
+    return `PO/${year}/${String(seq.lastNumber).padStart(6, '0')}`;
+  }
+
+  async findById(
+    tenantId: string,
+    companyId: string,
+    id: string,
+  ): Promise<PurchaseOrderDetailDto | null> {
+    const order = await this.prisma.purchaseOrder.findFirst({
+      where: { id, tenantId, companyId },
+      include: {
+        lines: {
+          orderBy: { sequence: 'asc' },
+        },
+        createdBy: {
+          select: { fullName: true },
+        },
+      },
+    });
+
+    if (!order) return null;
+
+    return {
+      id: order.id,
+      companyId: order.companyId,
+      documentNumber: order.documentNumber,
+      vendorId: order.vendorId,
+      vendorReference: order.vendorReference,
+      status: order.status as any,
+      orderDate: order.orderDate.toISOString(),
+      expectedArrivalDate: order.expectedArrivalDate?.toISOString() || null,
+      confirmedAt: order.confirmedAt?.toISOString() || null,
+      cancelledAt: order.cancelledAt?.toISOString() || null,
+      cancelReason: order.cancelReason,
+      currencyCode: order.currencyCode,
+      vendorNameSnapshot: order.vendorNameSnapshot,
+      vendorAddressSnapshot: order.vendorAddressSnapshot,
+      vendorPhoneSnapshot: order.vendorPhoneSnapshot,
+      vendorEmailSnapshot: order.vendorEmailSnapshot,
+      subtotal: order.subtotal.toString(),
+      discountTotal: order.discountTotal.toString(),
+      totalAmount: order.totalAmount.toString(),
+      notes: order.notes,
+      termsAndConditions: order.termsAndConditions,
+      alternativeGroupId: order.alternativeGroupId,
+      version: order.version,
+      createdById: order.createdById,
+      creatorName: order.createdBy?.fullName || null,
+      updatedById: order.updatedById,
+      createdAt: order.createdAt.toISOString(),
+      updatedAt: order.updatedAt.toISOString(),
+      lines: order.lines.map((l) => ({
+        id: l.id,
+        purchaseOrderId: l.purchaseOrderId,
+        sequence: l.sequence,
+        productId: l.productId,
+        productNameSnapshot: l.productNameSnapshot,
+        productSkuSnapshot: l.productSkuSnapshot,
+        description: l.description,
+        quantity: l.quantity.toString(),
+        uomId: l.uomId,
+        uomNameSnapshot: l.uomNameSnapshot,
+        unitPrice: l.unitPrice.toString(),
+        discountPercent: l.discountPercent.toString(),
+        subtotal: l.subtotal.toString(),
+        discountAmount: l.discountAmount.toString(),
+        totalAmount: l.totalAmount.toString(),
+        leadTimeDays: l.leadTimeDays,
+        createdAt: l.createdAt.toISOString(),
+        updatedAt: l.updatedAt.toISOString(),
+      })),
+    };
+  }
+
+  async findMany(
+    tenantId: string,
+    companyId: string,
+    params: {
+      page?: number;
+      limit?: number;
+      status?: PurchaseOrderStatus;
+      vendorId?: string;
+      alternativeGroupId?: string;
+      search?: string;
+      isRfq?: boolean;
+    },
+  ): Promise<{ items: PurchaseOrderListItemDto[]; total: number }> {
+    const page = Math.max(1, params.page || 1);
+    const limit = Math.min(100, Math.max(1, params.limit || 20));
+    const skip = (page - 1) * limit;
+
+    const where: Prisma.PurchaseOrderWhereInput = {
+      tenantId,
+      companyId,
+    };
+
+    if (params.status) {
+      where.status = params.status;
+    } else if (params.isRfq !== undefined) {
+      if (params.isRfq) {
+        where.status = { in: ['DRAFT', 'RFQ_SENT'] };
+      } else {
+        where.status = { in: ['CONFIRMED', 'CANCELLED'] };
+      }
+    }
+
+    if (params.vendorId) {
+      where.vendorId = params.vendorId;
+    }
+
+    if (params.alternativeGroupId) {
+      where.alternativeGroupId = params.alternativeGroupId;
+    }
+
+    if (params.search) {
+      const q = params.search.trim();
+      where.OR = [
+        { documentNumber: { contains: q, mode: 'insensitive' } },
+        { vendorNameSnapshot: { contains: q, mode: 'insensitive' } },
+        { vendorReference: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    const [total, orders] = await Promise.all([
+      this.prisma.purchaseOrder.count({ where }),
+      this.prisma.purchaseOrder.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { orderDate: 'desc' },
+        include: {
+          _count: {
+            select: { lines: true },
+          },
+        },
+      }),
+    ]);
+
+    const items: PurchaseOrderListItemDto[] = orders.map((o) => ({
+      id: o.id,
+      documentNumber: o.documentNumber,
+      vendorId: o.vendorId,
+      vendorName: o.vendorNameSnapshot,
+      vendorReference: o.vendorReference,
+      status: o.status as any,
+      orderDate: o.orderDate.toISOString(),
+      expectedArrivalDate: o.expectedArrivalDate?.toISOString() || null,
+      totalAmount: o.totalAmount.toString(),
+      currencyCode: o.currencyCode,
+      lineCount: o._count.lines,
+      alternativeGroupId: o.alternativeGroupId,
+      createdAt: o.createdAt.toISOString(),
+    }));
+
+    return { items, total };
+  }
+
+  async create(
+    tenantId: string,
+    companyId: string,
+    data: Omit<Prisma.PurchaseOrderUncheckedCreateInput, 'tenantId' | 'companyId'>,
+    lines: Prisma.PurchaseOrderLineUncheckedCreateWithoutPurchaseOrderInput[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<any> {
+    const client = tx || this.prisma;
+    return client.purchaseOrder.create({
+      data: {
+        ...data,
+        tenantId,
+        companyId,
+        lines: {
+          create: lines,
+        },
+      },
+      include: {
+        lines: true,
+      },
+    });
+  }
+
+  async update(
+    tenantId: string,
+    companyId: string,
+    id: string,
+    data: Prisma.PurchaseOrderUncheckedUpdateInput,
+    lines?: Prisma.PurchaseOrderLineUncheckedCreateWithoutPurchaseOrderInput[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<any> {
+    const client = tx || this.prisma;
+
+    if (lines) {
+      // Replace existing lines within transaction
+      await client.purchaseOrderLine.deleteMany({
+        where: { purchaseOrderId: id },
+      });
+
+      return client.purchaseOrder.update({
+        where: { id },
+        data: {
+          ...data,
+          version: { increment: 1 },
+          lines: {
+            create: lines,
+          },
+        },
+        include: {
+          lines: true,
+        },
+      });
+    }
+
+    return client.purchaseOrder.update({
+      where: { id },
+      data: {
+        ...data,
+        version: { increment: 1 },
+      },
+    });
+  }
+
+  async updateStatus(
+    tenantId: string,
+    companyId: string,
+    id: string,
+    status: PurchaseOrderStatus,
+    extraFields: {
+      confirmedAt?: Date;
+      cancelledAt?: Date;
+      cancelReason?: string;
+      updatedById?: string;
+    } = {},
+    tx?: Prisma.TransactionClient,
+  ): Promise<any> {
+    const client = tx || this.prisma;
+    return client.purchaseOrder.update({
+      where: { id },
+      data: {
+        status,
+        ...extraFields,
+        version: { increment: 1 },
+      },
+    });
+  }
+
+  async getKpis(tenantId: string, companyId: string): Promise<PurchaseOverviewKpiDto> {
+    const [draftCount, rfqSentCount, confirmedCount, cancelledCount, confirmedAgg, recent] =
+      await Promise.all([
+        this.prisma.purchaseOrder.count({
+          where: { tenantId, companyId, status: 'DRAFT' },
+        }),
+        this.prisma.purchaseOrder.count({
+          where: { tenantId, companyId, status: 'RFQ_SENT' },
+        }),
+        this.prisma.purchaseOrder.count({
+          where: { tenantId, companyId, status: 'CONFIRMED' },
+        }),
+        this.prisma.purchaseOrder.count({
+          where: { tenantId, companyId, status: 'CANCELLED' },
+        }),
+        this.prisma.purchaseOrder.aggregate({
+          where: { tenantId, companyId, status: 'CONFIRMED' },
+          _sum: { totalAmount: true },
+        }),
+        this.prisma.purchaseOrder.findMany({
+          where: { tenantId, companyId },
+          take: 5,
+          orderBy: { orderDate: 'desc' },
+          include: {
+            _count: { select: { lines: true } },
+          },
+        }),
+      ]);
+
+    return {
+      draftCount,
+      rfqSentCount,
+      confirmedCount,
+      cancelledCount,
+      totalConfirmedAmount: (confirmedAgg._sum.totalAmount || 0).toString(),
+      recentOrders: recent.map((o) => ({
+        id: o.id,
+        documentNumber: o.documentNumber,
+        vendorId: o.vendorId,
+        vendorName: o.vendorNameSnapshot,
+        vendorReference: o.vendorReference,
+        status: o.status as any,
+        orderDate: o.orderDate.toISOString(),
+        expectedArrivalDate: o.expectedArrivalDate?.toISOString() || null,
+        totalAmount: o.totalAmount.toString(),
+        currencyCode: o.currencyCode,
+        lineCount: o._count.lines,
+        alternativeGroupId: o.alternativeGroupId,
+        createdAt: o.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  // -------------------------------------------------------------
+  // VENDOR PRODUCT PRICES
+  // -------------------------------------------------------------
+  async findVendorPrices(
+    tenantId: string,
+    companyId: string,
+    params: { vendorId?: string; productId?: string },
+  ): Promise<VendorProductPriceDto[]> {
+    const where: Prisma.VendorProductPriceWhereInput = {
+      tenantId,
+      companyId,
+    };
+    if (params.vendorId) where.vendorId = params.vendorId;
+    if (params.productId) where.productId = params.productId;
+
+    const prices = await this.prisma.vendorProductPrice.findMany({
+      where,
+      orderBy: [{ productId: 'asc' }, { minQuantity: 'asc' }],
+      include: {
+        vendor: { select: { name: true } },
+        product: { select: { name: true, internalReference: true } },
+        uom: { select: { name: true, symbol: true } },
+      },
+    });
+
+    return prices.map((p) => ({
+      id: p.id,
+      companyId: p.companyId,
+      vendorId: p.vendorId,
+      vendorName: p.vendor.name,
+      productId: p.productId,
+      productName: p.product.name,
+      productSku: p.product.internalReference,
+      minQuantity: p.minQuantity.toString(),
+      uomId: p.uomId,
+      uomName: p.uom.name,
+      currencyCode: p.currencyCode,
+      unitPrice: p.unitPrice.toString(),
+      leadTimeDays: p.leadTimeDays,
+      validFrom: p.validFrom?.toISOString() || null,
+      validTo: p.validTo?.toISOString() || null,
+      isActive: p.isActive,
+      createdAt: p.createdAt.toISOString(),
+      updatedAt: p.updatedAt.toISOString(),
+    }));
+  }
+
+  async findApplicableVendorPrice(
+    tenantId: string,
+    companyId: string,
+    vendorId: string,
+    productId: string,
+    quantity: number,
+  ): Promise<VendorProductPriceDto | null> {
+    const now = new Date();
+    const candidate = await this.prisma.vendorProductPrice.findFirst({
+      where: {
+        tenantId,
+        companyId,
+        vendorId,
+        productId,
+        isActive: true,
+        minQuantity: { lte: quantity },
+        OR: [{ validFrom: null }, { validFrom: { lte: now } }],
+        AND: [{ OR: [{ validTo: null }, { validTo: { gte: now } }] }],
+      },
+      orderBy: { minQuantity: 'desc' }, // Choose the highest threshold discount tier that qualifies
+      include: {
+        vendor: { select: { name: true } },
+        product: { select: { name: true, internalReference: true } },
+        uom: { select: { name: true, symbol: true } },
+      },
+    });
+
+    if (!candidate) return null;
+
+    return {
+      id: candidate.id,
+      companyId: candidate.companyId,
+      vendorId: candidate.vendorId,
+      vendorName: candidate.vendor.name,
+      productId: candidate.productId,
+      productName: candidate.product.name,
+      productSku: candidate.product.internalReference,
+      minQuantity: candidate.minQuantity.toString(),
+      uomId: candidate.uomId,
+      uomName: candidate.uom.name,
+      currencyCode: candidate.currencyCode,
+      unitPrice: candidate.unitPrice.toString(),
+      leadTimeDays: candidate.leadTimeDays,
+      validFrom: candidate.validFrom?.toISOString() || null,
+      validTo: candidate.validTo?.toISOString() || null,
+      isActive: candidate.isActive,
+      createdAt: candidate.createdAt.toISOString(),
+      updatedAt: candidate.updatedAt.toISOString(),
+    };
+  }
+
+  async createVendorPrice(
+    tenantId: string,
+    companyId: string,
+    data: Omit<Prisma.VendorProductPriceUncheckedCreateInput, 'tenantId' | 'companyId'>,
+  ): Promise<any> {
+    return this.prisma.vendorProductPrice.create({
+      data: {
+        ...data,
+        tenantId,
+        companyId,
+      },
+    });
+  }
+
+  async updateVendorPrice(
+    tenantId: string,
+    companyId: string,
+    id: string,
+    data: Prisma.VendorProductPriceUncheckedUpdateInput,
+  ): Promise<any> {
+    return this.prisma.vendorProductPrice.update({
+      where: { id },
+      data,
+    });
+  }
+
+  async deleteVendorPrice(tenantId: string, companyId: string, id: string): Promise<any> {
+    return this.prisma.vendorProductPrice.delete({
+      where: { id },
+    });
+  }
+
+  // -------------------------------------------------------------
+  // PRICE COMPARISON
+  // -------------------------------------------------------------
+  async getPriceComparison(
+    tenantId: string,
+    companyId: string,
+    alternativeGroupId: string,
+  ): Promise<PriceComparisonGroupDto> {
+    const orders = await this.prisma.purchaseOrder.findMany({
+      where: {
+        tenantId,
+        companyId,
+        alternativeGroupId,
+      },
+      include: {
+        lines: true,
+      },
+    });
+
+    const items: PriceComparisonItemDto[] = [];
+
+    // Group items by productId to compute lowest price
+    const minPriceByProduct: Record<string, number> = {};
+
+    for (const ord of orders) {
+      for (const line of ord.lines) {
+        const prodKey = line.productId || line.productNameSnapshot;
+        const lineTotal = Number(line.totalAmount);
+        if (minPriceByProduct[prodKey] === undefined || lineTotal < minPriceByProduct[prodKey]!) {
+          minPriceByProduct[prodKey] = lineTotal;
+        }
+      }
+    }
+
+    for (const ord of orders) {
+      for (const line of ord.lines) {
+        const prodKey = line.productId || line.productNameSnapshot;
+        const lineTotal = Number(line.totalAmount);
+        const isLowest = minPriceByProduct[prodKey] !== undefined && lineTotal <= minPriceByProduct[prodKey]!;
+
+        items.push({
+          rfqId: ord.id,
+          documentNumber: ord.documentNumber,
+          vendorId: ord.vendorId,
+          vendorName: ord.vendorNameSnapshot,
+          orderDate: ord.orderDate.toISOString(),
+          expectedArrivalDate: ord.expectedArrivalDate?.toISOString() || null,
+          currencyCode: ord.currencyCode,
+          productId: line.productId,
+          productName: line.productNameSnapshot,
+          productSku: line.productSkuSnapshot,
+          quantity: line.quantity.toString(),
+          uomId: line.uomId,
+          uomName: line.uomNameSnapshot,
+          unitPrice: line.unitPrice.toString(),
+          discountPercent: line.discountPercent.toString(),
+          totalAmount: line.totalAmount.toString(),
+          leadTimeDays: line.leadTimeDays,
+          isLowestPrice: isLowest,
+        });
+      }
+    }
+
+    return {
+      alternativeGroupId,
+      totalRfqs: orders.length,
+      items,
+    };
+  }
+}

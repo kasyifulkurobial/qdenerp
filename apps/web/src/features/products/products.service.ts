@@ -1,0 +1,96 @@
+import { apiClient } from '@/lib/api-client';
+import type {
+  ProductListItemDto,
+  ProductDetailDto,
+  ProductCategoryDto,
+  UomCategoryDto,
+  UomDto,
+  UomConversionResultDto,
+  PaginatedProductsResponse,
+} from '@nusa-erp/core-manifest';
+import type {
+  ProductsQueryParams,
+  CreateProductPayload,
+  UpdateProductPayload,
+} from '@/stores/products';
+
+export const productsApiService = {
+  async getProducts(params?: ProductsQueryParams): Promise<PaginatedProductsResponse> {
+    const query = new URLSearchParams();
+    if (params) {
+      if (params.search) query.append('search', params.search);
+      if (params.categoryId) query.append('categoryId', params.categoryId);
+      if (params.productType) query.append('productType', params.productType);
+      if (params.isActive !== undefined) query.append('isActive', String(params.isActive));
+      if (params.canBeSold !== undefined) query.append('canBeSold', String(params.canBeSold));
+      if (params.canBePurchased !== undefined) query.append('canBePurchased', String(params.canBePurchased));
+      if (params.sortBy) query.append('sortBy', params.sortBy);
+      if (params.sortOrder) query.append('sortOrder', params.sortOrder);
+      if (params.page) query.append('page', String(params.page));
+      if (params.limit) query.append('limit', String(params.limit));
+    }
+
+    const qs = query.toString();
+    const endpoint = `/products${qs ? `?${qs}` : ''}`;
+    return apiClient.get<PaginatedProductsResponse>(endpoint);
+  },
+
+  async getProductById(id: string): Promise<ProductDetailDto> {
+    return apiClient.get<ProductDetailDto>(`/products/${id}`);
+  },
+
+  async createProduct(payload: CreateProductPayload): Promise<ProductDetailDto> {
+    return apiClient.post<ProductDetailDto>('/products', payload);
+  },
+
+  async updateProduct(id: string, payload: UpdateProductPayload): Promise<ProductDetailDto> {
+    return apiClient.put<ProductDetailDto>(`/products/${id}`, payload);
+  },
+
+  async archiveProduct(id: string): Promise<{ success: boolean; message: string }> {
+    return apiClient.post(`/products/${id}/archive`);
+  },
+
+  async restoreProduct(id: string): Promise<{ success: boolean; message: string }> {
+    return apiClient.post(`/products/${id}/restore`);
+  },
+
+  // Categories
+  async getCategories(): Promise<ProductCategoryDto[]> {
+    return apiClient.get<ProductCategoryDto[]>('/product-categories');
+  },
+
+  async createCategory(payload: { name: string; code?: string; parentId?: string }): Promise<ProductCategoryDto> {
+    return apiClient.post<ProductCategoryDto>('/product-categories', payload);
+  },
+
+  async updateCategory(id: string, payload: { name?: string; code?: string; parentId?: string | null }): Promise<ProductCategoryDto> {
+    return apiClient.put<ProductCategoryDto>(`/product-categories/${id}`, payload);
+  },
+
+  async deleteCategory(id: string): Promise<{ success: boolean; message: string }> {
+    return apiClient.delete(`/product-categories/${id}`);
+  },
+
+  // UoM
+  async getUomCategories(): Promise<UomCategoryDto[]> {
+    return apiClient.get<UomCategoryDto[]>('/uom/categories');
+  },
+
+  async getUoms(categoryId?: string): Promise<UomDto[]> {
+    const qs = categoryId ? `?categoryId=${encodeURIComponent(categoryId)}` : '';
+    return apiClient.get<UomDto[]>(`/uom${qs}`);
+  },
+
+  async createUom(payload: any): Promise<UomDto> {
+    return apiClient.post<UomDto>('/uom', payload);
+  },
+
+  async updateUom(id: string, payload: any): Promise<UomDto> {
+    return apiClient.put<UomDto>(`/uom/${id}`, payload);
+  },
+
+  async convertUom(payload: { fromUomId: string; toUomId: string; quantity: number | string }): Promise<UomConversionResultDto> {
+    return apiClient.post<UomConversionResultDto>('/uom/convert', payload);
+  },
+};

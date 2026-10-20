@@ -3,3 +3,8 @@ export * from './navigation.js';
 export * from './permissions.js';
 export * from './tenant.js';
 export * from './health.js';
+export * from './contacts.js';
+export * from './products.js';
+export * from './crm.js';
+export * from './sales.js';
+export * from './purchase.js';

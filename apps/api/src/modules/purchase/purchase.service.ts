@@ -1,0 +1,807 @@
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+} from '@nestjs/common';
+import { PrismaService } from '../../core/prisma/prisma.service.js';
+import { PurchaseRepository } from './purchase.repository.js';
+import { PdfService } from '../../common/pdf/pdf.service.js';
+import { Prisma, PurchaseOrderStatus } from '@prisma/client';
+import type {
+  CreatePurchaseOrderPayload,
+  UpdatePurchaseOrderPayload,
+  CreateVendorProductPricePayload,
+  UpdateVendorProductPricePayload,
+  PurchaseOrderDetailDto,
+  PurchaseOrderListItemDto,
+  VendorProductPriceDto,
+  PurchaseOverviewKpiDto,
+  PriceComparisonGroupDto,
+} from '@nusa-erp/core-manifest';
+import { randomUUID } from 'node:crypto';
+
+@Injectable()
+export class PurchaseService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly purchaseRepository: PurchaseRepository,
+    private readonly pdfService: PdfService,
+  ) {}
+
+  // -------------------------------------------------------------
+  // PURCHASE ORDER / RFQ LIFECYCLE
+  // -------------------------------------------------------------
+
+  async createOrder(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    payload: CreatePurchaseOrderPayload,
+  ): Promise<PurchaseOrderDetailDto> {
+    if (!payload.lines || payload.lines.length === 0) {
+      throw new BadRequestException('Pesanan pembelian harus memiliki minimal 1 baris produk');
+    }
+
+    // 1. Validate Vendor
+    const vendor = await this.prisma.contact.findFirst({
+      where: {
+        id: payload.vendorId,
+        tenantId,
+        companyId,
+        isActive: true,
+      },
+      include: {
+        addresses: {
+          where: { isPrimary: true },
+          take: 1,
+        },
+      },
+    });
+
+    if (!vendor) {
+      throw new NotFoundException('Vendor tidak ditemukan atau tidak aktif');
+    }
+
+    const primaryAddress = vendor.addresses[0];
+    const vendorAddressSnapshot = primaryAddress
+      ? [primaryAddress.street, primaryAddress.city, primaryAddress.postalCode]
+          .filter(Boolean)
+          .join(', ')
+      : null;
+
+    // 2. Validate Lines & Calculate Monetary Values
+    const validatedLines = await this.validateAndCalculateLines(
+      tenantId,
+      companyId,
+      payload.lines,
+    );
+
+    const subtotal = validatedLines.reduce((acc, l) => acc.add(l.subtotal), new Prisma.Decimal(0));
+    const discountTotal = validatedLines.reduce(
+      (acc, l) => acc.add(l.discountAmount),
+      new Prisma.Decimal(0),
+    );
+    const totalAmount = subtotal.sub(discountTotal);
+
+    // 3. Execute Transaction
+    const createdId = await this.prisma.$transaction(async (tx) => {
+      const year = new Date().getFullYear();
+      const documentNumber = await this.purchaseRepository.generateDocumentNumber(
+        tenantId,
+        companyId,
+        year,
+        tx,
+      );
+
+      const created = await this.purchaseRepository.create(
+        tenantId,
+        companyId,
+        {
+          documentNumber,
+          vendorId: vendor.id,
+          vendorReference: payload.vendorReference?.trim() || null,
+          status: 'DRAFT',
+          orderDate: payload.orderDate ? new Date(payload.orderDate) : new Date(),
+          expectedArrivalDate: payload.expectedArrivalDate
+            ? new Date(payload.expectedArrivalDate)
+            : null,
+          currencyCode: payload.currencyCode || 'IDR',
+          vendorNameSnapshot: vendor.name,
+          vendorAddressSnapshot,
+          vendorPhoneSnapshot: vendor.phone || vendor.mobile || null,
+          vendorEmailSnapshot: vendor.email || null,
+          subtotal,
+          discountTotal,
+          totalAmount,
+          notes: payload.notes?.trim() || null,
+          termsAndConditions: payload.termsAndConditions?.trim() || null,
+          alternativeGroupId: payload.alternativeGroupId || null,
+          createdById: userId,
+        },
+        validatedLines.map((l, idx) => ({
+          tenantId,
+          companyId,
+          sequence: idx + 1,
+          productId: l.productId || null,
+          productNameSnapshot: l.productNameSnapshot,
+          productSkuSnapshot: l.productSkuSnapshot,
+          description: l.description,
+          quantity: l.quantity,
+          uomId: l.uomId,
+          uomNameSnapshot: l.uomNameSnapshot,
+          unitPrice: l.unitPrice,
+          discountPercent: l.discountPercent,
+          subtotal: l.subtotal,
+          discountAmount: l.discountAmount,
+          totalAmount: l.totalAmount,
+          leadTimeDays: l.leadTimeDays,
+        })),
+        tx,
+      );
+
+      return created.id;
+    });
+
+    const result = await this.purchaseRepository.findById(tenantId, companyId, createdId);
+    if (!result) throw new NotFoundException('Gagal memuat pesanan setelah dibuat');
+    return result;
+  }
+
+  async updateOrder(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+    payload: UpdatePurchaseOrderPayload,
+  ): Promise<PurchaseOrderDetailDto> {
+    const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!existing) {
+      throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+    }
+
+    if (existing.status !== 'DRAFT' && existing.status !== 'RFQ_SENT') {
+      throw new BadRequestException(
+        `Pesanan dengan status "${existing.status}" tidak dapat diubah lagi`,
+      );
+    }
+
+    let vendorSnapshots: {
+      vendorId?: string;
+      vendorNameSnapshot?: string;
+      vendorAddressSnapshot?: string | null;
+      vendorPhoneSnapshot?: string | null;
+      vendorEmailSnapshot?: string | null;
+    } = {};
+
+    if (payload.vendorId && payload.vendorId !== existing.vendorId) {
+      const vendor = await this.prisma.contact.findFirst({
+        where: { id: payload.vendorId, tenantId, companyId, isActive: true },
+        include: { addresses: { where: { isPrimary: true }, take: 1 } },
+      });
+      if (!vendor) throw new NotFoundException('Vendor baru tidak ditemukan');
+
+      const primaryAddress = vendor.addresses[0];
+      vendorSnapshots = {
+        vendorId: vendor.id,
+        vendorNameSnapshot: vendor.name,
+        vendorAddressSnapshot: primaryAddress
+          ? [primaryAddress.street, primaryAddress.city, primaryAddress.postalCode]
+              .filter(Boolean)
+              .join(', ')
+          : null,
+        vendorPhoneSnapshot: vendor.phone || vendor.mobile || null,
+        vendorEmailSnapshot: vendor.email || null,
+      };
+    }
+
+    let lineCreates: Prisma.PurchaseOrderLineUncheckedCreateWithoutPurchaseOrderInput[] | undefined;
+    let subtotal = new Prisma.Decimal(Number(existing.subtotal));
+    let discountTotal = new Prisma.Decimal(Number(existing.discountTotal));
+    let totalAmount = new Prisma.Decimal(Number(existing.totalAmount));
+
+    if (payload.lines && payload.lines.length > 0) {
+      const validatedLines = await this.validateAndCalculateLines(
+        tenantId,
+        companyId,
+        payload.lines,
+      );
+
+      subtotal = validatedLines.reduce((acc, l) => acc.add(l.subtotal), new Prisma.Decimal(0));
+      discountTotal = validatedLines.reduce(
+        (acc, l) => acc.add(l.discountAmount),
+        new Prisma.Decimal(0),
+      );
+      totalAmount = subtotal.sub(discountTotal);
+
+      lineCreates = validatedLines.map((l, idx) => ({
+        tenantId,
+        companyId,
+        sequence: idx + 1,
+        productId: l.productId || null,
+        productNameSnapshot: l.productNameSnapshot,
+        productSkuSnapshot: l.productSkuSnapshot,
+        description: l.description,
+        quantity: l.quantity,
+        uomId: l.uomId,
+        uomNameSnapshot: l.uomNameSnapshot,
+        unitPrice: l.unitPrice,
+        discountPercent: l.discountPercent,
+        subtotal: l.subtotal,
+        discountAmount: l.discountAmount,
+        totalAmount: l.totalAmount,
+        leadTimeDays: l.leadTimeDays,
+      }));
+    }
+
+    await this.purchaseRepository.update(
+      tenantId,
+      companyId,
+      id,
+      {
+        ...vendorSnapshots,
+        vendorReference:
+          payload.vendorReference !== undefined
+            ? payload.vendorReference?.trim() || null
+            : undefined,
+        orderDate: payload.orderDate ? new Date(payload.orderDate) : undefined,
+        expectedArrivalDate:
+          payload.expectedArrivalDate !== undefined
+            ? payload.expectedArrivalDate
+              ? new Date(payload.expectedArrivalDate)
+              : null
+            : undefined,
+        notes: payload.notes !== undefined ? payload.notes?.trim() || null : undefined,
+        termsAndConditions:
+          payload.termsAndConditions !== undefined
+            ? payload.termsAndConditions?.trim() || null
+            : undefined,
+        subtotal,
+        discountTotal,
+        totalAmount,
+        updatedById: userId,
+      },
+      lineCreates,
+    );
+
+    const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!updated) throw new NotFoundException('Gagal memuat pesanan setelah diubah');
+    return updated;
+  }
+
+  async markAsSent(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Promise<PurchaseOrderDetailDto> {
+    const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!existing) throw new NotFoundException('Dokumen RFQ tidak ditemukan');
+
+    if (existing.status !== 'DRAFT') {
+      throw new BadRequestException('Hanya RFQ berstatus DRAFT yang dapat ditandai Terkirim');
+    }
+
+    await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'RFQ_SENT', {
+      updatedById: userId,
+    });
+
+    const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
+    return updated!;
+  }
+
+  async confirmOrder(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Promise<PurchaseOrderDetailDto> {
+    const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!existing) throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+
+    if (existing.status !== 'DRAFT' && existing.status !== 'RFQ_SENT') {
+      throw new BadRequestException(
+        `Pesanan dengan status "${existing.status}" tidak dapat dikonfirmasi`,
+      );
+    }
+
+    if (!existing.lines || existing.lines.length === 0) {
+      throw new BadRequestException('Pesanan harus memiliki minimal 1 baris item untuk dikonfirmasi');
+    }
+
+    // Atomic confirmation
+    await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'CONFIRMED', {
+      confirmedAt: new Date(),
+      updatedById: userId,
+    });
+
+    const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
+    return updated!;
+  }
+
+  async cancelOrder(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+    reason: string,
+  ): Promise<PurchaseOrderDetailDto> {
+    const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!existing) throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+
+    if (existing.status === 'CANCELLED') {
+      throw new BadRequestException('Dokumen sudah berstatus DIBATALKAN');
+    }
+
+    if (!reason || reason.trim().length < 3) {
+      throw new BadRequestException('Alasan pembatalan wajib diisi minimal 3 karakter');
+    }
+
+    await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'CANCELLED', {
+      cancelledAt: new Date(),
+      cancelReason: reason.trim(),
+      updatedById: userId,
+    });
+
+    const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
+    return updated!;
+  }
+
+  async getOrderById(
+    tenantId: string,
+    companyId: string,
+    id: string,
+  ): Promise<PurchaseOrderDetailDto> {
+    const order = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!order) throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+    return order;
+  }
+
+  async getOrders(
+    tenantId: string,
+    companyId: string,
+    query: {
+      page?: number;
+      limit?: number;
+      status?: PurchaseOrderStatus;
+      vendorId?: string;
+      search?: string;
+      isRfq?: boolean;
+    },
+  ): Promise<{ items: PurchaseOrderListItemDto[]; total: number }> {
+    return this.purchaseRepository.findMany(tenantId, companyId, query);
+  }
+
+  async getKpis(tenantId: string, companyId: string): Promise<PurchaseOverviewKpiDto> {
+    return this.purchaseRepository.getKpis(tenantId, companyId);
+  }
+
+  // -------------------------------------------------------------
+  // VENDOR PRODUCT PRICES
+  // -------------------------------------------------------------
+
+  async getVendorPrices(
+    tenantId: string,
+    companyId: string,
+    query: { vendorId?: string; productId?: string },
+  ): Promise<VendorProductPriceDto[]> {
+    return this.purchaseRepository.findVendorPrices(tenantId, companyId, query);
+  }
+
+  async createVendorPrice(
+    tenantId: string,
+    companyId: string,
+    payload: CreateVendorProductPricePayload,
+  ): Promise<any> {
+    // Validate vendor & product
+    const [vendor, product, uom] = await Promise.all([
+      this.prisma.contact.findFirst({
+        where: { id: payload.vendorId, tenantId, companyId, isActive: true },
+      }),
+      this.prisma.product.findFirst({
+        where: { id: payload.productId, tenantId, companyId, isActive: true },
+      }),
+      this.prisma.uom.findFirst({
+        where: { id: payload.uomId, tenantId, isActive: true },
+      }),
+    ]);
+
+    if (!vendor) throw new NotFoundException('Vendor tidak ditemukan');
+    if (!product) throw new NotFoundException('Produk tidak ditemukan');
+    if (!uom) throw new NotFoundException('Satuan ukuran tidak valid');
+
+    return this.purchaseRepository.createVendorPrice(tenantId, companyId, {
+      vendorId: payload.vendorId,
+      productId: payload.productId,
+      minQuantity: new Prisma.Decimal(payload.minQuantity || 1.0),
+      uomId: payload.uomId,
+      currencyCode: payload.currencyCode || 'IDR',
+      unitPrice: new Prisma.Decimal(payload.unitPrice),
+      leadTimeDays: payload.leadTimeDays || 1,
+      validFrom: payload.validFrom ? new Date(payload.validFrom) : null,
+      validTo: payload.validTo ? new Date(payload.validTo) : null,
+      isActive: payload.isActive !== undefined ? payload.isActive : true,
+    });
+  }
+
+  async updateVendorPrice(
+    tenantId: string,
+    companyId: string,
+    id: string,
+    payload: UpdateVendorProductPricePayload,
+  ): Promise<any> {
+    const existing = await this.prisma.vendorProductPrice.findFirst({
+      where: { id, tenantId, companyId },
+    });
+    if (!existing) throw new NotFoundException('Data harga acuan vendor tidak ditemukan');
+
+    return this.purchaseRepository.updateVendorPrice(tenantId, companyId, id, {
+      minQuantity: payload.minQuantity !== undefined ? new Prisma.Decimal(payload.minQuantity) : undefined,
+      uomId: payload.uomId,
+      currencyCode: payload.currencyCode,
+      unitPrice: payload.unitPrice !== undefined ? new Prisma.Decimal(payload.unitPrice) : undefined,
+      leadTimeDays: payload.leadTimeDays,
+      validFrom: payload.validFrom !== undefined ? (payload.validFrom ? new Date(payload.validFrom) : null) : undefined,
+      validTo: payload.validTo !== undefined ? (payload.validTo ? new Date(payload.validTo) : null) : undefined,
+      isActive: payload.isActive,
+    });
+  }
+
+  async deleteVendorPrice(tenantId: string, companyId: string, id: string): Promise<any> {
+    const existing = await this.prisma.vendorProductPrice.findFirst({
+      where: { id, tenantId, companyId },
+    });
+    if (!existing) throw new NotFoundException('Data harga acuan vendor tidak ditemukan');
+    return this.purchaseRepository.deleteVendorPrice(tenantId, companyId, id);
+  }
+
+  async getSuggestedVendorPrice(
+    tenantId: string,
+    companyId: string,
+    vendorId: string,
+    productId: string,
+    quantity: number,
+  ): Promise<VendorProductPriceDto | null> {
+    return this.purchaseRepository.findApplicableVendorPrice(
+      tenantId,
+      companyId,
+      vendorId,
+      productId,
+      quantity,
+    );
+  }
+
+  // -------------------------------------------------------------
+  // RFQ ALTERNATIVES & PRICE COMPARISON
+  // -------------------------------------------------------------
+
+  async createAlternativeRfq(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    payload: { sourceRfqId: string; targetVendorId: string; notes?: string },
+  ): Promise<PurchaseOrderDetailDto> {
+    const source = await this.purchaseRepository.findById(tenantId, companyId, payload.sourceRfqId);
+    if (!source) throw new NotFoundException('Dokumen RFQ asal tidak ditemukan');
+
+    if (source.vendorId === payload.targetVendorId) {
+      throw new BadRequestException('Vendor alternatif tidak boleh sama dengan vendor asal');
+    }
+
+    // Determine or generate shared alternativeGroupId
+    let groupId = source.alternativeGroupId;
+    if (!groupId) {
+      groupId = randomUUID();
+      // Backfill group ID to source document
+      await this.prisma.purchaseOrder.update({
+        where: { id: source.id },
+        data: { alternativeGroupId: groupId },
+      });
+    }
+
+    // Validate target vendor
+    const vendor = await this.prisma.contact.findFirst({
+      where: { id: payload.targetVendorId, tenantId, companyId, isActive: true },
+      include: { addresses: { where: { isPrimary: true }, take: 1 } },
+    });
+    if (!vendor) throw new NotFoundException('Vendor alternatif tidak ditemukan');
+
+    const primaryAddress = vendor.addresses[0];
+    const vendorAddressSnapshot = primaryAddress
+      ? [primaryAddress.street, primaryAddress.city, primaryAddress.postalCode]
+          .filter(Boolean)
+          .join(', ')
+      : null;
+
+    // Check if target vendor has price lists for these products
+    const linesToClone = await Promise.all(
+      source.lines.map(async (l) => {
+        let unitPrice = Number(l.unitPrice);
+        let leadTimeDays = l.leadTimeDays || 1;
+
+        if (l.productId) {
+          const suggested = await this.purchaseRepository.findApplicableVendorPrice(
+            tenantId,
+            companyId,
+            vendor.id,
+            l.productId,
+            Number(l.quantity),
+          );
+          if (suggested) {
+            unitPrice = Number(suggested.unitPrice);
+            leadTimeDays = suggested.leadTimeDays;
+          }
+        }
+
+        const qtyDecimal = new Prisma.Decimal(Number(l.quantity));
+        const priceDecimal = new Prisma.Decimal(unitPrice);
+        const discPercentDecimal = new Prisma.Decimal(Number(l.discountPercent) || 0);
+        const subtotal = qtyDecimal.mul(priceDecimal);
+        const discountAmount = subtotal.mul(discPercentDecimal).div(100);
+        const totalAmount = subtotal.sub(discountAmount);
+
+        return {
+          productId: l.productId,
+          productNameSnapshot: l.productNameSnapshot,
+          productSkuSnapshot: l.productSkuSnapshot,
+          description: l.description,
+          quantity: qtyDecimal,
+          uomId: l.uomId,
+          uomNameSnapshot: l.uomNameSnapshot,
+          unitPrice: priceDecimal,
+          discountPercent: discPercentDecimal,
+          subtotal,
+          discountAmount,
+          totalAmount,
+          leadTimeDays,
+        };
+      }),
+    );
+
+    const subtotal = linesToClone.reduce((acc, l) => acc.add(l.subtotal), new Prisma.Decimal(0));
+    const discountTotal = linesToClone.reduce(
+      (acc, l) => acc.add(l.discountAmount),
+      new Prisma.Decimal(0),
+    );
+    const totalAmount = subtotal.sub(discountTotal);
+
+    // Create alternative draft RFQ
+    const createdId = await this.prisma.$transaction(async (tx) => {
+      const year = new Date().getFullYear();
+      const documentNumber = await this.purchaseRepository.generateDocumentNumber(
+        tenantId,
+        companyId,
+        year,
+        tx,
+      );
+
+      const created = await this.purchaseRepository.create(
+        tenantId,
+        companyId,
+        {
+          documentNumber,
+          vendorId: vendor.id,
+          vendorReference: null,
+          status: 'DRAFT',
+          orderDate: new Date(),
+          expectedArrivalDate: source.expectedArrivalDate
+            ? new Date(source.expectedArrivalDate)
+            : null,
+          currencyCode: source.currencyCode,
+          vendorNameSnapshot: vendor.name,
+          vendorAddressSnapshot,
+          vendorPhoneSnapshot: vendor.phone || vendor.mobile || null,
+          vendorEmailSnapshot: vendor.email || null,
+          subtotal,
+          discountTotal,
+          totalAmount,
+          notes: payload.notes?.trim() || `Alternatif penawaran untuk ${source.documentNumber}`,
+          termsAndConditions: source.termsAndConditions,
+          alternativeGroupId: groupId,
+          createdById: userId,
+        },
+        linesToClone.map((l, idx) => ({
+          tenantId,
+          companyId,
+          sequence: idx + 1,
+          productId: l.productId || null,
+          productNameSnapshot: l.productNameSnapshot,
+          productSkuSnapshot: l.productSkuSnapshot,
+          description: l.description,
+          quantity: l.quantity,
+          uomId: l.uomId,
+          uomNameSnapshot: l.uomNameSnapshot,
+          unitPrice: l.unitPrice,
+          discountPercent: l.discountPercent,
+          subtotal: l.subtotal,
+          discountAmount: l.discountAmount,
+          totalAmount: l.totalAmount,
+          leadTimeDays: l.leadTimeDays,
+        })),
+        tx,
+      );
+
+      return created.id;
+    });
+
+    const result = await this.purchaseRepository.findById(tenantId, companyId, createdId);
+    if (!result) throw new NotFoundException('Gagal memuat pesanan setelah dibuat');
+    return result;
+  }
+
+  async getPriceComparison(
+    tenantId: string,
+    companyId: string,
+    alternativeGroupId: string,
+  ): Promise<PriceComparisonGroupDto> {
+    return this.purchaseRepository.getPriceComparison(tenantId, companyId, alternativeGroupId);
+  }
+
+  // -------------------------------------------------------------
+  // PDF EXPORT
+  // -------------------------------------------------------------
+
+  async generateOrderPdf(
+    tenantId: string,
+    companyId: string,
+    id: string,
+    type: 'rfq' | 'po',
+  ): Promise<Buffer> {
+    const order = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!order) throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+
+    const company = await this.prisma.company.findFirst({
+      where: { id: companyId, tenantId },
+    });
+    if (!company) throw new NotFoundException('Entitas perusahaan tidak ditemukan');
+
+    const isRfq = type === 'rfq' || order.status === 'DRAFT' || order.status === 'RFQ_SENT';
+
+    return this.pdfService.generateCommercialDocumentPdf({
+      documentType: isRfq ? 'RFQ' : 'PURCHASE_ORDER',
+      documentTitle: isRfq
+        ? 'PERMINTAAN PENAWARAN HARGA (RFQ)'
+        : 'SURAT PESANAN PEMBELIAN (PURCHASE ORDER)',
+      documentNumber: order.documentNumber,
+      date: new Date(order.orderDate).toLocaleDateString('id-ID', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      }),
+      validOrArrivalDateLabel: 'Perkiraan Tanggal Tiba',
+      validOrArrivalDate: order.expectedArrivalDate
+        ? new Date(order.expectedArrivalDate).toLocaleDateString('id-ID', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+          })
+        : null,
+      company: {
+        name: company.name,
+        code: company.code,
+        address: 'Jl. Jenderal Sudirman Kav. 52-53, Jakarta Selatan',
+        phone: '+62 21 555-0100',
+        email: 'procurement@nusa.co.id',
+      },
+      partner: {
+        label: 'Vendor / Pemasok',
+        name: order.vendorNameSnapshot,
+        address: order.vendorAddressSnapshot,
+        phone: order.vendorPhoneSnapshot,
+        email: order.vendorEmailSnapshot,
+        reference: order.vendorReference,
+      },
+      creatorName: order.creatorName,
+      currencyCode: order.currencyCode,
+      lines: order.lines.map((l) => ({
+        sequence: l.sequence,
+        productName: l.productNameSnapshot,
+        sku: l.productSkuSnapshot,
+        description: l.description,
+        quantity: Number(l.quantity),
+        uom: l.uomNameSnapshot,
+        unitPrice: Number(l.unitPrice),
+        discountPercent: Number(l.discountPercent),
+        totalAmount: Number(l.totalAmount),
+      })),
+      subtotal: Number(order.subtotal),
+      discountTotal: Number(order.discountTotal),
+      totalAmount: Number(order.totalAmount),
+      notes: order.notes,
+      termsAndConditions: order.termsAndConditions,
+    });
+  }
+
+  // -------------------------------------------------------------
+  // PRIVATE HELPER: VALIDATE & CALCULATE LINES
+  // -------------------------------------------------------------
+
+  private async validateAndCalculateLines(
+    tenantId: string,
+    companyId: string,
+    lines: Array<{
+      productId?: string | null;
+      description?: string | null;
+      quantity: number;
+      uomId: string;
+      unitPrice: number;
+      discountPercent?: number;
+      leadTimeDays?: number;
+    }>,
+  ) {
+    const productIds = lines.map((l) => l.productId).filter(Boolean) as string[];
+    const uomIds = lines.map((l) => l.uomId);
+
+    const [products, uoms] = await Promise.all([
+      productIds.length > 0
+        ? this.prisma.product.findMany({
+            where: { id: { in: productIds }, tenantId, companyId, isActive: true },
+            include: { baseUom: true },
+          })
+        : [],
+      this.prisma.uom.findMany({
+        where: { id: { in: uomIds }, tenantId, isActive: true },
+      }),
+    ]);
+
+    const productMap = new Map(products.map((p) => [p.id, p]));
+    const uomMap = new Map(uoms.map((u) => [u.id, u]));
+
+    return lines.map((l) => {
+      let productName = 'Barang / Jasa Non-Katalog';
+      let productSku: string | null = null;
+
+      if (l.productId) {
+        const prod = productMap.get(l.productId);
+        if (!prod) {
+          throw new NotFoundException(`Produk dengan ID "${l.productId}" tidak ditemukan atau tidak aktif`);
+        }
+        if (!prod.canBePurchased) {
+          throw new BadRequestException(`Produk "${prod.name}" tidak dapat dibeli (canBePurchased = false)`);
+        }
+
+        productName = prod.name;
+        productSku = prod.internalReference;
+      }
+
+      const uom = uomMap.get(l.uomId);
+      if (!uom) {
+        throw new NotFoundException(`Satuan ukuran (UoM) dengan ID "${l.uomId}" tidak valid`);
+      }
+
+      // If product has a baseUom, ensure line UoM belongs to the same category
+      if (l.productId) {
+        const prod = productMap.get(l.productId);
+        if (prod && prod.baseUom && prod.baseUom.categoryId !== uom.categoryId) {
+          throw new BadRequestException(
+            `Satuan "${uom.name}" tidak sesuai dengan kategori satuan produk "${prod.name}"`,
+          );
+        }
+      }
+
+      const qtyDecimal = new Prisma.Decimal(l.quantity);
+      const priceDecimal = new Prisma.Decimal(l.unitPrice);
+      const discPercentDecimal = new Prisma.Decimal(l.discountPercent || 0);
+
+      const subtotal = qtyDecimal.mul(priceDecimal);
+      const discountAmount = subtotal.mul(discPercentDecimal).div(100);
+      const totalAmount = subtotal.sub(discountAmount);
+
+      return {
+        productId: l.productId || null,
+        productNameSnapshot: productName,
+        productSkuSnapshot: productSku,
+        description: l.description?.trim() || null,
+        quantity: qtyDecimal,
+        uomId: uom.id,
+        uomNameSnapshot: uom.name,
+        unitPrice: priceDecimal,
+        discountPercent: discPercentDecimal,
+        subtotal,
+        discountAmount,
+        totalAmount,
+        leadTimeDays: l.leadTimeDays || 1,
+      };
+    });
+  }
+}

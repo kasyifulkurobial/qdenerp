@@ -104,9 +104,11 @@ const filtered = computed(() => {
   color: var(--erp-text-primary);
 }
 
+.search-input:focus,
 .search-input:focus-visible {
-  outline: 2px solid var(--erp-focus-ring);
-  outline-offset: 2px;
+  outline: none !important;
+  border: none !important;
+  box-shadow: none !important;
 }
 
 .table-divider {

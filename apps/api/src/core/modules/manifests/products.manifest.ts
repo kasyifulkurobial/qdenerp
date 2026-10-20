@@ -1,0 +1,87 @@
+import { ModuleManifest } from '@nusa-erp/core-manifest';
+
+export const productsManifest: ModuleManifest = {
+  id: 'products',
+  name: 'Products',
+  version: '1.0.0',
+  summary: 'Katalog master produk, kategori hierarkis, dan konversi satuan ukuran (UoM)',
+  description: 'Kelola master data produk komersial, klasifikasi kategori bertingkat, dan standarisasi satuan ukuran serta konversinya.',
+  author: 'Nusa ERP Core Team',
+  edition: 'community',
+  category: 'operations',
+  sequence: 20,
+  isCore: false,
+  dependencies: [],
+  capabilities: [
+    'products.master',
+    'products.categories',
+    'products.uom',
+    'products.pricing',
+  ],
+  icon: 'mdi-package-variant-closed',
+  color: '#79A88B',
+  permissions: [
+    {
+      code: 'products.read',
+      name: 'Lihat Produk',
+      description: 'Melihat katalog dan informasi detail master produk',
+      category: 'Produk',
+    },
+    {
+      code: 'products.create',
+      name: 'Tambah Produk',
+      description: 'Membuat master data produk baru (Barang atau Jasa)',
+      category: 'Produk',
+    },
+    {
+      code: 'products.update',
+      name: 'Ubah Produk',
+      description: 'Memperbarui informasi produk, harga acuan, dan satuan ukuran',
+      category: 'Produk',
+    },
+    {
+      code: 'products.archive',
+      name: 'Arsipkan Produk',
+      description: 'Menonaktifkan dan memulihkan produk dari status arsip',
+      category: 'Produk',
+    },
+    {
+      code: 'products.categories.manage',
+      name: 'Kelola Kategori Produk',
+      description: 'Membuat dan mengatur hierarki struktur kategori produk',
+      category: 'Produk',
+    },
+    {
+      code: 'products.uom.manage',
+      name: 'Kelola Satuan Ukuran (UoM)',
+      description: 'Mengatur kategori satuan ukuran, satuan dasar, dan rasio konversi',
+      category: 'Produk',
+    },
+  ],
+  navigation: [
+    {
+      id: 'products-all',
+      label: 'Semua Produk',
+      icon: 'mdi-package-variant-closed',
+      path: '/products',
+      order: 10,
+      permissions: ['products.read'],
+    },
+    {
+      id: 'products-categories',
+      label: 'Kategori Produk',
+      icon: 'mdi-shape-outline',
+      path: '/products/categories',
+      order: 20,
+      permissions: ['products.categories.manage'],
+    },
+    {
+      id: 'products-uom',
+      label: 'Satuan Ukuran (UoM)',
+      icon: 'mdi-scale-balance',
+      path: '/products/uom',
+      order: 30,
+      permissions: ['products.uom.manage'],
+    },
+  ],
+};

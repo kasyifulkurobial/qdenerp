@@ -103,8 +103,7 @@ const filtered = computed(() => {
   opacity: 0.7;
 }
 
-.btn-primary:focus-visible,
-.search-input:focus-visible {
+.btn-primary:focus-visible {
   outline: 2px solid var(--erp-focus-ring);
   outline-offset: 2px;
 }

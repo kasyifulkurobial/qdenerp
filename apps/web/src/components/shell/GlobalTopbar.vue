@@ -160,6 +160,36 @@ async function handleLogout() {
           </v-list-item>
           <v-divider class="my-1" />
 
+          <!-- Switch Company within Profile Menu -->
+          <v-list-subheader class="text-caption font-weight-bold text-muted px-3">
+            GANTI PERUSAHAAN
+          </v-list-subheader>
+          <v-list-item
+            v-for="company in authStore.companies"
+            :key="'profile-' + company.companyId"
+            :active="authStore.activeCompanyId === company.companyId"
+            rounded="md"
+            class="mb-1 cursor-pointer"
+            @click="handleSwitchCompany(company.companyId)"
+          >
+            <template #prepend>
+              <v-icon
+                :icon="authStore.activeCompanyId === company.companyId ? 'mdi-check-circle' : 'mdi-domain'"
+                size="16"
+                class="mr-2"
+                :color="authStore.activeCompanyId === company.companyId ? '#79A88B' : undefined"
+              />
+            </template>
+            <v-list-item-title class="text-caption font-weight-semibold">
+              {{ company.companyName }}
+            </v-list-item-title>
+            <v-list-item-subtitle class="text-caption text-muted">
+              Kode: {{ company.companyCode }} &bull; {{ company.currency }}
+            </v-list-item-subtitle>
+          </v-list-item>
+
+          <v-divider class="my-1" />
+
           <v-list-item
             v-if="authStore.hasPermission('users.read')"
             rounded="md"

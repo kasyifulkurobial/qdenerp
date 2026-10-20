@@ -1,18 +1,36 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { useAppStore } from '@/stores/app';
-import { useModuleRegistryStore, type ErpModuleMetadata } from '@/stores/moduleRegistry';
+import { useModuleRegistryStore, type LegacyModuleMetadata } from '@/stores/moduleRegistry';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useAuthStore } from '@/stores/auth';
 import { useRouter } from 'vue-router';
 
 const appStore = useAppStore();
 const moduleRegistry = useModuleRegistryStore();
 const workspaceStore = useWorkspaceStore();
+const authStore = useAuthStore();
 const router = useRouter();
 
 const searchQuery = ref('');
 const showUninstalledNotice = ref(false);
 const uninstalledNoticeAppName = ref('');
+
+// Refresh catalog whenever launcher is opened
+watch(
+  () => appStore.isAppLauncherOpen,
+  (isOpen) => {
+    if (isOpen) {
+      moduleRegistry.fetchCatalog();
+      moduleRegistry.fetchInstalled();
+      moduleRegistry.fetchNavigation();
+    }
+  },
+);
+
+const canManageModules = computed(() => {
+  return authStore.hasPermission('modules.read') || authStore.isSystemAdmin;
+});
 
 const filteredModules = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
@@ -25,7 +43,7 @@ const filteredModules = computed(() => {
   );
 });
 
-function launchModule(mod: ErpModuleMetadata) {
+function launchModule(mod: LegacyModuleMetadata) {
   if (!mod.isInstalled) {
     uninstalledNoticeAppName.value = mod.name;
     showUninstalledNotice.value = true;
@@ -33,18 +51,35 @@ function launchModule(mod: ErpModuleMetadata) {
   }
 
   moduleRegistry.setActiveModule(mod.id);
-  const primaryNav = mod.navigation[0]!;
+  const primaryNav = mod.navigation && mod.navigation.length > 0 ? mod.navigation[0]! : null;
+
+  const targetPath = primaryNav?.path || mod.defaultPath || '/';
+  const targetLabel = primaryNav?.label || mod.name;
+  const targetIcon = primaryNav?.icon || mod.icon;
 
   workspaceStore.openTab({
     moduleId: mod.id,
-    viewId: primaryNav.id.replace(`${mod.id}-`, ''),
-    title: primaryNav.label,
-    icon: primaryNav.icon,
-    path: primaryNav.path,
+    viewId: primaryNav ? primaryNav.id.replace(`${mod.id}-`, '') : 'overview',
+    title: targetLabel,
+    icon: targetIcon,
+    path: targetPath,
   });
 
-  router.push(primaryNav.path);
+  router.push(targetPath);
   appStore.closeAppLauncher();
+}
+
+function openAppsCatalog() {
+  appStore.closeAppLauncher();
+  moduleRegistry.setActiveModule('workspace');
+  workspaceStore.openTab({
+    moduleId: 'workspace',
+    viewId: 'admin-apps',
+    title: 'Apps Catalog',
+    icon: 'mdi-apps',
+    path: '/admin/apps',
+  });
+  router.push('/admin/apps');
 }
 </script>
 
@@ -52,7 +87,7 @@ function launchModule(mod: ErpModuleMetadata) {
   <!-- App Launcher Dialog -->
   <v-dialog
     v-model="appStore.isAppLauncherOpen"
-    max-width="640"
+    max-width="660"
     transition="fade-transition"
     class="app-launcher-modal"
   >
@@ -61,7 +96,7 @@ function launchModule(mod: ErpModuleMetadata) {
       <div class="d-flex align-center justify-space-between mb-4">
         <div>
           <h2 class="launcher-title mb-1">Aplikasi & Modul Bisnis</h2>
-          <p class="launcher-subtitle mb-0">Pilih aplikasi untuk dibuka pada Business Desktop Workspace</p>
+          <p class="launcher-subtitle mb-0">Pilih aplikasi aktif untuk dibuka pada Business Desktop Workspace</p>
         </div>
         <button
           type="button"
@@ -74,13 +109,15 @@ function launchModule(mod: ErpModuleMetadata) {
       </div>
 
       <!-- Search Input -->
-      <div class="search-box d-flex align-center px-3 mb-5">
+      <div class="search-box d-flex align-center px-3 mb-4">
         <v-icon icon="mdi-magnify" size="18" color="var(--erp-text-muted)" class="mr-2" />
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Cari modul (Sales, Inventory, CRM, Purchase)..."
+          placeholder="Cari modul (Sales, Contacts, CRM, Purchase, Inventory)..."
           class="search-input"
+          spellcheck="false"
+          autocomplete="off"
           autofocus
         />
         <span v-if="searchQuery" class="clear-btn" @click="searchQuery = ''">✕</span>
@@ -96,12 +133,23 @@ function launchModule(mod: ErpModuleMetadata) {
         class="mb-4 rounded-md text-caption"
         @click:close="showUninstalledNotice = false"
       >
-        Aplikasi <strong>{{ uninstalledNoticeAppName }}</strong> belum dipasang di instans ini.
-        Modul ini tersedia pada paket Enterprise.
+        <div class="d-flex align-center justify-space-between">
+          <span>Modul <strong>{{ uninstalledNoticeAppName }}</strong> belum dipasang di instans ini.</span>
+          <v-btn
+            v-if="canManageModules"
+            size="x-small"
+            variant="flat"
+            color="var(--erp-primary)"
+            class="text-white ml-2 text-none"
+            @click="openAppsCatalog"
+          >
+            Buka Apps Catalog
+          </v-btn>
+        </div>
       </v-alert>
 
       <!-- Apps Grid -->
-      <div class="modules-grid">
+      <div class="modules-grid mb-4">
         <div
           v-for="mod in filteredModules"
           :key="mod.id"
@@ -117,14 +165,14 @@ function launchModule(mod: ErpModuleMetadata) {
         >
           <div class="d-flex align-center justify-space-between mb-3">
             <div class="app-icon-box d-flex align-center justify-center">
-              <v-icon :icon="mod.icon" size="24" />
+              <v-icon :icon="mod.icon" size="22" />
             </div>
 
             <span
               class="status-badge"
               :class="mod.isInstalled ? 'badge-installed' : 'badge-uninstalled'"
             >
-              {{ mod.isInstalled ? (moduleRegistry.activeModuleId === mod.id ? 'Aktif' : 'Terpasang') : 'Belum Dipasang' }}
+              {{ mod.isInstalled ? (moduleRegistry.activeModuleId === mod.id ? 'Aktif' : 'Terpasang') : (mod.edition === 'enterprise' ? 'Enterprise' : 'Tersedia') }}
             </span>
           </div>
 
@@ -134,15 +182,24 @@ function launchModule(mod: ErpModuleMetadata) {
           </div>
 
           <div class="d-flex align-center justify-space-between mt-3 pt-2 app-card-footer">
-            <span class="app-category">{{ mod.category }}</span>
+            <span class="app-category">{{ mod.edition }}</span>
             <span v-if="mod.isInstalled" class="open-link font-weight-medium">
               Buka Modul
             </span>
             <span v-else class="text-muted text-caption">
-              Terkunci
+              {{ mod.edition === 'enterprise' ? 'Terkunci' : 'Belum Dipasang' }}
             </span>
           </div>
         </div>
+      </div>
+
+      <!-- Footer with quick link to Apps Catalog for Admins -->
+      <div v-if="canManageModules" class="launcher-footer pt-3 d-flex align-center justify-space-between">
+        <span class="footer-hint">Administrator Instans</span>
+        <button type="button" class="btn-catalog-link d-flex align-center ga-1" @click="openAppsCatalog">
+          <v-icon icon="mdi-apps" size="16" />
+          <span>Kelola Aplikasi di Apps Catalog</span>
+        </button>
       </div>
     </div>
   </v-dialog>
@@ -185,7 +242,6 @@ function launchModule(mod: ErpModuleMetadata) {
 }
 
 .close-btn:focus-visible,
-.search-input:focus-visible,
 .app-card:focus-visible {
   outline: 2px solid var(--erp-focus-ring);
   outline-offset: 2px;
@@ -196,15 +252,29 @@ function launchModule(mod: ErpModuleMetadata) {
   background-color: var(--erp-hover);
   border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-md);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.search-box:focus-within {
+  border-color: var(--erp-primary);
+  box-shadow: 0 0 0 1px var(--erp-primary);
 }
 
 .search-input {
   width: 100%;
-  border: none;
+  border: none !important;
   background: transparent;
-  outline: none;
+  outline: none !important;
+  box-shadow: none !important;
   font-size: 13px;
   color: var(--erp-text-primary);
+}
+
+.search-input:focus,
+.search-input:focus-visible {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .search-input::placeholder {
@@ -220,7 +290,9 @@ function launchModule(mod: ErpModuleMetadata) {
 .modules-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 14px;
+  gap: 12px;
+  max-height: 400px;
+  overflow-y: auto;
 }
 
 .app-card {
@@ -244,14 +316,14 @@ function launchModule(mod: ErpModuleMetadata) {
 }
 
 .app-card.is-disabled {
-  opacity: 0.65;
-  background-color: var(--erp-disabled-bg);
-  cursor: not-allowed;
+  opacity: 0.7;
+  background-color: #F8F9F8;
+  cursor: pointer;
 }
 
 .app-icon-box {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   background-color: var(--erp-primary-soft);
   color: var(--erp-text-primary);
   border-radius: var(--erp-radius-md);
@@ -263,7 +335,7 @@ function launchModule(mod: ErpModuleMetadata) {
 }
 
 .app-name {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--erp-text-primary);
 }
@@ -310,5 +382,28 @@ function launchModule(mod: ErpModuleMetadata) {
 .open-link {
   font-size: 12px;
   color: var(--erp-text-primary);
+}
+
+.launcher-footer {
+  border-top: 1px solid var(--erp-divider);
+}
+
+.footer-hint {
+  font-size: 12px;
+  color: var(--erp-text-muted);
+}
+
+.btn-catalog-link {
+  background: transparent;
+  border: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--erp-primary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-catalog-link:hover {
+  text-decoration: underline;
 }
 </style>

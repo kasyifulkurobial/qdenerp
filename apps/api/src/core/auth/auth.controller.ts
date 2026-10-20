@@ -32,7 +32,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<{ message: string; session: AuthSessionResponse; token: string }> {
-    const ipAddress = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress;
+    const ipAddress = req.ip || req.socket.remoteAddress || '127.0.0.1';
     const userAgent = req.headers['user-agent'];
 
     const result = await this.authService.login(dto, { ipAddress, userAgent });

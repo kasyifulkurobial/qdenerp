@@ -265,7 +265,6 @@ function handleOrderCreated(newOrder: { orderNo: string; customer: string; total
 .btn-new-order:focus-visible,
 .filter-icon-btn:focus-visible,
 .order-row:focus-visible,
-.table-search-input:focus-visible,
 .pagination-btn:focus-visible {
   outline: 2px solid var(--erp-focus-ring);
   outline-offset: 2px;

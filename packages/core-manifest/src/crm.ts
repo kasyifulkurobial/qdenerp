@@ -1,0 +1,153 @@
+/**
+ * CRM Module Types & DTO Contracts
+ * Shared between backend API core and frontend applications.
+ */
+
+export type CrmRecordType = 'LEAD' | 'OPPORTUNITY';
+export type CrmRecordStatus = 'ACTIVE' | 'WON' | 'LOST' | 'ARCHIVED';
+export type CrmPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+export type CrmActivityType = 'CALL' | 'EMAIL' | 'MEETING' | 'TODO';
+export type CrmActivityStatus = 'PENDING' | 'COMPLETED' | 'CANCELLED';
+
+export interface CrmStageDto {
+  id: string;
+  companyId: string;
+  name: string;
+  sequence: number;
+  isActive: boolean;
+  isDefault: boolean;
+  opportunityCount?: number;
+  totalExpectedRevenue?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CrmActivityDto {
+  id: string;
+  companyId: string;
+  crmRecordId: string;
+  crmRecordTitle?: string;
+  crmRecordType?: CrmRecordType;
+  type: CrmActivityType;
+  title: string;
+  description: string | null;
+  assignedToId: string | null;
+  assignedToName?: string | null;
+  dueAt: string;
+  completedAt: string | null;
+  status: CrmActivityStatus;
+  createdById: string | null;
+  createdAt: string;
+  updatedAt: string;
+  isOverdue?: boolean;
+}
+
+export interface CrmRecordListItemDto {
+  id: string;
+  companyId: string;
+  recordType: CrmRecordType;
+  title: string;
+  contactId: string | null;
+  contactName: string | null;
+  email: string | null;
+  phone: string | null;
+  source: string | null;
+  stageId: string | null;
+  stageName?: string | null;
+  ownerId: string | null;
+  ownerName?: string | null;
+  expectedRevenue: string; // Serialized Decimal string e.g. "50000000.00"
+  currencyCode: string;
+  probability: number;
+  expectedClosingDate: string | null;
+  priority: CrmPriority;
+  status: CrmRecordStatus;
+  lostReason: string | null;
+  convertedAt: string | null;
+  version: number;
+  pendingActivitiesCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CrmRecordDetailDto extends CrmRecordListItemDto {
+  description: string | null;
+  createdById: string | null;
+  updatedById: string | null;
+  activities?: CrmActivityDto[];
+  contact?: {
+    id: string;
+    name: string;
+    email: string | null;
+    phone: string | null;
+    type: string;
+  } | null;
+  owner?: {
+    id: string;
+    fullName: string;
+    email: string;
+  } | null;
+}
+
+export interface PaginatedCrmRecordsResponse {
+  data: CrmRecordListItemDto[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+export interface PaginatedCrmActivitiesResponse {
+  data: CrmActivityDto[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+export interface PipelineStageColumnDto {
+  stage: CrmStageDto;
+  opportunities: CrmRecordListItemDto[];
+  totalRevenue: string;
+  opportunityCount: number;
+  hasMore: boolean;
+}
+
+export interface PipelineBoardResponse {
+  stages: PipelineStageColumnDto[];
+  totalPipelineRevenue: string;
+  totalActiveOpportunities: number;
+}
+
+export interface CrmDashboardMetricsDto {
+  totalActiveLeads: number;
+  totalActiveOpportunities: number;
+  wonOpportunitiesCount: number;
+  lostOpportunitiesCount: number;
+  totalExpectedPipelineRevenue: string;
+  weightedPipelineRevenue: string;
+  overdueActivitiesCount: number;
+  conversionRate: number; // e.g. 25.5 (%)
+  opportunitiesByStage: Array<{
+    stageId: string;
+    stageName: string;
+    count: number;
+    totalRevenue: string;
+  }>;
+  recentOpportunities: CrmRecordListItemDto[];
+  upcomingActivities: CrmActivityDto[];
+}
+
+export interface LeadConversionRequestDto {
+  contactId?: string; // If linking to existing contact
+  createNewContact?: boolean; // If creating new contact
+  newContactName?: string;
+  stageId?: string; // Target initial pipeline stage
+  expectedRevenue?: number | string;
+  probability?: number;
+  expectedClosingDate?: string;
+}

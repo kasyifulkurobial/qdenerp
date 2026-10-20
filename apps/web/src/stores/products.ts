@@ -1,0 +1,370 @@
+import { defineStore } from 'pinia';
+import { ref } from 'vue';
+import type {
+  ProductType,
+  ProductListItemDto,
+  ProductDetailDto,
+  ProductCategoryDto,
+  UomCategoryDto,
+  UomDto,
+  UomConversionResultDto,
+  PaginatedProductsResponse,
+} from '@nusa-erp/core-manifest';
+import { productsApiService } from '@/features/products/products.service';
+
+export interface ProductsQueryParams {
+  search?: string;
+  categoryId?: string;
+  productType?: ProductType;
+  isActive?: boolean;
+  canBeSold?: boolean;
+  canBePurchased?: boolean;
+  sortBy?: 'name' | 'createdAt' | 'salePrice' | 'internalReference';
+  sortOrder?: 'asc' | 'desc';
+  page?: number;
+  limit?: number;
+}
+
+export interface CreateProductPayload {
+  name: string;
+  internalReference?: string;
+  barcode?: string;
+  description?: string;
+  productType: ProductType;
+  categoryId?: string;
+  baseUomId: string;
+  purchaseUomId?: string;
+  salePrice?: number;
+  purchasePrice?: number;
+  currencyCode?: string;
+  canBeSold?: boolean;
+  canBePurchased?: boolean;
+}
+
+export interface UpdateProductPayload {
+  name?: string;
+  internalReference?: string | null;
+  barcode?: string | null;
+  description?: string | null;
+  productType?: ProductType;
+  categoryId?: string | null;
+  baseUomId?: string;
+  purchaseUomId?: string | null;
+  salePrice?: number;
+  purchasePrice?: number;
+  currencyCode?: string;
+  canBeSold?: boolean;
+  canBePurchased?: boolean;
+  isActive?: boolean;
+}
+
+export const useProductsStore = defineStore('products', () => {
+  const products = ref<ProductListItemDto[]>([]);
+  const currentProduct = ref<ProductDetailDto | null>(null);
+  const categories = ref<ProductCategoryDto[]>([]);
+  const uomCategories = ref<UomCategoryDto[]>([]);
+  const uoms = ref<UomDto[]>([]);
+
+  const total = ref<number>(0);
+  const page = ref<number>(1);
+  const limit = ref<number>(20);
+  const totalPages = ref<number>(1);
+  const isLoading = ref<boolean>(false);
+  const isSaving = ref<boolean>(false);
+  const error = ref<string | null>(null);
+
+  /**
+   * Format numeric or decimal string to standard Indonesian Rupiah (IDR) format
+   */
+  function formatIDR(value: string | number | null | undefined): string {
+    if (value === null || value === undefined || value === '') return 'Rp 0';
+    const num = typeof value === 'string' ? parseFloat(value) : value;
+    if (isNaN(num)) return 'Rp 0';
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(num);
+  }
+
+  /**
+   * Fetch products list with server-side filters and pagination
+   */
+  async function fetchProducts(params: ProductsQueryParams = {}): Promise<void> {
+    isLoading.value = true;
+    error.value = null;
+
+    try {
+      const result: PaginatedProductsResponse = await productsApiService.getProducts(params);
+      products.value = result.data;
+      total.value = result.meta.total;
+      page.value = result.meta.page;
+      limit.value = result.meta.limit;
+      totalPages.value = result.meta.totalPages;
+    } catch (err: any) {
+      error.value = err.message || 'Terjadi kesalahan sistem saat memuat produk';
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  /**
+   * Fetch product detail by ID
+   */
+  async function fetchProductById(id: string): Promise<ProductDetailDto | null> {
+    isLoading.value = true;
+    error.value = null;
+
+    try {
+      const data = await productsApiService.getProductById(id);
+      currentProduct.value = data;
+      return data;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal memuat detail produk';
+      return null;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  /**
+   * Create product
+   */
+  async function createProduct(payload: CreateProductPayload): Promise<ProductDetailDto | null> {
+    isSaving.value = true;
+    error.value = null;
+
+    try {
+      const created = await productsApiService.createProduct(payload);
+      return created;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal membuat produk baru';
+      return null;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
+   * Update product
+   */
+  async function updateProduct(id: string, payload: UpdateProductPayload): Promise<ProductDetailDto | null> {
+    isSaving.value = true;
+    error.value = null;
+
+    try {
+      const updated = await productsApiService.updateProduct(id, payload);
+      if (currentProduct.value?.id === id) {
+        currentProduct.value = updated;
+      }
+      return updated;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal memperbarui produk';
+      return null;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
+   * Archive product
+   */
+  async function archiveProduct(id: string): Promise<boolean> {
+    isSaving.value = true;
+    try {
+      await productsApiService.archiveProduct(id);
+      return true;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal mengarsipkan produk';
+      return false;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
+   * Restore product
+   */
+  async function restoreProduct(id: string): Promise<boolean> {
+    isSaving.value = true;
+    try {
+      await productsApiService.restoreProduct(id);
+      return true;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal memulihkan produk';
+      return false;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
+   * Fetch all categories
+   */
+  async function fetchCategories(): Promise<void> {
+    try {
+      categories.value = await productsApiService.getCategories();
+    } catch {
+      categories.value = [];
+    }
+  }
+
+  /**
+   * Create category
+   */
+  async function createCategory(payload: { name: string; code?: string; parentId?: string }): Promise<ProductCategoryDto | null> {
+    isSaving.value = true;
+    try {
+      const cat = await productsApiService.createCategory(payload);
+      await fetchCategories();
+      return cat;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal membuat kategori';
+      return null;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
+   * Update category
+   */
+  async function updateCategory(id: string, payload: { name?: string; code?: string; parentId?: string | null }): Promise<ProductCategoryDto | null> {
+    isSaving.value = true;
+    try {
+      const cat = await productsApiService.updateCategory(id, payload);
+      await fetchCategories();
+      return cat;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal memperbarui kategori';
+      return null;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
+   * Delete category
+   */
+  async function deleteCategory(id: string): Promise<boolean> {
+    isSaving.value = true;
+    try {
+      await productsApiService.deleteCategory(id);
+      await fetchCategories();
+      return true;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal menghapus kategori';
+      return false;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
+   * Fetch UoM Categories
+   */
+  async function fetchUomCategories(): Promise<void> {
+    try {
+      uomCategories.value = await productsApiService.getUomCategories();
+    } catch {
+      uomCategories.value = [];
+    }
+  }
+
+  /**
+   * Fetch UoMs
+   */
+  async function fetchUoms(categoryId?: string): Promise<void> {
+    try {
+      uoms.value = await productsApiService.getUoms(categoryId);
+    } catch {
+      uoms.value = [];
+    }
+  }
+
+  /**
+   * Create UoM
+   */
+  async function createUom(payload: any): Promise<UomDto | null> {
+    isSaving.value = true;
+    try {
+      const uom = await productsApiService.createUom(payload);
+      await fetchUoms();
+      return uom;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal membuat satuan';
+      return null;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
+   * Update UoM
+   */
+  async function updateUom(id: string, payload: any): Promise<UomDto | null> {
+    isSaving.value = true;
+    try {
+      const uom = await productsApiService.updateUom(id, payload);
+      await fetchUoms();
+      return uom;
+    } catch (err: any) {
+      error.value = err.message || 'Gagal memperbarui satuan';
+      return null;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /**
+   * Convert UoM
+   */
+  async function convertUom(
+    fromOrPayload: string | { fromUomId: string; toUomId: string; quantity: number | string },
+    toUomIdArg?: string,
+    quantityArg?: number | string,
+  ): Promise<UomConversionResultDto | null> {
+    const payload =
+      typeof fromOrPayload === 'string'
+        ? { fromUomId: fromOrPayload, toUomId: toUomIdArg!, quantity: quantityArg! }
+        : fromOrPayload;
+    try {
+      return await productsApiService.convertUom(payload);
+    } catch (err: any) {
+      error.value = err.message || 'Konversi satuan gagal';
+      return null;
+    }
+  }
+
+  return {
+    products,
+    currentProduct,
+    categories,
+    uomCategories,
+    uoms,
+    total,
+    page,
+    limit,
+    totalPages,
+    isLoading,
+    isSaving,
+    error,
+    formatIDR,
+    fetchProducts,
+    fetchProductById,
+    createProduct,
+    updateProduct,
+    archiveProduct,
+    restoreProduct,
+    fetchCategories,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    fetchUomCategories,
+    fetchUoms,
+    createUom,
+    updateUom,
+    convertUom,
+  };
+});

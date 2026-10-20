@@ -1,0 +1,70 @@
+import { ModuleManifest } from '@nusa-erp/core-manifest';
+
+export const contactsManifest: ModuleManifest = {
+  id: 'contacts',
+  name: 'Contacts',
+  version: '1.0.0',
+  summary: 'Direktori terpusat kontak pelanggan, rekan bisnis, dan vendor',
+  description: 'Kelola buku kontak perusahaan, profil pelanggan B2B/B2C, dan relasi mitra bisnis secara terintegrasi.',
+  author: 'Nusa ERP Core Team',
+  edition: 'community',
+  category: 'core',
+  sequence: 10,
+  isCore: false,
+  dependencies: [],
+  capabilities: ['contacts.directory', 'contacts.customers', 'contacts.vendors', 'contacts.addresses'],
+  icon: 'mdi-card-account-phone-outline',
+  color: '#79A88B',
+  permissions: [
+    {
+      code: 'contacts.read',
+      name: 'Lihat Kontak',
+      description: 'Melihat daftar dan informasi detail kontak',
+      category: 'Kontak',
+    },
+    {
+      code: 'contacts.create',
+      name: 'Tambah Kontak',
+      description: 'Membuat kontak baru (Personal atau Perusahaan)',
+      category: 'Kontak',
+    },
+    {
+      code: 'contacts.update',
+      name: 'Ubah Kontak',
+      description: 'Memperbarui profil dan data alamat kontak',
+      category: 'Kontak',
+    },
+    {
+      code: 'contacts.archive',
+      name: 'Arsipkan Kontak',
+      description: 'Menonaktifkan dan memulihkan kontak',
+      category: 'Kontak',
+    },
+  ],
+  navigation: [
+    {
+      id: 'contacts-all',
+      label: 'Semua Kontak',
+      icon: 'mdi-account-multiple-outline',
+      path: '/contacts',
+      order: 10,
+      permissions: ['contacts.read'],
+    },
+    {
+      id: 'contacts-customers',
+      label: 'Pelanggan',
+      icon: 'mdi-account-cash-outline',
+      path: '/contacts?filter=customer',
+      order: 20,
+      permissions: ['contacts.read'],
+    },
+    {
+      id: 'contacts-vendors',
+      label: 'Vendor',
+      icon: 'mdi-truck-outline',
+      path: '/contacts?filter=vendor',
+      order: 30,
+      permissions: ['contacts.read'],
+    },
+  ],
+};

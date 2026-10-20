@@ -173,6 +173,8 @@ onUnmounted(() => {
           type="text"
           placeholder="Ketik nama aplikasi, menu, atau entitas..."
           class="palette-input"
+          spellcheck="false"
+          autocomplete="off"
           autofocus
         />
         <kbd class="esc-kbd">ESC</kbd>
@@ -233,18 +235,25 @@ onUnmounted(() => {
 
 .palette-input {
   width: 100%;
-  border: none;
+  border: none !important;
   background: transparent;
-  outline: none;
+  outline: none !important;
+  box-shadow: none !important;
   font-size: 14px;
   color: var(--erp-text-primary);
+}
+
+.palette-input:focus,
+.palette-input:focus-visible {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .palette-input::placeholder {
   color: var(--erp-text-muted);
 }
 
-.palette-input:focus-visible,
 .palette-item:focus-visible {
   outline: 2px solid var(--erp-focus-ring);
   outline-offset: 1px;

@@ -1,0 +1,226 @@
+export type PurchaseOrderStatus = 'DRAFT' | 'RFQ_SENT' | 'CONFIRMED' | 'CANCELLED';
+
+export interface PurchaseOrderLineDto {
+  id: string;
+  purchaseOrderId: string;
+  sequence: number;
+  productId: string | null;
+  productNameSnapshot: string;
+  productSkuSnapshot: string | null;
+  description: string | null;
+  quantity: number | string;
+  uomId: string;
+  uomNameSnapshot: string;
+  unitPrice: number | string;
+  discountPercent: number | string;
+  subtotal: number | string;
+  discountAmount: number | string;
+  totalAmount: number | string;
+  leadTimeDays: number | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PurchaseOrderListItemDto {
+  id: string;
+  documentNumber: string;
+  vendorId: string;
+  vendorName: string;
+  vendorReference: string | null;
+  status: PurchaseOrderStatus;
+  orderDate: string;
+  expectedArrivalDate: string | null;
+  totalAmount: number | string;
+  currencyCode: string;
+  lineCount: number;
+  alternativeGroupId: string | null;
+  createdAt: string;
+}
+
+export interface PurchaseOrderDetailDto {
+  id: string;
+  companyId: string;
+  documentNumber: string;
+  vendorId: string;
+  vendorReference: string | null;
+  status: PurchaseOrderStatus;
+  orderDate: string;
+  expectedArrivalDate: string | null;
+  confirmedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  currencyCode: string;
+  vendorNameSnapshot: string;
+  vendorAddressSnapshot: string | null;
+  vendorPhoneSnapshot: string | null;
+  vendorEmailSnapshot: string | null;
+  subtotal: number | string;
+  discountTotal: number | string;
+  totalAmount: number | string;
+  notes: string | null;
+  termsAndConditions: string | null;
+  alternativeGroupId: string | null;
+  version: number;
+  createdById: string | null;
+  creatorName?: string | null;
+  updatedById: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lines: PurchaseOrderLineDto[];
+}
+
+export interface CreatePurchaseOrderLinePayload {
+  productId?: string | null;
+  description?: string | null;
+  quantity: number;
+  uomId: string;
+  unitPrice: number;
+  discountPercent?: number;
+  leadTimeDays?: number;
+}
+
+export interface CreatePurchaseOrderPayload {
+  vendorId: string;
+  vendorReference?: string;
+  orderDate?: string;
+  expectedArrivalDate?: string;
+  currencyCode?: string;
+  notes?: string;
+  termsAndConditions?: string;
+  alternativeGroupId?: string;
+  lines: CreatePurchaseOrderLinePayload[];
+}
+
+export interface UpdatePurchaseOrderPayload {
+  vendorId?: string;
+  vendorReference?: string | null;
+  orderDate?: string;
+  expectedArrivalDate?: string | null;
+  notes?: string | null;
+  termsAndConditions?: string | null;
+  lines?: CreatePurchaseOrderLinePayload[];
+}
+
+export interface CancelPurchaseOrderPayload {
+  reason: string;
+}
+
+// -------------------------------------------------------------
+// VENDOR PRICE LIST
+// -------------------------------------------------------------
+export interface VendorProductPriceDto {
+  id: string;
+  companyId: string;
+  vendorId: string;
+  vendorName?: string;
+  productId: string;
+  productName?: string;
+  productSku?: string | null;
+  minQuantity: number | string;
+  uomId: string;
+  uomName?: string;
+  currencyCode: string;
+  unitPrice: number | string;
+  leadTimeDays: number;
+  validFrom: string | null;
+  validTo: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateVendorProductPricePayload {
+  vendorId: string;
+  productId: string;
+  minQuantity?: number;
+  uomId: string;
+  currencyCode?: string;
+  unitPrice: number;
+  leadTimeDays?: number;
+  validFrom?: string | null;
+  validTo?: string | null;
+  isActive?: boolean;
+}
+
+export interface UpdateVendorProductPricePayload {
+  minQuantity?: number;
+  uomId?: string;
+  currencyCode?: string;
+  unitPrice?: number;
+  leadTimeDays?: number;
+  validFrom?: string | null;
+  validTo?: string | null;
+  isActive?: boolean;
+}
+
+// -------------------------------------------------------------
+// RFQ ALTERNATIVES & PRICE COMPARISON
+// -------------------------------------------------------------
+export interface CreateAlternativeRfqPayload {
+  sourceRfqId: string;
+  targetVendorId: string;
+  notes?: string;
+}
+
+export interface PriceComparisonItemDto {
+  rfqId: string;
+  documentNumber: string;
+  vendorId: string;
+  vendorName: string;
+  orderDate: string;
+  expectedArrivalDate: string | null;
+  currencyCode: string;
+  productId: string | null;
+  productName: string;
+  productSku: string | null;
+  quantity: number | string;
+  uomId: string;
+  uomName: string;
+  unitPrice: number | string;
+  discountPercent: number | string;
+  totalAmount: number | string;
+  leadTimeDays: number | null;
+  isLowestPrice: boolean;
+}
+
+export interface PriceComparisonGroupDto {
+  alternativeGroupId: string;
+  totalRfqs: number;
+  items: PriceComparisonItemDto[];
+}
+
+export interface PurchaseOverviewKpiDto {
+  draftCount: number;
+  rfqSentCount: number;
+  confirmedCount: number;
+  cancelledCount: number;
+  totalConfirmedAmount: number | string;
+  recentOrders: PurchaseOrderListItemDto[];
+}
+
+// -------------------------------------------------------------
+// FUTURE INTEGRATION CONTRACTS (INVENTORY & INVOICING)
+// -------------------------------------------------------------
+export interface FutureGoodsReceiptContract {
+  purchaseOrderId: string;
+  companyId: string;
+  vendorId: string;
+  items: Array<{
+    productId: string;
+    orderedQuantity: number;
+    receivedQuantity: number;
+    uomId: string;
+  }>;
+}
+
+export interface FutureVendorBillContract {
+  purchaseOrderId: string;
+  companyId: string;
+  vendorId: string;
+  billReference: string;
+  billDate: string;
+  dueDate: string;
+  subtotal: number;
+  taxAmount: number;
+  totalAmount: number;
+}

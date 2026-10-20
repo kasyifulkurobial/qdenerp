@@ -12,10 +12,10 @@ export interface WorkspaceTab {
   closable: boolean;
 }
 
-const STORAGE_KEY = 'nusa_erp_workspace_tabs_v3';
+const STORAGE_KEY = 'nusa_erp_workspace_tabs_v4';
 
 export const useWorkspaceStore = defineStore('workspace', () => {
-  // Default tabs: Beranda (Home), Sales Overview, Orders, SO-001
+  // Default tabs: Beranda (Home) only. Other tabs open dynamically on user action.
   const defaultTabs: WorkspaceTab[] = [
     {
       id: 'workspace:home',
@@ -26,34 +26,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       path: '/',
       closable: false,
     },
-    {
-      id: 'sales:overview',
-      moduleId: 'sales',
-      viewId: 'overview',
-      title: 'Sales Overview',
-      icon: 'mdi-view-dashboard-outline',
-      path: '/sales/overview',
-      closable: true,
-    },
-    {
-      id: 'sales:orders',
-      moduleId: 'sales',
-      viewId: 'orders',
-      title: 'Orders',
-      icon: 'mdi-clipboard-list-outline',
-      path: '/sales/orders',
-      closable: true,
-    },
-    {
-      id: 'sales:order-detail:SO-001',
-      moduleId: 'sales',
-      viewId: 'order-detail',
-      recordId: 'SO-001',
-      title: 'SO-001',
-      icon: 'mdi-file-document-outline',
-      path: '/sales/orders/SO-001',
-      closable: true,
-    },
   ];
 
   // Try restoring safe tab metadata from localStorage
@@ -63,21 +35,30 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed.tabs) && parsed.tabs.length > 0) {
-          // Validate metadata shape safely
-          const validTabs: WorkspaceTab[] = parsed.tabs.map((t: any) => ({
-            id: String(t.id),
-            moduleId: String(t.moduleId || 'sales'),
-            viewId: String(t.viewId || 'orders'),
-            recordId: t.recordId ? String(t.recordId) : undefined,
-            title: String(t.title),
-            icon: t.icon ? String(t.icon) : 'mdi-file-outline',
-            path: String(t.path),
-            closable: Boolean(t.closable !== false),
-          }));
-          const validActiveId = validTabs.some((t) => t.id === parsed.activeId)
-            ? String(parsed.activeId)
-            : validTabs[0]!.id;
-          return { tabs: validTabs, activeId: validActiveId };
+          // Validate metadata shape safely and eliminate duplicates
+          const seen = new Set<string>();
+          const validTabs: WorkspaceTab[] = [];
+          for (const t of parsed.tabs) {
+            const id = String(t.id);
+            if (seen.has(id)) continue;
+            seen.add(id);
+            validTabs.push({
+              id,
+              moduleId: String(t.moduleId || 'workspace'),
+              viewId: String(t.viewId || 'home'),
+              recordId: t.recordId ? String(t.recordId) : undefined,
+              title: String(t.title),
+              icon: t.icon ? String(t.icon) : 'mdi-file-outline',
+              path: String(t.path),
+              closable: Boolean(t.closable !== false),
+            });
+          }
+          if (validTabs.length > 0) {
+            const validActiveId = validTabs.some((t) => t.id === parsed.activeId)
+              ? String(parsed.activeId)
+              : validTabs[0]!.id;
+            return { tabs: validTabs, activeId: validActiveId };
+          }
         }
       }
     } catch {
@@ -127,10 +108,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       ? `${payload.moduleId}:${payload.viewId}:${payload.recordId}`
       : `${payload.moduleId}:${payload.viewId}`;
 
-    // Prevent duplicates by stable id
-    const existingIndex = tabs.value.findIndex((t) => t.id === id);
+    // Prevent duplicates by stable id or exact path
+    const existingIndex = tabs.value.findIndex(
+      (t) => t.id === id || (Boolean(payload.path) && t.path === payload.path),
+    );
     if (existingIndex !== -1) {
-      activeTabId.value = id;
+      activeTabId.value = tabs.value[existingIndex]!.id;
       return tabs.value[existingIndex]!;
     }
 
@@ -194,6 +177,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return tabs.value.find((t) => t.id === activeTabId.value) || tabs.value[0]!;
   }
 
+  function updateTabTitle(tabId: string, newTitle: string) {
+    const target = tabs.value.find((t) => t.id === tabId);
+    if (target) {
+      target.title = newTitle;
+    }
+  }
+
   function resetToDefault() {
     tabs.value = [...defaultTabs];
     activeTabId.value = 'workspace:home';
@@ -206,6 +196,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     closeTab,
     setActiveTab,
     getActiveTab,
+    updateTabTitle,
     resetToDefault,
   };
 });

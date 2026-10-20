@@ -7,11 +7,10 @@ import {
   UserMembershipDto,
   AuthSessionResponse,
 } from '@nusa-erp/core-manifest';
-import { useAppStore } from './app';
+import { authApiService } from '@/features/auth/auth.service';
 import { useWorkspaceStore } from './workspace';
 
 export const useAuthStore = defineStore('auth', () => {
-  const appStore = useAppStore();
   const workspaceStore = useWorkspaceStore();
 
   const user = ref<AuthUser | null>(null);
@@ -28,7 +27,7 @@ export const useAuthStore = defineStore('auth', () => {
   const isSystemAdmin = computed(() => roles.value.includes('system-admin'));
   const activeCompanyId = computed(() => activeCompany.value?.id ?? null);
   const activeMembership = computed(() =>
-    companies.value.find((c) => c.companyId === activeCompany.value?.id) ?? null
+    companies.value.find((c) => c.companyId === activeCompany.value?.id) ?? null,
   );
 
   function hasPermission(permission: string): boolean {
@@ -68,22 +67,13 @@ export const useAuthStore = defineStore('auth', () => {
   async function fetchMe(): Promise<boolean> {
     isInitializing.value = true;
     try {
-      const res = await fetch(`${appStore.apiBaseUrl}/auth/me`, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-        },
-        credentials: 'include',
-      });
-
-      if (res.ok) {
-        const data: AuthSessionResponse = await res.json();
+      const data = await authApiService.getMe();
+      if (data) {
         setSessionData(data);
         return true;
-      } else {
-        clearSessionData();
-        return false;
       }
+      clearSessionData();
+      return false;
     } catch {
       clearSessionData();
       return false;
@@ -99,30 +89,11 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(email: string, password: string): Promise<{ success: boolean; message?: string }> {
     error.value = null;
     try {
-      const res = await fetch(`${appStore.apiBaseUrl}/auth/login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ email, password }),
-        credentials: 'include',
-      });
-
-      const body = await res.json();
-
-      if (!res.ok) {
-        const msg = Array.isArray(body?.message)
-          ? body.message.join(', ')
-          : body?.message || 'Login gagal. Periksa kembali email dan password Anda.';
-        error.value = msg;
-        return { success: false, message: msg };
-      }
-
-      setSessionData(body.session);
+      const res = await authApiService.login(email, password);
+      setSessionData(res.session);
       return { success: true };
     } catch (err: any) {
-      const msg = err.message || 'Gagal terhubung ke server API.';
+      const msg = err.message || 'Login gagal. Periksa kembali email dan password Anda.';
       error.value = msg;
       return { success: false, message: msg };
     }
@@ -133,19 +104,9 @@ export const useAuthStore = defineStore('auth', () => {
    */
   async function switchCompany(companyId: string): Promise<boolean> {
     try {
-      const res = await fetch(`${appStore.apiBaseUrl}/auth/switch-company`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ companyId }),
-        credentials: 'include',
-      });
-
-      if (res.ok) {
-        const body = await res.json();
-        setSessionData(body.session);
+      const res = await authApiService.switchCompany(companyId);
+      if (res && res.session) {
+        setSessionData(res.session);
         return true;
       }
       return false;
@@ -159,13 +120,7 @@ export const useAuthStore = defineStore('auth', () => {
    */
   async function logout(): Promise<void> {
     try {
-      await fetch(`${appStore.apiBaseUrl}/auth/logout`, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/json',
-        },
-        credentials: 'include',
-      });
+      await authApiService.logout();
     } catch {
       // Ignore network errors on logout
     } finally {

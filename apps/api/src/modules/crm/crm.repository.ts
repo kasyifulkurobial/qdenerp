@@ -1,0 +1,499 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../core/prisma/prisma.service';
+
+export interface FindCrmRecordsOptions {
+  where: Prisma.CrmRecordWhereInput;
+  skip: number;
+  take: number;
+  orderBy: Prisma.CrmRecordOrderByWithRelationInput;
+}
+
+export interface FindCrmActivitiesOptions {
+  where: Prisma.CrmActivityWhereInput;
+  skip: number;
+  take: number;
+  orderBy: Prisma.CrmActivityOrderByWithRelationInput;
+}
+
+@Injectable()
+export class CrmRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  // -------------------------------------------------------------
+  // CRM STAGES
+  // -------------------------------------------------------------
+
+  async findStages(tenantId: string, companyId: string) {
+    return this.prisma.crmStage.findMany({
+      where: { tenantId, companyId, isActive: true },
+      orderBy: { sequence: 'asc' },
+    });
+  }
+
+  async findAllStages(tenantId: string, companyId: string) {
+    return this.prisma.crmStage.findMany({
+      where: { tenantId, companyId },
+      orderBy: { sequence: 'asc' },
+    });
+  }
+
+  async findStageById(tenantId: string, companyId: string, id: string) {
+    return this.prisma.crmStage.findFirst({
+      where: { id, tenantId, companyId },
+    });
+  }
+
+  async findDefaultStage(tenantId: string, companyId: string) {
+    return this.prisma.crmStage.findFirst({
+      where: { tenantId, companyId, isDefault: true, isActive: true },
+    });
+  }
+
+  async findStageByName(companyId: string, name: string, excludeId?: string) {
+    return this.prisma.crmStage.findFirst({
+      where: {
+        companyId,
+        name,
+        ...(excludeId ? { NOT: { id: excludeId } } : {}),
+      },
+    });
+  }
+
+  async createStage(data: Prisma.CrmStageCreateInput) {
+    return this.prisma.crmStage.create({ data });
+  }
+
+  async updateStage(id: string, data: Prisma.CrmStageUpdateInput) {
+    return this.prisma.crmStage.update({ where: { id }, data });
+  }
+
+  async deleteStage(id: string) {
+    return this.prisma.crmStage.delete({ where: { id } });
+  }
+
+  async countStageOpportunities(companyId: string, stageId: string) {
+    return this.prisma.crmRecord.count({
+      where: {
+        companyId,
+        stageId,
+        recordType: 'OPPORTUNITY',
+        status: 'ACTIVE',
+      },
+    });
+  }
+
+  // -------------------------------------------------------------
+  // CRM RECORDS (Leads & Opportunities)
+  // -------------------------------------------------------------
+
+  async countRecords(where: Prisma.CrmRecordWhereInput): Promise<number> {
+    return this.prisma.crmRecord.count({ where });
+  }
+
+  async findRecords(options: FindCrmRecordsOptions) {
+    return this.prisma.crmRecord.findMany({
+      where: options.where,
+      skip: options.skip,
+      take: options.take,
+      orderBy: options.orderBy,
+      include: {
+        stage: {
+          select: { id: true, name: true, sequence: true },
+        },
+        owner: {
+          select: { id: true, fullName: true, email: true },
+        },
+        contact: {
+          select: { id: true, name: true, email: true, phone: true, type: true },
+        },
+        _count: {
+          select: {
+            activities: {
+              where: { status: 'PENDING' },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  async findRecordById(tenantId: string, companyId: string, id: string) {
+    return this.prisma.crmRecord.findFirst({
+      where: { id, tenantId, companyId },
+      include: {
+        stage: {
+          select: { id: true, name: true, sequence: true },
+        },
+        owner: {
+          select: { id: true, fullName: true, email: true },
+        },
+        contact: {
+          select: { id: true, name: true, email: true, phone: true, type: true },
+        },
+        activities: {
+          orderBy: { dueAt: 'asc' },
+          include: {
+            assignee: {
+              select: { id: true, fullName: true, email: true },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  async createRecord(data: Prisma.CrmRecordCreateInput) {
+    return this.prisma.crmRecord.create({
+      data,
+      include: {
+        stage: { select: { id: true, name: true } },
+        owner: { select: { id: true, fullName: true, email: true } },
+        contact: { select: { id: true, name: true, email: true, phone: true } },
+      },
+    });
+  }
+
+  async updateRecord(id: string, data: Prisma.CrmRecordUpdateInput) {
+    return this.prisma.crmRecord.update({
+      where: { id },
+      data,
+      include: {
+        stage: { select: { id: true, name: true } },
+        owner: { select: { id: true, fullName: true, email: true } },
+        contact: { select: { id: true, name: true, email: true, phone: true } },
+      },
+    });
+  }
+
+  // -------------------------------------------------------------
+  // CRM ACTIVITIES
+  // -------------------------------------------------------------
+
+  async countActivities(where: Prisma.CrmActivityWhereInput): Promise<number> {
+    return this.prisma.crmActivity.count({ where });
+  }
+
+  async findActivities(options: FindCrmActivitiesOptions) {
+    return this.prisma.crmActivity.findMany({
+      where: options.where,
+      skip: options.skip,
+      take: options.take,
+      orderBy: options.orderBy,
+      include: {
+        crmRecord: {
+          select: { id: true, title: true, recordType: true },
+        },
+        assignee: {
+          select: { id: true, fullName: true, email: true },
+        },
+      },
+    });
+  }
+
+  async findActivityById(tenantId: string, companyId: string, id: string) {
+    return this.prisma.crmActivity.findFirst({
+      where: { id, tenantId, companyId },
+      include: {
+        crmRecord: {
+          select: { id: true, title: true, recordType: true },
+        },
+        assignee: {
+          select: { id: true, fullName: true, email: true },
+        },
+      },
+    });
+  }
+
+  async createActivity(data: Prisma.CrmActivityCreateInput) {
+    return this.prisma.crmActivity.create({
+      data,
+      include: {
+        crmRecord: { select: { id: true, title: true, recordType: true } },
+        assignee: { select: { id: true, fullName: true, email: true } },
+      },
+    });
+  }
+
+  async updateActivity(id: string, data: Prisma.CrmActivityUpdateInput) {
+    return this.prisma.crmActivity.update({
+      where: { id },
+      data,
+      include: {
+        crmRecord: { select: { id: true, title: true, recordType: true } },
+        assignee: { select: { id: true, fullName: true, email: true } },
+      },
+    });
+  }
+
+  // -------------------------------------------------------------
+  // PIPELINE KANBAN BOARD
+  // -------------------------------------------------------------
+
+  async getPipelineBoard(tenantId: string, companyId: string, perStageLimit = 20) {
+    const stages = await this.prisma.crmStage.findMany({
+      where: { tenantId, companyId, isActive: true },
+      orderBy: { sequence: 'asc' },
+    });
+
+    const columns = [];
+    let totalPipelineRevenue = new Prisma.Decimal(0);
+    let totalActiveOpportunities = 0;
+
+    for (const stage of stages) {
+      const [opportunities, count, revenueAggregate] = await Promise.all([
+        this.prisma.crmRecord.findMany({
+          where: {
+            tenantId,
+            companyId,
+            recordType: 'OPPORTUNITY',
+            status: 'ACTIVE',
+            stageId: stage.id,
+          },
+          take: perStageLimit,
+          orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
+          include: {
+            stage: { select: { id: true, name: true, sequence: true } },
+            owner: { select: { id: true, fullName: true, email: true } },
+            contact: { select: { id: true, name: true } },
+          },
+        }),
+        this.prisma.crmRecord.count({
+          where: {
+            tenantId,
+            companyId,
+            recordType: 'OPPORTUNITY',
+            status: 'ACTIVE',
+            stageId: stage.id,
+          },
+        }),
+        this.prisma.crmRecord.aggregate({
+          where: {
+            tenantId,
+            companyId,
+            recordType: 'OPPORTUNITY',
+            status: 'ACTIVE',
+            stageId: stage.id,
+          },
+          _sum: { expectedRevenue: true },
+        }),
+      ]);
+
+      const stageRevenue = revenueAggregate._sum.expectedRevenue || new Prisma.Decimal(0);
+      totalPipelineRevenue = totalPipelineRevenue.add(stageRevenue);
+      totalActiveOpportunities += count;
+
+      columns.push({
+        stage: {
+          id: stage.id,
+          companyId: stage.companyId,
+          name: stage.name,
+          sequence: stage.sequence,
+          isActive: stage.isActive,
+          isDefault: stage.isDefault,
+          opportunityCount: count,
+          totalExpectedRevenue: stageRevenue.toFixed(2),
+          createdAt: stage.createdAt.toISOString(),
+          updatedAt: stage.updatedAt.toISOString(),
+        },
+        opportunities: opportunities.map((opp) => ({
+          id: opp.id,
+          companyId: opp.companyId,
+          recordType: opp.recordType,
+          title: opp.title,
+          contactId: opp.contactId,
+          contactName: opp.contactName || opp.contact?.name || null,
+          email: opp.email,
+          phone: opp.phone,
+          source: opp.source,
+          stageId: opp.stageId,
+          stageName: opp.stage?.name || stage.name,
+          ownerId: opp.ownerId,
+          ownerName: opp.owner?.fullName || null,
+          expectedRevenue: opp.expectedRevenue.toFixed(2),
+          currencyCode: opp.currencyCode,
+          probability: opp.probability,
+          expectedClosingDate: opp.expectedClosingDate ? opp.expectedClosingDate.toISOString() : null,
+          priority: opp.priority,
+          status: opp.status,
+          lostReason: opp.lostReason,
+          convertedAt: opp.convertedAt ? opp.convertedAt.toISOString() : null,
+          version: opp.version,
+          createdAt: opp.createdAt.toISOString(),
+          updatedAt: opp.updatedAt.toISOString(),
+        })),
+        totalRevenue: stageRevenue.toFixed(2),
+        opportunityCount: count,
+        hasMore: count > perStageLimit,
+      });
+    }
+
+    return {
+      stages: columns,
+      totalPipelineRevenue: totalPipelineRevenue.toFixed(2),
+      totalActiveOpportunities,
+    };
+  }
+
+  // -------------------------------------------------------------
+  // CRM DASHBOARD REPORTING
+  // -------------------------------------------------------------
+
+  async getDashboardMetrics(tenantId: string, companyId: string) {
+    const now = new Date();
+
+    const [
+      activeLeadsCount,
+      activeOpportunitiesCount,
+      wonOpportunitiesCount,
+      lostOpportunitiesCount,
+      revenueAggregate,
+      activeOpportunities,
+      overdueActivitiesCount,
+      stages,
+      recentOpportunities,
+      upcomingActivities,
+    ] = await Promise.all([
+      this.prisma.crmRecord.count({
+        where: { tenantId, companyId, recordType: 'LEAD', status: 'ACTIVE' },
+      }),
+      this.prisma.crmRecord.count({
+        where: { tenantId, companyId, recordType: 'OPPORTUNITY', status: 'ACTIVE' },
+      }),
+      this.prisma.crmRecord.count({
+        where: { tenantId, companyId, recordType: 'OPPORTUNITY', status: 'WON' },
+      }),
+      this.prisma.crmRecord.count({
+        where: { tenantId, companyId, recordType: 'OPPORTUNITY', status: 'LOST' },
+      }),
+      this.prisma.crmRecord.aggregate({
+        where: { tenantId, companyId, recordType: 'OPPORTUNITY', status: 'ACTIVE' },
+        _sum: { expectedRevenue: true },
+      }),
+      this.prisma.crmRecord.findMany({
+        where: { tenantId, companyId, recordType: 'OPPORTUNITY', status: 'ACTIVE' },
+        select: { expectedRevenue: true, probability: true },
+      }),
+      this.prisma.crmActivity.count({
+        where: {
+          tenantId,
+          companyId,
+          status: 'PENDING',
+          dueAt: { lt: now },
+        },
+      }),
+      this.prisma.crmStage.findMany({
+        where: { tenantId, companyId, isActive: true },
+        orderBy: { sequence: 'asc' },
+      }),
+      this.prisma.crmRecord.findMany({
+        where: { tenantId, companyId, recordType: 'OPPORTUNITY' },
+        take: 5,
+        orderBy: { createdAt: 'desc' },
+        include: {
+          stage: { select: { id: true, name: true } },
+          owner: { select: { id: true, fullName: true } },
+        },
+      }),
+      this.prisma.crmActivity.findMany({
+        where: { tenantId, companyId, status: 'PENDING' },
+        take: 5,
+        orderBy: { dueAt: 'asc' },
+        include: {
+          crmRecord: { select: { id: true, title: true, recordType: true } },
+          assignee: { select: { id: true, fullName: true } },
+        },
+      }),
+    ]);
+
+    const totalRevenue = revenueAggregate._sum.expectedRevenue || new Prisma.Decimal(0);
+
+    // Calculate weighted pipeline: sum of (revenue * probability / 100)
+    let weightedRevenue = new Prisma.Decimal(0);
+    for (const opp of activeOpportunities) {
+      const probRatio = new Prisma.Decimal(opp.probability).dividedBy(100);
+      weightedRevenue = weightedRevenue.add(opp.expectedRevenue.mul(probRatio));
+    }
+
+    // Conversion rate: Won / (Won + Lost) or 0
+    const finishedOppCount = wonOpportunitiesCount + lostOpportunitiesCount;
+    const conversionRate = finishedOppCount > 0 ? (wonOpportunitiesCount / finishedOppCount) * 100 : 0;
+
+    // Opportunities by stage
+    const opportunitiesByStage = [];
+    for (const stage of stages) {
+      const [count, sumAgg] = await Promise.all([
+        this.prisma.crmRecord.count({
+          where: { tenantId, companyId, recordType: 'OPPORTUNITY', status: 'ACTIVE', stageId: stage.id },
+        }),
+        this.prisma.crmRecord.aggregate({
+          where: { tenantId, companyId, recordType: 'OPPORTUNITY', status: 'ACTIVE', stageId: stage.id },
+          _sum: { expectedRevenue: true },
+        }),
+      ]);
+      opportunitiesByStage.push({
+        stageId: stage.id,
+        stageName: stage.name,
+        count,
+        totalRevenue: (sumAgg._sum.expectedRevenue || new Prisma.Decimal(0)).toFixed(2),
+      });
+    }
+
+    return {
+      totalActiveLeads: activeLeadsCount,
+      totalActiveOpportunities: activeOpportunitiesCount,
+      wonOpportunitiesCount,
+      lostOpportunitiesCount,
+      totalExpectedPipelineRevenue: totalRevenue.toFixed(2),
+      weightedPipelineRevenue: weightedRevenue.toFixed(2),
+      overdueActivitiesCount,
+      conversionRate: Math.round(conversionRate * 10) / 10,
+      opportunitiesByStage,
+      recentOpportunities: recentOpportunities.map((opp) => ({
+        id: opp.id,
+        companyId: opp.companyId,
+        recordType: opp.recordType,
+        title: opp.title,
+        contactId: opp.contactId,
+        contactName: opp.contactName,
+        email: opp.email,
+        phone: opp.phone,
+        source: opp.source,
+        stageId: opp.stageId,
+        stageName: opp.stage?.name || null,
+        ownerId: opp.ownerId,
+        ownerName: opp.owner?.fullName || null,
+        expectedRevenue: opp.expectedRevenue.toFixed(2),
+        currencyCode: opp.currencyCode,
+        probability: opp.probability,
+        expectedClosingDate: opp.expectedClosingDate ? opp.expectedClosingDate.toISOString() : null,
+        priority: opp.priority,
+        status: opp.status,
+        lostReason: opp.lostReason,
+        convertedAt: opp.convertedAt ? opp.convertedAt.toISOString() : null,
+        version: opp.version,
+        createdAt: opp.createdAt.toISOString(),
+        updatedAt: opp.updatedAt.toISOString(),
+      })),
+      upcomingActivities: upcomingActivities.map((act) => ({
+        id: act.id,
+        companyId: act.companyId,
+        crmRecordId: act.crmRecordId,
+        crmRecordTitle: act.crmRecord.title,
+        crmRecordType: act.crmRecord.recordType,
+        type: act.type,
+        title: act.title,
+        description: act.description,
+        assignedToId: act.assignedToId,
+        assignedToName: act.assignee?.fullName || null,
+        dueAt: act.dueAt.toISOString(),
+        completedAt: act.completedAt ? act.completedAt.toISOString() : null,
+        status: act.status,
+        createdById: act.createdById,
+        createdAt: act.createdAt.toISOString(),
+        updatedAt: act.updatedAt.toISOString(),
+        isOverdue: act.dueAt < now,
+      })),
+    };
+  }
+}

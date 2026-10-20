@@ -1,0 +1,66 @@
+import { ModuleManifest } from '@nusa-erp/core-manifest';
+
+export const inventoryManifest: ModuleManifest = {
+  id: 'inventory',
+  name: 'Inventory',
+  version: '1.0.0',
+  summary: 'Pelacakan stok multi-gudang, mutasi barang, dan barcode penerimaan',
+  description: 'Manajemen persediaan terintegrasi untuk akurasi persediaan barang dan pergudangan.',
+  author: 'Nusa ERP Operations Team',
+  edition: 'community',
+  category: 'operations',
+  sequence: 50,
+  isCore: false,
+  dependencies: ['contacts'],
+  capabilities: ['inventory.stock', 'inventory.warehouses'],
+  icon: 'mdi-package-variant-closed',
+  color: '#059669',
+  permissions: [
+    {
+      code: 'inventory.read',
+      name: 'Lihat Gudang',
+      description: 'Melihat stok dan lokasi gudang',
+      category: 'Inventori',
+    },
+    {
+      code: 'inventory.manage',
+      name: 'Kelola Gudang',
+      description: 'Mengubah stok dan melakukan transfer gudang',
+      category: 'Inventori',
+    },
+  ],
+  navigation: [
+    {
+      id: 'inv-overview',
+      label: 'Overview',
+      icon: 'mdi-view-dashboard-outline',
+      path: '/inventory/overview',
+      order: 10,
+      permissions: ['inventory.read'],
+    },
+    {
+      id: 'inv-products',
+      label: 'Products',
+      icon: 'mdi-barcode',
+      path: '/inventory/products',
+      order: 20,
+      permissions: ['inventory.read'],
+    },
+    {
+      id: 'inv-operations',
+      label: 'Operations',
+      icon: 'mdi-swap-horizontal',
+      path: '/inventory/operations',
+      order: 30,
+      permissions: ['inventory.read'],
+    },
+    {
+      id: 'inv-stock',
+      label: 'Stock Levels',
+      icon: 'mdi-warehouse',
+      path: '/inventory/stock',
+      order: 40,
+      permissions: ['inventory.read'],
+    },
+  ],
+};

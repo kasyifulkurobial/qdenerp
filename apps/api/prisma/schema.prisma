@@ -24,9 +24,24 @@ model Tenant {
   memberships      Membership[]
   roles            Role[]
   permissions      Permission[]
-  sessions         Session[]
-  auditLogs        AuditLog[]
-  installedModules ModuleRecord[]
+  sessions             Session[]
+  auditLogs            AuditLog[]
+  moduleInstallations  ModuleInstallation[]
+  moduleOperationLogs  ModuleOperationLog[]
+  contacts             Contact[]
+  productCategories    ProductCategory[]
+  uomCategories        UomCategory[]
+  uoms                 Uom[]
+  products             Product[]
+  crmStages            CrmStage[]
+  crmRecords           CrmRecord[]
+  crmActivities        CrmActivity[]
+  salesOrders          SalesOrder[]
+  salesOrderLines      SalesOrderLine[]
+  purchaseOrders       PurchaseOrder[]
+  purchaseOrderLines   PurchaseOrderLine[]
+  vendorProductPrices  VendorProductPrice[]
+  documentSequences    CompanyDocumentSequence[]
 
   @@map("core_tenants")
 }
@@ -48,7 +63,19 @@ model Company {
 
   tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   memberships Membership[]
-  auditLogs   AuditLog[]
+  auditLogs         AuditLog[]
+  contacts          Contact[]
+  productCategories ProductCategory[]
+  products          Product[]
+  crmStages         CrmStage[]
+  crmRecords        CrmRecord[]
+  crmActivities     CrmActivity[]
+  salesOrders         SalesOrder[]
+  salesOrderLines     SalesOrderLine[]
+  purchaseOrders      PurchaseOrder[]
+  purchaseOrderLines  PurchaseOrderLine[]
+  vendorProductPrices VendorProductPrice[]
+  documentSequences   CompanyDocumentSequence[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -74,6 +101,12 @@ model User {
   memberships Membership[]
   sessions    Session[]
   auditLogs   AuditLog[]
+  crmRecordsOwned       CrmRecord[]   @relation("CrmRecordOwner")
+  crmActivitiesAssigned CrmActivity[] @relation("CrmActivityAssignee")
+  salesOrdersCreated    SalesOrder[]  @relation("SalesOrderCreator")
+  salesOrdersUpdated    SalesOrder[]  @relation("SalesOrderUpdater")
+  purchaseOrdersCreated PurchaseOrder[] @relation("PurchaseOrderCreator")
+  purchaseOrdersUpdated PurchaseOrder[] @relation("PurchaseOrderUpdater")
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -235,21 +268,585 @@ model AuditLog {
 }
 
 // -------------------------------------------------------------
-// MODULE RECORDS
+// MODULE INSTALLATION ENGINE
 // -------------------------------------------------------------
-model ModuleRecord {
-  id           String   @id @default(uuid())
-  tenantId     String
-  moduleId     String   // e.g. "core.system", "core.company"
-  name         String
-  version      String
-  isInstalled  Boolean  @default(true)
-  isEnterprise Boolean  @default(false)
-  installedAt  DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+model ModuleInstallation {
+  id               String   @id @default(uuid())
+  tenantId         String
+  moduleId         String   // e.g. "contacts", "sales", "crm"
+  installedVersion String
+  status           String   @default("INSTALLED") // AVAILABLE, INSTALLED, DISABLED, ERROR
+  installedAt      DateTime @default(now())
+  installedBy      String?
+  updatedAt        DateTime @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([tenantId, moduleId])
-  @@map("core_installed_modules")
+  @@index([tenantId, status])
+  @@map("core_module_installations")
 }
+
+model ModuleOperationLog {
+  id        String   @id @default(uuid())
+  tenantId  String
+  moduleId  String
+  operation String   // INSTALL, DISABLE, ENABLE, UPGRADE
+  result    String   // SUCCESS, FAILED
+  actorId   String?
+  details   Json?
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, moduleId])
+  @@index([createdAt])
+  @@map("core_module_operation_logs")
+}
+
+// -------------------------------------------------------------
+// MODULE: CONTACTS (Master Business Partner & Directory)
+// -------------------------------------------------------------
+enum ContactType {
+  PERSON
+  COMPANY
+}
+
+model Contact {
+  id              String      @id @default(uuid())
+  tenantId        String
+  companyId       String
+  type            ContactType @default(PERSON)
+  name            String
+  email           String?
+  phone           String?
+  mobile          String?
+  website         String?
+  parentContactId String?
+  isCustomer      Boolean     @default(false)
+  isVendor        Boolean     @default(false)
+  notes           String?
+  isActive        Boolean     @default(true)
+  createdById     String?
+  updatedById     String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  tenant        Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company       Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parentContact Contact?         @relation("ContactHierarchy", fields: [parentContactId], references: [id], onDelete: SetNull)
+  subContacts   Contact[]        @relation("ContactHierarchy")
+  addresses     ContactAddress[]
+  crmRecords          CrmRecord[]
+  salesOrders         SalesOrder[]
+  purchaseOrders      PurchaseOrder[]
+  vendorProductPrices VendorProductPrice[]
+
+  @@index([tenantId, companyId, isActive])
+  @@index([tenantId, companyId, isCustomer])
+  @@index([tenantId, companyId, isVendor])
+  @@index([name])
+  @@index([parentContactId])
+  @@map("mod_contacts")
+}
+
+model ContactAddress {
+  id          String   @id @default(uuid())
+  tenantId    String
+  contactId   String
+  label       String   @default("Kantor Utama")
+  street      String
+  street2     String?
+  city        String
+  province    String
+  postalCode  String
+  countryCode String   @default("ID")
+  isPrimary   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, contactId])
+  @@map("mod_contact_addresses")
+}
+
+// -------------------------------------------------------------
+// MODULE: PRODUCTS, CATEGORIES & UNITS OF MEASURE (Master Data)
+// -------------------------------------------------------------
+enum ProductType {
+  GOODS
+  SERVICE
+}
+
+model ProductCategory {
+  id        String   @id @default(uuid())
+  tenantId  String
+  companyId String
+  name      String
+  code      String?
+  parentId  String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company  Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parent   ProductCategory?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children ProductCategory[] @relation("CategoryHierarchy")
+  products Product[]
+
+  @@unique([companyId, name])
+  @@index([tenantId, companyId, isActive])
+  @@index([parentId])
+  @@map("mod_product_categories")
+}
+
+model UomCategory {
+  id        String   @id @default(uuid())
+  tenantId  String
+  name      String   // e.g. "Quantity", "Weight", "Length", "Volume", "Time", "Service"
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  uoms   Uom[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId, isActive])
+  @@map("mod_uom_categories")
+}
+
+model Uom {
+  id                String   @id @default(uuid())
+  tenantId          String
+  categoryId        String
+  name              String   // e.g. "Pieces", "Kilogram", "Gram"
+  symbol            String   // e.g. "pcs", "kg", "g"
+  conversionFactor  Decimal  @default(1.000000) @db.Decimal(16, 6) // Relative to base unit (1 for base)
+  roundingPrecision Decimal  @default(0.001) @db.Decimal(10, 4)
+  isBaseUnit        Boolean  @default(false)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  tenant           Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category         UomCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  baseProducts        Product[]        @relation("ProductBaseUom")
+  purchaseProducts    Product[]        @relation("ProductPurchaseUom")
+  salesOrderLines     SalesOrderLine[]
+  purchaseOrderLines  PurchaseOrderLine[]
+  vendorProductPrices VendorProductPrice[]
+
+  @@unique([tenantId, categoryId, name])
+  @@unique([tenantId, categoryId, symbol])
+  @@index([tenantId, categoryId, isActive])
+  @@map("mod_uoms")
+}
+
+model Product {
+  id                String      @id @default(uuid())
+  tenantId          String
+  companyId         String
+  name              String
+  internalReference String?     // SKU, unique per company when non-null
+  barcode           String?     // Barcode, unique per company when non-null
+  description       String?
+  productType       ProductType @default(GOODS)
+  categoryId        String?
+  baseUomId         String
+  purchaseUomId     String?
+  salePrice         Decimal     @default(0.00) @db.Decimal(15, 2)
+  purchasePrice     Decimal     @default(0.00) @db.Decimal(15, 2)
+  currencyCode      String      @default("IDR")
+  canBeSold         Boolean     @default(true)
+  canBePurchased    Boolean     @default(true)
+  isActive          Boolean     @default(true)
+  createdById       String?
+  updatedById       String?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  category    ProductCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  baseUom     Uom              @relation("ProductBaseUom", fields: [baseUomId], references: [id], onDelete: Restrict)
+  purchaseUom         Uom?             @relation("ProductPurchaseUom", fields: [purchaseUomId], references: [id], onDelete: SetNull)
+  salesOrderLines     SalesOrderLine[]
+  purchaseOrderLines  PurchaseOrderLine[]
+  vendorProductPrices VendorProductPrice[]
+
+  @@unique([companyId, internalReference])
+  @@index([tenantId, companyId, isActive])
+  @@index([tenantId, companyId, productType])
+  @@index([tenantId, companyId, categoryId])
+  @@index([name])
+  @@index([barcode])
+  @@map("mod_products")
+}
+
+// -------------------------------------------------------------
+// 7. CRM MODULE (Phase 7)
+// -------------------------------------------------------------
+
+enum CrmRecordType {
+  LEAD
+  OPPORTUNITY
+}
+
+enum CrmRecordStatus {
+  ACTIVE
+  WON
+  LOST
+  ARCHIVED
+}
+
+enum CrmPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum CrmActivityType {
+  CALL
+  EMAIL
+  MEETING
+  TODO
+}
+
+enum CrmActivityStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+}
+
+model CrmStage {
+  id        String   @id @default(uuid())
+  tenantId  String
+  companyId String
+  name      String
+  sequence  Int      @default(10)
+  isActive  Boolean  @default(true)
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant     Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  crmRecords CrmRecord[]
+
+  @@unique([companyId, name])
+  @@index([tenantId, companyId, sequence])
+  @@index([tenantId, companyId, isActive])
+  @@map("mod_crm_stages")
+}
+
+model CrmRecord {
+  id                  String          @id @default(uuid())
+  tenantId            String
+  companyId           String
+  recordType          CrmRecordType   @default(LEAD)
+  title               String
+  contactId           String?
+  contactName         String?
+  email               String?
+  phone               String?
+  description         String?
+  source              String?         // e.g. "Website", "Referral", "Cold Call", "Exhibition"
+  stageId             String?
+  ownerId             String?
+  expectedRevenue     Decimal         @default(0.00) @db.Decimal(15, 2)
+  currencyCode        String          @default("IDR")
+  probability         Int             @default(0) // 0 - 100
+  expectedClosingDate DateTime?
+  priority            CrmPriority     @default(MEDIUM)
+  status              CrmRecordStatus @default(ACTIVE)
+  lostReason          String?
+  convertedAt         DateTime?
+  version             Int             @default(1)
+  createdById         String?
+  updatedById         String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company    Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contact    Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  stage      CrmStage?     @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  owner       User?         @relation("CrmRecordOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  activities  CrmActivity[]
+  salesOrders SalesOrder[]
+
+  @@index([tenantId, companyId, recordType, status])
+  @@index([tenantId, companyId, stageId])
+  @@index([tenantId, companyId, ownerId])
+  @@index([tenantId, companyId, contactId])
+  @@index([title])
+  @@index([contactName])
+  @@index([email])
+  @@index([phone])
+  @@map("mod_crm_records")
+}
+
+model CrmActivity {
+  id           String            @id @default(uuid())
+  tenantId     String
+  companyId    String
+  crmRecordId  String
+  type         CrmActivityType   @default(TODO)
+  title        String
+  description  String?
+  assignedToId String?
+  dueAt        DateTime
+  completedAt  DateTime?
+  status       CrmActivityStatus @default(PENDING)
+  createdById  String?
+  updatedById  String?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company   Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  crmRecord CrmRecord @relation(fields: [crmRecordId], references: [id], onDelete: Cascade)
+  assignee  User?     @relation("CrmActivityAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, companyId, status])
+  @@index([crmRecordId])
+  @@index([assignedToId, dueAt])
+  @@index([dueAt])
+  @@map("mod_crm_activities")
+}
+
+// -------------------------------------------------------------
+// DOCUMENT NUMBERING SEQUENCE (Safe Atomic Sequence)
+// -------------------------------------------------------------
+model CompanyDocumentSequence {
+  id         String   @id @default(uuid())
+  tenantId   String
+  companyId  String
+  type       String   @db.VarChar(50) // e.g. "SALES_ORDER"
+  year       Int      // e.g. 2026
+  lastNumber Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, type, year])
+  @@index([tenantId, companyId])
+  @@map("core_document_sequences")
+}
+
+// -------------------------------------------------------------
+// 8. SALES MODULE (Phase 8)
+// -------------------------------------------------------------
+enum SalesOrderStatus {
+  DRAFT
+  SENT
+  CONFIRMED
+  CANCELLED
+}
+
+model SalesOrder {
+  id                      String           @id @default(uuid())
+  tenantId                String
+  companyId               String
+  documentNumber          String           @db.VarChar(50)
+  customerId              String
+  opportunityId           String?
+  status                  SalesOrderStatus @default(DRAFT)
+  quotationDate           DateTime         @default(now())
+  expirationDate          DateTime?
+  confirmedAt             DateTime?
+  cancelledAt             DateTime?
+  cancelReason            String?
+  currencyCode            String           @default("IDR") @db.VarChar(10)
+  customerNameSnapshot    String           @db.VarChar(255)
+  customerAddressSnapshot String?
+  customerPhoneSnapshot   String?          @db.VarChar(50)
+  customerEmailSnapshot   String?          @db.VarChar(255)
+  subtotal                Decimal          @default(0.00) @db.Decimal(15, 2)
+  discountTotal           Decimal          @default(0.00) @db.Decimal(15, 2)
+  totalAmount             Decimal          @default(0.00) @db.Decimal(15, 2)
+  notes                   String?
+  termsAndConditions      String?
+  version                 Int              @default(1)
+  createdById             String?
+  updatedById             String?
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  tenant      Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer    Contact          @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  opportunity CrmRecord?       @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  lines       SalesOrderLine[]
+  createdBy   User?            @relation("SalesOrderCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy   User?            @relation("SalesOrderUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, documentNumber])
+  @@index([tenantId, companyId, status])
+  @@index([tenantId, companyId, quotationDate])
+  @@index([customerId])
+  @@index([opportunityId])
+  @@index([documentNumber])
+  @@map("mod_sales_orders")
+}
+
+model SalesOrderLine {
+  id                  String   @id @default(uuid())
+  tenantId            String
+  companyId           String
+  salesOrderId        String
+  sequence            Int      @default(0)
+  productId           String?
+  productNameSnapshot String   @db.VarChar(255)
+  productSkuSnapshot  String?  @db.VarChar(100)
+  description         String?
+  quantity            Decimal  @default(1.0000) @db.Decimal(15, 4)
+  uomId               String
+  uomNameSnapshot     String   @db.VarChar(50)
+  unitPrice           Decimal  @default(0.00) @db.Decimal(15, 2)
+  discountPercent     Decimal  @default(0.00) @db.Decimal(5, 2)
+  subtotal            Decimal  @default(0.00) @db.Decimal(15, 2)
+  discountAmount      Decimal  @default(0.00) @db.Decimal(15, 2)
+  totalAmount         Decimal  @default(0.00) @db.Decimal(15, 2)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  tenant     Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  product    Product?   @relation(fields: [productId], references: [id], onDelete: SetNull)
+  uom        Uom        @relation(fields: [uomId], references: [id], onDelete: Restrict)
+
+  @@index([salesOrderId, sequence])
+  @@index([tenantId, companyId])
+  @@index([productId])
+  @@map("mod_sales_order_lines")
+}
+
+// -------------------------------------------------------------
+// 9. PURCHASE MODULE (Phase 9)
+// -------------------------------------------------------------
+enum PurchaseOrderStatus {
+  DRAFT
+  RFQ_SENT
+  CONFIRMED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id                      String              @id @default(uuid())
+  tenantId                String
+  companyId               String
+  documentNumber          String              @db.VarChar(50)
+  vendorId                String
+  vendorReference         String?             @db.VarChar(100)
+  status                  PurchaseOrderStatus @default(DRAFT)
+  orderDate               DateTime            @default(now())
+  expectedArrivalDate     DateTime?
+  confirmedAt             DateTime?
+  cancelledAt             DateTime?
+  cancelReason            String?
+  currencyCode            String              @default("IDR") @db.VarChar(10)
+  vendorNameSnapshot      String              @db.VarChar(255)
+  vendorAddressSnapshot   String?
+  vendorPhoneSnapshot     String?             @db.VarChar(50)
+  vendorEmailSnapshot     String?             @db.VarChar(255)
+  subtotal                Decimal             @default(0.00) @db.Decimal(15, 2)
+  discountTotal           Decimal             @default(0.00) @db.Decimal(15, 2)
+  totalAmount             Decimal             @default(0.00) @db.Decimal(15, 2)
+  notes                   String?
+  termsAndConditions      String?
+  alternativeGroupId      String?             @db.VarChar(100)
+  version                 Int                 @default(1)
+  createdById             String?
+  updatedById             String?
+  createdAt               DateTime            @default(now())
+  updatedAt               DateTime            @updatedAt
+
+  tenant    Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company   Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vendor    Contact             @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  lines     PurchaseOrderLine[]
+  createdBy User?               @relation("PurchaseOrderCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?               @relation("PurchaseOrderUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, documentNumber])
+  @@index([tenantId, companyId, status])
+  @@index([tenantId, companyId, orderDate])
+  @@index([vendorId])
+  @@index([alternativeGroupId])
+  @@index([documentNumber])
+  @@map("mod_purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id                  String        @id @default(uuid())
+  tenantId            String
+  companyId           String
+  purchaseOrderId     String
+  sequence            Int           @default(0)
+  productId           String?
+  productNameSnapshot String        @db.VarChar(255)
+  productSkuSnapshot  String?       @db.VarChar(100)
+  description         String?
+  quantity            Decimal       @default(1.0000) @db.Decimal(15, 4)
+  uomId               String
+  uomNameSnapshot     String        @db.VarChar(50)
+  unitPrice           Decimal       @default(0.00) @db.Decimal(15, 2)
+  discountPercent     Decimal       @default(0.00) @db.Decimal(5, 2)
+  subtotal            Decimal       @default(0.00) @db.Decimal(15, 2)
+  discountAmount      Decimal       @default(0.00) @db.Decimal(15, 2)
+  totalAmount         Decimal       @default(0.00) @db.Decimal(15, 2)
+  leadTimeDays        Int?          @default(1)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product       Product?      @relation(fields: [productId], references: [id], onDelete: SetNull)
+  uom           Uom           @relation(fields: [uomId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseOrderId, sequence])
+  @@index([tenantId, companyId])
+  @@index([productId])
+  @@map("mod_purchase_order_lines")
+}
+
+model VendorProductPrice {
+  id           String    @id @default(uuid())
+  tenantId     String
+  companyId    String
+  vendorId     String
+  productId    String
+  minQuantity  Decimal   @default(1.0000) @db.Decimal(15, 4)
+  uomId        String
+  currencyCode String    @default("IDR") @db.VarChar(10)
+  unitPrice    Decimal   @default(0.00) @db.Decimal(15, 2)
+  leadTimeDays Int       @default(1)
+  validFrom    DateTime?
+  validTo      DateTime?
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vendor  Contact @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  uom     Uom     @relation(fields: [uomId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, companyId, vendorId, productId])
+  @@index([tenantId, companyId, isActive])
+  @@map("mod_vendor_product_prices")
+}
+
+
+
+

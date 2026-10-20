@@ -45,10 +45,23 @@
   --erp-shadow-lg: 0 12px 28px rgba(52, 76, 64, 0.12);
 }
 
-/* Global focus-visible accessibility standard */
-:focus-visible {
-  outline: 2px solid var(--erp-focus-ring) !important;
-  outline-offset: 2px !important;
+/* Global focus-visible accessibility standard (exclude form controls that manage their own border/focus) */
+:focus-visible:not(input):not(textarea):not(select) {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Form controls manage their own borders/states — never show awkward inner outlines */
+input:focus,
+input:focus-visible,
+textarea:focus,
+textarea:focus-visible,
+select:focus,
+select:focus-visible,
+.v-field__input:focus,
+.v-field__input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 /* Base resets & typography */

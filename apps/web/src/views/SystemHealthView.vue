@@ -34,7 +34,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="pa-6 max-w-1200 mx-auto">
+  <div class="pa-6 w-100">
     <!-- Top Action Bar -->
     <div class="d-flex align-center justify-space-between mb-6">
       <div class="d-flex align-center ga-3">
@@ -196,10 +196,6 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.max-w-1200 {
-  max-width: 1200px;
-}
-
 .status-box {
   background-color: var(--erp-surface);
   border: 1px solid var(--erp-border);

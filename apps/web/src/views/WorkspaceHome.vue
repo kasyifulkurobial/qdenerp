@@ -242,24 +242,30 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- Module Card 4: Purchase (Placeholder) -->
-        <div class="module-card is-disabled pa-4 d-flex flex-column justify-space-between">
+        <!-- Module Card 4: Purchase (Phase 9 Active Module) -->
+        <div class="module-card pa-4 d-flex flex-column justify-space-between">
           <div>
             <div class="d-flex align-center justify-space-between mb-3">
               <div class="module-icon-box d-flex align-center justify-center">
-                <v-icon icon="mdi-truck-outline" size="22" color="var(--erp-text-muted)" />
+                <v-icon icon="mdi-truck-outline" size="22" color="var(--erp-primary)" />
               </div>
-              <span class="status-badge is-muted">Belum Dipasang</span>
+              <span class="status-badge is-active">Aktif</span>
             </div>
             <h3 class="module-name mb-1">Purchase & Pengadaan</h3>
             <p class="module-desc mb-3">
-              Permintaan pembelian, purchase order vendor, dan pencocokan faktur tagihan masuk.
+              Pengadaan barang operasional, penawaran vendor (RFQ), pesanan resmi (PO), dan perbandingan harga.
             </p>
           </div>
 
           <div class="module-card-footer pt-3 border-top-divider d-flex align-center justify-space-between">
-            <span class="text-caption text-muted">Edisi Opsional</span>
-            <span class="text-caption text-muted font-weight-medium">Terkunci</span>
+            <span class="text-caption text-muted">Pengadaan Terintegrasi</span>
+            <button
+              type="button"
+              class="module-open-btn"
+              @click="openModule('purchase', '/purchase/overview', 'Ikhtisar Pengadaan', 'mdi-truck-outline')"
+            >
+              Buka Modul
+            </button>
           </div>
         </div>
       </div>

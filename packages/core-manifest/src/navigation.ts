@@ -12,3 +12,5 @@ export interface NavigationItem {
   };
   children?: NavigationItem[];
 }
+
+export type ContextualMenuItem = NavigationItem;

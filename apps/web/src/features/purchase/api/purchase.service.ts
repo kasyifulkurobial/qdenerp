@@ -1,0 +1,146 @@
+import { apiClient } from '@/lib/api-client';
+import type {
+  PurchaseOrderListItemDto,
+  PurchaseOrderDetailDto,
+  PurchaseOverviewKpiDto,
+  VendorProductPriceDto,
+  PriceComparisonGroupDto,
+  CreatePurchaseOrderPayload,
+  UpdatePurchaseOrderPayload,
+  CreateVendorProductPricePayload,
+  CreateAlternativeRfqPayload,
+} from '@nusa-erp/core-manifest';
+
+export interface PurchaseQueryParams {
+  search?: string;
+  status?: string;
+  vendorId?: string;
+  startDate?: string;
+  endDate?: string;
+  page?: number;
+  limit?: number;
+  sortBy?: string;
+  sortOrder?: 'asc' | 'desc';
+}
+
+export interface PaginatedPurchaseOrdersResponse {
+  items: PurchaseOrderListItemDto[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+export const purchaseApiService = {
+  // -------------------------------------------------------------
+  // KPIS
+  // -------------------------------------------------------------
+  async getKpis(): Promise<PurchaseOverviewKpiDto> {
+    return apiClient.get<PurchaseOverviewKpiDto>('/purchase/kpis');
+  },
+
+  // -------------------------------------------------------------
+  // ORDERS & RFQS
+  // -------------------------------------------------------------
+  async getOrders(params?: PurchaseQueryParams): Promise<PaginatedPurchaseOrdersResponse> {
+    const query = new URLSearchParams();
+    if (params) {
+      if (params.search) query.append('search', params.search);
+      if (params.status) query.append('status', params.status);
+      if (params.vendorId) query.append('vendorId', params.vendorId);
+      if (params.startDate) query.append('startDate', params.startDate);
+      if (params.endDate) query.append('endDate', params.endDate);
+      if (params.page) query.append('page', String(params.page));
+      if (params.limit) query.append('limit', String(params.limit));
+      if (params.sortBy) query.append('sortBy', params.sortBy);
+      if (params.sortOrder) query.append('sortOrder', params.sortOrder);
+    }
+    const qs = query.toString();
+    return apiClient.get<PaginatedPurchaseOrdersResponse>(`/purchase/orders${qs ? `?${qs}` : ''}`);
+  },
+
+  async getOrderById(id: string): Promise<PurchaseOrderDetailDto> {
+    return apiClient.get<PurchaseOrderDetailDto>(`/purchase/orders/${id}`);
+  },
+
+  async createOrder(payload: CreatePurchaseOrderPayload): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>('/purchase/orders', payload);
+  },
+
+  async updateOrder(id: string, payload: UpdatePurchaseOrderPayload): Promise<PurchaseOrderDetailDto> {
+    return apiClient.put<PurchaseOrderDetailDto>(`/purchase/orders/${id}`, payload);
+  },
+
+  async deleteOrder(id: string): Promise<{ success: boolean; message: string }> {
+    return apiClient.delete<{ success: boolean; message: string }>(`/purchase/orders/${id}`);
+  },
+
+  // -------------------------------------------------------------
+  // WORKFLOW LIFECYCLE
+  // -------------------------------------------------------------
+  async markAsSent(id: string): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/send`);
+  },
+
+  async confirmOrder(id: string): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/confirm`);
+  },
+
+  async cancelOrder(id: string, reason: string): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/cancel`, { reason });
+  },
+
+  // -------------------------------------------------------------
+  // VENDOR PRICELISTS
+  // -------------------------------------------------------------
+  async getPricelists(params?: { vendorId?: string; productId?: string }): Promise<VendorProductPriceDto[]> {
+    const query = new URLSearchParams();
+    if (params?.vendorId) query.append('vendorId', params.vendorId);
+    if (params?.productId) query.append('productId', params.productId);
+    const qs = query.toString();
+    return apiClient.get<VendorProductPriceDto[]>(`/purchase/pricelists${qs ? `?${qs}` : ''}`);
+  },
+
+  async createPricelist(payload: CreateVendorProductPricePayload): Promise<VendorProductPriceDto> {
+    return apiClient.post<VendorProductPriceDto>('/purchase/pricelists', payload);
+  },
+
+  async updatePricelist(
+    id: string,
+    payload: Partial<CreateVendorProductPricePayload>,
+  ): Promise<VendorProductPriceDto> {
+    return apiClient.put<VendorProductPriceDto>(`/purchase/pricelists/${id}`, payload);
+  },
+
+  async deletePricelist(id: string): Promise<{ success: boolean; message: string }> {
+    return apiClient.delete<{ success: boolean; message: string }>(`/purchase/pricelists/${id}`);
+  },
+
+  async getSuggestedVendorPrice(
+    vendorId: string,
+    productId: string,
+    quantity?: number,
+  ): Promise<VendorProductPriceDto | null> {
+    const query = new URLSearchParams({ vendorId, productId });
+    if (quantity) query.append('quantity', String(quantity));
+    return apiClient.get<VendorProductPriceDto | null>(`/purchase/pricelists/suggest?${query.toString()}`);
+  },
+
+  // -------------------------------------------------------------
+  // ALTERNATIVES & PRICE COMPARISON
+  // -------------------------------------------------------------
+  async createAlternative(payload: CreateAlternativeRfqPayload): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>('/purchase/alternatives', payload);
+  },
+
+  async getPriceComparison(groupId: string): Promise<PriceComparisonGroupDto> {
+    return apiClient.get<PriceComparisonGroupDto>(`/purchase/comparison/${groupId}`);
+  },
+
+  // -------------------------------------------------------------
+  // PDF REPORT STREAMING
+  // -------------------------------------------------------------
+  getPdfDownloadUrl(id: string, type: 'rfq' | 'po' = 'po'): string {
+    return `/api/v1/purchase/orders/${id}/pdf?type=${type}`;
+  },
+};
