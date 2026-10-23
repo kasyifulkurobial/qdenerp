@@ -1,27 +1,25 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, computed, onMounted } from 'vue';
 import type { CrmRecordListItemDto } from '@nusa-erp/core-manifest';
 import { useCrmStore } from '@/stores/crm';
-import { useWorkspaceStore } from '@/stores/workspace';
 import { useAuthStore } from '@/stores/auth';
+import { useTabNavigation } from '@/composables/useTabNavigation';
+import PageHeader from '@/components/common/PageHeader.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
-import OpportunityFormModal from './OpportunityFormModal.vue';
+import ViewSwitcher, { type ViewMode } from '@/components/common/ViewSwitcher.vue';
+import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 
-const router = useRouter();
 const crmStore = useCrmStore();
-const workspaceStore = useWorkspaceStore();
 const authStore = useAuthStore();
+const open = useTabNavigation('crm');
 
-const isOppModalOpen = ref(false);
-const initialStageIdForNew = ref<string | undefined>(undefined);
 const draggedOppId = ref<string | null>(null);
 const dragOverStageId = ref<string | null>(null);
 const isMovingStage = ref(false);
 const moveErrorMessage = ref<string | null>(null);
 
-const canUpdate = authStore.hasPermission('crm.update');
-const canCreate = authStore.hasPermission('crm.create');
+const canUpdate = computed(() => authStore.hasPermission('crm.update'));
+const canCreate = computed(() => authStore.hasPermission('crm.create'));
 
 onMounted(async () => {
   await crmStore.fetchPipeline();
@@ -29,43 +27,31 @@ onMounted(async () => {
 
 function formatIdr(amount: string | number | undefined | null): string {
   const num = typeof amount === 'string' ? parseFloat(amount) : Number(amount || 0);
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(num);
+  return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(num || 0);
 }
+
+const subtitle = computed(() => {
+  const board = crmStore.pipelineBoard;
+  if (!board) return 'Seret kartu peluang ke tahapan berikutnya, atau gunakan menu pada kartu.';
+  return `${board.totalActiveOpportunities} peluang aktif · nilai pipeline ${formatIdr(board.totalPipelineRevenue)}`;
+});
 
 function openOppDetail(opp: CrmRecordListItemDto) {
-  workspaceStore.openTab({
-    moduleId: 'crm',
-    viewId: 'opportunity-detail',
-    recordId: opp.id,
-    title: `Peluang: ${opp.title}`,
-    icon: 'mdi-handshake-outline',
-    path: `/crm/opportunities/${opp.id}`,
-    closable: true,
-  });
-  router.push(`/crm/opportunities/${opp.id}`);
+  open(`/crm/opportunities/${opp.id}`, `Peluang: ${opp.title}`, 'mdi-handshake-outline', 'opportunity-detail', opp.id);
 }
 
-function openCreateModal(stageId?: string) {
-  workspaceStore.openTab({
-    moduleId: 'crm',
-    viewId: 'opportunity-new',
-    title: 'Peluang Baru',
-    icon: 'mdi-plus-circle-outline',
-    path: stageId ? `/crm/opportunities/new?stageId=${stageId}` : '/crm/opportunities/new',
-    closable: true,
-  });
-  router.push(stageId ? `/crm/opportunities/new?stageId=${stageId}` : '/crm/opportunities/new');
+function openCreate(stageId?: string) {
+  const path = stageId ? `/crm/opportunities/new?stageId=${stageId}` : '/crm/opportunities/new';
+  open(path, 'Peluang baru', 'mdi-plus-circle-outline', 'opportunity-new');
 }
 
-// -------------------------------------------------------------
-// DRAG & DROP HANDLERS (Native HTML5)
-// -------------------------------------------------------------
+function switchView(mode: ViewMode) {
+  if (mode === 'list') open('/crm/opportunities', 'Daftar Peluang', 'mdi-handshake-outline', 'opportunities');
+}
+
+// Drag and drop (native HTML5)
 function handleDragStart(event: DragEvent, opp: CrmRecordListItemDto) {
-  if (!canUpdate) return;
+  if (!canUpdate.value) return;
   draggedOppId.value = opp.id;
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move';
@@ -74,22 +60,16 @@ function handleDragStart(event: DragEvent, opp: CrmRecordListItemDto) {
 }
 
 function handleDragEnter(stageId: string) {
-  if (canUpdate) {
-    dragOverStageId.value = stageId;
-  }
+  if (canUpdate.value) dragOverStageId.value = stageId;
 }
 
 function handleDragLeave(stageId: string) {
-  if (dragOverStageId.value === stageId) {
-    dragOverStageId.value = null;
-  }
+  if (dragOverStageId.value === stageId) dragOverStageId.value = null;
 }
 
 function handleDragOver(event: DragEvent) {
   event.preventDefault();
-  if (event.dataTransfer) {
-    event.dataTransfer.dropEffect = 'move';
-  }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
 }
 
 async function handleDrop(event: DragEvent, targetStageId: string) {
@@ -97,267 +77,290 @@ async function handleDrop(event: DragEvent, targetStageId: string) {
   dragOverStageId.value = null;
   const oppId = draggedOppId.value || event.dataTransfer?.getData('text/plain');
   draggedOppId.value = null;
-
-  if (!oppId || !canUpdate) return;
-
+  if (!oppId || !canUpdate.value) return;
   await executeStageChange(oppId, targetStageId);
 }
 
-// -------------------------------------------------------------
-// ACCESSIBLE KEYBOARD / MENU STAGE MOVE
-// -------------------------------------------------------------
+// Keyboard / menu alternative to dragging
 async function executeStageChange(oppId: string, targetStageId: string) {
   isMovingStage.value = true;
   moveErrorMessage.value = null;
   try {
     await crmStore.changeOpportunityStage(oppId, targetStageId);
-  } catch (err: any) {
-    moveErrorMessage.value = err.message || 'Gagal memindahkan tahapan peluang.';
+  } catch (err) {
+    moveErrorMessage.value = err instanceof Error ? err.message : 'Gagal memindahkan tahapan peluang.';
   } finally {
     isMovingStage.value = false;
   }
 }
+
+const formatClosing = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) : 'Tanpa target';
 </script>
 
 <template>
-  <div class="pa-6 kanban-container" style="background-color: #FAFAF6; min-height: 100vh;">
-    <!-- Header -->
-    <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-4">
-      <div>
-        <div class="d-flex align-center ga-2">
-          <h1 class="text-h5 font-weight-bold text-primary mb-0">Pipeline Penjualan (Sales Funnel)</h1>
-          <v-chip size="small" color="primary" variant="tonal" class="font-weight-bold">
-            {{ crmStore.pipelineBoard?.totalActiveOpportunities || 0 }} Peluang Aktif
-          </v-chip>
-        </div>
-        <p class="text-body-2 text-medium-emphasis mb-0 mt-1">
-          Total Nilai Pipeline:
-          <strong class="text-success">{{ formatIdr(crmStore.pipelineBoard?.totalPipelineRevenue) }}</strong>
-        </p>
-      </div>
+  <div class="wp-page kanban-page">
+    <PageHeader title="Pipeline penjualan" :subtitle="subtitle">
+      <template #actions>
+        <ViewSwitcher model-value="kanban" @update:model-value="switchView" />
+        <v-btn v-if="canCreate" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openCreate()">Peluang baru</v-btn>
+      </template>
+    </PageHeader>
 
-      <div class="d-flex ga-2">
-        <v-btn
-          variant="outlined"
-          color="primary"
-          prepend-icon="mdi-table"
-          class="text-none font-weight-medium rounded-lg"
-          @click="router.push('/crm/opportunities')"
-        >
-          Tampilan Tabel
-        </v-btn>
-        <v-btn
-          v-if="canCreate"
-          color="primary"
-          variant="flat"
-          prepend-icon="mdi-plus"
-          class="text-none font-weight-medium rounded-lg"
-          @click="openCreateModal()"
-        >
-          Buat Peluang
-        </v-btn>
-      </div>
-    </div>
-
-    <!-- Error Alert if Drag/Move fails -->
-    <v-alert
-      v-if="moveErrorMessage"
-      type="error"
-      variant="tonal"
-      density="compact"
-      class="mb-4"
-      closable
-      @click:close="moveErrorMessage = null"
-    >
+    <v-alert v-if="moveErrorMessage" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="moveErrorMessage = null">
       {{ moveErrorMessage }}
     </v-alert>
 
-    <!-- Loading State -->
-    <LoadingState v-if="crmStore.isLoading && !crmStore.pipelineBoard" message="Memuat papan Kanban pipeline..." />
+    <LoadingState v-if="crmStore.isLoading && !crmStore.pipelineBoard" :rows="4" :columns="4" />
 
-    <!-- Kanban Columns Grid -->
-    <div
-      v-else-if="crmStore.pipelineBoard"
-      class="d-flex ga-4 overflow-x-auto pb-4 kanban-board"
-    >
-      <div
+    <div v-else-if="crmStore.pipelineBoard" class="kanban-board" :aria-busy="isMovingStage">
+      <section
         v-for="col in crmStore.pipelineBoard.stages"
         :key="col.stage.id"
-        class="kanban-column d-flex flex-column rounded-lg border bg-surface"
+        class="kanban-column"
         :class="{ 'is-drop-target': dragOverStageId === col.stage.id }"
+        :aria-label="col.stage.name"
         @dragover="handleDragOver"
         @dragenter.prevent="handleDragEnter(col.stage.id)"
         @dragleave.prevent="handleDragLeave(col.stage.id)"
         @drop="handleDrop($event, col.stage.id)"
       >
-        <!-- Column Header -->
-        <div class="pa-3 border-b bg-surface-variant d-flex align-center justify-space-between rounded-t-lg">
-          <div>
-            <div class="font-weight-bold text-body-2 d-flex align-center ga-2">
+        <header class="column-head">
+          <div class="column-heading">
+            <div class="column-title">
               <span>{{ col.stage.name }}</span>
-              <v-badge
-                :content="col.opportunityCount"
-                color="primary"
-                inline
-              />
+              <span class="column-count">{{ col.opportunityCount }}</span>
             </div>
-            <div class="text-caption text-success font-weight-bold">
-              {{ formatIdr(col.totalRevenue) }}
-            </div>
+            <div class="column-total">{{ formatIdr(col.totalRevenue) }}</div>
           </div>
+          <v-tooltip v-if="canCreate" :text="`Peluang baru di ${col.stage.name}`" location="top">
+            <template #activator="{ props: tip }">
+              <v-btn v-bind="tip" icon="mdi-plus" size="small" variant="text" :aria-label="`Peluang baru di ${col.stage.name}`" @click="openCreate(col.stage.id)" />
+            </template>
+          </v-tooltip>
+        </header>
 
-          <v-btn
-            v-if="canCreate"
-            icon="mdi-plus"
-            size="x-small"
-            variant="text"
-            color="primary"
-            @click="openCreateModal(col.stage.id)"
-          />
-        </div>
-
-        <!-- Cards Area -->
-        <div class="pa-3 flex-grow-1 d-flex flex-column ga-3 overflow-y-auto card-dropzone">
-          <v-card
+        <div class="cards">
+          <article
             v-for="opp in col.opportunities"
             :key="opp.id"
-            class="kanban-card pa-3 rounded-lg border cursor-grab bg-surface"
-            elevation="1"
+            class="kanban-card"
             :draggable="canUpdate"
+            tabindex="0"
+            :aria-label="`${opp.title}, ${opp.contactName || 'tanpa kontak'}`"
             @dragstart="handleDragStart($event, opp)"
             @click="openOppDetail(opp)"
+            @keydown.enter.self="openOppDetail(opp)"
           >
-            <!-- Card Header: Title & Priority -->
-            <div class="d-flex align-start justify-space-between ga-2 mb-1">
-              <div class="font-weight-bold text-body-2 text-primary card-title">
-                {{ opp.title }}
-              </div>
-              <v-chip
-                size="x-small"
-                :color="
-                  opp.priority === 'URGENT'
-                    ? 'error'
-                    : opp.priority === 'HIGH'
-                    ? 'warning'
-                    : opp.priority === 'MEDIUM'
-                    ? 'info'
-                    : 'secondary'
-                "
-                variant="flat"
-                class="font-weight-bold"
-              >
-                {{ opp.priority }}
-              </v-chip>
+            <div class="card-top">
+              <div class="card-title">{{ opp.title }}</div>
+              <ErpStatusChip :status="opp.priority" class="priority" />
             </div>
-
-            <!-- Customer / Contact -->
-            <div class="d-flex align-center ga-1 text-caption text-medium-emphasis mb-2">
-              <v-icon size="14">mdi-account-outline</v-icon>
-              <span class="text-truncate">{{ opp.contactName || 'Tanpa Kontak' }}</span>
+            <div class="card-contact">{{ opp.contactName || 'Tanpa kontak' }}</div>
+            <div class="card-figures">
+              <span class="wp-num wp-strong">{{ formatIdr(opp.expectedRevenue) }}</span>
+              <span class="wp-num wp-muted">{{ opp.probability }}%</span>
             </div>
-
-            <!-- Expected Revenue & Probability -->
-            <div class="d-flex align-center justify-space-between mb-2">
-              <div class="text-caption font-weight-bold text-success">
-                {{ formatIdr(opp.expectedRevenue) }}
-              </div>
-              <div class="text-caption text-medium-emphasis">
-                {{ opp.probability }}% win
-              </div>
-            </div>
-
-            <!-- Footer: Closing Date & Move Action Menu -->
-            <div class="d-flex align-center justify-space-between border-t pt-2 mt-1">
-              <div class="text-caption text-medium-emphasis d-flex align-center ga-1">
-                <v-icon size="14">mdi-calendar-clock-outline</v-icon>
-                <span>{{ opp.expectedClosingDate ? new Date(opp.expectedClosingDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) : '-' }}</span>
-              </div>
-
-              <!-- Accessible Stage Move Menu -->
+            <div class="card-foot">
+              <span class="wp-muted card-date">
+                <v-icon icon="mdi-calendar-clock-outline" size="14" />
+                {{ formatClosing(opp.expectedClosingDate) }}
+              </span>
               <v-menu v-if="canUpdate" location="bottom end">
                 <template #activator="{ props: menuProps }">
                   <v-btn
                     v-bind="menuProps"
                     icon="mdi-dots-vertical"
-                    size="x-small"
+                    size="small"
                     variant="text"
+                    aria-label="Pindahkan ke tahapan"
+                    title="Pindahkan ke tahapan"
                     @click.stop
                   />
                 </template>
-                <v-list density="compact" class="py-1">
-                  <v-list-subheader class="text-caption">Pindahkan ke Tahapan:</v-list-subheader>
+                <v-list density="compact">
+                  <v-list-subheader>Pindahkan ke tahapan</v-list-subheader>
                   <v-list-item
                     v-for="targetStage in crmStore.pipelineBoard.stages"
                     :key="targetStage.stage.id"
                     :disabled="targetStage.stage.id === col.stage.id"
-                    density="compact"
+                    :title="targetStage.stage.name"
                     @click="executeStageChange(opp.id, targetStage.stage.id)"
-                  >
-                    <v-list-item-title class="text-caption font-weight-medium">
-                      {{ targetStage.stage.name }}
-                    </v-list-item-title>
-                  </v-list-item>
+                  />
                 </v-list>
               </v-menu>
             </div>
-          </v-card>
+          </article>
 
-          <!-- Empty Stage Column Placeholder -->
-          <div
-            v-if="col.opportunities.length === 0"
-            class="text-center py-8 text-caption text-medium-emphasis d-flex flex-column align-center justify-center border-dashed rounded-lg"
-          >
-            <v-icon size="24" color="secondary" class="mb-1">mdi-inbox-outline</v-icon>
-            <span>Tarik kartu ke kolom ini</span>
-          </div>
+          <p v-if="col.opportunities.length === 0" class="empty-stage">
+            Belum ada peluang.{{ canUpdate ? ' Seret kartu ke sini atau pindahkan lewat menu kartu.' : '' }}
+          </p>
         </div>
-      </div>
+      </section>
     </div>
-
-    <!-- Modals -->
-    <OpportunityFormModal
-      v-model="isOppModalOpen"
-      :initial-stage-id="initialStageIdForNew"
-      @saved="crmStore.fetchPipeline"
-    />
   </div>
 </template>
 
 <style scoped>
+.kanban-page {
+  padding: 20px var(--erp-page-pad);
+}
+
 .kanban-board {
-  min-height: calc(100vh - 160px);
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  min-height: calc(100vh - 220px);
 }
+
 .kanban-column {
-  width: 320px;
-  min-width: 320px;
-  max-height: calc(100vh - 170px);
-  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 300px;
+  max-height: calc(100vh - 200px);
+  background-color: var(--erp-background);
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-lg);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
+
 .kanban-column.is-drop-target {
-  background-color: #EAF3EB !important;
-  border: 2px dashed #79A88B !important;
-  box-shadow: 0 0 12px rgba(121, 168, 139, 0.3) !important;
+  background-color: var(--erp-primary-soft);
+  border-color: var(--erp-primary);
 }
-.card-dropzone {
-  min-height: 200px;
+
+.column-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 8px 10px 12px;
+  border-bottom: 1px solid var(--erp-divider);
 }
+
+.column-heading {
+  min-width: 0;
+}
+
+.column-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--erp-fs-table);
+  font-weight: 600;
+  color: var(--erp-text-primary);
+}
+
+.column-count,
+.column-total {
+  font-size: var(--erp-fs-meta);
+  color: var(--erp-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.column-count {
+  font-weight: 600;
+}
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 160px;
+  padding: 10px;
+  overflow-y: auto;
+}
+
 .kanban-card {
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-md);
+  padding: 10px 12px 6px;
+  cursor: pointer;
 }
-.kanban-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08) !important;
-}
-.cursor-grab {
+
+.kanban-card[draggable='true'] {
   cursor: grab;
 }
-.cursor-grab:active {
+
+.kanban-card[draggable='true']:active {
   cursor: grabbing;
 }
+
+.kanban-card:hover {
+  border-color: var(--erp-border-strong);
+}
+
+.kanban-card:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 1px;
+}
+
+.card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .card-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  font-size: var(--erp-fs-table);
+  font-weight: 600;
+  color: var(--erp-text-primary);
+}
+
+.priority {
+  flex-shrink: 0;
+}
+
+.card-contact {
+  margin-top: 2px;
+  font-size: var(--erp-fs-meta);
+  color: var(--erp-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-figures {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: var(--erp-fs-table);
+}
+
+.card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--erp-divider);
+}
+
+.card-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.empty-stage {
+  margin: 8px 2px;
+  font-size: var(--erp-fs-meta);
+  color: var(--erp-text-muted);
+}
+
+@media (max-width: 599px) {
+  .kanban-column {
+    flex-basis: 260px;
+  }
 }
 </style>

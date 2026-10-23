@@ -15,7 +15,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { DependencyResolver } from './dependency-resolver';
-import { EntitlementService } from './entitlement.service';
+import { EntitlementsService } from '../licensing/entitlements.service';
 import { BUNDLED_MANIFESTS } from './manifests';
 
 @Injectable()
@@ -26,7 +26,7 @@ export class ModulesService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
-    private readonly entitlementService: EntitlementService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   onModuleInit() {
@@ -73,10 +73,11 @@ export class ModulesService implements OnModuleInit {
   /**
    * Get catalog with tenant-specific installation state
    */
-  async getCatalog(tenantId: string, tenantEdition: string): Promise<ModuleCatalogItem[]> {
-    const installations = await this.prisma.moduleInstallation.findMany({
-      where: { tenantId },
-    });
+  async getCatalog(tenantId: string): Promise<ModuleCatalogItem[]> {
+    const [installations, entitlementOf] = await Promise.all([
+      this.prisma.moduleInstallation.findMany({ where: { tenantId } }),
+      this.entitlements.moduleEntitlementResolver(),
+    ]);
 
     const installMap = new Map<string, { status: string; installedVersion: string; installedAt: Date }>();
     const activeInstalledIds = new Set<string>();
@@ -98,7 +99,7 @@ export class ModulesService implements OnModuleInit {
       const inst = installMap.get(manifest.id);
       const status = (inst ? inst.status : 'AVAILABLE') as 'AVAILABLE' | 'INSTALLED' | 'DISABLED' | 'ERROR';
 
-      const entitlement = this.entitlementService.checkEntitlement(tenantEdition, manifest);
+      const entitlement = entitlementOf(manifest);
       const blockers = DependencyResolver.checkReverseDependencies(
         manifest.id,
         activeInstalledIds,
@@ -127,6 +128,7 @@ export class ModulesService implements OnModuleInit {
         canDisable: status === 'INSTALLED' && !manifest.isCore && blockers.length === 0,
         canEnable: status === 'DISABLED' && entitlement.entitled,
         reverseDependencies: blockers.map((b) => b.name),
+        isEntitled: entitlement.entitled,
       });
     }
 
@@ -136,8 +138,8 @@ export class ModulesService implements OnModuleInit {
   /**
    * Get detail for a single module in the catalog
    */
-  async getModule(tenantId: string, tenantEdition: string, moduleId: string): Promise<ModuleCatalogItem> {
-    const catalog = await this.getCatalog(tenantId, tenantEdition);
+  async getModule(tenantId: string, moduleId: string): Promise<ModuleCatalogItem> {
+    const catalog = await this.getCatalog(tenantId);
     const item = catalog.find((c) => c.id === moduleId);
     if (!item) {
       throw new NotFoundException(`Modul dengan ID "${moduleId}" tidak ditemukan dalam sistem.`);
@@ -149,26 +151,21 @@ export class ModulesService implements OnModuleInit {
    * Get all active installed modules for tenant
    */
   async getInstalledModules(tenantId: string): Promise<ModuleCatalogItem[]> {
-    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
-    const catalog = await this.getCatalog(tenantId, tenant?.edition || 'community');
+    const catalog = await this.getCatalog(tenantId);
     return catalog.filter((m) => m.status === 'INSTALLED');
   }
 
   /**
    * Compute installation plan showing required dependencies and order
    */
-  async getInstallationPlan(
-    tenantId: string,
-    tenantEdition: string,
-    moduleId: string,
-  ): Promise<ModuleInstallationPlan> {
-    const activeInstallations = await this.prisma.moduleInstallation.findMany({
-      where: { tenantId, status: 'INSTALLED' },
-      select: { moduleId: true },
-    });
+  async getInstallationPlan(tenantId: string, moduleId: string): Promise<ModuleInstallationPlan> {
+    const [activeInstallations, entitlementOf] = await Promise.all([
+      this.prisma.moduleInstallation.findMany({ where: { tenantId, status: 'INSTALLED' }, select: { moduleId: true } }),
+      this.entitlements.moduleEntitlementResolver(),
+    ]);
 
     const activeSet = new Set<string>(activeInstallations.map((i) => i.moduleId));
-    return DependencyResolver.resolveInstallationPlan(moduleId, activeSet, this.catalog, tenantEdition);
+    return DependencyResolver.resolveInstallationPlan(moduleId, activeSet, this.catalog, (m) => entitlementOf(m).entitled);
   }
 
   /**
@@ -176,15 +173,14 @@ export class ModulesService implements OnModuleInit {
    */
   async installModule(
     tenantId: string,
-    tenantEdition: string,
     moduleId: string,
     actorId?: string,
   ): Promise<{ success: boolean; installedModules: string[]; message: string }> {
-    const plan = await this.getInstallationPlan(tenantId, tenantEdition, moduleId);
+    const plan = await this.getInstallationPlan(tenantId, moduleId);
 
     if (!plan.isEntitled) {
       throw new ForbiddenException(
-        plan.warnings?.[0] || 'Akses ditolak: Lisensi Enterprise diperlukan untuk mengaktifkan modul ini.',
+        { message: plan.warnings?.[0] || 'Akses ditolak: Lisensi Enterprise diperlukan untuk mengaktifkan modul ini.', error: 'LICENSE_REQUIRED' },
       );
     }
 
@@ -353,7 +349,6 @@ export class ModulesService implements OnModuleInit {
    */
   async enableModule(
     tenantId: string,
-    tenantEdition: string,
     moduleId: string,
     actorId?: string,
   ): Promise<{ success: boolean; message: string }> {
@@ -362,9 +357,9 @@ export class ModulesService implements OnModuleInit {
       throw new NotFoundException(`Modul dengan ID "${moduleId}" tidak ditemukan.`);
     }
 
-    const entitlement = this.entitlementService.checkEntitlement(tenantEdition, manifest);
+    const entitlement = await this.entitlements.moduleEntitlement(manifest);
     if (!entitlement.entitled) {
-      throw new ForbiddenException(entitlement.reason);
+      throw new ForbiddenException({ message: entitlement.reason, error: 'LICENSE_REQUIRED' });
     }
 
     const currentInst = await this.prisma.moduleInstallation.findUnique({
@@ -448,10 +443,12 @@ export class ModulesService implements OnModuleInit {
     });
 
     const activeSet = new Set<string>(activeInstallations.map((i) => i.moduleId));
+    const entitlementOf = await this.entitlements.moduleEntitlementResolver();
     const items: NavigationItem[] = [];
 
     for (const manifest of this.getAllManifests()) {
-      if (!activeSet.has(manifest.id)) continue;
+      // Installed Enterprise modules without entitlement keep their data but leave the navigation
+      if (!activeSet.has(manifest.id) || !entitlementOf(manifest).entitled) continue;
 
       for (const nav of manifest.navigation) {
         if (

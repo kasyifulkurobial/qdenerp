@@ -24,7 +24,7 @@ defineEmits<{
 <template>
   <div class="erp-empty-state">
     <div class="empty-icon-wrap">
-      <v-icon :icon="icon" size="38" color="#79A88B" />
+      <v-icon :icon="icon" size="26" color="primary" />
     </div>
     <h3 class="empty-title">{{ title }}</h3>
     <p class="empty-description">{{ description }}</p>
@@ -32,11 +32,8 @@ defineEmits<{
       <slot name="action">
         <v-btn
           v-if="actionLabel"
-          color="#79A88B"
-          theme="dark"
-          class="text-none font-weight-medium"
-          rounded="lg"
-          elevation="0"
+          color="primary"
+          variant="flat"
           :prepend-icon="actionIcon"
           @click="$emit('action')"
         >
@@ -53,17 +50,17 @@ defineEmits<{
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 48px 24px;
+  padding: 32px 24px;
   text-align: center;
-  background-color: var(--erp-surface, #FFFFFF);
+  background-color: var(--erp-surface);
   border-radius: var(--erp-radius-md, 8px);
 }
 
 .empty-icon-wrap {
-  width: 64px;
-  height: 64px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
-  background-color: var(--erp-primary-soft, #EAF3EB);
+  background-color: var(--erp-primary-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -71,15 +68,15 @@ defineEmits<{
 }
 
 .empty-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
-  color: var(--erp-text-primary, #344C40);
+  color: var(--erp-text-primary);
   margin: 0 0 6px 0;
 }
 
 .empty-description {
   font-size: 13px;
-  color: var(--erp-text-secondary, #63776B);
+  color: var(--erp-text-secondary);
   max-width: 380px;
   margin: 0 0 20px 0;
   line-height: 1.5;

@@ -7,6 +7,7 @@ export interface DataTableColumn {
   key: string;
   label: string;
   width?: string;
+  /** Ignored: every table cell is left-aligned (docs/ui-overhaul-design-system.md). Kept for compatibility. */
   align?: 'left' | 'center' | 'right';
   sortable?: boolean;
 }
@@ -36,8 +37,8 @@ const props = withDefaults(
     sortBy: '',
     sortOrder: 'asc',
     emptyIcon: 'mdi-file-search-outline',
-    emptyTitle: 'Tidak Ada Data Ditemukan',
-    emptyDescription: 'Tidak ada data yang sesuai dengan kriteria saat ini.',
+    emptyTitle: 'Tidak ada data',
+    emptyDescription: 'Tidak ada data yang sesuai dengan filter saat ini.',
     emptyActionLabel: undefined,
     hidePagination: false,
     clickableRows: true,
@@ -52,15 +53,22 @@ const emit = defineEmits<{
   (e: 'empty-action'): void;
 }>();
 
-function onHeaderClick(col: DataTableColumn) {
-  if (col.sortable) {
-    emit('sort', col.key);
-  }
+function ariaSort(col: DataTableColumn) {
+  if (!col.sortable) return undefined;
+  if (props.sortBy !== col.key) return 'none';
+  return props.sortOrder === 'asc' ? 'ascending' : 'descending';
 }
 
 function onRowClick(item: any) {
-  if (props.clickableRows) {
-    emit('row-click', item);
+  if (props.clickableRows) emit('row-click', item);
+}
+
+/** Enter on a focused row opens it, like a click; keys inside row controls are left alone. */
+function onRowKey(e: KeyboardEvent, item: any) {
+  if (e.target !== e.currentTarget) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    onRowClick(item);
   }
 }
 </script>
@@ -69,46 +77,30 @@ function onRowClick(item: any) {
   <div class="erp-data-table-wrapper">
     <div class="table-scroll-container">
       <table class="erp-data-table">
+        <colgroup>
+          <col v-for="col in columns" :key="col.key" :style="col.width ? { width: col.width } : undefined" />
+          <col v-if="$slots.actions" style="width: 88px" />
+        </colgroup>
         <thead>
           <tr>
-            <th
-              v-for="col in columns"
-              :key="col.key"
-              :style="{
-                width: col.width || 'auto',
-                textAlign: col.align || 'left',
-                cursor: col.sortable ? 'pointer' : 'default',
-              }"
-              :class="{ sortable: col.sortable, 'is-sorted': sortBy === col.key }"
-              @click="onHeaderClick(col)"
-            >
-              <div class="th-content" :style="{ justifyContent: col.align === 'right' ? 'flex-end' : col.align === 'center' ? 'center' : 'flex-start' }">
+            <th v-for="col in columns" :key="col.key" scope="col" :aria-sort="ariaSort(col)">
+              <button v-if="col.sortable" type="button" class="sort-btn" :class="{ sorted: sortBy === col.key }" @click="emit('sort', col.key)">
                 <span>{{ col.label }}</span>
-                <span v-if="col.sortable" class="sort-icon-wrap">
-                  <v-icon
-                    v-if="sortBy === col.key"
-                    :icon="sortOrder === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down'"
-                    size="14"
-                    color="#79A88B"
-                  />
-                  <v-icon
-                    v-else
-                    icon="mdi-unfold-more-horizontal"
-                    size="14"
-                    class="unsorted-icon"
-                  />
-                </span>
-              </div>
+                <v-icon
+                  :icon="sortBy === col.key ? (sortOrder === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down') : 'mdi-unfold-more-horizontal'"
+                  size="14"
+                  class="sort-icon"
+                />
+              </button>
+              <template v-else>{{ col.label }}</template>
             </th>
-            <th v-if="$slots.actions" style="width: 80px; text-align: right;">
-              Aksi
-            </th>
+            <th v-if="$slots.actions" scope="col">Aksi</th>
           </tr>
         </thead>
 
-        <tbody v-if="loading">
+        <tbody v-if="loading && rows.length === 0">
           <tr>
-            <td :colspan="columns.length + ($slots.actions ? 1 : 0)" class="loading-cell">
+            <td :colspan="columns.length + ($slots.actions ? 1 : 0)" class="state-cell">
               <LoadingState :rows="5" :columns="columns.length" />
             </td>
           </tr>
@@ -116,41 +108,35 @@ function onRowClick(item: any) {
 
         <tbody v-else-if="rows.length === 0">
           <tr>
-            <td :colspan="columns.length + ($slots.actions ? 1 : 0)" class="empty-cell">
+            <td :colspan="columns.length + ($slots.actions ? 1 : 0)" class="state-cell">
               <slot name="empty">
                 <EmptyState
                   :icon="emptyIcon"
                   :title="emptyTitle"
                   :description="emptyDescription"
                   :action-label="emptyActionLabel"
-                  @action="$emit('empty-action')"
+                  @action="emit('empty-action')"
                 />
               </slot>
             </td>
           </tr>
         </tbody>
 
-        <tbody v-else>
+        <tbody v-else :class="{ refreshing: loading }" :aria-busy="loading">
           <tr
             v-for="(item, index) in rows"
             :key="item.id || index"
             :class="{ 'clickable-row': clickableRows }"
+            :tabindex="clickableRows ? 0 : undefined"
             @click="onRowClick(item)"
+            @keydown="onRowKey($event, item)"
           >
-            <td
-              v-for="col in columns"
-              :key="col.key"
-              :style="{ textAlign: col.align || 'left' }"
-            >
+            <td v-for="col in columns" :key="col.key">
               <slot :name="`cell:${col.key}`" :item="item" :value="item[col.key]">
-                {{ item[col.key] !== null && item[col.key] !== undefined ? item[col.key] : '-' }}
+                {{ item[col.key] !== null && item[col.key] !== undefined && item[col.key] !== '' ? item[col.key] : '—' }}
               </slot>
             </td>
-            <td
-              v-if="$slots.actions"
-              class="actions-cell"
-              @click.stop
-            >
+            <td v-if="$slots.actions" class="actions-cell" @click.stop @keydown.stop>
               <slot name="actions" :item="item" />
             </td>
           </tr>
@@ -158,94 +144,126 @@ function onRowClick(item: any) {
       </table>
     </div>
 
-    <!-- Integrated Pagination -->
     <PaginationControl
       v-if="!hidePagination && total > 0"
       :total="total"
       :page="page"
       :limit="limit"
       :disabled="loading"
-      @update:page="$emit('update:page', $event)"
-      @update:limit="$emit('update:limit', $event)"
+      @update:page="emit('update:page', $event)"
+      @update:limit="emit('update:limit', $event)"
     />
   </div>
 </template>
 
 <style scoped>
 .erp-data-table-wrapper {
-  background-color: var(--erp-surface, #FFFFFF);
-  border: 1px solid var(--erp-border, #E4EAE3);
-  border-radius: var(--erp-radius-md, 8px);
-  overflow: hidden;
   display: flex;
   flex-direction: column;
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-lg);
+  overflow: hidden;
 }
 
 .table-scroll-container {
-  overflow-x: auto;
   width: 100%;
+  overflow-x: auto;
 }
 
 .erp-data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
-  text-align: left;
+  font-size: var(--erp-fs-table);
+  font-variant-numeric: tabular-nums;
 }
 
 .erp-data-table th {
-  background-color: #FAFBF9;
-  color: var(--erp-text-secondary, #63776B);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: var(--erp-table-head-h);
+  padding: 0 var(--erp-table-pad-x);
+  background-color: var(--erp-surface-raised);
+  border-bottom: 1px solid var(--erp-border);
+  color: var(--erp-text-secondary);
+  font-size: var(--erp-fs-meta);
   font-weight: 600;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--erp-border, #E4EAE3);
-  user-select: none;
   white-space: nowrap;
+  vertical-align: middle;
+  user-select: none;
 }
 
-.th-content {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sort-icon-wrap {
+.sort-btn {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--erp-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
-.unsorted-icon {
-  opacity: 0.3;
-  transition: opacity 0.15s ease;
+.sort-btn:hover,
+.sort-btn.sorted {
+  color: var(--erp-text-primary);
 }
 
-.erp-data-table th:hover .unsorted-icon {
-  opacity: 0.8;
+.sort-icon {
+  opacity: 0.45;
+}
+
+.sort-btn:hover .sort-icon,
+.sort-btn.sorted .sort-icon {
+  opacity: 1;
+}
+
+.sort-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 0;
 }
 
 .erp-data-table td {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--erp-divider, #EEF1EC);
-  color: var(--erp-text-primary, #344C40);
+  height: var(--erp-table-row-h);
+  padding: var(--erp-table-pad-y) var(--erp-table-pad-x);
+  border-bottom: 1px solid var(--erp-divider);
+  color: var(--erp-text-primary);
   vertical-align: middle;
+}
+
+.erp-data-table tbody tr:last-child td {
+  border-bottom: none;
 }
 
 .clickable-row {
   cursor: pointer;
-  transition: background-color 0.15s ease;
 }
 
 .clickable-row:hover {
-  background-color: var(--erp-hover, #F2F6F0);
+  background-color: var(--erp-hover);
+}
+
+.clickable-row:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: -2px;
+  background-color: var(--erp-hover);
+}
+
+.refreshing {
+  opacity: 0.6;
 }
 
 .actions-cell {
-  text-align: right;
   white-space: nowrap;
 }
 
-.loading-cell,
-.empty-cell {
+.state-cell {
+  height: auto !important;
   padding: 0 !important;
 }
 </style>

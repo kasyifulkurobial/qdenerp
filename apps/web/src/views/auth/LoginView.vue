@@ -195,7 +195,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
 .login-brand-icon {
   width: 52px;
   height: 52px;
-  background-color: var(--erp-primary);
+  background-color: var(--erp-action);
   border-radius: var(--erp-radius-lg);
   box-shadow: 0 4px 12px rgba(121, 168, 139, 0.3);
 }
@@ -238,7 +238,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
 }
 
 .input-wrapper {
-  background-color: #FAFAF6;
+  background-color: var(--erp-background);
   border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-md);
   transition: all 0.2s ease;
@@ -247,7 +247,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
 .input-wrapper:focus-within {
   border-color: var(--erp-primary);
   box-shadow: 0 0 0 2px rgba(121, 168, 139, 0.2);
-  background-color: #FFFFFF;
+  background-color: var(--erp-surface);
 }
 
 .field-input {
@@ -269,7 +269,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
 }
 
 .btn-submit {
-  background-color: var(--erp-primary);
+  background-color: var(--erp-action);
   color: #FFFFFF;
   border: none;
   border-radius: var(--erp-radius-md);
@@ -278,7 +278,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
 }
 
 .btn-submit:hover:not(:disabled) {
-  background-color: #689278;
+  background-color: var(--erp-action);
 }
 
 .btn-submit:active:not(:disabled) {
@@ -298,18 +298,18 @@ function fillCredentials(fillEmail: string, fillPass: string) {
 }
 
 .btn-demo-account:hover {
-  background-color: #EAF3EB;
+  background-color: var(--erp-primary-soft);
   border-color: var(--erp-primary);
 }
 
 .btn-demo-badge {
   font-size: 11px;
   font-weight: 600;
-  background-color: #FFFFFF;
-  color: var(--erp-primary);
+  background-color: var(--erp-surface);
+  color: var(--erp-link);
   padding: 2px 8px;
   border-radius: 4px;
-  border: 1px solid #D5E4D8;
+  border: 1px solid var(--erp-border);
 }
 
 .border-t {

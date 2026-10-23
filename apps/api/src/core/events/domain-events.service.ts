@@ -1,0 +1,52 @@
+import { Injectable, Logger } from '@nestjs/common';
+
+/**
+ * Payload shared by commercial document lifecycle events.
+ * Emitted after the owning module has committed its own transaction.
+ */
+export interface OrderLifecycleEvent {
+  tenantId: string;
+  companyId: string;
+  userId: string | null;
+  orderId: string;
+}
+
+/**
+ * Registry of in-process domain events. Modules communicate through these
+ * events instead of importing each other (see .agents/rules/architecture.md §3).
+ */
+export interface DomainEventMap {
+  'sales.order.confirmed': OrderLifecycleEvent;
+  'sales.order.cancelled': OrderLifecycleEvent;
+  'purchase.order.confirmed': OrderLifecycleEvent;
+  'purchase.order.cancelled': OrderLifecycleEvent;
+}
+
+export type DomainEventName = keyof DomainEventMap;
+type DomainEventHandler<E extends DomainEventName> = (payload: DomainEventMap[E]) => Promise<void>;
+
+@Injectable()
+export class DomainEventsService {
+  private readonly logger = new Logger(DomainEventsService.name);
+  private readonly handlers = new Map<DomainEventName, DomainEventHandler<any>[]>();
+
+  on<E extends DomainEventName>(event: E, handler: DomainEventHandler<E>): void {
+    const list = this.handlers.get(event) || [];
+    list.push(handler);
+    this.handlers.set(event, list);
+  }
+
+  /**
+   * Run every subscriber sequentially. A failing subscriber is logged and never
+   * propagates to the emitter, whose own transaction has already committed.
+   */
+  async emit<E extends DomainEventName>(event: E, payload: DomainEventMap[E]): Promise<void> {
+    for (const handler of this.handlers.get(event) || []) {
+      try {
+        await handler(payload);
+      } catch (err: any) {
+        this.logger.error(`Subscriber for "${event}" failed: ${err?.message}`, err?.stack);
+      }
+    }
+  }
+}

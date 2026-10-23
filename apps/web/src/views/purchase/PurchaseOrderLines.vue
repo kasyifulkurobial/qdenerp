@@ -171,211 +171,222 @@ function removeLine(index: number) {
 
 <template>
   <div class="purchase-order-lines">
-    <div class="d-flex align-center justify-space-between mb-2">
-      <h3 class="text-subtitle-2 font-weight-bold deep-sage--text">
-        Item Barang / Jasa Pembelian
-      </h3>
-      <v-btn
-        v-if="!readonly"
-        size="small"
-        color="primary"
-        variant="tonal"
-        prepend-icon="mdi-plus"
-        class="text-none"
-        @click="addLine"
-      >
-        Tambah Baris
-      </v-btn>
+    <div class="wp-table-scroll">
+      <table class="wp-table lines-table" :class="{ editable: !readonly }">
+        <thead>
+          <tr>
+            <th class="col-seq">#</th>
+            <th>Produk dan keterangan{{ readonly ? '' : ' *' }}</th>
+            <th class="col-qty">Kuantitas{{ readonly ? '' : ' *' }}</th>
+            <th class="col-uom">Satuan{{ readonly ? '' : ' *' }}</th>
+            <th class="col-price">Harga satuan{{ readonly ? '' : ' *' }}</th>
+            <th class="col-disc">Diskon %</th>
+            <th class="col-total">Jumlah</th>
+            <th v-if="!readonly" class="col-action"><span class="sr-only">Aksi</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-if="modelValue.length === 0">
+            <td :colspan="readonly ? 7 : 8" class="empty-cell">
+              <span class="wp-muted">Belum ada baris barang.</span>
+            </td>
+          </tr>
+
+          <tr v-for="(line, idx) in modelValue" :key="idx">
+            <td class="col-seq seq">{{ idx + 1 }}</td>
+
+            <td>
+              <template v-if="readonly">
+                <span class="wp-strong">{{ line.productNameSnapshot || line.description || '—' }}</span>
+                <span v-if="line.productSkuSnapshot" class="wp-muted">, {{ line.productSkuSnapshot }}</span>
+                <div v-if="line.description && line.description !== line.productNameSnapshot" class="wp-muted">{{ line.description }}</div>
+              </template>
+              <template v-else>
+                <v-autocomplete
+                  :model-value="line.productId"
+                  :items="productOptions"
+                  item-title="displayName"
+                  item-value="id"
+                  placeholder="Pilih produk"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  aria-label="Produk"
+                  @update:model-value="(val) => onProductSelected(idx, val)"
+                />
+                <v-text-field
+                  :model-value="line.description"
+                  placeholder="Keterangan"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  class="mt-1"
+                  aria-label="Keterangan"
+                  @update:model-value="(val) => updateField(idx, 'description', val)"
+                />
+              </template>
+            </td>
+
+            <td class="col-qty">
+              <span v-if="readonly" class="wp-num">{{ Number(line.quantity).toLocaleString('id-ID') }}</span>
+              <v-text-field
+                v-else
+                :model-value="line.quantity"
+                type="number"
+                min="0.0001"
+                step="1"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="num-input"
+                aria-label="Kuantitas"
+                @update:model-value="(val) => updateField(idx, 'quantity', parseFloat(val) || 0)"
+              />
+            </td>
+
+            <td class="col-uom">
+              <span v-if="readonly">{{ line.uomNameSnapshot || '—' }}</span>
+              <v-select
+                v-else
+                :model-value="line.uomId"
+                :items="uomOptions"
+                item-title="displayName"
+                item-value="id"
+                density="compact"
+                variant="outlined"
+                hide-details
+                aria-label="Satuan"
+                @update:model-value="(val) => updateField(idx, 'uomId', val)"
+              />
+            </td>
+
+            <td class="col-price">
+              <span v-if="readonly" class="wp-num">{{ formatCurrency(line.unitPrice) }}</span>
+              <v-text-field
+                v-else
+                :model-value="line.unitPrice"
+                type="number"
+                min="0"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="num-input"
+                aria-label="Harga satuan"
+                @update:model-value="(val) => updateField(idx, 'unitPrice', parseFloat(val) || 0)"
+              />
+            </td>
+
+            <td class="col-disc">
+              <span v-if="readonly" class="wp-num">{{ line.discountPercent ? `${line.discountPercent}%` : '—' }}</span>
+              <v-text-field
+                v-else
+                :model-value="line.discountPercent"
+                type="number"
+                min="0"
+                max="100"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="num-input"
+                aria-label="Diskon persen"
+                @update:model-value="(val) => updateField(idx, 'discountPercent', parseFloat(val) || 0)"
+              />
+            </td>
+
+            <td class="col-total">
+              <span class="wp-num wp-strong">{{ formatCurrency(calculateLineSubtotal(line)) }}</span>
+            </td>
+
+            <td v-if="!readonly" class="col-action">
+              <v-tooltip text="Hapus baris" location="top">
+                <template #activator="{ props: tip }">
+                  <span v-bind="tip">
+                    <v-btn
+                      icon="mdi-delete-outline"
+                      size="small"
+                      color="error"
+                      variant="text"
+                      aria-label="Hapus baris"
+                      :disabled="modelValue.length <= 1"
+                      @click="removeLine(idx)"
+                    />
+                  </span>
+                </template>
+              </v-tooltip>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
-    <!-- Lines Table -->
-    <v-table density="compact" class="border rounded-lg lines-table">
-      <thead>
-        <tr class="bg-soft-sage">
-          <th style="width: 40px" class="text-center">#</th>
-          <th style="min-width: 220px">Produk / Barang *</th>
-          <th style="min-width: 140px">Deskripsi</th>
-          <th style="width: 100px" class="text-right">Kuantitas *</th>
-          <th style="width: 130px">Satuan (UoM) *</th>
-          <th style="width: 140px" class="text-right">Harga Satuan *</th>
-          <th style="width: 90px" class="text-right">Diskon %</th>
-          <th style="width: 130px" class="text-right">Subtotal</th>
-          <th v-if="!readonly" style="width: 50px" class="text-center">Aksi</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="(line, idx) in modelValue" :key="idx">
-          <!-- Sequence -->
-          <td class="text-center text-medium-emphasis text-caption">
-            {{ idx + 1 }}
-          </td>
-
-          <!-- Product Selector -->
-          <td>
-            <div v-if="readonly" class="font-weight-medium">
-              {{ line.productSkuSnapshot ? `[${line.productSkuSnapshot}] ` : '' }}{{ line.productNameSnapshot || '—' }}
-            </div>
-            <v-autocomplete
-              v-else
-              :model-value="line.productId"
-              :items="productOptions"
-              item-title="displayName"
-              item-value="id"
-              placeholder="Pilih produk..."
-              density="compact"
-              variant="plain"
-              hide-details
-              class="line-input"
-              @update:model-value="(val) => onProductSelected(idx, val)"
-            />
-          </td>
-
-          <!-- Description -->
-          <td>
-            <div v-if="readonly" class="text-caption text-medium-emphasis">
-              {{ line.description || '—' }}
-            </div>
-            <v-text-field
-              v-else
-              :model-value="line.description"
-              placeholder="Keterangan..."
-              density="compact"
-              variant="plain"
-              hide-details
-              class="line-input"
-              @update:model-value="(val) => updateField(idx, 'description', val)"
-            />
-          </td>
-
-          <!-- Quantity -->
-          <td class="text-right">
-            <div v-if="readonly">
-              {{ Number(line.quantity).toLocaleString('id-ID') }}
-            </div>
-            <v-text-field
-              v-else
-              :model-value="line.quantity"
-              type="number"
-              min="0.0001"
-              step="1"
-              density="compact"
-              variant="plain"
-              hide-details
-              class="line-input text-right-input"
-              @update:model-value="(val) => updateField(idx, 'quantity', parseFloat(val) || 0)"
-            />
-          </td>
-
-          <!-- UoM -->
-          <td>
-            <div v-if="readonly" class="text-caption">
-              {{ line.uomNameSnapshot || '—' }}
-            </div>
-            <v-select
-              v-else
-              :model-value="line.uomId"
-              :items="uomOptions"
-              item-title="displayName"
-              item-value="id"
-              density="compact"
-              variant="plain"
-              hide-details
-              class="line-input"
-              @update:model-value="(val) => updateField(idx, 'uomId', val)"
-            />
-          </td>
-
-          <!-- Unit Price -->
-          <td class="text-right">
-            <div v-if="readonly">
-              {{ formatCurrency(line.unitPrice) }}
-            </div>
-            <v-text-field
-              v-else
-              :model-value="line.unitPrice"
-              type="number"
-              min="0"
-              density="compact"
-              variant="plain"
-              hide-details
-              class="line-input text-right-input"
-              @update:model-value="(val) => updateField(idx, 'unitPrice', parseFloat(val) || 0)"
-            />
-          </td>
-
-          <!-- Discount % -->
-          <td class="text-right">
-            <div v-if="readonly">
-              {{ line.discountPercent ? `${line.discountPercent}%` : '—' }}
-            </div>
-            <v-text-field
-              v-else
-              :model-value="line.discountPercent"
-              type="number"
-              min="0"
-              max="100"
-              density="compact"
-              variant="plain"
-              hide-details
-              class="line-input text-right-input"
-              @update:model-value="(val) => updateField(idx, 'discountPercent', parseFloat(val) || 0)"
-            />
-          </td>
-
-          <!-- Subtotal -->
-          <td class="text-right font-weight-bold deep-sage--text">
-            {{ formatCurrency(calculateLineSubtotal(line)) }}
-          </td>
-
-          <!-- Delete Action -->
-          <td v-if="!readonly" class="text-center">
-            <v-btn
-              icon="mdi-delete-outline"
-              size="x-small"
-              color="error"
-              variant="text"
-              :disabled="modelValue.length <= 1"
-              @click="removeLine(idx)"
-            />
-          </td>
-        </tr>
-
-        <tr v-if="modelValue.length === 0">
-          <td colspan="9" class="text-center py-6 text-medium-emphasis">
-            Belum ada item barang dalam pesanan pembelian.
-            <div class="mt-2" v-if="!readonly">
-              <v-btn size="small" color="primary" variant="tonal" @click="addLine">
-                Tambah Baris Pertama
-              </v-btn>
-            </div>
-          </td>
-        </tr>
-      </tbody>
-    </v-table>
+    <v-btn v-if="!readonly" variant="text" color="primary" prepend-icon="mdi-plus" class="text-none mt-2" @click="addLine">Tambah baris</v-btn>
   </div>
 </template>
 
 <style scoped>
-.deep-sage--text {
-  color: #344c40;
+.lines-table.editable {
+  min-width: 900px;
 }
 
-.bg-soft-sage {
-  background-color: #eaf3eb !important;
+.lines-table.editable td {
+  vertical-align: top;
 }
 
-.lines-table {
-  background-color: #ffffff;
+.col-seq {
+  width: 40px;
 }
 
-.line-input :deep(.v-field__input) {
-  padding-top: 4px;
-  padding-bottom: 4px;
-  min-height: 32px;
-  font-size: 0.875rem;
+.seq {
+  color: var(--erp-text-muted);
 }
 
-.text-right-input :deep(input) {
-  text-align: right;
+.editable .seq,
+.editable .col-total {
+  padding-top: 16px;
+}
+
+.col-qty {
+  width: 110px;
+}
+
+.col-uom {
+  width: 150px;
+}
+
+.col-price {
+  width: 150px;
+}
+
+.col-disc {
+  width: 100px;
+}
+
+.col-total {
+  width: 160px;
+}
+
+.col-action {
+  width: 52px;
+}
+
+.editable .col-action {
+  padding-top: 8px;
+}
+
+.empty-cell {
+  padding: 20px 12px !important;
+}
+
+.num-input :deep(input) {
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
 }
 </style>

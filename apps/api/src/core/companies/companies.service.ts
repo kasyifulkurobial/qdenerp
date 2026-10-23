@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { EntitlementsService } from '../licensing/entitlements.service';
 import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
 
@@ -13,6 +14,7 @@ export class CompaniesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /**
@@ -95,6 +97,8 @@ export class CompaniesService {
     });
 
     const newCompany = await this.prisma.$transaction(async (tx) => {
+      // Licensed company limit, checked under a lock in the same transaction as the insert
+      await this.entitlements.assertWithinUsageLimit(tx, 'maxCompanies');
       const company = await tx.company.create({
         data: {
           tenantId,
@@ -162,9 +166,10 @@ export class CompaniesService {
     if (dto.country) updateData.country = dto.country.toUpperCase();
     if (typeof dto.isActive === 'boolean') updateData.isActive = dto.isActive;
 
-    const updated = await this.prisma.company.update({
-      where: { id },
-      data: updateData,
+    const reactivating = dto.isActive === true && !company.isActive;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (reactivating) await this.entitlements.assertWithinUsageLimit(tx, 'maxCompanies');
+      return tx.company.update({ where: { id }, data: updateData });
     });
 
     await this.auditService.log({

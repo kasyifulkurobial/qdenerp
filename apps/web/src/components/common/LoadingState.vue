@@ -43,7 +43,7 @@ withDefaults(
   align-items: center;
   gap: 16px;
   padding: 0 16px;
-  border-bottom: 1px solid var(--erp-divider, #EEF1EC);
+  border-bottom: 1px solid var(--erp-divider);
 }
 
 .skeleton-cell {
@@ -51,9 +51,9 @@ withDefaults(
   border-radius: 4px;
   background: linear-gradient(
     90deg,
-    #F2F6F0 25%,
+    var(--erp-hover) 25%,
     #E4EAE3 37%,
-    #F2F6F0 63%
+    var(--erp-hover) 63%
   );
   background-size: 400% 100%;
   animation: skeleton-pulse 1.4s ease infinite;
@@ -65,6 +65,12 @@ withDefaults(
   }
   100% {
     background-position: 0 50%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
   }
 }
 </style>

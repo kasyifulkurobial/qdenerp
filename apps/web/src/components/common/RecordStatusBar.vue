@@ -24,7 +24,7 @@ const props = withDefaults(
     currentStatus: '',
     steps: undefined,
     stages: undefined,
-    cancelledTitle: 'DOKUMEN INI TELAH DIBATALKAN',
+    cancelledTitle: 'Dokumen ini dibatalkan',
   },
 );
 
@@ -45,59 +45,26 @@ const currentStepIndex = computed(() => {
 
 <template>
   <div class="status-container">
-    <!-- CANCELLED STATE BANNER -->
-    <div
-      v-if="effectiveStatus === 'CANCELLED'"
-      class="cancelled-banner d-flex align-center justify-space-between px-4 py-2 rounded-lg"
-    >
-      <div class="d-flex align-center">
-        <v-icon color="#D9534F" size="20" class="mr-2">mdi-cancel</v-icon>
-        <span class="font-weight-bold text-caption text-red-darken-3">
-          {{ cancelledTitle }}
-        </span>
-        <span v-if="cancelReason" class="text-caption text-grey-darken-2 ml-3">
-          Alasan: <em class="font-weight-medium">"{{ cancelReason }}"</em>
-        </span>
-      </div>
-      <v-chip size="x-small" color="#D9534F" variant="flat" class="text-white font-weight-bold">
-        Dibatalkan
-      </v-chip>
+    <div v-if="effectiveStatus === 'CANCELLED'" class="cancelled" role="status">
+      <v-icon icon="mdi-cancel" size="18" />
+      <span class="cancelled-title">{{ cancelledTitle }}</span>
+      <span v-if="cancelReason" class="cancelled-reason">Alasan: {{ cancelReason }}</span>
     </div>
 
-    <!-- ACTIVE WORKFLOW PROGRESS WIDGET -->
-    <div v-else class="workflow-ribbon d-flex align-center">
-      <template v-for="(step, idx) in effectiveSteps" :key="step.key">
-        <div
-          class="workflow-step d-flex align-center px-3 py-1 rounded-pill"
-          :class="{
-            'step-active': currentStepIndex === idx,
-            'step-completed': currentStepIndex > idx,
-            'step-upcoming': currentStepIndex < idx,
-          }"
-        >
-          <v-icon
-            size="16"
-            class="mr-1"
-            :color="currentStepIndex >= idx ? '#344C40' : '#8A9992'"
-          >
-            {{ currentStepIndex > idx ? 'mdi-check-circle' : (step.icon || 'mdi-circle-outline') }}
-          </v-icon>
-          <span class="step-label text-caption font-weight-medium">
-            {{ step.label }}
-          </span>
-        </div>
-
-        <!-- Arrow divider between steps -->
-        <v-icon
-          v-if="idx < steps.length - 1"
-          size="16"
-          color="#CCD7D0"
-          class="mx-1 step-arrow"
-        >
-          mdi-chevron-right
-        </v-icon>
-      </template>
-    </div>
+    <!-- Workflow steps: done (check), current (filled), upcoming; the state is spelled out for screen readers -->
+    <ol v-else class="steps" aria-label="Status dokumen">
+      <li
+        v-for="(step, idx) in effectiveSteps"
+        :key="step.key"
+        class="step"
+        :class="{ current: currentStepIndex === idx, done: currentStepIndex > idx }"
+        :aria-current="currentStepIndex === idx ? 'step' : undefined"
+      >
+        <v-icon :icon="currentStepIndex > idx ? 'mdi-check' : step.icon || 'mdi-circle-small'" size="15" />
+        <span>{{ step.label }}</span>
+        <span class="sr-only">{{ currentStepIndex > idx ? '(selesai)' : currentStepIndex === idx ? '(saat ini)' : '' }}</span>
+      </li>
+    </ol>
   </div>
 </template>
 
@@ -106,44 +73,71 @@ const currentStepIndex = computed(() => {
   width: 100%;
 }
 
-.cancelled-banner {
-  background-color: #FDEDED;
-  border: 1px solid #F5C6CB;
+.steps {
+  display: inline-flex;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-md);
+  overflow: hidden;
+  background-color: var(--erp-surface);
 }
 
-.workflow-ribbon {
-  background-color: #FAFAF6;
-  border: 1px solid var(--erp-border, #E4EAE3);
-  border-radius: 9999px;
-  padding: 4px 8px;
-  width: fit-content;
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--erp-text-muted);
+  border-right: 1px solid var(--erp-divider);
+  white-space: nowrap;
 }
 
-.workflow-step {
-  transition: all 0.2s ease-in-out;
+.step:last-child {
+  border-right: none;
 }
 
-.step-active {
-  background-color: #EAF3EB;
-  border: 1px solid #79A88B;
-  color: #344C40;
-  font-weight: 700;
+.step.done {
+  color: var(--erp-text-secondary);
 }
 
-.step-completed {
-  color: #344C40;
+.step.current {
+  background-color: var(--erp-primary-soft);
+  color: var(--erp-text-primary);
+  font-weight: 600;
 }
 
-.step-upcoming {
-  color: #8A9992;
-  opacity: 0.8;
+.cancelled {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 12px;
+  border-radius: var(--erp-radius-md);
+  background-color: var(--erp-status-error-bg);
+  color: var(--erp-status-error);
+  font-size: 13px;
 }
 
-.step-label {
-  line-height: 1.2;
+.cancelled-title {
+  font-weight: 600;
 }
 
-.step-arrow {
-  opacity: 0.6;
+.cancelled-reason {
+  color: var(--erp-text-secondary);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 </style>

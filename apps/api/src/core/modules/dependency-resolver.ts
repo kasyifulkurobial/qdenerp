@@ -88,7 +88,7 @@ export class DependencyResolver {
     targetModuleId: string,
     installedActiveIds: Set<string>,
     catalog: Map<string, ModuleManifest>,
-    tenantEdition: string,
+    isEntitled: (manifest: ModuleManifest) => boolean,
   ): ModuleInstallationPlan {
     const target = catalog.get(targetModuleId);
     if (!target) {
@@ -138,21 +138,22 @@ export class DependencyResolver {
       }
     }
 
-    const requiresEnterprise = target.edition === 'enterprise';
-    const isEntitled = !requiresEnterprise || tenantEdition === 'enterprise';
-
-    if (!isEntitled) {
-      warnings.push(`Modul "${target.name}" memerlukan edisi Enterprise. Tenant saat ini memiliki edisi "${tenantEdition}".`);
+    // Every module the plan would install (target and dependencies) must be entitled by the verified license
+    const requiresEnterprise = order.some((id) => catalog.get(id)!.edition === 'enterprise');
+    const notEntitled = dependenciesToInstall.map((id) => catalog.get(id)!).filter((m) => !isEntitled(m));
+    for (const m of notEntitled) {
+      warnings.push(`Modul "${m.name}" memerlukan edisi Enterprise dengan hak modul "${m.id}" pada lisensi aktif.`);
     }
+    const entitled = notEntitled.length === 0;
 
     return {
       moduleId: target.id,
       moduleName: target.name,
       dependenciesToInstall,
       alreadyInstalledDependencies,
-      canInstall: isEntitled,
+      canInstall: entitled,
       requiresEnterprise,
-      isEntitled,
+      isEntitled: entitled,
       warnings: warnings.length > 0 ? warnings : undefined,
     };
   }

@@ -11,7 +11,13 @@ import PurchaseOrderLines, { type EditablePurchaseOrderLine } from './PurchaseOr
 import CancelPurchaseOrderModal from './CancelPurchaseOrderModal.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
+import EmptyState from '@/components/common/EmptyState.vue';
+import PageHeader from '@/components/common/PageHeader.vue';
 import { purchaseApiService } from '@/features/purchase/api/purchase.service';
+import { useOrderStockButtons } from '@/features/inventory/composables/useInventorySmartButtons';
+import { useOrderInvoiceButtons } from '@/features/invoicing/composables/useInvoicingSmartButtons';
+import { usePurchaseOrderMatchButtons } from '@/features/accounting/composables/useAccountingSmartButtons';
+import CreateOrderInvoiceDialog from '@/features/invoicing/components/CreateOrderInvoiceDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -22,6 +28,27 @@ const authStore = useAuthStore();
 
 const orderId = computed(() => route.params.id as string);
 const order = computed(() => purchaseStore.currentOrder);
+
+// Receipt Smart Button (inert when Inventory is not installed)
+const stock = useOrderStockButtons(
+  'purchase',
+  computed(() => order.value?.id),
+  computed(() => order.value?.status),
+);
+
+// Vendor Bills Smart Button (inert when Invoicing is not installed)
+const billing = useOrderInvoiceButtons(
+  'purchase',
+  computed(() => order.value?.id),
+  computed(() => order.value?.status),
+);
+const billDialogOpen = ref(false);
+
+// Three-way matching status from the Accounting module (inert when not installed)
+const matching = usePurchaseOrderMatchButtons(
+  computed(() => order.value?.id),
+  computed(() => billing.summary.value),
+);
 
 // Dialogs
 const isConfirmDialogOpen = ref(false);
@@ -38,9 +65,8 @@ const canCreate = computed(() => authStore.hasPermission('purchase.create'));
 
 const documentStages: DocumentStage[] = [
   { key: 'DRAFT', label: 'Draf RFQ', icon: 'mdi-file-document-edit-outline' },
-  { key: 'RFQ_SENT', label: 'RFQ Terkirim', icon: 'mdi-send-check-outline' },
-  { key: 'CONFIRMED', label: 'Pesanan (PO)', icon: 'mdi-check-decagram-outline' },
-  { key: 'CANCELLED', label: 'Dibatalkan', icon: 'mdi-cancel' },
+  { key: 'RFQ_SENT', label: 'RFQ terkirim', icon: 'mdi-send-check-outline' },
+  { key: 'CONFIRMED', label: 'Pesanan pembelian', icon: 'mdi-check-decagram-outline' },
 ];
 
 onMounted(async () => {
@@ -70,6 +96,12 @@ async function loadOrder() {
 const isRfq = computed(() => {
   return order.value?.status === 'DRAFT' || order.value?.status === 'RFQ_SENT';
 });
+
+const headerSubtitle = computed(() =>
+  order.value
+    ? `${isRfq.value ? 'Permintaan penawaran (RFQ)' : 'Pesanan pembelian'} ke ${order.value.vendorNameSnapshot}, tanggal ${formatDate(order.value.orderDate)}`
+    : '',
+);
 
 const readonlyLines = computed<EditablePurchaseOrderLine[]>(() => {
   if (!order.value?.lines) return [];
@@ -108,32 +140,19 @@ const smartButtons = computed<SmartButtonConfig[]>(() => {
       id: 'alternatives',
       label: 'Alternatif RFQ',
       icon: 'mdi-compare-horizontal',
-      count: 2, // Grouped comparison
+      // The group size is not loaded here; the button shows its label without a count
+      count: null,
       targetPath: `/purchase/comparison/${order.value.alternativeGroupId}`,
-      tooltip: 'Bandingkan penawaran vendor side-by-side',
+      tooltip: 'Bandingkan harga penawaran vendor dalam grup ini',
     });
   }
 
-  // Future Integration Smart Buttons (Strictly per Phase 9 Guidelines: no fake records, clearly disabled)
-  buttons.push({
-    id: 'receipts',
-    label: 'Penerimaan',
-    icon: 'mdi-package-variant-closed',
-    count: 0,
-    disabled: true,
-    disabledReason: 'Integrasi modul Inventori (Goods Receipt) akan hadir pada Fase 11',
-    tooltip: 'Penerimaan barang fisik dari pemasok',
-  });
+  // Goods receipts from the Inventory module (real linked records)
+  buttons.push(...stock.buttons.value);
 
-  buttons.push({
-    id: 'bills',
-    label: 'Tagihan Vendor',
-    icon: 'mdi-receipt-text-outline',
-    count: 0,
-    disabled: true,
-    disabledReason: 'Integrasi modul Tagihan & Akuntansi (Vendor Bill) akan hadir pada Fase 10',
-    tooltip: 'Faktur tagihan vendor dan pencocokan 3-way matching',
-  });
+  // Vendor bills from the Invoicing module (real linked records)
+  buttons.push(...billing.buttons.value);
+  buttons.push(...matching.value);
 
   return buttons;
 });
@@ -172,7 +191,7 @@ function navigateToEdit() {
     moduleId: 'purchase',
     viewId: 'order-edit',
     recordId: order.value.id,
-    title: `Edit ${order.value.documentNumber}`,
+    title: `Ubah ${order.value.documentNumber}`,
     icon: 'mdi-pencil',
     path: `/purchase/orders/${order.value.id}/edit`,
     closable: true,
@@ -256,272 +275,182 @@ function printDocumentPdf() {
 </script>
 
 <template>
-  <div class="purchase-order-detail pa-6">
-    <LoadingState v-if="purchaseStore.isLoading && !order" message="Memuat dokumen pembelian..." />
+  <div class="wp-page pa-4 pa-md-6">
+    <LoadingState v-if="purchaseStore.isLoading && !order" :rows="5" :columns="4" />
+    <EmptyState
+      v-else-if="!order && purchaseStore.error"
+      icon="mdi-alert-circle-outline"
+      title="Dokumen tidak dapat dimuat"
+      :description="purchaseStore.error"
+    />
 
     <template v-else-if="order">
-      <!-- Top Action Ribbon -->
-      <div class="d-flex flex-wrap align-center justify-space-between gap-3 mb-4 pb-4 border-b">
-        <!-- Left: Action Buttons -->
-        <div class="d-flex flex-wrap align-center gap-2">
-          <!-- Edit Action -->
+      <PageHeader :title="order.documentNumber" :subtitle="headerSubtitle">
+        <template #actions>
           <v-btn
-            v-if="canUpdate && (order.status === 'DRAFT' || order.status === 'RFQ_SENT')"
+            v-if="canUpdate && isRfq"
             color="primary"
-            variant="flat"
+            variant="outlined"
             prepend-icon="mdi-pencil-outline"
-            class="text-none font-weight-medium shadow-sm"
+            class="text-none"
             @click="navigateToEdit"
           >
-            Edit Dokumen
+            Ubah
           </v-btn>
-
-          <!-- Mark As Sent Action -->
           <v-btn
             v-if="canUpdate && order.status === 'DRAFT'"
-            color="info"
-            variant="tonal"
+            color="primary"
+            variant="outlined"
             prepend-icon="mdi-send-outline"
-            class="text-none font-weight-medium"
+            class="text-none"
             :loading="purchaseStore.isLoading"
             @click="handleMarkAsSent"
           >
-            Tandai RFQ Terkirim
+            Tandai RFQ terkirim
           </v-btn>
-
-          <!-- Confirm Order Action -->
           <v-btn
-            v-if="canConfirm && (order.status === 'DRAFT' || order.status === 'RFQ_SENT')"
-            color="success"
-            variant="flat"
+            v-if="canConfirm && isRfq"
+            color="primary"
+            elevation="0"
             prepend-icon="mdi-check-decagram-outline"
-            class="text-none font-weight-medium shadow-sm"
+            class="text-none"
             @click="isConfirmDialogOpen = true"
           >
-            Konfirmasi Pesanan (PO)
+            Konfirmasi pesanan
           </v-btn>
-
-          <!-- Create Alternative RFQ -->
           <v-btn
-            v-if="canCreate && (order.status === 'DRAFT' || order.status === 'RFQ_SENT')"
+            v-if="billing.canInvoice.value"
+            color="primary"
+            elevation="0"
+            prepend-icon="mdi-file-document-plus-outline"
+            class="text-none"
+            @click="billDialogOpen = true"
+          >
+            Buat tagihan
+          </v-btn>
+          <v-btn
+            v-if="stock.canGenerate.value"
+            variant="outlined"
+            color="primary"
+            prepend-icon="mdi-tray-arrow-down"
+            class="text-none"
+            :loading="stock.generating.value"
+            @click="stock.generate"
+          >
+            Buat penerimaan
+          </v-btn>
+          <v-btn
+            v-if="canCreate && isRfq"
             variant="outlined"
             color="primary"
             prepend-icon="mdi-content-copy"
-            class="text-none font-weight-medium"
+            class="text-none"
             @click="handleOpenAlternative"
           >
-            Buat Alternatif RFQ
+            Buat alternatif
           </v-btn>
-
-          <!-- Compare Prices if in alternative group -->
           <v-btn
             v-if="order.alternativeGroupId"
+            variant="outlined"
             color="primary"
-            variant="tonal"
             prepend-icon="mdi-compare-horizontal"
-            class="text-none font-weight-medium"
+            class="text-none"
             @click="navigateToComparison"
           >
-            Bandingkan Penawaran
+            Bandingkan penawaran
           </v-btn>
-
-          <!-- Print PDF Action -->
-          <v-btn
-            variant="outlined"
-            color="secondary"
-            prepend-icon="mdi-printer-outline"
-            class="text-none font-weight-medium"
-            @click="printDocumentPdf"
-          >
-            Cetak {{ isRfq ? 'RFQ' : 'Purchase Order' }} (PDF)
+          <v-btn variant="text" color="primary" prepend-icon="mdi-printer-outline" class="text-none" @click="printDocumentPdf">
+            PDF {{ isRfq ? 'RFQ' : 'pesanan' }}
           </v-btn>
-
-          <!-- Cancel Action -->
           <v-btn
             v-if="canCancel && order.status !== 'CANCELLED'"
             color="error"
             variant="text"
             prepend-icon="mdi-cancel"
-            class="text-none font-weight-medium"
+            class="text-none"
             @click="handleOpenCancel"
           >
             Batalkan
           </v-btn>
-        </div>
+        </template>
+      </PageHeader>
 
-        <!-- Right: Status Bar -->
+      <div class="status-row mb-4">
         <RecordStatusBar
           :status="order.status"
           :steps="documentStages"
           :cancel-reason="order.cancelReason"
           :cancelled-at="order.cancelledAt"
+          cancelled-title="Dokumen pembelian ini dibatalkan"
         />
       </div>
 
-      <!-- Main Document Paper -->
-      <v-card elevation="0" border rounded="lg" class="pa-6 document-paper mb-6">
-        <!-- Smart Buttons Bar -->
-        <div class="d-flex justify-end mb-4">
-          <RecordSmartButtons :items="smartButtons" />
-        </div>
+      <v-alert v-if="purchaseStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ purchaseStore.error }}</v-alert>
+      <v-alert v-if="stock.error.value" type="warning" variant="tonal" density="compact" class="mb-4">{{ stock.error.value }}</v-alert>
 
-        <!-- Title & Document Number -->
-        <div class="d-flex justify-space-between align-start mb-6">
-          <div>
-            <span class="text-caption font-weight-bold text-uppercase text-medium-emphasis">
-              {{ isRfq ? 'Permintaan Penawaran Harga (RFQ)' : 'Surat Pesanan Pembelian Resmi (Purchase Order)' }}
-            </span>
-            <h1 class="text-h4 font-weight-bold deep-sage--text mt-1">
-              {{ order.documentNumber }}
-            </h1>
-          </div>
+      <RecordSmartButtons :items="smartButtons" />
 
-          <div class="text-right">
-            <div class="text-caption text-medium-emphasis">Tanggal Dokumen</div>
-            <div class="font-weight-medium text-body-1">{{ formatDate(order.orderDate) }}</div>
-            <div v-if="order.expectedArrivalDate" class="text-caption text-medium-emphasis mt-1">
-              Perkiraan Tiba: <strong>{{ formatDate(order.expectedArrivalDate) }}</strong>
+      <div class="wp-card">
+        <section class="wp-doc-section" aria-label="Informasi dokumen">
+          <dl class="wp-facts">
+            <div><dt>Vendor</dt><dd>{{ order.vendorNameSnapshot }}</dd></div>
+            <div v-if="order.vendorAddressSnapshot" class="span-2"><dt>Alamat</dt><dd class="pre">{{ order.vendorAddressSnapshot }}</dd></div>
+            <div v-if="order.vendorPhoneSnapshot"><dt>Telepon</dt><dd>{{ order.vendorPhoneSnapshot }}</dd></div>
+            <div v-if="order.vendorEmailSnapshot"><dt>Email</dt><dd>{{ order.vendorEmailSnapshot }}</dd></div>
+            <div><dt>Referensi vendor</dt><dd>{{ order.vendorReference || '—' }}</dd></div>
+            <div><dt>Tanggal dokumen</dt><dd>{{ formatDate(order.orderDate) }}</dd></div>
+            <div><dt>Perkiraan tiba</dt><dd>{{ formatDate(order.expectedArrivalDate) }}</dd></div>
+            <div><dt>Mata uang</dt><dd>{{ order.currencyCode }}</dd></div>
+            <div><dt>Dibuat oleh</dt><dd>{{ order.creatorName || 'Sistem' }}</dd></div>
+            <div v-if="order.confirmedAt"><dt>Dikonfirmasi</dt><dd>{{ formatDate(order.confirmedAt) }}</dd></div>
+            <div v-if="order.cancelledAt"><dt>Dibatalkan</dt><dd>{{ formatDate(order.cancelledAt) }}</dd></div>
+          </dl>
+        </section>
+
+        <section class="wp-doc-section" aria-labelledby="po-lines">
+          <h2 id="po-lines" class="wp-doc-section-title">Barang dan jasa</h2>
+          <PurchaseOrderLines :model-value="readonlyLines" readonly />
+          <dl class="doc-totals">
+            <div><dt>Subtotal</dt><dd>{{ formatIdr(order.subtotal) }}</dd></div>
+            <div v-if="Number(order.discountTotal) > 0"><dt>Diskon</dt><dd>− {{ formatIdr(order.discountTotal) }}</dd></div>
+            <div class="grand"><dt>Total</dt><dd>{{ formatIdr(order.totalAmount) }}</dd></div>
+          </dl>
+        </section>
+
+        <section v-if="order.notes || order.termsAndConditions" class="wp-doc-section" aria-labelledby="po-notes">
+          <h2 id="po-notes" class="wp-doc-section-title">Catatan dan syarat</h2>
+          <div class="notes-grid">
+            <div v-if="order.notes" class="info-group">
+              <span class="info-label">Catatan</span>
+              <p class="info-value pre mb-0">{{ order.notes }}</p>
+            </div>
+            <div v-if="order.termsAndConditions" class="info-group">
+              <span class="info-label">Syarat dan ketentuan</span>
+              <p class="info-value pre mb-0">{{ order.termsAndConditions }}</p>
             </div>
           </div>
-        </div>
+        </section>
+      </div>
 
-        <!-- Vendor & Contract Details Card -->
-        <v-row class="mb-6">
-          <v-col cols="12" md="6">
-            <v-card elevation="0" border rounded="lg" class="pa-4 bg-light-ivory h-100">
-              <div class="text-caption font-weight-bold text-uppercase text-medium-emphasis mb-2">
-                Pemasok / Rekanan Terdaftar
-              </div>
-              <div class="text-subtitle-1 font-weight-bold deep-sage--text">
-                {{ order.vendorNameSnapshot }}
-              </div>
-              <div v-if="order.vendorAddressSnapshot" class="text-body-2 text-medium-emphasis mt-1">
-                <v-icon size="16" class="mr-1">mdi-map-marker-outline</v-icon>
-                {{ order.vendorAddressSnapshot }}
-              </div>
-              <div v-if="order.vendorPhoneSnapshot" class="text-body-2 text-medium-emphasis mt-1">
-                <v-icon size="16" class="mr-1">mdi-phone-outline</v-icon>
-                {{ order.vendorPhoneSnapshot }}
-              </div>
-              <div v-if="order.vendorEmailSnapshot" class="text-body-2 text-medium-emphasis mt-1">
-                <v-icon size="16" class="mr-1">mdi-email-outline</v-icon>
-                {{ order.vendorEmailSnapshot }}
-              </div>
-            </v-card>
-          </v-col>
+      <CreateOrderInvoiceDialog
+        v-model="billDialogOpen"
+        kind="purchase"
+        :order-id="order.id"
+        :order-total="String(order.totalAmount)"
+        @created="billing.refresh"
+      />
 
-          <v-col cols="12" md="6">
-            <v-card elevation="0" border rounded="lg" class="pa-4 bg-light-ivory h-100">
-              <div class="text-caption font-weight-bold text-uppercase text-medium-emphasis mb-2">
-                Referensi & Status Pengesahan
-              </div>
-
-              <div class="d-flex justify-space-between text-body-2 mb-1">
-                <span class="text-medium-emphasis">Ref. Pemasok:</span>
-                <span class="font-weight-medium">{{ order.vendorReference || '—' }}</span>
-              </div>
-
-              <div class="d-flex justify-space-between text-body-2 mb-1">
-                <span class="text-medium-emphasis">Mata Uang:</span>
-                <span class="font-weight-medium">{{ order.currencyCode }}</span>
-              </div>
-
-              <div class="d-flex justify-space-between text-body-2 mb-1">
-                <span class="text-medium-emphasis">Diterbitkan Oleh:</span>
-                <span class="font-weight-medium">{{ order.creatorName || 'Sistem ERP' }}</span>
-              </div>
-
-              <div v-if="order.confirmedAt" class="d-flex justify-space-between text-body-2 mb-1 text-success">
-                <span>Disahkan Pada:</span>
-                <span class="font-weight-bold">{{ formatDate(order.confirmedAt) }}</span>
-              </div>
-
-              <div v-if="order.cancelledAt" class="d-flex justify-space-between text-body-2 mb-1 text-error">
-                <span>Dibatalkan Pada:</span>
-                <span class="font-weight-bold">{{ formatDate(order.cancelledAt) }}</span>
-              </div>
-              <div v-if="order.cancelReason" class="text-caption text-error mt-1">
-                Alasan: "{{ order.cancelReason }}"
-              </div>
-            </v-card>
-          </v-col>
-        </v-row>
-
-        <!-- Order Items Table -->
-        <div class="mb-6">
-          <PurchaseOrderLines
-            :model-value="readonlyLines"
-            readonly
-          />
-        </div>
-
-        <!-- Notes & Authoritative Calculations -->
-        <v-row>
-          <v-col cols="12" md="7">
-            <div v-if="order.notes" class="mb-4">
-              <div class="text-caption font-weight-bold text-uppercase text-medium-emphasis mb-1">
-                Catatan Tambahan
-              </div>
-              <p class="text-body-2 text-medium-emphasis white-space-pre">
-                {{ order.notes }}
-              </p>
-            </div>
-
-            <div v-if="order.termsAndConditions">
-              <div class="text-caption font-weight-bold text-uppercase text-medium-emphasis mb-1">
-                Syarat & Ketentuan Pembelian
-              </div>
-              <p class="text-body-2 text-medium-emphasis white-space-pre">
-                {{ order.termsAndConditions }}
-              </p>
-            </div>
-          </v-col>
-
-          <v-col cols="12" md="5">
-            <v-card elevation="0" border rounded="lg" class="pa-4 bg-soft-sage">
-              <div class="text-subtitle-2 font-weight-bold deep-sage--text mb-3">
-                Total Nilai Transaksi
-              </div>
-
-              <div class="d-flex justify-space-between text-body-2 mb-2">
-                <span class="text-medium-emphasis">Subtotal:</span>
-                <span class="font-weight-medium">{{ formatIdr(order.subtotal) }}</span>
-              </div>
-
-              <div v-if="Number(order.discountTotal) > 0" class="d-flex justify-space-between text-body-2 mb-2 text-error">
-                <span>Total Diskon:</span>
-                <span>- {{ formatIdr(order.discountTotal) }}</span>
-              </div>
-
-              <v-divider class="my-3" />
-
-              <div class="d-flex justify-space-between align-center">
-                <span class="text-subtitle-1 font-weight-bold deep-sage--text">
-                  TOTAL AKHIR:
-                </span>
-                <span class="text-h6 font-weight-bold deep-sage--text">
-                  {{ formatIdr(order.totalAmount) }}
-                </span>
-              </div>
-            </v-card>
-          </v-col>
-        </v-row>
-      </v-card>
-
-      <!-- Confirmation Dialog for Confirming Order -->
       <ConfirmDialog
         v-model="isConfirmDialogOpen"
-        title="Konfirmasi Pesanan Pembelian (PO)?"
-        message="Dokumen ini akan disahkan menjadi Purchase Order resmi yang mengikat bagi pengadaan barang dari vendor."
-        confirm-text="Ya, Sahkan PO"
+        title="Konfirmasi pesanan pembelian?"
+        message="RFQ ini menjadi pesanan pembelian resmi yang mengikat pengadaan barang dari vendor."
+        confirm-text="Konfirmasi pesanan"
         cancel-text="Batal"
-        color="success"
-        icon="mdi-check-decagram"
+        icon="mdi-check-decagram-outline"
         :loading="purchaseStore.isLoading"
         @confirm="handleConfirmOrder"
       />
 
-      <!-- Cancel Confirmation Modal -->
       <CancelPurchaseOrderModal
         v-model="isCancelModalOpen"
         :document-number="order.documentNumber"
@@ -529,56 +458,47 @@ function printDocumentPdf() {
         @confirm="handleConfirmCancel"
       />
 
-      <!-- Create Alternative RFQ Dialog -->
       <v-dialog v-model="isAlternativeDialogOpen" max-width="500" persistent>
-        <v-card class="pa-4 rounded-lg">
-          <h3 class="text-subtitle-1 font-weight-bold deep-sage--text mb-2">
-            Buat Permintaan Penawaran Alternatif
-          </h3>
-          <p class="text-caption text-medium-emphasis mb-4">
-            Salin kebutuhan barang dari {{ order.documentNumber }} untuk dimintakan penawaran harga kepada vendor lain.
-          </p>
-
-          <v-select
-            v-model="targetVendorId"
-            :items="vendorOptions"
-            item-title="displayName"
-            item-value="id"
-            label="Pilih Vendor Alternatif *"
-            placeholder="Pilih rekanan vendor..."
-            variant="outlined"
-            density="comfortable"
-            class="mb-3"
-          />
-
-          <v-textarea
-            v-model="alternativeNotes"
-            label="Catatan Khusus Penawaran Alternatif"
-            placeholder="Catatan pembanding harga..."
-            rows="2"
-            variant="outlined"
-            density="comfortable"
-          />
-
-          <div class="d-flex justify-end gap-2 mt-4">
-            <v-btn
-              variant="text"
-              class="text-none"
-              @click="isAlternativeDialogOpen = false"
-            >
-              Batal
-            </v-btn>
+        <v-card>
+          <v-card-title class="dialog-title">Buat RFQ alternatif</v-card-title>
+          <v-card-text>
+            <p class="wp-hint mb-4">
+              Baris barang dari {{ order.documentNumber }} disalin ke draf RFQ baru untuk vendor lain, sehingga harganya dapat dibandingkan.
+            </p>
+            <v-autocomplete
+              v-model="targetVendorId"
+              :items="vendorOptions"
+              item-title="displayName"
+              item-value="id"
+              label="Vendor alternatif *"
+              variant="outlined"
+              density="comfortable"
+              class="mb-2"
+            />
+            <v-textarea
+              v-model="alternativeNotes"
+              label="Catatan"
+              rows="2"
+              auto-grow
+              variant="outlined"
+              density="comfortable"
+              hide-details
+            />
+          </v-card-text>
+          <v-card-actions class="px-6 pb-4">
+            <v-spacer />
+            <v-btn variant="text" class="text-none" @click="isAlternativeDialogOpen = false">Batal</v-btn>
             <v-btn
               color="primary"
               variant="flat"
-              class="text-none font-weight-medium"
+              class="text-none"
               :disabled="!targetVendorId"
               :loading="purchaseStore.isLoading"
               @click="handleCreateAlternative"
             >
-              Buat Draf Alternatif
+              Buat draf alternatif
             </v-btn>
-          </div>
+          </v-card-actions>
         </v-card>
       </v-dialog>
     </template>
@@ -586,36 +506,60 @@ function printDocumentPdf() {
 </template>
 
 <style scoped>
-.purchase-order-detail {
-  background-color: var(--color-background-primary, #fafaf6);
-  min-height: 100%;
+.status-row {
+  overflow-x: auto;
 }
 
-.document-paper {
-  background-color: #ffffff;
+.span-2 {
+  grid-column: span 2;
 }
 
-.bg-light-ivory {
-  background-color: #fbfbf8;
+@media (max-width: 600px) {
+  .span-2 {
+    grid-column: auto;
+  }
 }
 
-.bg-soft-sage {
-  background-color: #eaf3eb !important;
-}
-
-.deep-sage--text {
-  color: #344c40;
-}
-
-.gap-2 {
-  gap: 8px;
-}
-
-.gap-3 {
-  gap: 12px;
-}
-
-.white-space-pre {
+.pre {
   white-space: pre-line;
+}
+
+.notes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px 24px;
+}
+
+.dialog-title {
+  font-size: var(--erp-fs-section);
+  font-weight: 600;
+  padding: 20px 24px 8px;
+}
+
+.doc-totals {
+  margin: 16px 0 0 auto;
+  max-width: 360px;
+}
+
+.doc-totals div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--erp-text-secondary);
+}
+
+.doc-totals dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--erp-text-primary);
+}
+
+.doc-totals .grand {
+  border-top: 1px solid var(--erp-divider);
+  padding-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
 }
 </style>

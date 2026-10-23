@@ -1,0 +1,249 @@
+import {
+  BadRequestException,
+  Body,
+  CanActivate,
+  Controller,
+  ExecutionContext,
+  ForbiddenException,
+  Get,
+  Injectable,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Response } from 'express';
+import { PrismaService } from '../../core/prisma/prisma.service';
+import { AuthGuard } from '../../core/auth/guards/auth.guard';
+import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
+import { CurrentUser, type AuthenticatedRequestUser } from '../../core/auth/decorators/current-user.decorator';
+import { RequirePermissions } from '../../core/auth/decorators/require-permissions.decorator';
+import { INVOICING_MODULE_ID } from './invoicing.constants';
+import { InvoicesService, InvoicingActor } from './invoices.service';
+import { PaymentsService } from './payments.service';
+import { OrderInvoicingService } from './order-invoicing.service';
+import { InvoicingReportsService } from './invoicing-reports.service';
+import { InvoicingPdfService } from './invoicing-pdf.service';
+import {
+  CancelDto,
+  CreateFromPurchaseOrderDto,
+  CreateFromSalesOrderDto,
+  CreateInvoiceDto,
+  CreatePaymentJournalDto,
+  QueryInvoicesDto,
+  QueryPaymentsDto,
+  RegisterPaymentDto,
+  UpdateAccountDto,
+  UpdateInvoiceDto,
+  VersionDto,
+} from './dto/invoicing.dto';
+
+/** Rejects every invoicing request while the module is not installed for the tenant. Runs after AuthGuard. */
+@Injectable()
+export class InvoicingActiveGuard implements CanActivate {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const user = context.switchToHttp().getRequest().user as AuthenticatedRequestUser | undefined;
+    if (!user) throw new ForbiddenException('Akses ditolak: Autentikasi diperlukan');
+    const inst = await this.prisma.moduleInstallation.findUnique({
+      where: { tenantId_moduleId: { tenantId: user.tenantId, moduleId: INVOICING_MODULE_ID } },
+      select: { status: true },
+    });
+    if (inst?.status !== 'INSTALLED') throw new ForbiddenException('Modul Invoicing belum dipasang atau sedang dinonaktifkan pada tenant ini.');
+    return true;
+  }
+}
+
+function actor(user: AuthenticatedRequestUser): InvoicingActor {
+  if (!user?.activeCompanyId) throw new BadRequestException('Konteks perusahaan aktif tidak ditemukan dalam sesi login Anda.');
+  return { tenantId: user.tenantId, companyId: user.activeCompanyId, userId: user.id ?? null };
+}
+
+function sendPdf(res: Response, file: { buffer: Buffer; filename: string }) {
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `inline; filename="${file.filename}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.end(file.buffer);
+}
+
+const uuid = new ParseUUIDPipe();
+
+@Controller('invoicing')
+@UseGuards(AuthGuard, PermissionsGuard, InvoicingActiveGuard)
+export class InvoicingController {
+  constructor(
+    private readonly invoices: InvoicesService,
+    private readonly payments: PaymentsService,
+    private readonly orders: OrderInvoicingService,
+    private readonly reports: InvoicingReportsService,
+    private readonly pdf: InvoicingPdfService,
+  ) {}
+
+  // -------------------------------------------------------------
+  // OVERVIEW & REPORTS
+  // -------------------------------------------------------------
+
+  @Get('overview')
+  @RequirePermissions('invoicing.read')
+  overview(@CurrentUser() user: AuthenticatedRequestUser) {
+    return this.reports.overview(actor(user));
+  }
+
+  @Get('reports/partner-balances')
+  @RequirePermissions('invoicing.reports.read')
+  partnerBalances(@CurrentUser() user: AuthenticatedRequestUser, @Query('side') side?: string) {
+    return this.reports.partnerBalances(actor(user), side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER');
+  }
+
+  // -------------------------------------------------------------
+  // DOCUMENTS (invoices, bills, credit notes)
+  // -------------------------------------------------------------
+
+  @Get('invoices')
+  @RequirePermissions('invoicing.read')
+  list(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryInvoicesDto) {
+    return this.invoices.list(actor(user), q);
+  }
+
+  @Get('invoices/:id')
+  @RequirePermissions('invoicing.read')
+  get(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.invoices.get(actor(user), id);
+  }
+
+  @Post('invoices')
+  @RequirePermissions('invoicing.create')
+  create(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateInvoiceDto) {
+    return this.invoices.create(actor(user), dto);
+  }
+
+  @Put('invoices/:id')
+  @RequirePermissions('invoicing.update')
+  update(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: UpdateInvoiceDto) {
+    return this.invoices.update(actor(user), id, dto);
+  }
+
+  @Post('invoices/:id/post')
+  @RequirePermissions('invoicing.post')
+  post(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: VersionDto) {
+    return this.invoices.post(actor(user), id, dto.version);
+  }
+
+  @Post('invoices/:id/cancel')
+  @RequirePermissions('invoicing.cancel')
+  cancel(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: CancelDto) {
+    return this.invoices.cancel(actor(user), id, dto);
+  }
+
+  @Post('invoices/:id/credit-note')
+  @RequirePermissions('invoicing.create')
+  creditNote(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.invoices.createCreditNote(actor(user), id);
+  }
+
+  @Get('invoices/:id/pdf')
+  @RequirePermissions('invoicing.read')
+  async invoicePdf(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Res() res: Response) {
+    sendPdf(res, await this.pdf.invoicePdf(actor(user), id));
+  }
+
+  // -------------------------------------------------------------
+  // PAYMENTS
+  // -------------------------------------------------------------
+
+  @Get('payments')
+  @RequirePermissions('invoicing.payments.read')
+  listPayments(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryPaymentsDto) {
+    return this.payments.list(actor(user), q);
+  }
+
+  @Get('payments/:id')
+  @RequirePermissions('invoicing.payments.read')
+  getPayment(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.payments.get(actor(user), id);
+  }
+
+  @Post('payments')
+  @RequirePermissions('invoicing.payments.register')
+  registerPayment(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: RegisterPaymentDto) {
+    return this.payments.register(actor(user), dto);
+  }
+
+  @Post('payments/:id/cancel')
+  @RequirePermissions('invoicing.cancel', 'invoicing.payments.register')
+  cancelPayment(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: CancelDto) {
+    return this.payments.cancel(actor(user), id, dto);
+  }
+
+  @Get('payments/:id/pdf')
+  @RequirePermissions('invoicing.payments.read')
+  async paymentPdf(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Res() res: Response) {
+    sendPdf(res, await this.pdf.paymentPdf(actor(user), id));
+  }
+
+  // -------------------------------------------------------------
+  // SALES / PURCHASE / CONTACT INTEGRATION
+  // -------------------------------------------------------------
+
+  @Get('integrations/sales-orders/:id')
+  @RequirePermissions('invoicing.read')
+  salesOrderSummary(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.orders.orderSummary(actor(user), 'sales', id);
+  }
+
+  @Post('integrations/sales-orders/:id/invoice')
+  @RequirePermissions('invoicing.create')
+  invoiceSalesOrder(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: CreateFromSalesOrderDto) {
+    return this.orders.fromSalesOrder(actor(user), id, dto);
+  }
+
+  @Get('integrations/purchase-orders/:id')
+  @RequirePermissions('invoicing.read')
+  purchaseOrderSummary(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.orders.orderSummary(actor(user), 'purchase', id);
+  }
+
+  @Post('integrations/purchase-orders/:id/bill')
+  @RequirePermissions('invoicing.create')
+  billPurchaseOrder(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: CreateFromPurchaseOrderDto) {
+    return this.orders.fromPurchaseOrder(actor(user), id, dto);
+  }
+
+  @Get('integrations/contacts/:id')
+  @RequirePermissions('invoicing.read')
+  contactSummary(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.orders.contactSummary(actor(user), id);
+  }
+
+  // -------------------------------------------------------------
+  // CONFIGURATION
+  // -------------------------------------------------------------
+
+  @Get('accounts')
+  @RequirePermissions('invoicing.read')
+  accounts(@CurrentUser() user: AuthenticatedRequestUser) {
+    return this.reports.accounts(actor(user));
+  }
+
+  @Put('accounts/:id')
+  @RequirePermissions('invoicing.manage')
+  renameAccount(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: UpdateAccountDto) {
+    return this.reports.renameAccount(actor(user), id, dto);
+  }
+
+  @Get('journals')
+  @RequirePermissions('invoicing.read')
+  journals(@CurrentUser() user: AuthenticatedRequestUser) {
+    return this.reports.journals(actor(user));
+  }
+
+  @Post('journals')
+  @RequirePermissions('invoicing.manage')
+  createJournal(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreatePaymentJournalDto) {
+    return this.reports.createPaymentJournal(actor(user), dto);
+  }
+}

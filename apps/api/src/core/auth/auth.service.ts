@@ -8,6 +8,7 @@ import {
 import { randomBytes, createHash } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { EntitlementsService } from '../licensing/entitlements.service';
 import { PasswordUtil } from './utils/password.util';
 import { LoginDto } from './dto/login.dto';
 import { AuthSessionResponse } from '@nusa-erp/core-manifest';
@@ -29,6 +30,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   private checkRateLimit(key: string) {
@@ -291,7 +293,8 @@ export class AuthService {
         slug: user.tenant.slug,
         name: user.tenant.name,
         isActive: user.tenant.isActive,
-        edition: user.tenant.edition as 'community' | 'enterprise',
+        // Effective edition from the verified license; the tenant column is not an authorization source
+        edition: (await this.entitlements.getEffectiveEdition()) === 'ENTERPRISE' ? 'enterprise' : 'community',
       },
       activeCompany: {
         id: targetMembership.company.id,

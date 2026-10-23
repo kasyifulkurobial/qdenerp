@@ -5,11 +5,13 @@ import BusinessDesktopLayout from '@/layouts/BusinessDesktopLayout.vue';
 
 const route = useRoute();
 const isAuthRoute = computed(() => route.meta?.layout === 'auth' || route.name === 'login');
+// Operational full-screen workspaces (POS register) render without the ERP shell; they provide their own way back
+const isFocusRoute = computed(() => route.meta?.layout === 'focus');
 </script>
 
 <template>
   <v-app>
-    <router-view v-if="isAuthRoute" />
+    <router-view v-if="isAuthRoute || isFocusRoute" />
     <BusinessDesktopLayout v-else />
   </v-app>
 </template>

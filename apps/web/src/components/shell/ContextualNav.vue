@@ -1,28 +1,75 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useModuleRegistryStore, type ContextualMenuItem } from '@/stores/moduleRegistry';
 import { useWorkspaceStore } from '@/stores/workspace';
 
-const moduleRegistry = useModuleRegistryStore();
-const workspaceStore = useWorkspaceStore();
+/**
+ * The active module's menu, inline in the topbar. Items that do not fit move into a "Lainnya" menu;
+ * when nothing fits (narrow screens) that menu is labelled with the current page.
+ */
+const registry = useModuleRegistryStore();
+const workspace = useWorkspaceStore();
+const route = useRoute();
 const router = useRouter();
 
-// Compute active submenu based on active tab in workspace store
-const activeMenuItem = computed(() => {
-  const currentTab = workspaceStore.getActiveTab();
-  if (!currentTab) return moduleRegistry.contextualNavigation[0];
+const items = computed(() => registry.contextualNavigation);
+const container = ref<HTMLElement | null>(null);
+const measurer = ref<HTMLElement | null>(null);
+const visibleCount = ref(Number.POSITIVE_INFINITY);
+const MORE_WIDTH = 104;
 
-  const matched = moduleRegistry.contextualNavigation.find(
-    (item) => item.path === currentTab.path || currentTab.id.includes(item.id.replace(`${moduleRegistry.activeModuleId}-`, '')),
-  );
-  return matched || moduleRegistry.contextualNavigation[0];
+/** Longest matching menu path wins; items with a query only match that exact query. */
+const activeId = computed(() => {
+  let best: ContextualMenuItem | null = null;
+  for (const item of items.value) {
+    const [path, query] = item.path.split('?');
+    const exact = route.fullPath === item.path;
+    const prefix = !query && (route.path === path || route.path.startsWith(`${path}/`));
+    if (exact) return item.id;
+    if (prefix && (!best || path!.length > best.path.split('?')[0]!.length)) best = item;
+  }
+  return best?.id ?? null;
 });
+const visible = computed(() => items.value.slice(0, visibleCount.value));
+const overflow = computed(() => items.value.slice(visibleCount.value));
+const overflowActive = computed(() => overflow.value.find((i) => i.id === activeId.value));
+const moreLabel = computed(() => (visible.value.length === 0 ? (overflowActive.value?.label ?? 'Menu') : 'Lainnya'));
 
-function handleMenuClick(item: ContextualMenuItem) {
-  workspaceStore.openTab({
-    moduleId: moduleRegistry.activeModuleId,
-    viewId: item.id.replace(`${moduleRegistry.activeModuleId}-`, ''),
+function layout() {
+  const box = container.value;
+  const rows = measurer.value?.children;
+  if (!box || !rows) return;
+  const widths = [...rows].map((el) => (el as HTMLElement).offsetWidth + 2);
+  const available = box.clientWidth;
+  const total = widths.reduce((a, w) => a + w, 0);
+  if (total <= available) {
+    visibleCount.value = widths.length;
+    return;
+  }
+  let used = MORE_WIDTH;
+  let count = 0;
+  for (const w of widths) {
+    if (used + w > available) break;
+    used += w;
+    count++;
+  }
+  visibleCount.value = count;
+}
+
+let observer: ResizeObserver | null = null;
+onMounted(() => {
+  observer = new ResizeObserver(() => layout());
+  if (container.value) observer.observe(container.value);
+  nextTick(layout);
+});
+onBeforeUnmount(() => observer?.disconnect());
+watch(items, () => nextTick(layout));
+
+function go(item: ContextualMenuItem) {
+  workspace.openTab({
+    moduleId: registry.activeModuleId,
+    viewId: item.id.replace(`${registry.activeModuleId}-`, ''),
     title: item.label,
     icon: item.icon,
     path: item.path,
@@ -32,99 +79,112 @@ function handleMenuClick(item: ContextualMenuItem) {
 </script>
 
 <template>
-  <nav class="contextual-nav px-4 px-md-6 pt-3 pt-md-4 pb-2" aria-label="Navigasi Modul Kontekstual">
-    <!-- Breadcrumb: Module Icon + Module Name > Sub-view -->
-    <div class="breadcrumb-row d-flex align-center ga-2 mb-3">
-      <v-icon :icon="moduleRegistry.activeModule.icon" size="22" color="var(--erp-text-primary)" />
-      <span class="module-title">{{ moduleRegistry.activeModule.name }}</span>
-      <v-icon icon="mdi-chevron-right" size="16" color="var(--erp-text-muted)" />
-      <span class="view-title">{{ activeMenuItem?.label || 'Orders' }}</span>
+  <nav ref="container" class="module-nav" :aria-label="`Menu ${registry.activeModule.name}`">
+    <!-- Off-screen copy used only to measure item widths -->
+    <div ref="measurer" class="measure" aria-hidden="true">
+      <span v-for="item in items" :key="item.id" class="nav-item">{{ item.label }}</span>
     </div>
 
-    <!-- Horizontal Contextual Submenu Pills -->
-    <div class="submenu-row d-flex align-center ga-2 overflow-x-auto">
-      <button
-        v-for="item in moduleRegistry.contextualNavigation"
-        :key="item.id"
-        type="button"
-        class="nav-pill-btn"
-        :class="{ 'is-active': activeMenuItem?.id === item.id }"
-        @click="handleMenuClick(item)"
-      >
-        <span>{{ item.label }}</span>
-      </button>
-    </div>
+    <button
+      v-for="item in visible"
+      :key="item.id"
+      type="button"
+      class="nav-item"
+      :class="{ active: activeId === item.id }"
+      :aria-current="activeId === item.id ? 'page' : undefined"
+      @click="go(item)"
+    >
+      {{ item.label }}
+    </button>
+
+    <v-menu v-if="overflow.length" location="bottom start">
+      <template #activator="{ props }">
+        <button v-bind="props" type="button" class="nav-item more" :class="{ active: Boolean(overflowActive) }" :aria-label="`Menu lainnya: ${overflow.length} item`">
+          <span class="more-label">{{ moreLabel }}</span>
+          <v-icon icon="mdi-chevron-down" size="16" />
+        </button>
+      </template>
+      <v-list density="compact" class="py-1" min-width="220">
+        <v-list-item
+          v-for="item in overflow"
+          :key="item.id"
+          :active="activeId === item.id"
+          :prepend-icon="item.icon"
+          color="primary"
+          @click="go(item)"
+        >
+          <v-list-item-title>{{ item.label }}</v-list-item-title>
+        </v-list-item>
+      </v-list>
+    </v-menu>
   </nav>
 </template>
 
 <style scoped>
-.contextual-nav {
-  background-color: var(--erp-surface);
-  user-select: none;
+.module-nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 100%;
+  overflow: hidden;
 }
 
-.breadcrumb-row {
-  line-height: 1.2;
+.measure {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  display: flex;
+  gap: 2px;
+  white-space: nowrap;
+  left: 0;
+  top: 0;
 }
 
-.module-title {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--erp-text-primary);
-  letter-spacing: -0.01em;
-}
-
-.view-title {
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--erp-text-secondary);
-}
-
-.submenu-row {
-  scrollbar-width: none; /* Firefox */
-}
-
-.submenu-row::-webkit-scrollbar {
-  display: none; /* Chrome, Safari */
-}
-
-.nav-pill-btn {
-  background: transparent;
-  border: none;
-  border-radius: var(--erp-radius-md);
-  padding: 6px 14px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--erp-text-secondary);
-  cursor: pointer;
-  transition: all 0.15s ease-in-out;
+.nav-item {
   display: inline-flex;
   align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--erp-radius-md);
+  background: transparent;
+  color: var(--erp-text-secondary);
+  font-size: 14px;
+  font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
-.nav-pill-btn:hover {
+.nav-item:hover {
   background-color: var(--erp-hover);
   color: var(--erp-text-primary);
 }
 
-.nav-pill-btn:focus-visible {
-  outline: 2px solid var(--erp-focus-ring);
-  outline-offset: 2px;
-}
-
-.nav-pill-btn.is-active {
+.nav-item.active {
   background-color: var(--erp-primary-soft);
   color: var(--erp-text-primary);
   font-weight: 600;
 }
 
-.badge-pill {
-  font-size: 11px;
-  font-weight: 600;
-  background-color: var(--erp-primary);
-  color: #FFFFFF;
-  padding: 1px 6px;
-  border-radius: 10px;
+.nav-item.more {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.more-label {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-item:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: -2px;
 }
 </style>

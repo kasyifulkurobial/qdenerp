@@ -195,6 +195,22 @@ node apps/api/test/contacts.e2e.mjs
 node apps/api/test/modules.e2e.mjs
 node apps/api/test/auth-rbac.e2e.mjs
 
+# 5b. Pengujian E2E Modul Inventory (Phase 10) — WAJIB memakai database terisolasi
+#     (suite menolak berjalan jika DATABASE_URL tidak berakhiran _test)
+createdb -U postgres nusa_erp_test
+cd apps/api
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/nusa_erp_test" npx prisma db push --skip-generate
+npx nest build
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/nusa_erp_test" PORT=4100 node dist/main.js   # terminal terpisah
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/nusa_erp_test" API_URL=http://127.0.0.1:4100/api/v1 node --test test/inventory.e2e.mjs
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/nusa_erp_test" API_URL=http://127.0.0.1:4100/api/v1 node --test test/invoicing.e2e.mjs   # Phase 11 (butuh nest build)
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/nusa_erp_test" API_URL=http://127.0.0.1:4100/api/v1 node --test test/accounting.e2e.mjs  # Phase 12 (butuh nest build)
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/nusa_erp_test" API_URL=http://127.0.0.1:4100/api/v1 node --test test/pos.e2e.mjs  # Phase 13 (butuh nest build)
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/nusa_erp_test" API_URL=http://127.0.0.1:4100/api/v1 node --test test/umkm.e2e.mjs  # Phase 14 (butuh nest build)
+node --test test/licensing.unit.mjs   # Phase 15, tanpa API/database (butuh nest build)
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/nusa_erp_test" node --test test/licensing.e2e.mjs  # Phase 15: menjalankan API sendiri di port 4110
+cd ../..
+
 # 6. Menjalankan pengecekan tipe TypeScript (Typecheck) di seluruh monorepo
 pnpm typecheck
 

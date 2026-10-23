@@ -53,7 +53,7 @@ function handleConfirm() {
     <v-card class="cancel-dialog-card rounded-lg pa-4">
       <div class="d-flex align-center mb-3">
         <div class="icon-warning-wrapper mr-3">
-          <v-icon color="#D9534F" size="24">mdi-alert-circle-outline</v-icon>
+          <v-icon color="error" size="24">mdi-alert-circle-outline</v-icon>
         </div>
         <div>
           <h3 class="text-h6 font-weight-bold text-slate-800 mb-0">
@@ -80,7 +80,7 @@ function handleConfirm() {
           :error-messages="errorMessage"
           counter
           maxlength="255"
-          color="#79A88B"
+          color="primary"
           hide-details="auto"
           class="mb-2"
         />
@@ -97,7 +97,7 @@ function handleConfirm() {
           Kembali
         </v-btn>
         <v-btn
-          color="#D9534F"
+          color="error"
           variant="flat"
           class="text-none font-weight-bold px-4 text-white"
           :loading="loading"
@@ -112,7 +112,7 @@ function handleConfirm() {
 
 <style scoped>
 .cancel-dialog-card {
-  background-color: #FFFFFF;
+  background-color: var(--erp-surface);
   border: 1px solid rgba(0, 0, 0, 0.08);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12);
 }
@@ -121,7 +121,7 @@ function handleConfirm() {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background-color: #FDF2F2;
+  background-color: var(--erp-status-error-bg);
   display: flex;
   align-items: center;
   justify-content: center;

@@ -1,66 +1,66 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
-import { useRouter } from 'vue-router';
 import type { CrmRecordListItemDto } from '@nusa-erp/core-manifest';
 import { useCrmStore } from '@/stores/crm';
-import { useWorkspaceStore } from '@/stores/workspace';
 import { useAuthStore } from '@/stores/auth';
+import { useTabNavigation } from '@/composables/useTabNavigation';
+import type { CrmQueryParams } from '@/features/crm/api/crm.service';
+import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
+import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
-import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
-import LeadFormModal from './LeadFormModal.vue';
 import ConvertLeadModal from './ConvertLeadModal.vue';
 
-const router = useRouter();
 const crmStore = useCrmStore();
-const workspaceStore = useWorkspaceStore();
 const authStore = useAuthStore();
+const open = useTabNavigation('crm');
 
-// Filter Presets
-type FilterPreset = 'all' | 'high_priority' | 'with_revenue' | 'archived';
+type FilterPreset = 'all' | 'high_priority' | 'archived';
 const activePreset = ref<FilterPreset>('all');
 const filterOptions: FilterOption[] = [
-  { id: 'all', label: 'Semua Prospek Aktif', icon: 'mdi-account-filter-outline' },
-  { id: 'high_priority', label: 'Prioritas Tinggi', icon: 'mdi-flag-outline' },
-  { id: 'with_revenue', label: 'Potensi Nilai Tinggi', icon: 'mdi-currency-usd' },
-  { id: 'archived', label: 'Arsip', icon: 'mdi-archive-outline' },
+  { id: 'all', label: 'Aktif' },
+  { id: 'high_priority', label: 'Prioritas tinggi' },
+  { id: 'archived', label: 'Arsip' },
 ];
 
+const PRIORITY_ITEMS = [
+  { value: 'LOW', title: 'Rendah' },
+  { value: 'MEDIUM', title: 'Sedang' },
+  { value: 'HIGH', title: 'Tinggi' },
+  { value: 'URGENT', title: 'Mendesak' },
+];
+const SOURCE_ITEMS = ['Website', 'Referral', 'Exhibition', 'Cold Call', 'Social Media'];
+
 const searchQuery = ref('');
-const selectedPriority = ref<string>('');
-const selectedSource = ref<string>('');
+const selectedPriority = ref<string | null>(null);
+const selectedSource = ref<string | null>(null);
 const sortBy = ref<string>('createdAt');
 const sortOrder = ref<'asc' | 'desc'>('desc');
 const currentPage = ref(1);
 const pageSize = ref(20);
 
-// Modals
-const isFormModalOpen = ref(false);
-const selectedLeadForEdit = ref<CrmRecordListItemDto | null>(null);
-
-const isConvertModalOpen = ref(false);
-const selectedLeadForConvert = ref<CrmRecordListItemDto | null>(null);
-
-const isArchiveModalOpen = ref(false);
+const isConvertOpen = ref(false);
+const leadToConvert = ref<CrmRecordListItemDto | null>(null);
+const isArchiveOpen = ref(false);
 const leadToArchive = ref<CrmRecordListItemDto | null>(null);
 
-// Permissions
 const canCreate = computed(() => authStore.hasPermission('crm.create'));
 const canUpdate = computed(() => authStore.hasPermission('crm.update'));
 const canArchive = computed(() => authStore.hasPermission('crm.archive'));
 
 const columns: DataTableColumn[] = [
-  { key: 'title', label: 'Judul Prospek', sortable: true },
-  { key: 'contactName', label: 'Kontak / Calon Klien' },
-  { key: 'source', label: 'Sumber' },
-  { key: 'expectedRevenue', label: 'Estimasi Nilai', align: 'right', sortable: true },
-  { key: 'priority', label: 'Prioritas', align: 'center', width: '110px' },
-  { key: 'createdAt', label: 'Dibuat', width: '130px' },
+  { key: 'title', label: 'Prospek', sortable: true },
+  { key: 'contactName', label: 'Kontak', width: '200px' },
+  { key: 'source', label: 'Sumber', width: '130px' },
+  { key: 'expectedRevenue', label: 'Estimasi nilai', sortable: true, width: '160px' },
+  { key: 'priority', label: 'Prioritas', width: '110px' },
+  { key: 'createdAt', label: 'Dibuat', width: '120px' },
 ];
 
 function buildQueryParams() {
-  const params: any = {
+  const params: CrmQueryParams = {
     search: searchQuery.value.trim() || undefined,
     priority: selectedPriority.value || undefined,
     source: selectedSource.value || undefined,
@@ -69,20 +69,12 @@ function buildQueryParams() {
     page: currentPage.value,
     limit: pageSize.value,
   };
-
-  switch (activePreset.value) {
-    case 'high_priority':
-      params.priority = 'HIGH';
-      params.status = 'ACTIVE';
-      break;
-    case 'archived':
-      params.status = 'ARCHIVED';
-      break;
-    default:
-      params.status = 'ACTIVE';
-      break;
+  if (activePreset.value === 'high_priority') {
+    params.priority = 'HIGH';
+    params.status = 'ACTIVE';
+  } else {
+    params.status = activePreset.value === 'archived' ? 'ARCHIVED' : 'ACTIVE';
   }
-
   return params;
 }
 
@@ -90,9 +82,7 @@ async function loadData() {
   await crmStore.fetchLeads(buildQueryParams());
 }
 
-onMounted(() => {
-  loadData();
-});
+onMounted(loadData);
 
 watch([activePreset, selectedPriority, selectedSource], () => {
   currentPage.value = 1;
@@ -106,9 +96,8 @@ function handleSearch(q: string) {
 }
 
 function handleSort(columnKey: string) {
-  if (sortBy.value === columnKey) {
-    sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc';
-  } else {
+  if (sortBy.value === columnKey) sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc';
+  else {
     sortBy.value = columnKey;
     sortOrder.value = 'asc';
   }
@@ -126,160 +115,73 @@ function handleLimitChange(limit: number) {
   loadData();
 }
 
-function openCreateModal() {
-  workspaceStore.openTab({
-    moduleId: 'crm',
-    viewId: 'lead-new',
-    title: 'Lead Baru',
-    icon: 'mdi-account-plus-outline',
-    path: '/crm/leads/new',
-    closable: true,
-  });
-  router.push('/crm/leads/new');
+function openNew() {
+  open('/crm/leads/new', 'Prospek baru', 'mdi-account-plus-outline', 'lead-new');
 }
 
-function openEditModal(lead: CrmRecordListItemDto) {
-  workspaceStore.openTab({
-    moduleId: 'crm',
-    viewId: 'lead-edit',
-    recordId: lead.id,
-    title: `Edit: ${lead.title}`,
-    icon: 'mdi-account-edit-outline',
-    path: `/crm/leads/${lead.id}/edit`,
-    closable: true,
-  });
-  router.push(`/crm/leads/${lead.id}/edit`);
+function openEdit(lead: CrmRecordListItemDto) {
+  open(`/crm/leads/${lead.id}/edit`, `Ubah: ${lead.title}`, 'mdi-account-edit-outline', 'lead-edit', lead.id);
 }
 
-function openConvertModal(lead: CrmRecordListItemDto) {
-  selectedLeadForConvert.value = lead;
-  isConvertModalOpen.value = true;
+function openDetail(lead: CrmRecordListItemDto) {
+  open(`/crm/leads/${lead.id}`, `Prospek: ${lead.title}`, 'mdi-account-filter-outline', 'lead-detail', lead.id);
 }
 
-function openArchiveModal(lead: CrmRecordListItemDto) {
+function askConvert(lead: CrmRecordListItemDto) {
+  leadToConvert.value = lead;
+  isConvertOpen.value = true;
+}
+
+function askArchive(lead: CrmRecordListItemDto) {
   leadToArchive.value = lead;
-  isArchiveModalOpen.value = true;
+  isArchiveOpen.value = true;
 }
 
-async function handleConfirmArchive() {
+async function confirmArchive() {
   if (!leadToArchive.value) return;
   await crmStore.archiveLead(leadToArchive.value.id);
-  isArchiveModalOpen.value = false;
+  isArchiveOpen.value = false;
   leadToArchive.value = null;
   loadData();
 }
 
-function openLeadDetail(lead: CrmRecordListItemDto) {
-  workspaceStore.openTab({
-    moduleId: 'crm',
-    viewId: 'lead-detail',
-    recordId: lead.id,
-    title: `Lead: ${lead.title}`,
-    icon: 'mdi-account-filter-outline',
-    path: `/crm/leads/${lead.id}`,
-    closable: true,
-  });
-  router.push(`/crm/leads/${lead.id}`);
-}
+const canConvertRow = (lead: CrmRecordListItemDto) => canUpdate.value && lead.status !== 'ARCHIVED';
+const canArchiveRow = (lead: CrmRecordListItemDto) => canArchive.value && lead.status !== 'ARCHIVED';
 
 function formatIdr(amount: string | number): string {
   const num = typeof amount === 'string' ? parseFloat(amount) : Number(amount || 0);
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(num);
+  return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(num || 0);
 }
+
+const formatDate = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
 </script>
 
 <template>
-  <div class="pa-6" style="background-color: #FAFAF6; min-height: 100vh;">
-    <!-- Page Header -->
-    <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-6">
-      <div>
-        <h1 class="text-h5 font-weight-bold text-primary mb-1">Manajemen Prospek (Leads)</h1>
-        <p class="text-body-2 text-medium-emphasis mb-0">
-          Kumpulkan, kualifikasi calon pelanggan, dan konversikan prospek potensial menjadi peluang transaksi.
-        </p>
-      </div>
+  <div class="wp-page crm-page">
+    <PageHeader title="Prospek" subtitle="Calon pelanggan yang dikualifikasi sebelum dikonversi menjadi peluang.">
+      <template #actions>
+        <v-btn v-if="canCreate" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">Prospek baru</v-btn>
+      </template>
+    </PageHeader>
 
-      <div class="d-flex ga-2">
-        <v-btn
-          v-if="canCreate"
-          color="primary"
-          variant="flat"
-          prepend-icon="mdi-plus"
-          class="text-none font-weight-medium rounded-lg"
-          @click="openCreateModal"
-        >
-          Tambah Prospek
-        </v-btn>
-      </div>
-    </div>
-
-    <!-- Filter Presets Toolbar -->
-    <div class="mb-4">
-      <FilterToolbar
-        v-model="activePreset"
-        :options="filterOptions"
-      />
-    </div>
-
-    <!-- Search & Filters Bar -->
-    <v-card class="pa-4 mb-4 rounded-lg border bg-surface" elevation="0">
-      <v-row dense align="center">
-        <v-col cols="12" md="6">
-          <SearchField
-            v-model="searchQuery"
-            placeholder="Cari judul prospek, nama kontak, email, atau no. telepon..."
-            @search="handleSearch"
-          />
-        </v-col>
-
-        <v-col cols="6" md="3">
+    <FilterToolbar v-model="activePreset" :options="filterOptions" class="mb-4">
+      <template #append>
+        <div class="wp-toolbar crm-toolbar">
           <v-select
             v-model="selectedPriority"
-            :items="[
-              { value: '', title: 'Semua Prioritas' },
-              { value: 'LOW', title: 'Rendah' },
-              { value: 'MEDIUM', title: 'Sedang' },
-              { value: 'HIGH', title: 'Tinggi' },
-              { value: 'URGENT', title: 'Mendesak' },
-            ]"
-            item-value="value"
-            item-title="title"
+            :items="PRIORITY_ITEMS"
             label="Prioritas"
-            variant="outlined"
             density="compact"
             hide-details
             clearable
+            :disabled="activePreset === 'high_priority'"
           />
-        </v-col>
+          <v-select v-model="selectedSource" :items="SOURCE_ITEMS" label="Sumber" density="compact" hide-details clearable />
+          <SearchField v-model="searchQuery" class="wp-grow" placeholder="Cari prospek, kontak, email, telepon…" @search="handleSearch" />
+        </div>
+      </template>
+    </FilterToolbar>
 
-        <v-col cols="6" md="3">
-          <v-select
-            v-model="selectedSource"
-            :items="[
-              { value: '', title: 'Semua Sumber' },
-              { value: 'Website', title: 'Website' },
-              { value: 'Referral', title: 'Referral' },
-              { value: 'Exhibition', title: 'Exhibition' },
-              { value: 'Cold Call', title: 'Cold Call' },
-              { value: 'Social Media', title: 'Social Media' },
-            ]"
-            item-value="value"
-            item-title="title"
-            label="Sumber (Source)"
-            variant="outlined"
-            density="compact"
-            hide-details
-            clearable
-          />
-        </v-col>
-      </v-row>
-    </v-card>
-
-    <!-- Shared DataTable -->
     <DataTable
       :columns="columns"
       :rows="crmStore.leads"
@@ -289,131 +191,70 @@ function formatIdr(amount: string | number): string {
       :loading="crmStore.isLoading"
       :sort-by="sortBy"
       :sort-order="sortOrder"
-      empty-title="Belum ada data prospek"
-      empty-description="Mulai tambahkan prospek bisnis potensial untuk melacak jalur kesepakatan penjualan."
+      empty-icon="mdi-account-filter-outline"
+      :empty-title="activePreset === 'archived' ? 'Tidak ada prospek diarsipkan' : 'Belum ada prospek'"
+      empty-description="Prospek yang sesuai filter akan tampil di sini."
+      :empty-action-label="canCreate && activePreset === 'all' && !searchQuery ? 'Prospek baru' : undefined"
+      @empty-action="openNew"
       @sort="handleSort"
       @update:page="handlePageChange"
       @update:limit="handleLimitChange"
-      @row-click="openLeadDetail"
+      @row-click="openDetail"
     >
-      <!-- Title & Contact Cell -->
       <template #cell:title="{ item }">
-        <div class="font-weight-bold text-body-2 text-primary cursor-pointer" @click.stop="openLeadDetail(item)">
-          {{ item.title }}
-        </div>
-        <div v-if="item.email || item.phone" class="text-caption text-medium-emphasis">
-          {{ item.email }} {{ item.phone ? `• ${item.phone}` : '' }}
-        </div>
+        <div class="wp-strong">{{ item.title }}</div>
+        <div v-if="item.email || item.phone" class="wp-muted">{{ [item.email, item.phone].filter(Boolean).join(' · ') }}</div>
       </template>
+      <template #cell:contactName="{ item }">{{ item.contactName || '—' }}</template>
+      <template #cell:source="{ item }">{{ item.source || '—' }}</template>
+      <template #cell:expectedRevenue="{ item }"><span class="wp-num">{{ formatIdr(item.expectedRevenue) }}</span></template>
+      <template #cell:priority="{ item }"><ErpStatusChip :status="item.priority" /></template>
+      <template #cell:createdAt="{ item }"><span class="wp-num wp-muted">{{ formatDate(item.createdAt) }}</span></template>
 
-      <!-- Expected Revenue Cell -->
-      <template #cell:expectedRevenue="{ item }">
-        <span class="font-weight-bold text-caption text-success">
-          {{ formatIdr(item.expectedRevenue) }}
-        </span>
-      </template>
-
-      <!-- Priority Cell -->
-      <template #cell:priority="{ item }">
-        <v-chip
-          size="x-small"
-          :color="
-            item.priority === 'URGENT'
-              ? 'error'
-              : item.priority === 'HIGH'
-              ? 'warning'
-              : item.priority === 'MEDIUM'
-              ? 'info'
-              : 'secondary'
-          "
-          variant="flat"
-          class="font-weight-bold"
-        >
-          {{ item.priority }}
-        </v-chip>
-      </template>
-
-      <!-- Created Date Cell -->
-      <template #cell:createdAt="{ item }">
-        <span class="text-caption text-medium-emphasis">
-          {{ new Date(item.createdAt).toLocaleDateString('id-ID') }}
-        </span>
-      </template>
-
-      <!-- Actions Column -->
-      <template #actions="{ item }">
-        <div class="d-flex ga-1 justify-end" @click.stop>
-          <v-tooltip text="Konversi ke Peluang (Opportunity)" location="top">
-            <template #activator="{ props: tipProps }">
-              <v-btn
-                v-if="canUpdate && item.status !== 'ARCHIVED'"
-                v-bind="tipProps"
-                icon="mdi-transit-connection-variant"
-                size="x-small"
-                variant="text"
-                color="success"
-                @click="openConvertModal(item)"
-              />
-            </template>
-          </v-tooltip>
-
-          <v-tooltip text="Edit Prospek" location="top">
-            <template #activator="{ props: tipProps }">
-              <v-btn
-                v-if="canUpdate"
-                v-bind="tipProps"
-                icon="mdi-pencil-outline"
-                size="x-small"
-                variant="text"
-                color="primary"
-                @click="openEditModal(item)"
-              />
-            </template>
-          </v-tooltip>
-
-          <v-tooltip text="Arsipkan Prospek" location="top">
-            <template #activator="{ props: tipProps }">
-              <v-btn
-                v-if="canArchive && item.status !== 'ARCHIVED'"
-                v-bind="tipProps"
-                icon="mdi-archive-outline"
-                size="x-small"
-                variant="text"
-                color="secondary"
-                @click="openArchiveModal(item)"
-              />
-            </template>
-          </v-tooltip>
-        </div>
+      <template v-if="canUpdate || canArchive" #actions="{ item }">
+        <v-tooltip v-if="canConvertRow(item)" text="Konversi ke peluang" location="top">
+          <template #activator="{ props: tip }">
+            <v-btn v-bind="tip" icon="mdi-transit-connection-variant" size="small" variant="text" aria-label="Konversi ke peluang" @click="askConvert(item)" />
+          </template>
+        </v-tooltip>
+        <v-menu v-if="canUpdate || canArchiveRow(item)" location="bottom end">
+          <template #activator="{ props: menu }">
+            <v-btn v-bind="menu" icon="mdi-dots-vertical" size="small" variant="text" aria-label="Tindakan lain" title="Tindakan lain" />
+          </template>
+          <v-list density="compact">
+            <v-list-item v-if="canUpdate" prepend-icon="mdi-pencil-outline" title="Ubah" @click="openEdit(item)" />
+            <v-list-item v-if="canArchiveRow(item)" prepend-icon="mdi-archive-outline" title="Arsipkan" @click="askArchive(item)" />
+          </v-list>
+        </v-menu>
       </template>
     </DataTable>
 
-    <!-- Modals -->
-    <LeadFormModal
-      v-model="isFormModalOpen"
-      :lead="selectedLeadForEdit"
-      @saved="loadData"
-    />
-
-    <ConvertLeadModal
-      v-model="isConvertModalOpen"
-      :lead="selectedLeadForConvert"
-      @converted="loadData"
-    />
+    <ConvertLeadModal v-model="isConvertOpen" :lead="leadToConvert" @converted="loadData" />
 
     <ConfirmDialog
-      v-model="isArchiveModalOpen"
-      title="Konfirmasi Arsipkan Prospek"
-      :message="`Apakah Anda yakin ingin mengarsipkan prospek '${leadToArchive?.title}'? Data prospek akan disembunyikan dari daftar aktif.`"
-      confirm-text="Ya, Arsipkan"
-      confirm-color="secondary"
-      @confirm="handleConfirmArchive"
+      v-model="isArchiveOpen"
+      title="Arsipkan prospek?"
+      :message="`Prospek '${leadToArchive?.title}' akan disembunyikan dari daftar aktif. Prospek tetap dapat dilihat di filter Arsip.`"
+      confirm-text="Arsipkan"
+      color="secondary"
+      @confirm="confirmArchive"
     />
   </div>
 </template>
 
 <style scoped>
-.cursor-pointer {
-  cursor: pointer;
+.crm-page {
+  padding: 20px var(--erp-page-pad);
+}
+
+.crm-toolbar {
+  justify-content: flex-end;
+}
+
+/* One row on wide screens; the toolbar only wraps where it would overflow */
+@media (min-width: 721px) {
+  .crm-toolbar {
+    flex-wrap: nowrap;
+  }
 }
 </style>

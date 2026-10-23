@@ -351,8 +351,8 @@ test('Nusa ERP Core — Contacts Management E2E Suite', async (t) => {
   });
 
   await t.test('18. Module disabled guard: Disabling contacts blocks API access', async () => {
-    // 1. Disable all active dependent modules first (sales, crm, purchase)
-    for (const dep of ['sales', 'crm', 'purchase']) {
+    // 1. Disable all active dependent modules first (sales, crm, purchase, invoicing)
+    for (const dep of ['pos', 'accounting', 'sales', 'crm', 'purchase', 'invoicing']) {
       await fetch(`${BASE_URL}/modules/${dep}/disable`, {
         method: 'POST',
         headers: adminHeaders,
@@ -383,7 +383,7 @@ test('Nusa ERP Core — Contacts Management E2E Suite', async (t) => {
     assert.equal(enableContactsRes.status, 200, 'Re-enabling contacts must succeed');
 
     // 5. Re-enable dependent modules
-    for (const dep of ['purchase', 'crm', 'sales']) {
+    for (const dep of ['invoicing', 'purchase', 'crm', 'sales', 'accounting', 'pos']) {
       await fetch(`${BASE_URL}/modules/${dep}/enable`, {
         method: 'POST',
         headers: adminHeaders,

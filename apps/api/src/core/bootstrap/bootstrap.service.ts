@@ -3,6 +3,12 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { PasswordUtil } from '../auth/utils/password.util';
 import { CORE_PERMISSIONS } from '@nusa-erp/core-manifest';
+import { inventoryManifest } from '../modules/manifests/inventory.manifest';
+import { invoicingManifest } from '../modules/manifests/invoicing.manifest';
+import { accountingManifest } from '../modules/manifests/accounting.manifest';
+import { posManifest } from '../modules/manifests/pos.manifest';
+import { analyticsManifest } from '../modules/manifests/analytics.manifest';
+import { garmentManifest, restaurantManifest, retailManifest, serviceProjectsManifest } from '../modules/manifests/umkm.manifests';
 
 @Injectable()
 export class BootstrapService implements OnApplicationBootstrap {
@@ -89,6 +95,18 @@ export class BootstrapService implements OnApplicationBootstrap {
         name: 'Kelola Modul Aplikasi',
         category: 'Modul',
         description: 'Memasang, mengaktifkan, dan menonaktifkan modul ERP',
+      },
+      {
+        code: CORE_PERMISSIONS.LICENSING_READ,
+        name: 'Lihat Lisensi',
+        category: 'Lisensi',
+        description: 'Melihat edisi, status lisensi, batas penggunaan, dan riwayat lisensi instalasi',
+      },
+      {
+        code: CORE_PERMISSIONS.LICENSING_MANAGE,
+        name: 'Kelola Lisensi',
+        category: 'Lisensi',
+        description: 'Mengaktifkan dan memperpanjang lisensi Enterprise instalasi ini',
       },
       {
         code: CORE_PERMISSIONS.CONTACTS_READ,
@@ -288,6 +306,12 @@ export class BootstrapService implements OnApplicationBootstrap {
         category: 'Pengadaan',
         description: 'Melihat metrik pengadaan dan perbandingan harga vendor',
       },
+      ...[...inventoryManifest.permissions, ...invoicingManifest.permissions, ...accountingManifest.permissions, ...posManifest.permissions, ...[retailManifest, restaurantManifest, garmentManifest, serviceProjectsManifest, analyticsManifest].flatMap((m) => m.permissions)].map((p) => ({
+        code: p.code,
+        name: p.name,
+        category: p.category || 'Inventori',
+        description: p.description,
+      })),
     ];
 
     const permissionMap = new Map<string, string>();
@@ -358,6 +382,57 @@ export class BootstrapService implements OnApplicationBootstrap {
           CORE_PERMISSIONS.PURCHASE_MANAGE,
           CORE_PERMISSIONS.PURCHASE_PRICELISTS_MANAGE,
           CORE_PERMISSIONS.PURCHASE_REPORTS_READ,
+          CORE_PERMISSIONS.INVENTORY_READ,
+          CORE_PERMISSIONS.INVENTORY_MANAGE,
+          CORE_PERMISSIONS.INVENTORY_RECEIPTS_CREATE,
+          CORE_PERMISSIONS.INVENTORY_DELIVERIES_CREATE,
+          CORE_PERMISSIONS.INVENTORY_TRANSFERS_CREATE,
+          CORE_PERMISSIONS.INVENTORY_TRANSFERS_VALIDATE,
+          CORE_PERMISSIONS.INVENTORY_ADJUSTMENTS_MANAGE,
+          CORE_PERMISSIONS.INVENTORY_WAREHOUSES_MANAGE,
+          CORE_PERMISSIONS.INVENTORY_REPORTS_READ,
+          CORE_PERMISSIONS.INVOICING_READ,
+          CORE_PERMISSIONS.INVOICING_CREATE,
+          CORE_PERMISSIONS.INVOICING_UPDATE,
+          CORE_PERMISSIONS.INVOICING_POST,
+          CORE_PERMISSIONS.INVOICING_CANCEL,
+          CORE_PERMISSIONS.INVOICING_MANAGE,
+          CORE_PERMISSIONS.INVOICING_PAYMENTS_REGISTER,
+          CORE_PERMISSIONS.INVOICING_PAYMENTS_READ,
+          CORE_PERMISSIONS.INVOICING_REPORTS_READ,
+          CORE_PERMISSIONS.ACCOUNTING_READ,
+          CORE_PERMISSIONS.ACCOUNTING_ENTRIES_CREATE,
+          CORE_PERMISSIONS.ACCOUNTING_ENTRIES_POST,
+          CORE_PERMISSIONS.ACCOUNTING_ENTRIES_REVERSE,
+          CORE_PERMISSIONS.ACCOUNTING_ACCOUNTS_MANAGE,
+          CORE_PERMISSIONS.ACCOUNTING_JOURNALS_MANAGE,
+          CORE_PERMISSIONS.ACCOUNTING_RECONCILE,
+          CORE_PERMISSIONS.ACCOUNTING_PERIODS_MANAGE,
+          CORE_PERMISSIONS.ACCOUNTING_REPORTS_READ,
+          CORE_PERMISSIONS.POS_READ,
+          CORE_PERMISSIONS.POS_SELL,
+          CORE_PERMISSIONS.POS_PAYMENTS_VERIFY,
+          CORE_PERMISSIONS.POS_ORDERS_REFUND,
+          CORE_PERMISSIONS.POS_SESSIONS_OPEN,
+          CORE_PERMISSIONS.POS_SESSIONS_CLOSE,
+          CORE_PERMISSIONS.POS_SESSIONS_MANAGE,
+          CORE_PERMISSIONS.POS_CONFIG_MANAGE,
+          CORE_PERMISSIONS.POS_REPORTS_READ,
+          CORE_PERMISSIONS.RETAIL_READ,
+          CORE_PERMISSIONS.RETAIL_PRICELISTS_MANAGE,
+          CORE_PERMISSIONS.RESTAURANT_READ,
+          CORE_PERMISSIONS.RESTAURANT_ORDERS_MANAGE,
+          CORE_PERMISSIONS.RESTAURANT_KITCHEN,
+          CORE_PERMISSIONS.RESTAURANT_CONFIG_MANAGE,
+          CORE_PERMISSIONS.GARMENT_READ,
+          CORE_PERMISSIONS.GARMENT_MODELS_MANAGE,
+          CORE_PERMISSIONS.GARMENT_ORDERS_CREATE,
+          CORE_PERMISSIONS.GARMENT_PRODUCTION_MANAGE,
+          CORE_PERMISSIONS.PROJECTS_READ,
+          CORE_PERMISSIONS.PROJECTS_MANAGE,
+          CORE_PERMISSIONS.PROJECTS_TASKS_UPDATE,
+          CORE_PERMISSIONS.PROJECTS_TIME_LOG,
+          CORE_PERMISSIONS.PROJECTS_TIME_APPROVE,
         ],
       },
       {
@@ -383,6 +458,31 @@ export class BootstrapService implements OnApplicationBootstrap {
           CORE_PERMISSIONS.PURCHASE_READ,
           CORE_PERMISSIONS.PURCHASE_CREATE,
           CORE_PERMISSIONS.PURCHASE_UPDATE,
+          CORE_PERMISSIONS.INVENTORY_READ,
+          CORE_PERMISSIONS.INVENTORY_RECEIPTS_CREATE,
+          CORE_PERMISSIONS.INVENTORY_DELIVERIES_CREATE,
+          CORE_PERMISSIONS.INVENTORY_TRANSFERS_CREATE,
+          CORE_PERMISSIONS.INVOICING_READ,
+          CORE_PERMISSIONS.INVOICING_CREATE,
+          CORE_PERMISSIONS.INVOICING_UPDATE,
+          CORE_PERMISSIONS.INVOICING_PAYMENTS_READ,
+          CORE_PERMISSIONS.ACCOUNTING_READ,
+          CORE_PERMISSIONS.ACCOUNTING_ENTRIES_CREATE,
+          // Cashier: sell, confirm non-cash payments, open/close own session; no refunds, config or reports
+          CORE_PERMISSIONS.POS_READ,
+          CORE_PERMISSIONS.POS_SELL,
+          CORE_PERMISSIONS.POS_PAYMENTS_VERIFY,
+          CORE_PERMISSIONS.POS_SESSIONS_OPEN,
+          CORE_PERMISSIONS.POS_SESSIONS_CLOSE,
+          // UMKM apps (when installed): operate, but no configuration, price lists or approvals
+          CORE_PERMISSIONS.RETAIL_READ,
+          CORE_PERMISSIONS.RESTAURANT_READ,
+          CORE_PERMISSIONS.RESTAURANT_ORDERS_MANAGE,
+          CORE_PERMISSIONS.RESTAURANT_KITCHEN,
+          CORE_PERMISSIONS.GARMENT_READ,
+          CORE_PERMISSIONS.PROJECTS_READ,
+          CORE_PERMISSIONS.PROJECTS_TASKS_UPDATE,
+          CORE_PERMISSIONS.PROJECTS_TIME_LOG,
         ],
       },
     ];
@@ -553,6 +653,10 @@ export class BootstrapService implements OnApplicationBootstrap {
       { moduleId: 'crm', version: '1.0.0' },
       { moduleId: 'sales', version: '1.0.0' },
       { moduleId: 'purchase', version: '1.0.0' },
+      { moduleId: 'inventory', version: '1.0.0' },
+      { moduleId: 'invoicing', version: '1.0.0' },
+      { moduleId: 'accounting', version: '1.0.0' },
+      { moduleId: 'pos', version: '1.0.0' },
     ];
     for (const bm of baseModules) {
       await this.prisma.moduleInstallation.upsert({

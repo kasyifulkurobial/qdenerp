@@ -1,507 +1,423 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { useTenantStore } from '@/stores/tenant';
-import { useModuleRegistryStore } from '@/stores/moduleRegistry';
-import { useWorkspaceStore } from '@/stores/workspace';
 import { useAppStore } from '@/stores/app';
+import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
+import { useModuleRegistryStore, type LegacyModuleMetadata } from '@/stores/moduleRegistry';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { LICENSE_NOTICE } from '@/features/licensing/licensing.meta';
 
+/**
+ * Workspace home: where work starts. Only real state is shown — installed modules and their menus, create actions the
+ * user is allowed to use, and live system status. No business figures are invented here.
+ */
 const router = useRouter();
-const tenantStore = useTenantStore();
-const moduleRegistry = useModuleRegistryStore();
-const workspaceStore = useWorkspaceStore();
 const appStore = useAppStore();
+const auth = useAuthStore();
+const license = useLicenseStore();
+const registry = useModuleRegistryStore();
+const workspace = useWorkspaceStore();
 
-const isCheckingHealth = ref(false);
-const healthStatus = ref<'online' | 'offline' | 'checking'>('checking');
-const dbLatency = ref<number | null>(null);
+const licenseNotice = computed(() => (auth.hasPermission('licensing.read') ? LICENSE_NOTICE[license.state] : undefined));
+const firstName = computed(() => (auth.user?.fullName ?? '').split(/[\s(]/)[0] || 'Anda');
+const today = new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' });
 
+/** Installed modules the user can open (Enterprise modules only with an entitlement). */
+const apps = computed(() =>
+  registry.modules.filter(
+    (m) => m.id !== 'workspace' && m.isInstalled && m.navigation.length > 0 && (m.edition !== 'enterprise' || license.hasModule(m.id)),
+  ),
+);
+
+/** Create actions, shown only when the target module is installed and the route's permission is held. */
+const CREATE: Array<{ path: string; label: string; icon: string }> = [
+  { path: '/sales/quotations/new', label: 'Penawaran', icon: 'mdi-file-document-edit-outline' },
+  { path: '/purchase/orders/new', label: 'Pembelian', icon: 'mdi-cart-arrow-down' },
+  { path: '/invoicing/invoices/new', label: 'Faktur', icon: 'mdi-receipt-text-outline' },
+  { path: '/inventory/operations/new', label: 'Operasi stok', icon: 'mdi-swap-horizontal' },
+  { path: '/contacts/new', label: 'Kontak', icon: 'mdi-account-plus-outline' },
+  { path: '/products/new', label: 'Produk', icon: 'mdi-package-variant-plus' },
+  { path: '/crm/opportunities/new', label: 'Peluang', icon: 'mdi-handshake-outline' },
+  { path: '/accounting/entries/new', label: 'Jurnal manual', icon: 'mdi-book-plus-outline' },
+  { path: '/projects/new', label: 'Proyek', icon: 'mdi-briefcase-plus-outline' },
+];
+const createActions = computed(() =>
+  CREATE.filter((a) => {
+    const meta = router.resolve(a.path).meta as { moduleId?: string; permission?: string };
+    return (!meta.moduleId || registry.isModuleInstalled(meta.moduleId)) && (!meta.permission || auth.hasPermission(meta.permission));
+  }),
+);
+
+const health = ref<{ state: 'checking' | 'online' | 'offline'; latency: number | null }>({ state: 'checking', latency: null });
 async function checkHealth() {
-  isCheckingHealth.value = true;
+  health.value = { state: 'checking', latency: null };
+  const started = performance.now();
   try {
     const res = await fetch(`${appStore.apiBaseUrl}/health`);
-    if (res.ok) {
-      const data = await res.json();
-      healthStatus.value = 'online';
-      dbLatency.value = data?.database?.latencyMs ?? 2;
-    } else {
-      healthStatus.value = 'offline';
-    }
+    const body = res.ok ? await res.json().catch(() => null) : null;
+    health.value = { state: res.ok ? 'online' : 'offline', latency: body?.database?.latencyMs ?? Math.round(performance.now() - started) };
   } catch {
-    healthStatus.value = 'offline';
-  } finally {
-    isCheckingHealth.value = false;
+    health.value = { state: 'offline', latency: null };
   }
 }
 
-function openModule(moduleId: string, path: string, title: string, icon: string) {
-  moduleRegistry.setActiveModule(moduleId);
-  workspaceStore.openTab({
-    moduleId,
-    viewId: 'main',
-    title,
-    icon,
-    path,
-  });
+function openPath(moduleId: string, viewId: string, title: string, icon: string, path: string) {
+  if (moduleId !== 'workspace') registry.setActiveModule(moduleId);
+  workspace.openTab({ moduleId, viewId, title, icon, path });
   router.push(path);
 }
 
-function openHealthDetail() {
-  workspaceStore.openTab({
-    moduleId: 'workspace',
-    viewId: 'health',
-    title: 'Diagnostik Core',
-    icon: 'mdi-heart-pulse',
-    path: '/system/health',
-  });
-  router.push('/system/health');
+function openApp(mod: LegacyModuleMetadata, index = 0) {
+  const nav = mod.navigation[index]!;
+  openPath(mod.id, nav.id.replace(`${mod.id}-`, ''), nav.label, nav.icon || mod.icon, nav.path);
 }
 
 onMounted(() => {
   checkHealth();
+  if (auth.hasPermission('licensing.read')) license.load(true);
 });
 </script>
 
 <template>
-  <div class="workspace-home-page pa-4 pa-md-6">
-    <!-- Welcome Header Card -->
-    <div class="welcome-banner pa-5 mb-5 d-flex flex-wrap align-center justify-space-between ga-4">
+  <div class="home">
+    <header class="home-head">
       <div>
-        <div class="d-flex align-center ga-2 mb-1">
-          <v-icon icon="mdi-view-dashboard-outline" size="24" color="var(--erp-text-primary)" />
-          <h1 class="welcome-title mb-0">Beranda ERP Workspace</h1>
+        <h1 class="home-title">Selamat bekerja, {{ firstName }}</h1>
+        <p class="home-sub">{{ auth.activeCompany?.name ?? 'Belum ada entitas aktif' }}, {{ today }}</p>
+      </div>
+      <v-btn variant="outlined" prepend-icon="mdi-magnify" @click="appStore.openCommandPalette()">Cari atau buka perintah</v-btn>
+    </header>
+
+    <v-alert v-if="licenseNotice" :type="licenseNotice.type" variant="tonal" density="compact" class="mb-4">
+      {{ licenseNotice.text }}
+      <router-link to="/admin/license" class="link ml-1">Buka pengaturan lisensi</router-link>
+    </v-alert>
+
+    <div class="home-grid">
+      <section class="apps" aria-labelledby="apps-title">
+        <div class="section-head">
+          <h2 id="apps-title" class="section-title">Aplikasi terpasang</h2>
+          <button type="button" class="link small" @click="appStore.openAppLauncher()">Semua aplikasi</button>
         </div>
-        <p class="welcome-subtitle mb-0">
-          Selamat datang di Sistem Operasi Bisnis <strong>{{ tenantStore.getActiveCompany().name }}</strong>. Kelola transaksi, stok gudang, dan relasi pelanggan dalam satu ruang kerja modular.
-        </p>
-      </div>
+        <p v-if="!apps.length" class="muted">Belum ada aplikasi bisnis yang terpasang. Pasang aplikasi dari Apps Catalog.</p>
+        <ul class="app-list">
+          <li v-for="mod in apps" :key="mod.id" class="app-row">
+            <button type="button" class="app-main" @click="openApp(mod)">
+              <span class="app-icon"><v-icon :icon="mod.icon" size="20" /></span>
+              <span class="app-name">{{ mod.name }}</span>
+            </button>
+            <nav class="app-links" :aria-label="`Menu ${mod.name}`">
+              <button v-for="(nav, i) in mod.navigation.slice(1, 5)" :key="nav.id" type="button" class="app-link" @click="openApp(mod, i + 1)">
+                {{ nav.label }}
+              </button>
+            </nav>
+          </li>
+        </ul>
+      </section>
 
-      <div class="d-flex align-center ga-2">
-        <button
-          type="button"
-          class="btn-action-outline d-inline-flex align-center ga-1"
-          @click="appStore.toggleAppLauncher()"
-        >
-          <v-icon icon="mdi-apps" size="18" />
-          <span>App Launcher</span>
-        </button>
-        <button
-          type="button"
-          class="btn-action-primary d-inline-flex align-center ga-1"
-          @click="openModule('sales', '/sales/orders', 'Orders', 'mdi-clipboard-list-outline')"
-        >
-          <v-icon icon="mdi-cart-outline" size="18" />
-          <span>Buka Sales</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Quick Status / Metric Row -->
-    <div class="metrics-grid mb-6">
-      <div class="metric-card pa-4">
-        <div class="d-flex align-center justify-space-between mb-2">
-          <span class="metric-label">Modul Terpasang</span>
-          <v-icon icon="mdi-puzzle-outline" size="18" color="var(--erp-text-muted)" />
-        </div>
-        <span class="metric-value d-block">3 Modul</span>
-        <span class="metric-hint">Sales, Inventory, CRM Aktif</span>
-      </div>
-
-      <div class="metric-card pa-4">
-        <div class="d-flex align-center justify-space-between mb-2">
-          <span class="metric-label">Status Core API</span>
-          <button
-            type="button"
-            class="refresh-icon-btn"
-            title="Perbarui Status Core"
-            :disabled="isCheckingHealth"
-            @click="checkHealth"
-          >
-            <v-icon icon="mdi-refresh" size="16" />
-          </button>
-        </div>
-        <div class="d-flex align-center ga-2 mb-1">
-          <span
-            class="status-dot"
-            :class="{ 'is-online': healthStatus === 'online', 'is-offline': healthStatus === 'offline' }"
-          />
-          <span class="metric-value">
-            {{ healthStatus === 'online' ? 'Online' : healthStatus === 'checking' ? 'Memeriksa...' : 'Offline' }}
-          </span>
-        </div>
-        <span class="metric-hint cursor-pointer" @click="openHealthDetail">
-          Latensi: {{ dbLatency ? `${dbLatency} ms` : 'Terkoneksi' }} · Lihat Diagnostik
-        </span>
-      </div>
-
-      <div class="metric-card pa-4">
-        <div class="d-flex align-center justify-space-between mb-2">
-          <span class="metric-label">Entitas Bisnis Aktif</span>
-          <v-icon icon="mdi-domain" size="18" color="var(--erp-text-muted)" />
-        </div>
-        <span class="metric-value d-block">{{ tenantStore.getActiveCompany().code }}</span>
-        <span class="metric-hint">{{ tenantStore.getActiveCompany().name }} · {{ tenantStore.getActiveCompany().currency }}</span>
-      </div>
-
-      <div class="metric-card pa-4">
-        <div class="d-flex align-center justify-space-between mb-2">
-          <span class="metric-label">Edisi Platform</span>
-          <v-icon icon="mdi-shield-check-outline" size="18" color="var(--erp-text-muted)" />
-        </div>
-        <span class="metric-value d-block">Community</span>
-        <span class="metric-hint">Modular Monolith Kontrak v1</span>
-      </div>
-    </div>
-
-    <!-- Business Modules Hub Grid -->
-    <div class="mb-6">
-      <div class="d-flex align-center justify-space-between mb-3">
-        <h2 class="section-title mb-0">Aplikasi & Modul Bisnis Utama</h2>
-        <span class="text-caption text-muted">Pilih modul untuk masuk ke ruang kerja kontekstual</span>
-      </div>
-
-      <div class="modules-grid">
-        <!-- Module Card 1: Sales -->
-        <div class="module-card pa-4 d-flex flex-column justify-space-between">
-          <div>
-            <div class="d-flex align-center justify-space-between mb-3">
-              <div class="module-icon-box d-flex align-center justify-center">
-                <v-icon icon="mdi-cart-outline" size="22" color="var(--erp-primary)" />
-              </div>
-              <span class="status-badge is-active">Aktif</span>
-            </div>
-            <h3 class="module-name mb-1">Sales & Distribusi</h3>
-            <p class="module-desc mb-3">
-              Kelola alur penawaran harga, validasi pesanan penjualan pelanggan, dan penerbitan faktur transaksi.
-            </p>
-          </div>
-
-          <div class="module-card-footer pt-3 border-top-divider d-flex align-center justify-space-between">
-            <span class="text-caption text-muted">128 Pesanan</span>
+      <aside class="side">
+        <section v-if="createActions.length" aria-labelledby="create-title">
+          <h2 id="create-title" class="section-title">Buat baru</h2>
+          <div class="create-list">
             <button
+              v-for="a in createActions"
+              :key="a.path"
               type="button"
-              class="module-open-btn"
-              @click="openModule('sales', '/sales/orders', 'Orders', 'mdi-clipboard-list-outline')"
+              class="create-btn"
+              @click="openPath(String(router.resolve(a.path).meta.moduleId ?? 'workspace'), `new-${a.path}`, `${a.label} baru`, 'mdi-plus-box-outline', a.path)"
             >
-              Buka Modul
+              <v-icon :icon="a.icon" size="17" />
+              {{ a.label }}
             </button>
           </div>
-        </div>
+        </section>
 
-        <!-- Module Card 2: Inventory -->
-        <div class="module-card pa-4 d-flex flex-column justify-space-between">
-          <div>
-            <div class="d-flex align-center justify-space-between mb-3">
-              <div class="module-icon-box d-flex align-center justify-center">
-                <v-icon icon="mdi-package-variant-closed" size="22" color="var(--erp-primary)" />
-              </div>
-              <span class="status-badge is-active">Aktif</span>
+        <section aria-labelledby="status-title">
+          <h2 id="status-title" class="section-title">Status sistem</h2>
+          <dl class="status">
+            <div>
+              <dt>Server</dt>
+              <dd>
+                <span class="dot" :class="health.state" aria-hidden="true" />
+                {{ health.state === 'online' ? 'Terhubung' : health.state === 'offline' ? 'Tidak terhubung' : 'Memeriksa…' }}
+                <span v-if="health.latency !== null" class="muted">({{ health.latency }} ms)</span>
+              </dd>
             </div>
-            <h3 class="module-name mb-1">Inventory & Gudang</h3>
-            <p class="module-desc mb-3">
-              Manajemen multi-lokasi gudang, nomor seri produk, kartu stok otomatis, dan penerimaan barang masuk.
-            </p>
-          </div>
-
-          <div class="module-card-footer pt-3 border-top-divider d-flex align-center justify-space-between">
-            <span class="text-caption text-muted">450 SKU Produk</span>
-            <button
-              type="button"
-              class="module-open-btn"
-              @click="openModule('inventory', '/inventory/overview', 'Inventory Overview', 'mdi-view-dashboard-outline')"
-            >
-              Buka Modul
-            </button>
-          </div>
-        </div>
-
-        <!-- Module Card 3: CRM -->
-        <div class="module-card pa-4 d-flex flex-column justify-space-between">
-          <div>
-            <div class="d-flex align-center justify-space-between mb-3">
-              <div class="module-icon-box d-flex align-center justify-center">
-                <v-icon icon="mdi-account-group-outline" size="22" color="var(--erp-primary)" />
-              </div>
-              <span class="status-badge is-active">Aktif</span>
+            <div>
+              <dt>Edisi</dt>
+              <dd>{{ license.edition === 'ENTERPRISE' ? 'Enterprise' : 'Community' }}</dd>
             </div>
-            <h3 class="module-name mb-1">CRM & Prospek Klien</h3>
-            <p class="module-desc mb-3">
-              Pipeline peluang bisnis, tahapan negosiasi, pencatatan kontak mitra, dan histori interaksi pelanggan.
-            </p>
-          </div>
-
-          <div class="module-card-footer pt-3 border-top-divider d-flex align-center justify-space-between">
-            <span class="text-caption text-muted">35 Peluang</span>
-            <button
-              type="button"
-              class="module-open-btn"
-              @click="openModule('crm', '/crm/overview', 'CRM Overview', 'mdi-account-group-outline')"
-            >
-              Buka Modul
-            </button>
-          </div>
-        </div>
-
-        <!-- Module Card 4: Purchase (Phase 9 Active Module) -->
-        <div class="module-card pa-4 d-flex flex-column justify-space-between">
-          <div>
-            <div class="d-flex align-center justify-space-between mb-3">
-              <div class="module-icon-box d-flex align-center justify-center">
-                <v-icon icon="mdi-truck-outline" size="22" color="var(--erp-primary)" />
-              </div>
-              <span class="status-badge is-active">Aktif</span>
+            <div>
+              <dt>Entitas aktif</dt>
+              <dd>{{ auth.activeCompany ? `${auth.activeCompany.code}, ${auth.activeCompany.currency}` : '—' }}</dd>
             </div>
-            <h3 class="module-name mb-1">Purchase & Pengadaan</h3>
-            <p class="module-desc mb-3">
-              Pengadaan barang operasional, penawaran vendor (RFQ), pesanan resmi (PO), dan perbandingan harga.
-            </p>
+            <div>
+              <dt>Aplikasi terpasang</dt>
+              <dd>{{ apps.length }}</dd>
+            </div>
+          </dl>
+          <div class="status-links">
+            <router-link to="/system/health" class="link small">Diagnostik</router-link>
+            <router-link v-if="auth.hasPermission('modules.read')" to="/admin/apps" class="link small">Apps Catalog</router-link>
           </div>
-
-          <div class="module-card-footer pt-3 border-top-divider d-flex align-center justify-space-between">
-            <span class="text-caption text-muted">Pengadaan Terintegrasi</span>
-            <button
-              type="button"
-              class="module-open-btn"
-              @click="openModule('purchase', '/purchase/overview', 'Ikhtisar Pengadaan', 'mdi-truck-outline')"
-            >
-              Buka Modul
-            </button>
-          </div>
-        </div>
-      </div>
+        </section>
+      </aside>
     </div>
   </div>
 </template>
 
 <style scoped>
-.workspace-home-page {
-  width: 100%;
+.home {
+  max-width: 1280px;
+  padding: 24px var(--erp-page-pad);
 }
 
-.welcome-banner {
-  background-color: var(--erp-primary-soft);
-  border: 1px solid var(--erp-border);
-  border-radius: var(--erp-radius-lg);
-}
-
-.welcome-title {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--erp-text-primary);
-  line-height: 1.2;
-}
-
-.welcome-subtitle {
-  font-size: 13px;
-  color: var(--erp-text-secondary);
-  max-width: 800px;
-}
-
-.btn-action-primary {
-  height: 36px;
-  padding: 0 16px;
-  background-color: var(--erp-primary);
-  color: #FFFFFF;
-  border: none;
-  border-radius: var(--erp-radius-md);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.btn-action-primary:hover {
-  background-color: var(--erp-primary-hover);
-}
-
-.btn-action-outline {
-  height: 36px;
-  padding: 0 14px;
-  background-color: var(--erp-surface);
-  color: var(--erp-text-primary);
-  border: 1px solid var(--erp-border);
-  border-radius: var(--erp-radius-md);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.btn-action-outline:hover {
-  background-color: var(--erp-hover);
-}
-
-.btn-action-primary:focus-visible,
-.btn-action-outline:focus-visible,
-.refresh-icon-btn:focus-visible,
-.module-open-btn:focus-visible {
-  outline: 2px solid var(--erp-focus-ring);
-  outline-offset: 2px;
-}
-
-.metrics-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
-}
-
-.metric-card {
-  background-color: var(--erp-surface);
-  border: 1px solid var(--erp-border);
-  border-radius: var(--erp-radius-md);
-  box-shadow: var(--erp-shadow-sm);
-}
-
-.metric-label {
-  font-size: 12px;
-  color: var(--erp-text-secondary);
-  font-weight: 500;
-}
-
-.metric-value {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--erp-text-primary);
-  line-height: 1.2;
-}
-
-.metric-hint {
-  font-size: 11px;
-  color: var(--erp-text-muted);
-}
-
-.status-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background-color: var(--erp-text-muted);
-  display: inline-block;
-}
-
-.status-dot.is-online {
-  background-color: var(--erp-status-success);
-}
-
-.status-dot.is-offline {
-  background-color: var(--erp-status-error);
-}
-
-.refresh-icon-btn {
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  color: var(--erp-text-muted);
-  padding: 2px;
+.home-head {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 20px;
 }
 
-.refresh-icon-btn:hover {
+.home-title {
+  margin: 0;
+  font-size: var(--erp-fs-title);
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--erp-text-primary);
+}
+
+.home-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--erp-text-secondary);
+}
+
+.home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 32px;
+  align-items: start;
+}
+
+@media (max-width: 1023px) {
+  .home-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
 }
 
 .section-title {
-  font-size: 16px;
-  font-weight: 700;
+  margin: 0 0 8px;
+  font-size: var(--erp-fs-section);
+  font-weight: 600;
   color: var(--erp-text-primary);
 }
 
-.modules-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
-}
-
-.module-card {
-  background-color: var(--erp-surface);
-  border: 1px solid var(--erp-border);
-  border-radius: var(--erp-radius-lg);
-  box-shadow: var(--erp-shadow-sm);
-  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
-  min-height: 200px;
-}
-
-.module-card:hover {
-  border-color: #CBD5CD;
-  box-shadow: var(--erp-shadow-md);
-}
-
-.module-card.is-disabled {
-  opacity: 0.65;
-  background-color: var(--erp-disabled-bg);
-}
-
-.module-icon-box {
-  width: 42px;
-  height: 42px;
-  background-color: var(--erp-primary-soft);
-  border-radius: var(--erp-radius-md);
-}
-
-.status-badge {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-weight: 600;
-}
-
-.status-badge.is-active {
-  background-color: var(--erp-status-success-bg);
-  color: var(--erp-status-success);
-}
-
-.status-badge.is-muted {
-  background-color: #E2ECE1;
-  color: var(--erp-text-muted);
-}
-
-.module-name {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--erp-text-primary);
-}
-
-.module-desc {
-  font-size: 12px;
-  color: var(--erp-text-secondary);
-  line-height: 1.4;
-}
-
-.module-card-footer {
-  margin-top: auto;
-}
-
-.border-top-divider {
-  border-top: 1px solid var(--erp-divider);
-}
-
-.module-open-btn {
-  background: transparent;
-  border: none;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--erp-primary);
-  cursor: pointer;
+.app-list {
+  list-style: none;
+  margin: 0;
   padding: 0;
-  transition: color 0.15s ease;
+  border-top: 1px solid var(--erp-border);
 }
 
-.module-open-btn:hover {
-  color: var(--erp-primary-hover);
+.app-row {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--erp-divider);
+}
+
+@media (max-width: 719px) {
+  .app-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 6px 0;
+  }
+}
+
+.app-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  border: none;
+  border-radius: var(--erp-radius-md);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-main:hover .app-name {
+  color: var(--erp-link);
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-@media (max-width: 1024px) {
-  .metrics-grid,
-  .modules-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
+.app-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: var(--erp-radius-md);
+  background-color: var(--erp-primary-soft);
+  color: var(--erp-link);
 }
 
-@media (max-width: 600px) {
-  .metrics-grid,
-  .modules-grid {
-    grid-template-columns: 1fr;
-  }
+.app-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--erp-text-primary);
+}
+
+.app-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+
+.app-link {
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--erp-radius-md);
+  background: transparent;
+  color: var(--erp-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.app-link:hover {
+  background-color: var(--erp-hover);
+  color: var(--erp-text-primary);
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.create-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.create-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-md);
+  background-color: var(--erp-surface);
+  color: var(--erp-text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.create-btn .v-icon {
+  color: var(--erp-link);
+}
+
+.create-btn:hover {
+  border-color: var(--erp-border-strong);
+  background-color: var(--erp-hover);
+}
+
+.status {
+  margin: 0;
+  border-top: 1px solid var(--erp-border);
+}
+
+.status > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--erp-divider);
+  font-size: 13px;
+}
+
+.status dt {
+  color: var(--erp-text-secondary);
+}
+
+.status dd {
+  margin: 0;
+  font-weight: 500;
+  color: var(--erp-text-primary);
+  text-align: right;
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background-color: var(--erp-text-muted);
+}
+
+.dot.online {
+  background-color: var(--erp-status-success);
+}
+
+.dot.offline {
+  background-color: var(--erp-status-error);
+}
+
+.status-links {
+  display: flex;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.link {
+  border: none;
+  background: none;
+  padding: 0;
+  font-weight: 600;
+  color: var(--erp-link);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link.small {
+  font-size: 13px;
+}
+
+.muted {
+  color: var(--erp-text-muted);
+  font-size: 13px;
+}
+
+.app-main:focus-visible,
+.app-link:focus-visible,
+.create-btn:focus-visible,
+.link:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
 }
 </style>

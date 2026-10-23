@@ -6,10 +6,8 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
-  NotFoundException,
 } from '@nestjs/common';
 import { TenantContext } from '@nusa-erp/core-manifest';
-import { PrismaService } from '../prisma/prisma.service';
 import { ModulesService } from './modules.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -19,18 +17,7 @@ import { RequirePermissions } from '../auth/decorators/require-permissions.decor
 @Controller('modules')
 @UseGuards(AuthGuard, PermissionsGuard)
 export class ModulesController {
-  constructor(
-    private readonly modulesService: ModulesService,
-    private readonly prisma: PrismaService,
-  ) {}
-
-  private async getTenantEdition(tenantId: string): Promise<string> {
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { edition: true },
-    });
-    return tenant?.edition || 'community';
-  }
+  constructor(private readonly modulesService: ModulesService) {}
 
   /**
    * Get full catalog of available modules with tenant-specific installation state
@@ -38,8 +25,7 @@ export class ModulesController {
   @Get()
   @RequirePermissions('modules.read')
   async getCatalog(@CurrentUser() user: TenantContext) {
-    const edition = await this.getTenantEdition(user.tenantId);
-    return this.modulesService.getCatalog(user.tenantId, edition);
+    return this.modulesService.getCatalog(user.tenantId);
   }
 
   /**
@@ -72,8 +58,7 @@ export class ModulesController {
     @CurrentUser() user: TenantContext,
     @Param('id') id: string,
   ) {
-    const edition = await this.getTenantEdition(user.tenantId);
-    return this.modulesService.getModule(user.tenantId, edition, id);
+    return this.modulesService.getModule(user.tenantId, id);
   }
 
   /**
@@ -86,8 +71,7 @@ export class ModulesController {
     @CurrentUser() user: TenantContext,
     @Param('id') id: string,
   ) {
-    const edition = await this.getTenantEdition(user.tenantId);
-    return this.modulesService.getInstallationPlan(user.tenantId, edition, id);
+    return this.modulesService.getInstallationPlan(user.tenantId, id);
   }
 
   /**
@@ -100,8 +84,7 @@ export class ModulesController {
     @CurrentUser() user: TenantContext,
     @Param('id') id: string,
   ) {
-    const edition = await this.getTenantEdition(user.tenantId);
-    return this.modulesService.installModule(user.tenantId, edition, id, user.userId);
+    return this.modulesService.installModule(user.tenantId, id, user.userId);
   }
 
   /**
@@ -127,7 +110,6 @@ export class ModulesController {
     @CurrentUser() user: TenantContext,
     @Param('id') id: string,
   ) {
-    const edition = await this.getTenantEdition(user.tenantId);
-    return this.modulesService.enableModule(user.tenantId, edition, id, user.userId);
+    return this.modulesService.enableModule(user.tenantId, id, user.userId);
   }
 }

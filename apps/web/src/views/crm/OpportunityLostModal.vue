@@ -79,7 +79,7 @@ async function handleConfirm() {
           <v-icon size="24" color="error">mdi-close-circle-outline</v-icon>
           <span class="text-subtitle-1 font-weight-bold">Tandai Peluang Kalah (Lost)</span>
         </div>
-        <v-btn icon="mdi-close" variant="text" size="small" @click="closeModal" />
+        <v-btn icon="mdi-close" variant="text" size="small" aria-label="Tutup" title="Tutup" @click="closeModal" />
       </v-card-title>
 
       <v-card-text class="pa-6">

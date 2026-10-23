@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { usePurchaseStore } from '@/stores/purchase';
@@ -7,6 +8,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import PurchaseOrderLines, { type EditablePurchaseOrderLine } from './PurchaseOrderLines.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
+import PageHeader from '@/components/common/PageHeader.vue';
 import type {
   CreatePurchaseOrderPayload,
   UpdatePurchaseOrderPayload,
@@ -37,13 +39,18 @@ const lines = ref<EditablePurchaseOrderLine[]>([]);
 
 // Concurrency & Concurrency versioning
 const version = ref<number>(1);
-const documentNumber = ref<string>('Baru');
+const documentNumber = ref<string>('');
 
 // UI States
 const isSubmitting = ref(false);
+const isLoadingOrder = ref(false);
+// The loaded vendor page may not include the order's vendor, so it is added from the order snapshot
+const currentVendor = ref<{ id: string; name: string } | null>(null);
 const formError = ref<string | null>(null);
 const isDirty = ref(false);
 const isDiscardConfirmOpen = ref(false);
+// Menu, tab and route changes ask before unsaved changes are lost
+const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 
 onMounted(async () => {
   // 1. Fetch vendors
@@ -53,11 +60,13 @@ onMounted(async () => {
 
   // 2. If Edit mode, load order
   if (isEditMode.value) {
+    isLoadingOrder.value = true;
     try {
       const existing = await purchaseStore.fetchOrderById(orderId.value);
       if (existing) {
         documentNumber.value = existing.documentNumber;
         vendorId.value = existing.vendorId;
+        currentVendor.value = { id: existing.vendorId, name: existing.vendorNameSnapshot };
         vendorReference.value = existing.vendorReference || '';
         orderDate.value = existing.orderDate.substring(0, 10);
         expectedArrivalDate.value = existing.expectedArrivalDate
@@ -84,6 +93,8 @@ onMounted(async () => {
       }
     } catch (err: any) {
       formError.value = err.message || 'Gagal memuat dokumen untuk diubah.';
+    } finally {
+      isLoadingOrder.value = false;
     }
   } else {
     // Initial empty line
@@ -103,7 +114,7 @@ onMounted(async () => {
 
 // Vendor Options
 const vendorOptions = computed(() => {
-  return contactsStore.contacts
+  const options = contactsStore.contacts
     .filter((c) => c.isVendor)
     .map((c) => ({
       id: c.id,
@@ -112,6 +123,11 @@ const vendorOptions = computed(() => {
       phone: c.phone || c.mobile || '',
       displayName: c.email ? `${c.name} (${c.email})` : c.name,
     }));
+  const current = currentVendor.value;
+  if (current && !options.some((o) => o.id === current.id)) {
+    options.unshift({ id: current.id, name: current.name, email: '', phone: '', displayName: current.name });
+  }
+  return options;
 });
 
 // Selected Vendor Details
@@ -162,6 +178,8 @@ function handleDiscard() {
 }
 
 function confirmDiscard() {
+  if (leaveGuard.leave()) return;
+  isDirty.value = false;
   isDiscardConfirmOpen.value = false;
   navigateBack();
 }
@@ -287,244 +305,159 @@ async function handleSave() {
 </script>
 
 <template>
-  <div class="purchase-order-form pa-6">
-    <!-- Top Action Bar (Full Page Form Requirement) -->
-    <div class="form-header d-flex align-center justify-space-between mb-6 pb-4 border-b">
-      <div>
-        <div class="d-flex align-center gap-2">
-          <v-btn
-            icon="mdi-arrow-left"
-            variant="text"
-            size="small"
-            color="primary"
-            @click="handleDiscard"
-          />
-          <h1 class="text-h5 font-weight-bold deep-sage--text">
-            {{ isEditMode ? `Edit Dokumen: ${documentNumber}` : 'Buat Permintaan Penawaran (RFQ) Baru' }}
-          </h1>
-        </div>
-        <p class="text-caption text-medium-emphasis ml-8">
-          Formulir lengkap pembuatan dan pengeditan dokumen pengadaan barang
-        </p>
-      </div>
-
-      <!-- Save & Discard Actions -->
-      <div class="d-flex align-center gap-2">
-        <v-btn
-          variant="outlined"
-          color="secondary"
-          class="text-none font-weight-medium"
-          :disabled="isSubmitting"
-          @click="handleDiscard"
-        >
-          Batalkan / Buang
-        </v-btn>
+  <div class="wp-page pa-4 pa-md-6">
+    <PageHeader
+      :title="isEditMode ? `Ubah ${documentNumber || 'Dokumen Pembelian'}` : 'RFQ Baru'"
+      subtitle="Permintaan penawaran ke vendor. Setelah dikonfirmasi, dokumen menjadi pesanan pembelian."
+    >
+      <template #actions>
+        <v-btn variant="text" class="text-none" :disabled="isSubmitting" @click="handleDiscard">Batal</v-btn>
         <v-btn
           color="primary"
-          variant="flat"
+          elevation="0"
           prepend-icon="mdi-content-save-outline"
-          class="text-none font-weight-medium shadow-sm"
+          class="text-none"
           :loading="isSubmitting"
+          :disabled="isLoadingOrder"
           @click="handleSave"
         >
-          Simpan Dokumen
+          Simpan
         </v-btn>
-      </div>
-    </div>
+      </template>
+    </PageHeader>
 
-    <!-- Error Banner -->
-    <v-alert
-      v-if="formError"
-      type="error"
-      variant="tonal"
-      closable
-      class="mb-6 rounded-lg"
-      @click:close="formError = null"
-    >
+    <v-alert v-if="formError" type="error" variant="tonal" density="compact" closable class="mb-4" @click:close="formError = null">
       {{ formError }}
     </v-alert>
 
-    <LoadingState v-if="purchaseStore.isLoading && isEditMode && !documentNumber" message="Memuat dokumen..." />
+    <LoadingState v-if="isLoadingOrder" :rows="4" :columns="3" />
 
-    <!-- Document Paper Card -->
-    <v-card elevation="0" border rounded="lg" class="pa-6 document-paper">
-      <!-- Section 1: Header & Partner Details -->
-      <v-row class="mb-4">
-        <v-col cols="12" md="6">
-          <div class="text-subtitle-2 font-weight-bold deep-sage--text mb-3">
-            Informasi Vendor / Pemasok
-          </div>
-
+    <div v-else class="wp-card">
+      <section class="wp-doc-section" aria-labelledby="po-partner">
+        <h2 id="po-partner" class="wp-doc-section-title">Vendor dan tanggal</h2>
+        <div class="wp-form-grid">
           <v-autocomplete
             v-model="vendorId"
             :items="vendorOptions"
             item-title="displayName"
             item-value="id"
-            label="Pilih Rekanan Vendor *"
-            placeholder="Cari nama atau email rekanan vendor..."
+            label="Vendor *"
             variant="outlined"
             density="comfortable"
-            prepend-inner-icon="mdi-domain"
-            class="mb-3"
+            hide-details="auto"
             @update:model-value="onFormChanged"
           />
-
           <v-text-field
             v-model="vendorReference"
-            label="Nomor Referensi Vendor"
-            placeholder="Contoh: REF-VENDOR-2026/09"
+            label="Referensi vendor"
+            hint="Nomor penawaran atau dokumen dari vendor"
+            persistent-hint
             variant="outlined"
             density="comfortable"
-            prepend-inner-icon="mdi-pound"
-            class="mb-2"
             @update:model-value="onFormChanged"
           />
-        </v-col>
-
-        <v-col cols="12" md="6">
-          <div class="text-subtitle-2 font-weight-bold deep-sage--text mb-3">
-            Ketentuan Tanggal & Dokumen
-          </div>
-
-          <v-row>
-            <v-col cols="12" sm="6">
-              <v-text-field
-                v-model="orderDate"
-                type="date"
-                label="Tanggal Dokumen *"
-                variant="outlined"
-                density="comfortable"
-                @update:model-value="onFormChanged"
-              />
-            </v-col>
-            <v-col cols="12" sm="6">
-              <v-text-field
-                v-model="expectedArrivalDate"
-                type="date"
-                label="Perkiraan Tanggal Tiba"
-                variant="outlined"
-                density="comfortable"
-                @update:model-value="onFormChanged"
-              />
-            </v-col>
-          </v-row>
-
           <v-text-field
-            v-model="currencyCode"
-            label="Mata Uang"
+            v-model="orderDate"
+            type="date"
+            label="Tanggal dokumen *"
             variant="outlined"
             density="comfortable"
-            readonly
-            disabled
-            prepend-inner-icon="mdi-currency-usd"
+            hide-details="auto"
+            @update:model-value="onFormChanged"
           />
-        </v-col>
-      </v-row>
+          <v-text-field
+            v-model="expectedArrivalDate"
+            type="date"
+            label="Perkiraan tiba"
+            variant="outlined"
+            density="comfortable"
+            hide-details="auto"
+            @update:model-value="onFormChanged"
+          />
+          <v-text-field v-model="currencyCode" label="Mata uang" variant="outlined" density="comfortable" readonly disabled hide-details="auto" />
+        </div>
+      </section>
 
-      <v-divider class="my-4" />
+      <section class="wp-doc-section" aria-labelledby="po-lines">
+        <h2 id="po-lines" class="wp-doc-section-title">Baris</h2>
+        <PurchaseOrderLines v-model="lines" :vendor-id="vendorId" @update:model-value="onFormChanged" />
+        <dl class="doc-totals">
+          <div><dt>Subtotal</dt><dd>{{ formatIdr(subtotal) }}</dd></div>
+          <div v-if="discountTotal > 0"><dt>Diskon</dt><dd>− {{ formatIdr(discountTotal) }}</dd></div>
+          <div class="grand"><dt>Total</dt><dd>{{ formatIdr(totalAmount) }}</dd></div>
+        </dl>
+      </section>
 
-      <!-- Section 2: Order Lines Editor -->
-      <div class="mb-6">
-        <PurchaseOrderLines
-          v-model="lines"
-          :vendor-id="vendorId"
-          @update:model-value="onFormChanged"
-        />
-      </div>
-
-      <!-- Section 3: Notes & Authoritative Calculations -->
-      <v-row>
-        <!-- Notes & Terms -->
-        <v-col cols="12" md="7">
+      <section class="wp-doc-section" aria-labelledby="po-notes">
+        <h2 id="po-notes" class="wp-doc-section-title">Catatan dan syarat</h2>
+        <div class="wp-form-grid">
           <v-textarea
             v-model="notes"
-            label="Catatan Tambahan (Opsional)"
-            placeholder="Tambahkan catatan khusus untuk bagian gudang atau instruksi pengiriman..."
+            label="Catatan"
+            hint="Misalnya instruksi pengiriman untuk gudang"
+            persistent-hint
             variant="outlined"
             density="comfortable"
             rows="3"
-            class="mb-3"
+            auto-grow
             @update:model-value="onFormChanged"
           />
-
           <v-textarea
             v-model="termsAndConditions"
-            label="Syarat & Ketentuan Pengadaan"
+            label="Syarat dan ketentuan"
             variant="outlined"
             density="comfortable"
             rows="3"
+            auto-grow
+            hide-details="auto"
             @update:model-value="onFormChanged"
           />
-        </v-col>
+        </div>
+      </section>
+    </div>
 
-        <!-- Totals Summary Card -->
-        <v-col cols="12" md="5">
-          <v-card elevation="0" border rounded="lg" class="pa-4 bg-soft-sage">
-            <div class="text-subtitle-2 font-weight-bold deep-sage--text mb-3">
-              Ringkasan Nilai Transaksi
-            </div>
-
-            <div class="d-flex justify-space-between text-body-2 mb-2">
-              <span class="text-medium-emphasis">Subtotal Kotor:</span>
-              <span class="font-weight-medium">{{ formatIdr(subtotal) }}</span>
-            </div>
-
-            <div v-if="discountTotal > 0" class="d-flex justify-space-between text-body-2 mb-2 text-error">
-              <span>Total Diskon Baris:</span>
-              <span>- {{ formatIdr(discountTotal) }}</span>
-            </div>
-
-            <v-divider class="my-3" />
-
-            <div class="d-flex justify-space-between align-center">
-              <span class="text-subtitle-1 font-weight-bold deep-sage--text">
-                Total Pembelian (IDR):
-              </span>
-              <span class="text-h6 font-weight-bold deep-sage--text">
-                {{ formatIdr(totalAmount) }}
-              </span>
-            </div>
-            <div class="text-caption text-medium-emphasis mt-1 text-right">
-              *Harga sudah memperhitungkan diskon baris item
-            </div>
-          </v-card>
-        </v-col>
-      </v-row>
-    </v-card>
-
-    <!-- Discard Unsaved Changes Confirmation Modal -->
     <ConfirmDialog
       v-model="isDiscardConfirmOpen"
-      title="Buang Perubahan Dokumen?"
-      message="Ada perubahan yang belum disimpan. Jika Anda membatalkan sekarang, seluruh perubahan yang Anda buat akan hilang."
-      confirm-text="Ya, Buang Perubahan"
-      cancel-text="Lanjut Mengedit"
+      title="Buang perubahan?"
+      message="Perubahan pada dokumen pembelian ini belum disimpan dan akan hilang."
+      confirm-text="Buang perubahan"
+      cancel-text="Lanjutkan mengubah"
       color="error"
-      icon="mdi-alert-circle-outline"
+      icon="mdi-alert-outline"
       @confirm="confirmDiscard"
     />
   </div>
 </template>
 
 <style scoped>
-.purchase-order-form {
-  background-color: var(--color-background-primary, #fafaf6);
-  min-height: 100%;
+.wp-form-grid {
+  gap: 16px;
 }
 
-.document-paper {
-  background-color: #ffffff;
+.doc-totals {
+  margin: 16px 0 0 auto;
+  max-width: 360px;
 }
 
-.deep-sage--text {
-  color: #344c40;
+.doc-totals div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--erp-text-secondary);
 }
 
-.bg-soft-sage {
-  background-color: #eaf3eb !important;
+.doc-totals dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--erp-text-primary);
 }
 
-.gap-2 {
-  gap: 8px;
+.doc-totals .grand {
+  border-top: 1px solid var(--erp-divider);
+  padding-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
 }
 </style>

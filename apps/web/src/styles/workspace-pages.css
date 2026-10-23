@@ -1,0 +1,314 @@
+/* Shared workspace page styles (cards, report tables, KPI strip, toolbars) with a `wp-` prefix.
+   Promoted from Accounting (Phase 12) when POS (Phase 13) reused it; imported once in main.ts. */
+
+.wp-page {
+  background-color: var(--erp-background);
+  min-height: 100%;
+}
+
+.wp-card {
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-lg);
+  padding: 20px;
+}
+
+.wp-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--erp-text-primary);
+  margin: 0 0 12px;
+}
+
+.wp-hint {
+  font-size: 12px;
+  color: var(--erp-text-secondary);
+  margin: 0;
+}
+
+.wp-num {
+  /* Tabular figures; left-aligned like every table cell (design system) */
+  text-align: left !important;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.wp-strong {
+  font-weight: 600;
+}
+
+.wp-muted {
+  font-size: 12px;
+  color: var(--erp-text-secondary);
+}
+
+.wp-code {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--erp-text-primary);
+}
+
+.wp-negative {
+  color: var(--erp-status-error);
+}
+
+.wp-ok {
+  color: var(--erp-status-success);
+  font-weight: 600;
+}
+
+.wp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.wp-toolbar .v-input {
+  flex: 0 1 200px;
+  min-width: 150px;
+}
+
+.wp-toolbar .wp-grow {
+  flex: 1 1 280px;
+}
+
+.wp-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 16px;
+}
+
+.wp-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+}
+
+.wp-facts dt {
+  font-size: 12px;
+  color: var(--erp-text-secondary);
+}
+
+.wp-facts dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--erp-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Plain report tables (financial statements, line editors); list pages use DataTable */
+.wp-table-scroll {
+  /* positioned so absolutely placed descendants (e.g. sr-only labels) scroll with the table instead of widening the page */
+  position: relative;
+  overflow-x: auto;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-md);
+  background-color: var(--erp-surface);
+}
+
+.wp-table {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.wp-table th {
+  background-color: var(--erp-primary-soft);
+  color: var(--erp-text-secondary);
+  font-weight: 600;
+  text-align: left;
+  padding: 10px 12px;
+  white-space: nowrap;
+}
+
+.wp-table td {
+  padding: 9px 12px;
+  border-top: 1px solid var(--erp-divider);
+  color: var(--erp-text-primary);
+  vertical-align: middle;
+}
+
+.wp-table tfoot td,
+.wp-table .wp-total td {
+  font-weight: 700;
+  border-top: 1px solid var(--erp-border);
+  background-color: var(--erp-background);
+}
+
+.wp-table .wp-group td {
+  font-weight: 600;
+  color: var(--erp-text-secondary);
+  background-color: var(--erp-background);
+}
+
+.wp-table .wp-indent {
+  /* Same start as the column header (strict table alignment); hierarchy comes from the group rows */
+  padding-left: 12px;
+}
+
+.wp-clickable {
+  cursor: pointer;
+}
+
+.wp-clickable:hover {
+  background-color: var(--erp-hover);
+}
+
+.wp-clickable:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: -2px;
+}
+
+.wp-selected {
+  background-color: var(--erp-primary-soft);
+}
+
+/* KPI strip shared with the Invoicing overview layout */
+.wp-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-lg);
+  overflow: hidden;
+}
+
+.wp-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 84px;
+  padding: 16px 20px;
+  text-align: left;
+  background: none;
+  border: none;
+  border-right: 1px solid var(--erp-divider);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.wp-stat:hover {
+  background-color: var(--erp-hover);
+}
+
+.wp-stat:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: -2px;
+}
+
+.wp-stat-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--erp-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.wp-stat-value.alert {
+  color: var(--erp-status-error);
+}
+
+.wp-stat-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--erp-text-secondary);
+}
+
+.wp-stat-hint {
+  font-size: 11px;
+  color: var(--erp-text-muted);
+}
+
+.wp-page .link {
+  font-weight: 600;
+  color: var(--erp-primary-hover);
+  text-underline-offset: 3px;
+}
+
+.wp-page .link:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* Utility aliases used by the Phase 5–9 pages (Tailwind-style names that were never defined), mapped onto tokens */
+.text-slate-800,
+.text-slate-700 {
+  color: var(--erp-text-primary) !important;
+}
+
+.text-slate-600,
+.text-slate-500 {
+  color: var(--erp-text-secondary) !important;
+}
+
+.text-slate-400 {
+  color: var(--erp-text-muted) !important;
+}
+
+.text-rose-600,
+.text-rose-700 {
+  color: var(--erp-status-error) !important;
+}
+
+.text-emerald-700 {
+  color: var(--erp-status-success) !important;
+}
+
+.gap-1 { gap: 4px; }
+.gap-2 { gap: 8px; }
+.gap-3 { gap: 12px; }
+.gap-4 { gap: 16px; }
+
+/* Document pages: sections separated by whitespace and one rule, not a bordered box each */
+.wp-doc-section + .wp-doc-section {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--erp-divider);
+}
+
+.wp-doc-section-title {
+  font-size: var(--erp-fs-section);
+  font-weight: 600;
+  color: var(--erp-text-primary);
+  margin: 0 0 12px;
+}
+
+/* Field label/value pairs on document pages (sentence case, readable contrast) */
+.info-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.info-label {
+  font-size: var(--erp-fs-meta);
+  font-weight: 500;
+  color: var(--erp-text-secondary);
+}
+
+.info-value {
+  font-size: var(--erp-fs-body);
+  color: var(--erp-text-primary);
+}
+
+/* Full-page form header (title + Save/Discard): wraps on narrow screens instead of overflowing */
+.form-header {
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+.form-header > .d-flex {
+  flex-wrap: wrap;
+}
+
+.form-header h1 {
+  font-size: var(--erp-fs-title) !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em !important;
+  line-height: 1.25 !important;
+  color: var(--erp-text-primary);
+}

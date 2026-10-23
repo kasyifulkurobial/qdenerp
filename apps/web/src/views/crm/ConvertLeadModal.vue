@@ -138,7 +138,7 @@ async function handleConvert() {
           <v-icon color="success" size="24">mdi-transit-connection-variant</v-icon>
           <span class="text-subtitle-1 font-weight-bold">Konversi Prospek ke Peluang (Opportunity)</span>
         </div>
-        <v-btn icon="mdi-close" variant="text" size="small" @click="closeModal" />
+        <v-btn icon="mdi-close" variant="text" size="small" aria-label="Tutup" title="Tutup" @click="closeModal" />
       </v-card-title>
 
       <v-card-text class="pa-6">
@@ -283,7 +283,7 @@ async function handleConvert() {
           Batal
         </v-btn>
         <v-btn
-          color="success"
+          color="primary"
           variant="flat"
           :loading="isSubmitting"
           prepend-icon="mdi-check-decagram"

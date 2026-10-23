@@ -4,11 +4,19 @@ import { useRoute, useRouter } from 'vue-router';
 import { useSalesStore } from '@/stores/sales';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useAuthStore } from '@/stores/auth';
-import SalesStatusBar from './SalesStatusBar.vue';
+import RecordStatusBar from '@/components/common/RecordStatusBar.vue';
 import SalesOrderLines, { type EditableOrderLine } from './SalesOrderLines.vue';
 import CancelOrderModal from './CancelOrderModal.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
+import EmptyState from '@/components/common/EmptyState.vue';
+import PageHeader from '@/components/common/PageHeader.vue';
+import RecordSmartButtons from '@/components/common/RecordSmartButtons.vue';
+import { useOrderStockButtons } from '@/features/inventory/composables/useInventorySmartButtons';
+import { useOrderInvoiceButtons } from '@/features/invoicing/composables/useInvoicingSmartButtons';
+import { useRelatedButtons } from '@/composables/useRelatedButtons';
+import { garmentApi } from '@/features/garment/garment.service';
+import CreateOrderInvoiceDialog from '@/features/invoicing/components/CreateOrderInvoiceDialog.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -18,6 +26,27 @@ const authStore = useAuthStore();
 
 const orderId = computed(() => route.params.id as string);
 const order = computed(() => salesStore.currentOrder);
+
+// Delivery Smart Button (inert when Inventory is not installed)
+const stock = useOrderStockButtons(
+  'sales',
+  computed(() => order.value?.id),
+  computed(() => order.value?.status),
+);
+
+// Invoices / Down Payments Smart Buttons (inert when Invoicing is not installed)
+const billing = useOrderInvoiceButtons(
+  'sales',
+  computed(() => order.value?.id),
+  computed(() => order.value?.status),
+);
+const invoiceDialogOpen = ref(false);
+// Garment production for this order (inert when Garment is not installed)
+const garment = useRelatedButtons('garment', 'garment.read', computed(() => order.value?.id), (id) => garmentApi.forSalesOrder(id), (d, id) => [
+  { id: `so-wo-${id}`, icon: 'mdi-factory', label: 'Perintah Produksi', count: d?.workOrderCount ?? null, to: { path: '/garment/work-orders', query: { salesOrderId: id } } },
+  ...(d?.model ? [{ id: `so-model-${id}`, icon: 'mdi-tshirt-crew-outline', label: 'Model Garmen', count: d.model.name, to: `/garment/models/${d.model.id}` }] : []),
+]);
+const smartButtons = computed(() => [...stock.buttons.value, ...billing.buttons.value, ...garment.value]);
 
 // Dialogs
 const isConfirmDialogOpen = ref(false);
@@ -101,7 +130,7 @@ function navigateToEdit() {
     moduleId: 'sales',
     viewId: 'order-edit',
     recordId: order.value.id,
-    title: `Edit ${order.value.documentNumber}`,
+    title: `Ubah ${order.value.documentNumber}`,
     icon: 'mdi-file-edit-outline',
     path: `/sales/orders/${order.value.id}/edit`,
     closable: true,
@@ -164,298 +193,183 @@ async function executeCancelOrder(reason: string) {
   isCancelModalOpen.value = false;
   await loadOrder();
 }
+
+const isQuotation = computed(() => order.value?.status === 'DRAFT' || order.value?.status === 'SENT');
+const headerSubtitle = computed(() =>
+  order.value
+    ? `${isQuotation.value ? 'Penawaran' : 'Pesanan penjualan'} untuk ${order.value.customerName}, dibuat ${formatDate(order.value.createdAt)} oleh ${order.value.creatorName || 'Sistem'}`
+    : '',
+);
+
+const SO_STEPS = [
+  { key: 'DRAFT', label: 'Draf penawaran', icon: 'mdi-file-edit-outline' },
+  { key: 'SENT', label: 'Penawaran terkirim', icon: 'mdi-send-check-outline' },
+  { key: 'CONFIRMED', label: 'Pesanan dikonfirmasi', icon: 'mdi-check-decagram-outline' },
+];
 </script>
 
 <template>
-  <div class="sales-detail-container pa-4">
-    <!-- LOADING -->
-    <LoadingState v-if="salesStore.isLoading && !order" message="Memuat dokumen penjualan..." />
+  <div class="wp-page pa-4 pa-md-6">
+    <LoadingState v-if="salesStore.isLoading && !order" :rows="5" :columns="4" />
+    <EmptyState
+      v-else-if="!order && salesStore.error"
+      icon="mdi-alert-circle-outline"
+      title="Dokumen tidak dapat dimuat"
+      :description="salesStore.error"
+    />
 
     <template v-else-if="order">
-      <!-- TOP ACTION BAR -->
-      <div class="d-flex flex-wrap align-center justify-space-between mb-4 gap-3">
-        <div class="d-flex align-center gap-3">
-          <div>
-            <div class="d-flex align-center gap-2">
-              <h1 class="text-h5 font-weight-bold text-slate-800 mb-0">
-                {{ order.documentNumber }}
-              </h1>
-              <v-chip size="x-small" variant="outlined" color="#79A88B" class="font-weight-bold">
-                Versi {{ order.version }}
-              </v-chip>
-            </div>
-            <p class="text-caption text-slate-500 mb-0">
-              Dibuat pada {{ formatDate(order.createdAt) }} oleh
-              <span class="font-weight-medium">{{ order.creatorName || 'Sistem' }}</span>
-            </p>
-          </div>
-        </div>
-
-        <!-- ACTION BUTTONS -->
-        <div class="d-flex align-center gap-2">
-          <!-- Edit button -->
+      <PageHeader :title="order.documentNumber" :subtitle="headerSubtitle">
+        <template #actions>
           <v-btn
-            v-if="canUpdate && (order.status === 'DRAFT' || order.status === 'SENT')"
+            v-if="canUpdate && isQuotation"
             variant="outlined"
-            color="#79A88B"
+            color="primary"
             prepend-icon="mdi-pencil-outline"
-            class="text-none font-weight-bold"
+            class="text-none"
             @click="navigateToEdit"
           >
-            Edit Dokumen
+            Ubah
           </v-btn>
-
-          <!-- Mark as Sent button -->
           <v-btn
             v-if="canUpdate && order.status === 'DRAFT'"
-            variant="tonal"
-            color="sky-darken-3"
+            variant="outlined"
+            color="primary"
             prepend-icon="mdi-send-outline"
-            class="text-none font-weight-bold"
+            class="text-none"
             :loading="salesStore.isLoading"
             @click="handleMarkAsSent"
           >
-            Tandai Terkirim
+            Tandai terkirim
           </v-btn>
-
-          <!-- Confirm Order button -->
           <v-btn
-            v-if="canConfirm && (order.status === 'DRAFT' || order.status === 'SENT')"
-            variant="flat"
-            color="#344C40"
+            v-if="canConfirm && isQuotation"
+            color="primary"
+            elevation="0"
             prepend-icon="mdi-check-decagram-outline"
-            class="text-white text-none font-weight-bold"
+            class="text-none"
             :loading="salesStore.isLoading"
             @click="promptConfirmOrder"
           >
-            Konfirmasi Pesanan Resmi
+            Konfirmasi pesanan
           </v-btn>
-
-          <!-- Cancel button -->
+          <v-btn
+            v-if="billing.canInvoice.value"
+            color="primary"
+            elevation="0"
+            prepend-icon="mdi-receipt-text-plus-outline"
+            class="text-none"
+            @click="invoiceDialogOpen = true"
+          >
+            Buat faktur
+          </v-btn>
+          <v-btn
+            v-if="stock.canGenerate.value"
+            variant="outlined"
+            color="primary"
+            prepend-icon="mdi-truck-delivery-outline"
+            class="text-none"
+            :loading="stock.generating.value"
+            @click="stock.generate"
+          >
+            Buat pengiriman
+          </v-btn>
           <v-btn
             v-if="canCancel && order.status !== 'CANCELLED'"
             variant="text"
-            color="red-darken-1"
+            color="error"
             prepend-icon="mdi-cancel"
-            class="text-none font-weight-medium"
+            class="text-none"
             @click="promptCancelOrder"
           >
             Batalkan
           </v-btn>
-        </div>
+        </template>
+      </PageHeader>
+
+      <div class="status-row mb-4">
+        <RecordStatusBar :status="order.status" :steps="SO_STEPS" :cancel-reason="order.cancelReason" cancelled-title="Dokumen penjualan ini dibatalkan" />
       </div>
 
-      <!-- STATUS RIBBON -->
-      <div class="mb-4">
-        <SalesStatusBar
-          :status="order.status"
-          :cancel-reason="order.cancelReason"
-          :cancelled-at="order.cancelledAt"
-        />
-      </div>
+      <v-alert v-if="salesStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ salesStore.error }}</v-alert>
+      <v-alert v-if="stock.error.value" type="warning" variant="tonal" density="compact" class="mb-4">{{ stock.error.value }}</v-alert>
 
-      <v-row>
-        <!-- LEFT: DOCUMENT CARDS -->
-        <v-col cols="12" md="8">
-          <!-- CUSTOMER SNAPSHOT CARD -->
-          <v-card class="detail-card pa-4 mb-4" elevation="0">
-            <div class="d-flex align-center justify-space-between mb-3">
-              <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-0">
-                Data Pembeli / Pelanggan
-              </h2>
-              <v-btn
-                v-if="order.customerId"
-                variant="text"
-                color="#79A88B"
-                size="small"
-                class="text-none font-weight-bold"
-                append-icon="mdi-open-in-new"
-                @click="openCustomerContact"
-              >
-                Lihat Kontak Master
-              </v-btn>
+      <RecordSmartButtons :items="smartButtons" />
+
+      <div class="wp-card">
+        <section class="wp-doc-section" aria-label="Informasi dokumen">
+          <dl class="wp-facts">
+            <div>
+              <dt>Pelanggan</dt>
+              <dd>
+                <button v-if="order.customerId" type="button" class="link link-btn" @click="openCustomerContact">{{ order.customerName }}</button>
+                <template v-else>{{ order.customerName }}</template>
+              </dd>
             </div>
+            <div><dt>Email</dt><dd>{{ order.customerEmailSnapshot || '—' }}</dd></div>
+            <div><dt>Telepon</dt><dd>{{ order.customerPhoneSnapshot || '—' }}</dd></div>
+            <div class="span-2"><dt>Alamat penagihan dan pengiriman</dt><dd class="pre">{{ order.customerAddressSnapshot || '—' }}</dd></div>
+            <div v-if="order.opportunityId">
+              <dt>Peluang CRM</dt>
+              <dd>
+                <button type="button" class="link link-btn" @click="openOpportunity">{{ order.opportunityTitle || order.opportunity?.title || 'Peluang CRM' }}</button>
+              </dd>
+            </div>
+            <div><dt>Tanggal penawaran</dt><dd>{{ formatDate(order.quotationDate) }}</dd></div>
+            <div><dt>Berlaku sampai</dt><dd>{{ formatDate(order.expirationDate) }}</dd></div>
+            <div><dt>Mata uang</dt><dd>{{ order.currencyCode }}</dd></div>
+            <div v-if="order.confirmedAt"><dt>Dikonfirmasi</dt><dd>{{ formatDateTime(order.confirmedAt) }}</dd></div>
+            <div v-if="order.cancelledAt"><dt>Dibatalkan</dt><dd>{{ formatDateTime(order.cancelledAt) }}</dd></div>
+          </dl>
+        </section>
 
-            <v-row dense>
-              <v-col cols="12" sm="6">
-                <div class="info-group mb-2">
-                  <span class="info-label">Nama Pelanggan</span>
-                  <span class="info-value font-weight-bold text-slate-800">
-                    {{ order.customerName }}
-                  </span>
-                </div>
-                <div class="info-group mb-2">
-                  <span class="info-label">Email</span>
-                  <span class="info-value text-slate-700">
-                    {{ order.customerEmailSnapshot || '—' }}
-                  </span>
-                </div>
-                <div class="info-group">
-                  <span class="info-label">Telepon</span>
-                  <span class="info-value text-slate-700">
-                    {{ order.customerPhoneSnapshot || '—' }}
-                  </span>
-                </div>
-              </v-col>
+        <section class="wp-doc-section" aria-labelledby="so-lines">
+          <h2 id="so-lines" class="wp-doc-section-title">Barang dan layanan</h2>
+          <SalesOrderLines :model-value="readonlyLines" readonly />
+          <dl class="doc-totals">
+            <div><dt>Subtotal</dt><dd>{{ formatIdr(order.subtotal) }}</dd></div>
+            <div><dt>Diskon</dt><dd>− {{ formatIdr(order.discountTotal) }}</dd></div>
+            <div class="grand"><dt>Total</dt><dd>{{ formatIdr(order.totalAmount) }}</dd></div>
+          </dl>
+        </section>
 
-              <v-col cols="12" sm="6">
-                <div class="info-group mb-2">
-                  <span class="info-label">Alamat Penagihan & Pengiriman</span>
-                  <p class="info-value text-slate-700 mb-0" style="white-space: pre-line;">
-                    {{ order.customerAddressSnapshot || 'Alamat tidak dicatat.' }}
-                  </p>
-                </div>
-
-                <!-- Opportunity Link -->
-                <div v-if="order.opportunityId" class="mt-3 pa-2 rounded opp-banner">
-                  <div class="text-caption font-weight-bold text-slate-600 mb-1">
-                    Terkait Peluang CRM:
-                  </div>
-                  <div class="d-flex align-center justify-space-between">
-                    <span class="text-body-2 font-weight-bold text-slate-800">
-                      {{ order.opportunityTitle || order.opportunity?.title || 'Peluang CRM' }}
-                    </span>
-                    <v-btn
-                      variant="text"
-                      color="#79A88B"
-                      size="x-small"
-                      class="text-none font-weight-bold"
-                      @click="openOpportunity"
-                    >
-                      Buka
-                    </v-btn>
-                  </div>
-                </div>
-              </v-col>
-            </v-row>
-          </v-card>
-
-          <!-- ORDER LINES (READONLY) -->
-          <div class="mb-4">
-            <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-2">
-              Daftar Barang & Layanan
-            </h2>
-            <SalesOrderLines :model-value="readonlyLines" readonly />
+        <section class="wp-doc-section" aria-labelledby="so-notes">
+          <h2 id="so-notes" class="wp-doc-section-title">Catatan dan syarat</h2>
+          <div class="notes-grid">
+            <div class="info-group">
+              <span class="info-label">Catatan</span>
+              <p class="info-value pre mb-0">{{ order.notes || '—' }}</p>
+            </div>
+            <div class="info-group">
+              <span class="info-label">Syarat dan ketentuan</span>
+              <p class="info-value pre mb-0">{{ order.termsAndConditions || '—' }}</p>
+            </div>
           </div>
+        </section>
 
-          <!-- NOTES & TERMS -->
-          <v-card class="detail-card pa-4 mb-4" elevation="0">
-            <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-3">
-              Catatan & Syarat Ketentuan
-            </h2>
+        <section class="wp-doc-section">
+          <p class="wp-hint">Versi {{ order.version }}. Terakhir diperbarui {{ formatDateTime(order.updatedAt) }}.</p>
+        </section>
+      </div>
 
-            <v-row dense>
-              <v-col cols="12" sm="6">
-                <div class="info-group">
-                  <span class="info-label">Catatan Pesanan</span>
-                  <p class="text-body-2 text-slate-700 mb-0" style="white-space: pre-line;">
-                    {{ order.notes || 'Tidak ada catatan khusus.' }}
-                  </p>
-                </div>
-              </v-col>
-              <v-col cols="12" sm="6">
-                <div class="info-group">
-                  <span class="info-label">Syarat & Ketentuan</span>
-                  <p class="text-body-2 text-slate-700 mb-0" style="white-space: pre-line;">
-                    {{ order.termsAndConditions || 'Tidak ada syarat khusus.' }}
-                  </p>
-                </div>
-              </v-col>
-            </v-row>
-          </v-card>
-        </v-col>
+      <CreateOrderInvoiceDialog
+        v-model="invoiceDialogOpen"
+        kind="sales"
+        :order-id="order.id"
+        :order-total="String(order.totalAmount)"
+        @created="billing.refresh"
+      />
 
-        <!-- RIGHT: FINANCIAL & AUDIT SIDEBAR -->
-        <v-col cols="12" md="4">
-          <!-- FINANCIAL SUMMARY -->
-          <v-card class="detail-card pa-4 mb-4" elevation="0">
-            <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-3 pb-2 border-b">
-              Ringkasan Pembayaran
-            </h2>
-
-            <div class="d-flex justify-space-between mb-2">
-              <span class="text-body-2 text-slate-600">Subtotal Kotor</span>
-              <span class="text-body-2 font-weight-medium text-slate-800">
-                {{ formatIdr(order.subtotal) }}
-              </span>
-            </div>
-
-            <div class="d-flex justify-space-between mb-2">
-              <span class="text-body-2 text-slate-600">Total Potongan Diskon</span>
-              <span class="text-body-2 font-weight-medium text-rose-600">
-                - {{ formatIdr(order.discountTotal) }}
-              </span>
-            </div>
-
-            <v-divider class="my-3" />
-
-            <div class="d-flex justify-space-between align-center mb-1">
-              <div>
-                <span class="text-h6 font-weight-bold text-primary-dark d-block">
-                  Total Tagihan
-                </span>
-                <span class="text-caption text-slate-500">Mata Uang {{ order.currencyCode }}</span>
-              </div>
-              <span class="text-h5 font-weight-bold text-primary-dark">
-                {{ formatIdr(order.totalAmount) }}
-              </span>
-            </div>
-          </v-card>
-
-          <!-- METADATA & AUDIT HISTORY -->
-          <v-card class="detail-card pa-4" elevation="0">
-            <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-3 pb-2 border-b">
-              Informasi Audit & Dokumen
-            </h2>
-
-            <div class="info-group mb-2">
-              <span class="info-label">Tanggal Penawaran</span>
-              <span class="info-value text-slate-700">{{ formatDate(order.quotationDate) }}</span>
-            </div>
-
-            <div class="info-group mb-2">
-              <span class="info-label">Tanggal Kedaluwarsa</span>
-              <span class="info-value text-slate-700">{{ formatDate(order.expirationDate) }}</span>
-            </div>
-
-            <div v-if="order.confirmedAt" class="info-group mb-2">
-              <span class="info-label">Waktu Konfirmasi</span>
-              <span class="info-value text-emerald-700 font-weight-medium">
-                {{ formatDateTime(order.confirmedAt) }}
-              </span>
-            </div>
-
-            <div v-if="order.cancelledAt" class="info-group mb-2">
-              <span class="info-label">Waktu Pembatalan</span>
-              <span class="info-value text-rose-700 font-weight-medium">
-                {{ formatDateTime(order.cancelledAt) }}
-              </span>
-            </div>
-
-            <div v-if="order.cancelReason" class="info-group mb-2">
-              <span class="info-label">Alasan Pembatalan</span>
-              <span class="info-value text-rose-700 italic">"{{ order.cancelReason }}"</span>
-            </div>
-
-            <div class="info-group mb-2">
-              <span class="info-label">Terakhir Diperbarui</span>
-              <span class="info-value text-slate-700">{{ formatDateTime(order.updatedAt) }}</span>
-            </div>
-          </v-card>
-        </v-col>
-      </v-row>
-
-      <!-- CONFIRM ORDER DIALOG -->
       <ConfirmDialog
         v-model="isConfirmDialogOpen"
-        title="Konfirmasi Pesanan Penjualan"
-        :message="`Apakah Anda yakin ingin mengonfirmasi dokumen ${order.documentNumber} menjadi Pesanan Penjualan resmi?`"
-        confirm-text="Konfirmasi Sekarang"
-        confirm-color="#344C40"
+        title="Konfirmasi pesanan penjualan?"
+        :message="`Dokumen ${order.documentNumber} menjadi pesanan penjualan. Kuantitas dan harga terkunci setelah dikonfirmasi.`"
+        confirm-text="Konfirmasi pesanan"
+        icon="mdi-check-decagram-outline"
+        :loading="salesStore.isLoading"
         @confirm="executeConfirmOrder"
       />
 
-      <!-- CANCEL ORDER MODAL -->
       <CancelOrderModal
         v-model="isCancelModalOpen"
         :document-number="order.documentNumber"
@@ -467,77 +381,70 @@ async function executeCancelOrder(reason: string) {
 </template>
 
 <style scoped>
-.sales-detail-container {
-  background-color: #FAFAF6;
-  min-height: 100%;
+.status-row {
+  overflow-x: auto;
 }
 
-.detail-card {
-  background-color: #FFFFFF;
-  border: 1px solid #E5E9E4;
-  border-radius: 8px;
+.span-2 {
+  grid-column: span 2;
 }
 
-.opp-banner {
-  background-color: #F8FAF9;
-  border: 1px dashed #79A88B;
+@media (max-width: 600px) {
+  .span-2 {
+    grid-column: auto;
+  }
 }
 
-.info-label {
-  display: block;
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: #64748B;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 2px;
+.pre {
+  white-space: pre-line;
 }
 
-.info-value {
-  font-size: 0.875rem;
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
 }
 
-.text-slate-800 {
-  color: #1E293B;
+.link-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
-.text-slate-700 {
-  color: #334155;
+.notes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px 24px;
 }
 
-.text-slate-600 {
-  color: #475569;
+.doc-totals {
+  margin: 16px 0 0 auto;
+  max-width: 360px;
 }
 
-.text-slate-500 {
-  color: #64748B;
+.doc-totals div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--erp-text-secondary);
 }
 
-.text-rose-600 {
-  color: #E11D48;
+.doc-totals dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--erp-text-primary);
 }
 
-.text-rose-700 {
-  color: #BE123C;
-}
-
-.text-emerald-700 {
-  color: #047857;
-}
-
-.text-primary-dark {
-  color: #344C40;
-}
-
-.border-b {
-  border-bottom: 1px solid #E5E9E4;
-}
-
-.gap-2 {
-  gap: 8px;
-}
-
-.gap-3 {
-  gap: 12px;
+.doc-totals .grand {
+  border-top: 1px solid var(--erp-divider);
+  padding-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
 }
 </style>

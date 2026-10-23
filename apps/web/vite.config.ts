@@ -13,6 +13,16 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  // The shared contracts package is linked from the workspace and compiled to CommonJS; process it like a
+  // dependency so its runtime constants (e.g. the licensed feature catalog) can be imported.
+  optimizeDeps: {
+    include: ['@nusa-erp/core-manifest'],
+  },
+  build: {
+    commonjsOptions: {
+      include: [/core-manifest/, /node_modules/],
+    },
+  },
   server: {
     port: 3000,
     host: true,

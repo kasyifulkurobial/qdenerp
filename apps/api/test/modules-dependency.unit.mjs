@@ -66,14 +66,20 @@ test('Nusa ERP Core — Dependency Resolver Unit Tests', async (t) => {
       ['analytics', { id: 'analytics', name: 'Analytics', version: '1.0.0', edition: 'enterprise', dependencies: ['sales'] }],
     ]);
 
+    // Entitlement comes from the verified license as a predicate (Phase 15); Community entitles community modules only
+    const community = (m) => m.edition === 'community';
+    const licensed = () => true;
+
     // When installing analytics with none installed
-    const plan1 = DependencyResolver.resolveInstallationPlan('analytics', new Set(), catalog, 'community');
+    const plan1 = DependencyResolver.resolveInstallationPlan('analytics', new Set(), catalog, community);
     assert.deepEqual(plan1.dependenciesToInstall, ['contacts', 'sales', 'analytics']);
     assert.deepEqual(plan1.alreadyInstalledDependencies, []);
     assert.equal(plan1.canInstall, false, 'Community tenant cannot install Enterprise module');
+    assert.equal(plan1.requiresEnterprise, true);
+    assert.match(plan1.warnings[0], /hak modul "analytics"/);
 
     // When contacts is already installed
-    const plan2 = DependencyResolver.resolveInstallationPlan('analytics', new Set(['contacts']), catalog, 'enterprise');
+    const plan2 = DependencyResolver.resolveInstallationPlan('analytics', new Set(['contacts']), catalog, licensed);
     assert.deepEqual(plan2.dependenciesToInstall, ['sales', 'analytics']);
     assert.deepEqual(plan2.alreadyInstalledDependencies, ['contacts']);
     assert.equal(plan2.canInstall, true, 'Enterprise tenant can install');

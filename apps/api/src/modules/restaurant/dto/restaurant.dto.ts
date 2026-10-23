@@ -1,0 +1,159 @@
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { CheckoutPaymentDto } from '../../pos/dto/pos.dto';
+
+const QTY = { maxDecimalPlaces: 4, allowNaN: false, allowInfinity: false };
+const toInt = ({ value }: { value: unknown }) => (value === undefined || value === '' ? undefined : parseInt(String(value), 10));
+
+export class AreaDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(60)
+  name: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  sequence?: number;
+}
+
+export class TableDto {
+  @IsUUID('all', { message: 'Area wajib dipilih' })
+  areaId: string;
+
+  @IsString()
+  @MinLength(1, { message: 'Nama meja wajib diisi' })
+  @MaxLength(30)
+  name: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1, { message: 'Kapasitas minimal 1' })
+  @Max(100)
+  capacity: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+export class CreateOrderDto {
+  @IsIn(['DINE_IN', 'TAKEAWAY'])
+  type: 'DINE_IN' | 'TAKEAWAY';
+
+  @IsUUID('all', { message: 'Kasir wajib dipilih' })
+  registerId: string;
+
+  @IsOptional()
+  @IsUUID('all')
+  tableId?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  guestCount?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  customerName?: string | null;
+}
+
+export class OrderLineInputDto {
+  @IsOptional()
+  @IsUUID('all')
+  id?: string;
+
+  @IsUUID('all', { message: 'Menu tidak valid' })
+  productId: string;
+
+  @Type(() => Number)
+  @IsNumber(QTY)
+  @Min(0.0001, { message: 'Kuantitas harus lebih dari 0' })
+  @Max(1000)
+  quantity: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  note?: string | null;
+}
+
+export class OrderLinesDto {
+  @Type(() => Number)
+  @IsInt()
+  version: number;
+
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => OrderLineInputDto)
+  lines: OrderLineInputDto[];
+}
+
+export class SendToKitchenDto {
+  @Type(() => Number)
+  @IsInt()
+  version: number;
+
+  @IsUUID('all', { message: 'Kunci pengiriman tidak valid' })
+  sendKey: string;
+}
+
+export class TicketStatusDto {
+  @Type(() => Number)
+  @IsInt()
+  version: number;
+
+  @IsIn(['PREPARING', 'READY', 'SERVED', 'CANCELLED'])
+  status: 'PREPARING' | 'READY' | 'SERVED' | 'CANCELLED';
+}
+
+export class PayOrderDto {
+  @Type(() => Number)
+  @IsInt()
+  version: number;
+
+  @IsUUID('all', { message: 'Sesi kasir wajib dipilih' })
+  sessionId: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => CheckoutPaymentDto)
+  payments: CheckoutPaymentDto[];
+}
+
+export class CancelRestaurantOrderDto {
+  @Type(() => Number)
+  @IsInt()
+  version: number;
+
+  @IsString()
+  @MinLength(3, { message: 'Alasan minimal 3 karakter' })
+  @MaxLength(500)
+  reason: string;
+}
+
+export class QueryRestaurantOrdersDto {
+  @IsOptional()
+  @IsIn(['OPEN', 'PAID', 'CANCELLED'])
+  status?: 'OPEN' | 'PAID' | 'CANCELLED';
+
+  @IsOptional()
+  @Transform(toInt)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Transform(toInt)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}

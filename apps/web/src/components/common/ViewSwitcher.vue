@@ -43,8 +43,8 @@ const viewConfig: Record<ViewMode, { label: string; icon: string }> = {
 
 <style scoped>
 .view-switcher-group {
-  background-color: var(--erp-hover, #F3F6F3);
-  border: 1px solid var(--erp-border, #E4EAE3);
+  background-color: var(--erp-hover);
+  border: 1px solid var(--erp-border);
   gap: 2px;
 }
 
@@ -52,26 +52,26 @@ const viewConfig: Record<ViewMode, { label: string; icon: string }> = {
   background: transparent;
   border: none;
   border-radius: 6px;
-  color: var(--erp-text-secondary, #63776B);
+  color: var(--erp-text-secondary);
   cursor: pointer;
   transition: all 0.15s ease-in-out;
   outline: none;
 }
 
 .view-btn:hover:not(.is-active) {
-  color: var(--erp-text-primary, #344C40);
-  background-color: rgba(121, 168, 139, 0.08);
+  color: var(--erp-text-primary);
+  background-color: var(--erp-hover);
 }
 
 .view-btn.is-active {
-  background-color: #FFFFFF;
-  color: var(--erp-text-primary, #344C40);
+  background-color: var(--erp-surface);
+  color: var(--erp-text-primary);
   font-weight: 700;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  box-shadow: inset 0 0 0 1px var(--erp-border);
 }
 
 .view-btn:focus-visible {
-  outline: 2px solid var(--erp-focus-ring, #79A88B);
+  outline: 2px solid var(--erp-focus-ring);
   outline-offset: 1px;
 }
 </style>

@@ -10,7 +10,7 @@ const props = withDefaults(
     disabled?: boolean;
   }>(),
   {
-    pageSizeOptions: () => [10, 20, 50, 100],
+    pageSizeOptions: () => [10, 20, 50],
     disabled: false,
   },
 );
@@ -20,6 +20,9 @@ const emit = defineEmits<{
   (e: 'update:limit', limit: number): void;
   (e: 'change', payload: { page: number; limit: number }): void;
 }>();
+
+// Unique per instance so several tables on one page keep their labels
+const sizeId = `erp-page-size-${Math.random().toString(36).slice(2, 9)}`;
 
 const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.limit)));
 
@@ -55,9 +58,9 @@ function onPageSizeChange(e: Event) {
 
     <div class="pagination-controls">
       <div class="page-size-selector">
-        <label for="erp-page-size" class="size-label">Per halaman:</label>
+        <label :for="sizeId" class="size-label">Per halaman:</label>
         <select
-          id="erp-page-size"
+          :id="sizeId"
           :value="limit"
           :disabled="disabled"
           class="size-select"
@@ -104,10 +107,10 @@ function onPageSizeChange(e: Event) {
   align-items: center;
   justify-content: space-between;
   padding: 10px 16px;
-  background-color: #FFFFFF;
-  border-top: 1px solid var(--erp-border, #E4EAE3);
+  background-color: var(--erp-surface);
+  border-top: 1px solid var(--erp-border);
   font-size: 13px;
-  color: var(--erp-text-secondary, #63776B);
+  color: var(--erp-text-secondary);
 }
 
 .pagination-controls {
@@ -127,18 +130,18 @@ function onPageSizeChange(e: Event) {
 }
 
 .size-select {
-  border: 1px solid var(--erp-border, #E4EAE3);
+  border: 1px solid var(--erp-border);
   border-radius: 6px;
   padding: 3px 8px;
   font-size: 12px;
-  background-color: #FFFFFF;
-  color: var(--erp-text-primary, #344C40);
+  background-color: var(--erp-surface);
+  color: var(--erp-text-primary);
   outline: none;
   cursor: pointer;
 }
 
 .size-select:focus {
-  border-color: var(--erp-primary, #79A88B);
+  border-color: var(--erp-primary);
 }
 
 .page-nav {
@@ -154,16 +157,16 @@ function onPageSizeChange(e: Event) {
   width: 28px;
   height: 28px;
   border-radius: 6px;
-  border: 1px solid var(--erp-border, #E4EAE3);
-  background-color: #FFFFFF;
-  color: var(--erp-text-primary, #344C40);
+  border: 1px solid var(--erp-border);
+  background-color: var(--erp-surface);
+  color: var(--erp-text-primary);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .nav-btn:hover:not(:disabled) {
-  background-color: var(--erp-hover, #F2F6F0);
-  border-color: var(--erp-primary, #79A88B);
+  background-color: var(--erp-hover);
+  border-color: var(--erp-primary);
 }
 
 .nav-btn:disabled {

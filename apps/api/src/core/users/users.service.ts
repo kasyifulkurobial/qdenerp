@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { EntitlementsService } from '../licensing/entitlements.service';
 import { PasswordUtil } from '../auth/utils/password.util';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -16,6 +17,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   /**
@@ -180,6 +182,8 @@ export class UsersService {
 
     // Create user in a single transaction
     const newUser = await this.prisma.$transaction(async (tx) => {
+      // Licensed active-user limit, checked under a lock in the same transaction as the insert
+      await this.entitlements.assertWithinUsageLimit(tx, 'maxActiveUsers');
       const user = await tx.user.create({
         data: {
           tenantId,
@@ -255,9 +259,10 @@ export class UsersService {
       updateData.passwordHash = PasswordUtil.hash(dto.password);
     }
 
-    const updated = await this.prisma.user.update({
-      where: { id },
-      data: updateData,
+    const reactivating = dto.isActive === true && !user.isActive;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (reactivating) await this.entitlements.assertWithinUsageLimit(tx, 'maxActiveUsers');
+      return tx.user.update({ where: { id }, data: updateData });
     });
 
     await this.auditService.log({

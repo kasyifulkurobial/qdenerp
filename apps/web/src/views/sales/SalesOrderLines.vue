@@ -40,8 +40,9 @@ onMounted(async () => {
   }
 });
 
+// Products of existing lines may be outside the loaded page; they are listed from the line snapshot so the select shows a name
 const productOptions = computed(() => {
-  return productsStore.products.map((p) => ({
+  const options = productsStore.products.map((p) => ({
     id: p.id,
     name: p.name,
     sku: p.internalReference || '',
@@ -50,6 +51,20 @@ const productOptions = computed(() => {
     uomName: p.baseUomName || '',
     displayName: p.internalReference ? `[${p.internalReference}] ${p.name}` : p.name,
   }));
+  for (const line of props.modelValue) {
+    if (!line.productId || !line.productNameSnapshot || options.some((o) => o.id === line.productId)) continue;
+    const sku = line.productSkuSnapshot || '';
+    options.push({
+      id: line.productId,
+      name: line.productNameSnapshot,
+      sku,
+      salePrice: Number(line.unitPrice) || 0,
+      uomId: line.uomId,
+      uomName: line.uomNameSnapshot || '',
+      displayName: sku ? `[${sku}] ${line.productNameSnapshot}` : line.productNameSnapshot,
+    });
+  }
+  return options;
 });
 
 const uomOptions = computed(() => {
@@ -182,90 +197,66 @@ function handleFieldChange() {
 </script>
 
 <template>
-  <div class="sales-lines-wrapper">
-    <div class="table-responsive">
-      <table class="sales-lines-table">
+  <div class="sales-lines">
+    <div class="wp-table-scroll">
+      <table class="wp-table lines-table" :class="{ editable: !readonly }">
         <thead>
           <tr>
-            <th class="col-seq text-center">#</th>
-            <th class="col-product">Produk & Deskripsi</th>
-            <th class="col-qty text-right">Kuantitas</th>
+            <th class="col-seq">#</th>
+            <th>Produk dan keterangan</th>
+            <th class="col-qty">Kuantitas</th>
             <th class="col-uom">Satuan</th>
-            <th class="col-price text-right">Harga Satuan (Rp)</th>
-            <th class="col-disc text-right">Diskon (%)</th>
-            <th class="col-total text-right">Total Bersih</th>
-            <th v-if="!readonly" class="col-action text-center">Aksi</th>
+            <th class="col-price">Harga satuan</th>
+            <th class="col-disc">Diskon %</th>
+            <th class="col-total">Jumlah</th>
+            <th v-if="!readonly" class="col-action"><span class="sr-only">Aksi</span></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="modelValue.length === 0">
-            <td :colspan="readonly ? 7 : 8" class="text-center py-6 text-slate-500">
-              <v-icon size="32" color="#B4C7BC" class="mb-1">mdi-cart-off</v-icon>
-              <p class="text-body-2 mb-2">Belum ada item produk dalam pesanan ini.</p>
-              <v-btn
-                v-if="!readonly"
-                color="#79A88B"
-                variant="tonal"
-                size="small"
-                class="text-none font-weight-bold"
-                prepend-icon="mdi-plus"
-                @click="handleAddLine"
-              >
-                Tambah Item Pertama
-              </v-btn>
+            <td :colspan="readonly ? 7 : 8" class="empty-cell">
+              <span class="wp-muted">Belum ada baris produk.</span>
             </td>
           </tr>
 
-          <tr v-for="(line, idx) in modelValue" :key="idx" class="line-row">
-            <!-- Sequence -->
-            <td class="text-center text-caption font-weight-bold text-slate-500">
-              {{ idx + 1 }}
-            </td>
+          <tr v-for="(line, idx) in modelValue" :key="idx">
+            <td class="col-seq seq">{{ idx + 1 }}</td>
 
-            <!-- Product & Description -->
             <td>
-              <div v-if="readonly">
-                <div class="font-weight-bold text-body-2 text-slate-800">
-                  {{ line.productNameSnapshot || line.description || 'Item Kustom' }}
-                </div>
-                <div v-if="line.productSkuSnapshot" class="text-caption text-slate-500">
-                  SKU: {{ line.productSkuSnapshot }}
-                </div>
-                <div v-if="line.description && line.description !== line.productNameSnapshot" class="text-caption text-slate-600">
-                  {{ line.description }}
-                </div>
-              </div>
-              <div v-else class="d-flex flex-column gap-1">
-                <v-select
+              <template v-if="readonly">
+                <span class="wp-strong">{{ line.productNameSnapshot || line.description || 'Item kustom' }}</span>
+                <span v-if="line.productSkuSnapshot" class="wp-muted">, {{ line.productSkuSnapshot }}</span>
+                <div v-if="line.description && line.description !== line.productNameSnapshot" class="wp-muted">{{ line.description }}</div>
+              </template>
+              <template v-else>
+                <v-autocomplete
                   v-model="line.productId"
                   :items="productOptions"
                   item-title="displayName"
                   item-value="id"
-                  placeholder="Pilih Produk..."
+                  placeholder="Pilih produk"
                   variant="outlined"
                   density="compact"
                   hide-details
                   clearable
-                  class="product-select"
+                  aria-label="Produk"
                   @update:model-value="handleProductChange(idx, $event)"
                 />
                 <v-text-field
                   v-model="line.description"
-                  placeholder="Keterangan / spesifikasi item..."
-                  variant="plain"
+                  placeholder="Keterangan atau spesifikasi"
+                  variant="outlined"
                   density="compact"
                   hide-details
-                  class="desc-input mt-1"
+                  class="mt-1"
+                  aria-label="Keterangan"
                   @update:model-value="handleFieldChange"
                 />
-              </div>
+              </template>
             </td>
 
-            <!-- Quantity -->
-            <td class="text-right">
-              <div v-if="readonly" class="font-weight-medium text-body-2 text-slate-800">
-                {{ Number(line.quantity).toLocaleString('id-ID') }}
-              </div>
+            <td class="col-qty">
+              <span v-if="readonly" class="wp-num">{{ Number(line.quantity).toLocaleString('id-ID') }}</span>
               <v-text-field
                 v-else
                 v-model.number="line.quantity"
@@ -275,17 +266,15 @@ function handleFieldChange() {
                 variant="outlined"
                 density="compact"
                 hide-details
-                class="qty-field"
+                class="num-input"
+                aria-label="Kuantitas"
                 @keydown="onPositiveNumberKeydown"
                 @update:model-value="handleQuantityChange(idx, $event)"
               />
             </td>
 
-            <!-- UoM -->
-            <td>
-              <div v-if="readonly" class="text-body-2 text-slate-700">
-                {{ line.uomNameSnapshot || 'Pcs' }}
-              </div>
+            <td class="col-uom">
+              <span v-if="readonly">{{ line.uomNameSnapshot || 'Pcs' }}</span>
               <v-select
                 v-else
                 v-model="line.uomId"
@@ -295,16 +284,13 @@ function handleFieldChange() {
                 variant="outlined"
                 density="compact"
                 hide-details
-                class="uom-select"
+                aria-label="Satuan"
                 @update:model-value="handleFieldChange"
               />
             </td>
 
-            <!-- Unit Price -->
-            <td class="text-right">
-              <div v-if="readonly" class="font-weight-medium text-body-2 text-slate-800">
-                {{ formatIDR(line.unitPrice) }}
-              </div>
+            <td class="col-price">
+              <span v-if="readonly" class="wp-num">{{ formatIDR(line.unitPrice) }}</span>
               <v-text-field
                 v-else
                 v-model.number="line.unitPrice"
@@ -314,17 +300,15 @@ function handleFieldChange() {
                 variant="outlined"
                 density="compact"
                 hide-details
-                class="price-field"
+                class="num-input"
+                aria-label="Harga satuan"
                 @keydown="onPositiveNumberKeydown"
                 @update:model-value="handlePriceChange(idx, $event)"
               />
             </td>
 
-            <!-- Discount Percent -->
-            <td class="text-right">
-              <div v-if="readonly" class="text-body-2 text-slate-700">
-                {{ Number(line.discountPercent || 0) }}%
-              </div>
+            <td class="col-disc">
+              <span v-if="readonly" class="wp-num">{{ Number(line.discountPercent) ? `${Number(line.discountPercent)}%` : '—' }}</span>
               <v-text-field
                 v-else
                 v-model.number="line.discountPercent"
@@ -335,94 +319,54 @@ function handleFieldChange() {
                 variant="outlined"
                 density="compact"
                 hide-details
-                class="disc-field"
+                class="num-input"
+                aria-label="Diskon persen"
                 @keydown="onPositiveNumberKeydown"
                 @update:model-value="handleDiscountChange(idx, $event)"
               />
             </td>
 
-            <!-- Line Total -->
-            <td class="text-right">
-              <div class="font-weight-bold text-body-2 text-slate-800">
-                {{ formatIDR(calculateLineNet(line)) }}
-              </div>
-              <div v-if="Number(line.discountPercent) > 0" class="text-caption text-slate-400 text-decoration-line-through">
-                {{ formatIDR(calculateLineGross(line)) }}
-              </div>
+            <td class="col-total">
+              <div class="wp-num wp-strong">{{ formatIDR(calculateLineNet(line)) }}</div>
+              <div v-if="Number(line.discountPercent) > 0" class="wp-num wp-muted">sebelum diskon {{ formatIDR(calculateLineGross(line)) }}</div>
             </td>
 
-            <!-- Action -->
-            <td v-if="!readonly" class="text-center">
-              <v-btn
-                icon="mdi-trash-can-outline"
-                variant="text"
-                color="red-lighten-1"
-                density="comfortable"
-                size="small"
-                @click="handleRemoveLine(idx)"
-              />
+            <td v-if="!readonly" class="col-action">
+              <v-tooltip text="Hapus baris" location="top">
+                <template #activator="{ props: tip }">
+                  <v-btn v-bind="tip" icon="mdi-delete-outline" variant="text" color="error" size="small" aria-label="Hapus baris" @click="handleRemoveLine(idx)" />
+                </template>
+              </v-tooltip>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
 
-    <!-- Bottom Action Button -->
-    <div v-if="!readonly" class="mt-3 d-flex justify-start">
-      <v-btn
-        color="#79A88B"
-        variant="tonal"
-        size="small"
-        prepend-icon="mdi-plus"
-        class="text-none font-weight-bold"
-        @click="handleAddLine"
-      >
-        Tambah Baris Produk
-      </v-btn>
-    </div>
+    <v-btn v-if="!readonly" variant="text" color="primary" prepend-icon="mdi-plus" class="text-none mt-2" @click="handleAddLine">Tambah baris</v-btn>
   </div>
 </template>
 
 <style scoped>
-.sales-lines-wrapper {
-  background-color: #FFFFFF;
-  border: 1px solid #E5E9E4;
-  border-radius: 8px;
-  padding: 12px;
+.lines-table.editable {
+  min-width: 900px;
 }
 
-.table-responsive {
-  overflow-x: auto;
-}
-
-.sales-lines-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.sales-lines-table th {
-  background-color: #FAFAF6;
-  color: #344C40;
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  padding: 10px 12px;
-  border-bottom: 2px solid #E5E9E4;
-}
-
-.sales-lines-table td {
-  padding: 8px 12px;
-  border-bottom: 1px solid #F0F4F1;
-  vertical-align: middle;
+.lines-table.editable td {
+  vertical-align: top;
 }
 
 .col-seq {
   width: 40px;
 }
 
-.col-product {
-  min-width: 250px;
+.seq {
+  color: var(--erp-text-muted);
+}
+
+.editable .seq,
+.editable .col-total {
+  padding-top: 16px;
 }
 
 .col-qty {
@@ -430,7 +374,7 @@ function handleFieldChange() {
 }
 
 .col-uom {
-  width: 140px;
+  width: 150px;
 }
 
 .col-price {
@@ -442,58 +386,31 @@ function handleFieldChange() {
 }
 
 .col-total {
-  width: 140px;
+  width: 160px;
 }
 
 .col-action {
-  width: 50px;
+  width: 52px;
 }
 
-.product-select :deep(.v-field__input) {
-  font-size: 0.85rem;
-  padding-top: 4px;
-  padding-bottom: 4px;
+.editable .col-action {
+  padding-top: 8px;
 }
 
-.desc-input :deep(.v-field__input) {
-  font-size: 0.8rem;
-  padding-top: 0;
-  padding-bottom: 0;
-  color: #64748B;
+.empty-cell {
+  padding: 20px 12px !important;
 }
 
-.qty-field :deep(.v-field__input),
-.price-field :deep(.v-field__input),
-.disc-field :deep(.v-field__input) {
-  font-size: 0.85rem;
-  text-align: right;
-  padding-top: 4px;
-  padding-bottom: 4px;
+.num-input :deep(input) {
+  text-align: left;
+  font-variant-numeric: tabular-nums;
 }
 
-.uom-select :deep(.v-field__input) {
-  font-size: 0.85rem;
-  padding-top: 4px;
-  padding-bottom: 4px;
-}
-
-.text-slate-800 {
-  color: #1E293B;
-}
-
-.text-slate-700 {
-  color: #334155;
-}
-
-.text-slate-600 {
-  color: #475569;
-}
-
-.text-slate-500 {
-  color: #64748B;
-}
-
-.text-slate-400 {
-  color: #94A3B8;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
 }
 </style>

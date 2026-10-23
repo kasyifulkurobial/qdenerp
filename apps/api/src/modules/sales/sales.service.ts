@@ -25,6 +25,7 @@ import {
 } from '@nusa-erp/core-manifest';
 
 import { PdfService } from '../../common/pdf/pdf.service.js';
+import { DomainEventsService } from '../../core/events/domain-events.service';
 
 @Injectable()
 export class SalesService {
@@ -35,6 +36,7 @@ export class SalesService {
     private readonly auditService: AuditService,
     private readonly salesRepository: SalesRepository,
     private readonly pdfService: PdfService,
+    private readonly domainEvents: DomainEventsService,
   ) {}
 
   // -------------------------------------------------------------
@@ -487,6 +489,8 @@ export class SalesService {
       },
     });
 
+    await this.domainEvents.emit('sales.order.confirmed', { tenantId, companyId, userId, orderId: id });
+
     return this.findById(tenantId, companyId, id);
   }
 
@@ -533,6 +537,8 @@ export class SalesService {
         reason: dto.reason,
       },
     });
+
+    await this.domainEvents.emit('sales.order.cancelled', { tenantId, companyId, userId, orderId: id });
 
     return this.findById(tenantId, companyId, id);
   }

@@ -21,7 +21,12 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void;
   (e: 'search', value: string): void;
   (e: 'clear'): void;
+  /** Enter pressed (e.g. a barcode scanner finishing a code); emitted immediately, without the debounce. */
+  (e: 'submit', value: string): void;
 }>();
+
+const inputEl = ref<HTMLInputElement | null>(null);
+defineExpose({ focus: () => inputEl.value?.focus() });
 
 const localValue = ref(props.modelValue);
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -65,14 +70,16 @@ function onClear() {
       spellcheck="false"
       autocomplete="off"
       class="search-input"
+      ref="inputEl"
       @input="onInput"
+      @keydown.enter.prevent="emit('submit', localValue)"
     />
     <v-progress-circular
       v-if="loading"
       indeterminate
       size="16"
       width="2"
-      color="#79A88B"
+      color="primary"
       class="mr-2"
     />
     <button
@@ -91,8 +98,8 @@ function onClear() {
 .erp-search-field {
   display: flex;
   align-items: center;
-  background-color: #FFFFFF;
-  border: 1px solid var(--erp-border, #E4EAE3);
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-md, 8px);
   padding: 0 10px;
   height: 38px;
@@ -101,12 +108,12 @@ function onClear() {
 }
 
 .erp-search-field:focus-within {
-  border-color: var(--erp-primary, #79A88B);
+  border-color: var(--erp-primary);
   box-shadow: 0 0 0 3px rgba(121, 168, 139, 0.15);
 }
 
 .search-icon {
-  color: var(--erp-text-secondary, #63776B);
+  color: var(--erp-text-secondary);
   margin-right: 8px;
 }
 
@@ -117,7 +124,7 @@ function onClear() {
   background: transparent;
   width: 100%;
   font-size: 13px;
-  color: var(--erp-text-primary, #344C40);
+  color: var(--erp-text-primary);
 }
 
 .search-input:focus,
@@ -128,7 +135,7 @@ function onClear() {
 }
 
 .search-input::placeholder {
-  color: var(--erp-text-muted, #819187);
+  color: var(--erp-text-muted);
 }
 
 .clear-btn {
@@ -138,11 +145,11 @@ function onClear() {
   padding: 2px;
   display: flex;
   align-items: center;
-  color: var(--erp-text-muted, #819187);
+  color: var(--erp-text-muted);
   transition: color 0.15s ease;
 }
 
 .clear-btn:hover {
-  color: var(--erp-text-primary, #344C40);
+  color: var(--erp-text-primary);
 }
 </style>

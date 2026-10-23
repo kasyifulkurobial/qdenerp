@@ -44,216 +44,87 @@ async function handleConfirm() {
 </script>
 
 <template>
-  <v-dialog
-    :model-value="modelValue"
-    max-width="480"
-    persistent
-    @update:model-value="emit('update:modelValue', $event)"
-  >
-    <div class="archive-modal-card">
-      <div class="modal-body p-6">
-        <div class="d-flex align-center ga-3 mb-4">
-          <div
-            class="action-icon-circle"
-            :class="action === 'archive' ? 'icon-archive' : 'icon-restore'"
-          >
-            <v-icon
-              :icon="action === 'archive' ? 'mdi-archive-outline' : 'mdi-restore'"
-              size="24"
-            />
-          </div>
-          <div>
-            <h3 class="modal-title">
-              {{ action === 'archive' ? 'Arsipkan Kontak Bisnis?' : 'Pulihkan Kontak Bisnis?' }}
-            </h3>
-            <span class="modal-subtitle">
-              {{ contact?.name }}
-            </span>
-          </div>
+  <v-dialog :model-value="modelValue" max-width="480" persistent @update:model-value="emit('update:modelValue', $event)">
+    <div class="archive-dialog" role="alertdialog" aria-labelledby="archive-dialog-title">
+      <div class="dialog-head">
+        <v-icon :icon="action === 'archive' ? 'mdi-archive-outline' : 'mdi-restore'" size="22" :class="action === 'archive' ? 'icon-archive' : 'icon-restore'" />
+        <div>
+          <h3 id="archive-dialog-title" class="dialog-title">{{ action === 'archive' ? 'Arsipkan kontak?' : 'Pulihkan kontak?' }}</h3>
+          <span class="dialog-subtitle">{{ contact?.name }}</span>
         </div>
+      </div>
 
-        <p class="modal-description mb-4">
-          <template v-if="action === 'archive'">
-            Kontak ini akan dinonaktifkan dari direktori aktif dan pencarian standar. Data historis, transaksi, dan relasi alamat tetap tersimpan aman di database dan dapat dipulihkan sewaktu-waktu.
-          </template>
-          <template v-else>
-            Kontak ini akan diaktifkan kembali ke direktori operasional dan dapat digunakan di semua modul bisnis.
-          </template>
-        </p>
+      <p class="dialog-description">
+        <template v-if="action === 'archive'">
+          Kontak tidak lagi muncul di daftar aktif dan pencarian. Transaksi, alamat, dan riwayatnya tetap tersimpan, dan kontak dapat
+          dipulihkan kapan saja.
+        </template>
+        <template v-else>Kontak kembali aktif dan dapat dipakai di semua modul.</template>
+      </p>
 
-        <div v-if="errorMessage" class="alert-box alert-error mb-4">
-          <v-icon icon="mdi-alert-circle-outline" size="18" class="mr-2" />
-          <span>{{ errorMessage }}</span>
-        </div>
+      <v-alert v-if="errorMessage" type="error" variant="tonal" density="compact" class="mb-4">{{ errorMessage }}</v-alert>
 
-        <div class="d-flex align-center justify-end ga-3 pt-2">
-          <button
-            type="button"
-            class="btn-secondary"
-            :disabled="isProcessing"
-            @click="emit('update:modelValue', false)"
-          >
-            Batal
-          </button>
-          <button
-            type="button"
-            :class="action === 'archive' ? 'btn-danger' : 'btn-primary'"
-            :disabled="isProcessing"
-            @click="handleConfirm"
-          >
-            <v-progress-circular
-              v-if="isProcessing"
-              indeterminate
-              size="16"
-              width="2"
-              class="mr-2"
-            />
-            <span>
-              {{ action === 'archive' ? 'Ya, Arsipkan' : 'Ya, Pulihkan' }}
-            </span>
-          </button>
-        </div>
+      <div class="dialog-actions">
+        <v-btn variant="text" class="text-none" :disabled="isProcessing" @click="emit('update:modelValue', false)">Batal</v-btn>
+        <v-btn
+          :color="action === 'archive' ? 'error' : 'primary'"
+          variant="flat"
+          class="text-none"
+          :loading="isProcessing"
+          @click="handleConfirm"
+        >
+          {{ action === 'archive' ? 'Arsipkan' : 'Pulihkan' }}
+        </v-btn>
       </div>
     </div>
   </v-dialog>
 </template>
 
 <style scoped>
-.archive-modal-card {
-  background-color: #FFFFFF;
-  border-radius: 8px;
-  border: 1px solid #D9E2DC;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
-}
-
-.modal-body {
+.archive-dialog {
+  background-color: var(--erp-surface);
+  border-radius: var(--erp-radius-lg);
   padding: 24px;
 }
 
-.action-icon-circle {
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
+.dialog-head {
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
 }
 
 .icon-archive {
-  background-color: #FEF3C7;
-  color: #B45309;
+  color: var(--erp-status-error);
 }
 
 .icon-restore {
-  background-color: #EAF3EB;
-  color: #344C40;
+  color: var(--erp-link);
 }
 
-.modal-title {
-  font-size: 16px;
-  font-weight: 700;
-  color: #344C40;
+.dialog-title {
+  font-size: var(--erp-fs-section);
+  font-weight: 600;
+  color: var(--erp-text-primary);
   margin: 0;
-  line-height: 1.2;
 }
 
-.modal-subtitle {
-  font-size: 13px;
-  font-weight: 600;
-  color: #5E7A6C;
+.dialog-subtitle {
+  font-size: var(--erp-fs-label);
+  color: var(--erp-text-secondary);
 }
 
-.modal-description {
-  font-size: 13px;
+.dialog-description {
+  font-size: var(--erp-fs-label);
   line-height: 1.5;
-  color: #475569;
+  color: var(--erp-text-primary);
+  margin: 0 0 16px;
 }
 
-.btn-secondary {
-  background-color: #FFFFFF;
-  border: 1px solid #D9E2DC;
-  border-radius: 6px;
-  padding: 8px 16px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #344C40;
-  cursor: pointer;
-  transition: all 0.15s ease-in-out;
-}
-
-.btn-secondary:hover {
-  background-color: #F1F5F9;
-}
-
-.btn-secondary:focus-visible {
-  outline: 2px solid #79A88B;
-  outline-offset: 2px;
-}
-
-.btn-primary {
-  background-color: #79A88B;
-  border: 1px solid #79A88B;
-  border-radius: 6px;
-  padding: 8px 18px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #FFFFFF;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  transition: background-color 0.15s ease-in-out;
-}
-
-.btn-primary:hover {
-  background-color: #689278;
-}
-
-.btn-primary:focus-visible {
-  outline: 2px solid #344C40;
-  outline-offset: 2px;
-}
-
-.btn-danger {
-  background-color: #DC2626;
-  border: 1px solid #DC2626;
-  border-radius: 6px;
-  padding: 8px 18px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #FFFFFF;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  transition: background-color 0.15s ease-in-out;
-}
-
-.btn-danger:hover {
-  background-color: #B91C1C;
-}
-
-.btn-danger:focus-visible {
-  outline: 2px solid #7F1D1D;
-  outline-offset: 2px;
-}
-
-.btn-primary:disabled,
-.btn-secondary:disabled,
-.btn-danger:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.alert-box {
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: 12px;
+.dialog-actions {
   display: flex;
-  align-items: center;
-}
-
-.alert-error {
-  background-color: #FEF2F2;
-  border: 1px solid #FCA5A5;
-  color: #991B1B;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 </style>

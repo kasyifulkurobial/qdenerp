@@ -1,33 +1,31 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import type { ContactListItemDto } from '@nusa-erp/core-manifest';
 import { useContactsStore, type ContactsQueryParams } from '@/stores/contacts';
 import { useAuthStore } from '@/stores/auth';
-import { useWorkspaceStore } from '@/stores/workspace';
+import { useTabNavigation } from '@/composables/useTabNavigation';
+import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
-import ContactFormModal from './ContactFormModal.vue';
 
 const route = useRoute();
-const router = useRouter();
 const contactsStore = useContactsStore();
 const authStore = useAuthStore();
-const workspaceStore = useWorkspaceStore();
+const openTab = useTabNavigation('contacts');
 
-// Filter options
 type FilterPreset = 'all' | 'customer' | 'vendor' | 'person' | 'company' | 'archived';
 const activePreset = ref<FilterPreset>('all');
 const filterOptions: FilterOption[] = [
-  { id: 'all', label: 'Semua', icon: 'mdi-view-list' },
-  { id: 'customer', label: 'Pelanggan', icon: 'mdi-account-cash-outline' },
-  { id: 'vendor', label: 'Vendor', icon: 'mdi-truck-outline' },
-  { id: 'company', label: 'Perusahaan', icon: 'mdi-domain' },
-  { id: 'person', label: 'Individu', icon: 'mdi-account-outline' },
-  { id: 'archived', label: 'Arsip', icon: 'mdi-archive-outline' },
+  { id: 'all', label: 'Semua' },
+  { id: 'customer', label: 'Pelanggan' },
+  { id: 'vendor', label: 'Vendor' },
+  { id: 'company', label: 'Perusahaan' },
+  { id: 'person', label: 'Individu' },
+  { id: 'archived', label: 'Arsip' },
 ];
 
 const searchQuery = ref('');
@@ -36,28 +34,24 @@ const sortOrder = ref<'asc' | 'desc'>('asc');
 const currentPage = ref(1);
 const pageSize = ref(20);
 
-// Modals
-const isFormModalOpen = ref(false);
-const selectedContactForEdit = ref<any | null>(null);
-
 const isArchiveModalOpen = ref(false);
 const contactToArchiveOrRestore = ref<ContactListItemDto | null>(null);
 const archiveActionType = ref<'archive' | 'restore'>('archive');
 
-// Permission checks
 const canCreate = computed(() => authStore.hasPermission('contacts.create'));
 const canUpdate = computed(() => authStore.hasPermission('contacts.update'));
 const canArchive = computed(() => authStore.hasPermission('contacts.archive'));
 
-// Table columns
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Nama Kontak', sortable: true },
-  { key: 'type', label: 'Tipe', width: '120px', sortable: true },
-  { key: 'email', label: 'Email' },
-  { key: 'phone', label: 'Telepon / HP' },
-  { key: 'primaryCity', label: 'Kota / Lokasi' },
-  { key: 'isActive', label: 'Status', width: '110px', align: 'center' },
+  { key: 'name', label: 'Nama', sortable: true },
+  { key: 'type', label: 'Jenis', width: '120px', sortable: true },
+  { key: 'email', label: 'E-mail' },
+  { key: 'phone', label: 'Telepon', width: '160px' },
+  { key: 'primaryCity', label: 'Kota', width: '160px' },
+  { key: 'isActive', label: 'Status', width: '110px' },
 ];
+
+const isFiltered = computed(() => Boolean(searchQuery.value.trim()) || activePreset.value !== 'all');
 
 function buildQueryParams(): ContactsQueryParams {
   const params: ContactsQueryParams = {
@@ -101,15 +95,11 @@ async function loadData() {
   await contactsStore.fetchContacts(buildQueryParams());
 }
 
-// Watch route query e.g. /contacts?filter=customer
+// Route query presets, e.g. /contacts?filter=customer
 watch(
   () => route.query.filter,
   (filter) => {
-    if (filter === 'customer' || filter === 'vendor') {
-      activePreset.value = filter;
-    } else {
-      activePreset.value = 'all';
-    }
+    activePreset.value = filter === 'customer' || filter === 'vendor' ? filter : 'all';
     currentPage.value = 1;
     loadData();
   },
@@ -138,30 +128,21 @@ function onSort(columnKey: string) {
   loadData();
 }
 
-function openCreateModal() {
-  workspaceStore.openTab({
-    moduleId: 'contacts',
-    viewId: 'contact-new',
-    title: 'Kontak Baru',
-    icon: 'mdi-account-plus-outline',
-    path: '/contacts/new',
-    closable: true,
-  });
-  router.push('/contacts/new');
+function onPage(page: number) {
+  currentPage.value = page;
+  loadData();
 }
 
-function openEditModal(contact: ContactListItemDto) {
-  workspaceStore.openTab({
-    moduleId: 'contacts',
-    viewId: 'contact-edit',
-    recordId: contact.id,
-    title: `Edit: ${contact.name}`,
-    icon: 'mdi-account-edit-outline',
-    path: `/contacts/${contact.id}/edit`,
-    closable: true,
-  });
-  router.push(`/contacts/${contact.id}/edit`);
+function onLimit(limit: number) {
+  pageSize.value = limit;
+  currentPage.value = 1;
+  loadData();
 }
+
+const openCreate = () => openTab('/contacts/new', 'Kontak Baru', 'mdi-account-plus-outline', 'contact-new');
+const openEdit = (c: ContactListItemDto) => openTab(`/contacts/${c.id}/edit`, `Ubah ${c.name}`, 'mdi-account-edit-outline', 'contact-edit', c.id);
+const openContactDetail = (c: ContactListItemDto) =>
+  openTab(`/contacts/${c.id}`, c.name, c.type === 'PERSON' ? 'mdi-account-outline' : 'mdi-domain', 'contact-detail', c.id);
 
 function openArchiveModal(contact: ContactListItemDto, action: 'archive' | 'restore') {
   contactToArchiveOrRestore.value = contact;
@@ -184,186 +165,101 @@ async function handleConfirmArchive() {
   loadData();
 }
 
-function openContactDetail(contact: ContactListItemDto) {
-  workspaceStore.openTab({
-    moduleId: 'contacts',
-    viewId: 'contact-detail',
-    recordId: contact.id,
-    title: contact.name,
-    icon: contact.type === 'PERSON' ? 'mdi-account-outline' : 'mdi-domain',
-    path: `/contacts/${contact.id}`,
-    closable: true,
-  });
-
-  router.push(`/contacts/${contact.id}`);
-}
-
 onMounted(() => {
   contactsStore.fetchCompanyOptions();
 });
 </script>
 
 <template>
-  <div class="contacts-list-container">
-    <!-- Header Section -->
-    <header class="contacts-header">
-      <div class="header-main-row">
-        <div>
-          <h1 class="page-title">Direktori Kontak & Mitra Bisnis</h1>
-          <p class="page-subtitle">
-            Pusat master data pelanggan, vendor, rekanan, dan personil perusahaan.
-          </p>
-        </div>
+  <div class="wp-page pa-4 pa-md-6">
+    <PageHeader title="Kontak" subtitle="Pelanggan, vendor, dan narahubung yang dipakai di penjualan, pembelian, dan penagihan.">
+      <template #actions>
+        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openCreate">Kontak Baru</v-btn>
+      </template>
+    </PageHeader>
 
-        <div class="header-actions">
-          <v-btn
-            v-if="canCreate"
-            color="#79A88B"
-            theme="dark"
-            rounded="lg"
-            elevation="0"
-            prepend-icon="mdi-plus"
-            class="text-none font-weight-medium"
-            @click="openCreateModal"
-          >
-            Tambah Kontak
-          </v-btn>
-        </div>
+    <FilterToolbar v-model="activePreset" :options="filterOptions" class="mb-4" @change="onFilterChange">
+      <template #append>
+        <SearchField v-model="searchQuery" placeholder="Cari nama, e-mail, atau telepon…" :loading="contactsStore.isLoading" @search="onSearch" />
+      </template>
+    </FilterToolbar>
+
+    <v-alert v-if="contactsStore.error" type="error" variant="tonal" density="compact" class="mb-4">
+      <div class="alert-row">
+        <span>{{ contactsStore.error }}</span>
+        <v-btn variant="text" size="small" class="text-none" @click="loadData">Coba lagi</v-btn>
       </div>
+    </v-alert>
 
-      <!-- Toolbar Row: Filter Chips & Search Bar -->
-      <div class="toolbar-row">
-        <FilterToolbar
-          v-model="activePreset"
-          :options="filterOptions"
-          @change="onFilterChange"
-        />
+    <DataTable
+      :columns="columns"
+      :rows="contactsStore.contacts"
+      :loading="contactsStore.isLoading"
+      :total="contactsStore.total"
+      :page="contactsStore.page"
+      :limit="contactsStore.limit"
+      :sort-by="sortBy"
+      :sort-order="sortOrder"
+      empty-icon="mdi-card-account-phone-outline"
+      :empty-title="isFiltered ? 'Tidak ada kontak yang cocok' : 'Belum ada kontak'"
+      :empty-description="isFiltered ? 'Ubah kata kunci atau filter.' : 'Tambahkan pelanggan atau vendor pertama.'"
+      :empty-action-label="canCreate && !isFiltered ? 'Kontak Baru' : undefined"
+      @sort="onSort"
+      @update:page="onPage"
+      @update:limit="onLimit"
+      @row-click="openContactDetail"
+      @empty-action="openCreate"
+    >
+      <template #cell:name="{ item }">
+        <div class="wp-strong">{{ item.name }}</div>
+        <div v-if="item.parentContactName" class="wp-muted">{{ item.parentContactName }}</div>
+      </template>
+      <template #cell:type="{ item }">{{ item.type === 'PERSON' ? 'Individu' : 'Perusahaan' }}</template>
+      <template #cell:email="{ item }">
+        <span v-if="item.email" class="ellipsis" :title="item.email">{{ item.email }}</span>
+        <span v-else class="wp-muted">—</span>
+      </template>
+      <template #cell:phone="{ item }">
+        <span v-if="item.mobile || item.phone" class="wp-num">{{ item.mobile || item.phone }}</span>
+        <span v-else class="wp-muted">—</span>
+      </template>
+      <template #cell:isActive="{ item }">
+        <ErpStatusChip :status="item.isActive ? 'active' : 'archived'" />
+      </template>
 
-        <SearchField
-          v-model="searchQuery"
-          placeholder="Cari nama, email, atau telepon..."
-          :loading="contactsStore.isLoading"
-          @search="onSearch"
-        />
-      </div>
-    </header>
-
-    <!-- Error Banner -->
-    <div v-if="contactsStore.error" class="alert-banner">
-      <v-icon icon="mdi-alert-circle-outline" size="18" color="#C65E5E" class="mr-2" />
-      <span>{{ contactsStore.error }}</span>
-      <v-btn
-        variant="text"
-        size="small"
-        color="#79A88B"
-        class="text-none ml-auto"
-        @click="loadData"
-      >
-        Coba Lagi
-      </v-btn>
-    </div>
-
-    <!-- Reusable Data Table -->
-    <main class="table-content-area">
-      <DataTable
-        :columns="columns"
-        :rows="contactsStore.contacts"
-        :loading="contactsStore.isLoading"
-        :total="contactsStore.total"
-        :page="contactsStore.page"
-        :limit="contactsStore.limit"
-        :sort-by="sortBy"
-        :sort-order="sortOrder"
-        empty-title="Belum Ada Kontak Ditemukan"
-        empty-description="Tidak ditemukan kontak yang sesuai dengan filter atau kata kunci pencarian Anda."
-        :empty-action-label="canCreate ? 'Tambah Kontak Baru' : undefined"
-        @sort="onSort"
-        @update:page="currentPage = $event; loadData()"
-        @update:limit="pageSize = $event; currentPage = 1; loadData()"
-        @row-click="openContactDetail"
-        @empty-action="openCreateModal"
-      >
-        <!-- Custom Cell: Name -->
-        <template #cell:name="{ item }">
-          <div class="contact-name-cell">
-            <div class="contact-avatar" :class="item.type === 'PERSON' ? 'avatar-person' : 'avatar-company'">
-              <v-icon
-                :icon="item.type === 'PERSON' ? 'mdi-account-outline' : 'mdi-domain'"
-                size="16"
+      <template v-if="canUpdate || canArchive" #actions="{ item }">
+        <div class="row-actions">
+          <v-tooltip v-if="canUpdate" text="Ubah" location="top">
+            <template #activator="{ props: tip }">
+              <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" :aria-label="`Ubah ${item.name}`" @click.stop="openEdit(item)" />
+            </template>
+          </v-tooltip>
+          <v-tooltip v-if="canArchive" :text="item.isActive ? 'Arsipkan' : 'Pulihkan'" location="top">
+            <template #activator="{ props: tip }">
+              <v-btn
+                v-bind="tip"
+                :icon="item.isActive ? 'mdi-archive-outline' : 'mdi-restore'"
+                size="small"
+                variant="text"
+                :aria-label="`${item.isActive ? 'Arsipkan' : 'Pulihkan'} ${item.name}`"
+                @click.stop="openArchiveModal(item, item.isActive ? 'archive' : 'restore')"
               />
-            </div>
-            <div>
-              <div class="contact-title">{{ item.name }}</div>
-              <div v-if="item.parentContactName" class="contact-subtitle">
-                <v-icon icon="mdi-office-building-marker-outline" size="12" class="mr-1" />
-                {{ item.parentContactName }}
-              </div>
-            </div>
-          </div>
-        </template>
+            </template>
+          </v-tooltip>
+        </div>
+      </template>
+    </DataTable>
 
-        <!-- Custom Cell: Type -->
-        <template #cell:type="{ item }">
-          <span class="type-pill" :class="item.type === 'PERSON' ? 'type-person' : 'type-company'">
-            {{ item.type === 'PERSON' ? 'Individu' : 'Perusahaan' }}
-          </span>
-        </template>
-
-        <!-- Custom Cell: Phone -->
-        <template #cell:phone="{ item }">
-          <span v-if="item.mobile || item.phone" class="phone-text">
-            {{ item.mobile || item.phone }}
-          </span>
-          <span v-else class="text-muted">-</span>
-        </template>
-
-        <!-- Custom Cell: Status -->
-        <template #cell:isActive="{ item }">
-          <ErpStatusChip :status="item.isActive ? 'active' : 'archived'" />
-        </template>
-
-        <!-- Actions Slot -->
-        <template #actions="{ item }">
-          <div class="actions-group">
-            <v-btn
-              v-if="canUpdate"
-              icon="mdi-pencil-outline"
-              size="x-small"
-              variant="text"
-              color="#63776B"
-              title="Ubah Kontak"
-              @click.stop="openEditModal(item)"
-            />
-            <v-btn
-              v-if="canArchive"
-              :icon="item.isActive ? 'mdi-archive-outline' : 'mdi-restore'"
-              size="x-small"
-              variant="text"
-              :color="item.isActive ? '#819187' : '#438A65'"
-              :title="item.isActive ? 'Arsipkan Kontak' : 'Aktifkan Kembali'"
-              @click.stop="openArchiveModal(item, item.isActive ? 'archive' : 'restore')"
-            />
-          </div>
-        </template>
-      </DataTable>
-    </main>
-
-    <!-- Create / Edit Modal -->
-    <ContactFormModal
-      v-model="isFormModalOpen"
-      :contact="selectedContactForEdit"
-      @saved="loadData"
-    />
-
-    <!-- Archive / Restore Confirmation Dialog -->
     <ConfirmDialog
       v-model="isArchiveModalOpen"
-      :title="archiveActionType === 'archive' ? 'Konfirmasi Arsip Kontak' : 'Pulihkan Kontak'"
-      :message="archiveActionType === 'archive'
-        ? `Apakah Anda yakin ingin mengarsipkan kontak '${contactToArchiveOrRestore?.name}'? Kontak tidak akan dihapus permanen dan dapat dipulihkan sewaktu-waktu.`
-        : `Apakah Anda yakin ingin mengaktifkan kembali kontak '${contactToArchiveOrRestore?.name}' ke status aktif?`"
-      :confirm-text="archiveActionType === 'archive' ? 'Ya, Arsipkan' : 'Ya, Pulihkan'"
-      :color="archiveActionType === 'archive' ? '#C65E5E' : '#79A88B'"
+      :title="archiveActionType === 'archive' ? 'Arsipkan kontak?' : 'Pulihkan kontak?'"
+      :message="
+        archiveActionType === 'archive'
+          ? `Kontak ${contactToArchiveOrRestore?.name} tidak lagi muncul di daftar aktif. Transaksi dan riwayatnya tetap tersimpan, dan kontak dapat dipulihkan kapan saja.`
+          : `Kontak ${contactToArchiveOrRestore?.name} kembali aktif dan dapat dipakai di semua modul.`
+      "
+      :confirm-text="archiveActionType === 'archive' ? 'Arsipkan' : 'Pulihkan'"
+      :color="archiveActionType === 'archive' ? 'error' : 'primary'"
       :icon="archiveActionType === 'archive' ? 'mdi-archive-outline' : 'mdi-restore'"
       :loading="contactsStore.isSaving"
       @confirm="handleConfirmArchive"
@@ -372,132 +268,24 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.contacts-list-container {
-  min-height: 100%;
-  background-color: var(--erp-background, #FAFAF6);
-}
-
-.contacts-header {
-  padding: 20px 24px 16px;
-  background-color: var(--erp-surface, #FFFFFF);
-  border-bottom: 1px solid var(--erp-border, #E4EAE3);
+.alert-row {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.header-main-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.page-title {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--erp-text-primary, #344C40);
-  margin: 0;
-}
-
-.page-subtitle {
-  font-size: 13px;
-  color: var(--erp-text-secondary, #63776B);
-  margin: 4px 0 0 0;
-}
-
-.toolbar-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
 }
 
-.table-content-area {
-  padding: 20px 24px;
+.ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.alert-banner {
-  margin: 16px 24px 0;
+.row-actions {
   display: flex;
   align-items: center;
-  padding: 10px 16px;
-  background-color: var(--erp-status-error-bg, #FAEEEE);
-  border: 1px solid rgba(198, 94, 94, 0.2);
-  border-radius: var(--erp-radius-md, 8px);
-  color: #C65E5E;
-  font-size: 13px;
-}
-
-.contact-name-cell {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.contact-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.avatar-person {
-  background-color: var(--erp-primary-soft, #EAF3EB);
-  color: var(--erp-primary, #79A88B);
-}
-
-.avatar-company {
-  background-color: #ECF4F8;
-  color: #4E88A8;
-}
-
-.contact-title {
-  font-weight: 600;
-  color: var(--erp-text-primary, #344C40);
-}
-
-.contact-subtitle {
-  font-size: 11px;
-  color: var(--erp-text-muted, #819187);
-  display: flex;
-  align-items: center;
-}
-
-.type-pill {
-  font-size: 11px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 12px;
-}
-
-.type-person {
-  background-color: var(--erp-primary-soft, #EAF3EB);
-  color: var(--erp-text-primary, #344C40);
-}
-
-.type-company {
-  background-color: #ECF4F8;
-  color: #2F6482;
-}
-
-.phone-text {
-  font-family: inherit;
-  font-size: 13px;
-}
-
-.text-muted {
-  color: var(--erp-text-muted, #819187);
-}
-
-.actions-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  justify-content: flex-end;
+  gap: 2px;
 }
 </style>

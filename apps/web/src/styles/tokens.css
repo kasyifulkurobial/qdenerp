@@ -1,57 +1,89 @@
 /* avoid-ai-design-ignore-file: SD1, T1, SD4w */
-/* Nusa ERP: Sage and Ivory Centralized Design Tokens */
+/* Nusa ERP: Sage and Ivory design tokens — the single source of truth (see docs/ui-overhaul-design-system.md) */
 
 :root {
-  /* Core Brand Palette */
-  --erp-primary: #79A88B;
-  --erp-primary-hover: #608D71;
-  --erp-primary-active: #50785F;
-  --erp-primary-soft: #EAF3EB;
+  /* Brand */
+  --erp-primary: #79A88B; /* Primary Sage: brand mark, indicators, focus, borders. Not for text or behind white text. */
+  --erp-primary-hover: #4A7359;
+  --erp-primary-active: #446B53;
+  --erp-primary-soft: #EAF3EB; /* Soft Sage: selection, active menu item */
 
-  --erp-background: #FAFAF6;
+  /* Accessible action colours derived from the brand */
+  --erp-action: #50785F; /* filled primary actions, white text 5.0:1 */
+  --erp-action-hover: #446B53;
+  --erp-link: #4A7359; /* links, text buttons, 5.4:1 on white */
+
+  /* Surfaces */
+  --erp-background: #FAFAF6; /* Ivory */
   --erp-surface: #FFFFFF;
+  --erp-surface-raised: #F5F7F2; /* toolbars, table headers on white */
 
-  --erp-text-primary: #344C40;
-  --erp-text-secondary: #63776B;
-  --erp-text-muted: #819187;
+  /* Text (all ≥ 4.5:1 on white and ivory) */
+  --erp-text-primary: #344C40; /* Deep Sage */
+  --erp-text-secondary: #536659;
+  --erp-text-muted: #63776B;
 
-  --erp-border: #E4EAE3;
-  --erp-divider: #EEF1EC;
+  /* Lines and states */
+  --erp-border: #DFE6DE;
+  --erp-border-strong: #C9D4CB;
+  --erp-divider: #ECF0EA;
   --erp-hover: #F2F6F0;
-  --erp-disabled-bg: #F3F4F0;
+  --erp-disabled-bg: #F1F3EE;
 
-  /* Semantic Status Colors */
-  --erp-status-success: #438A65;
+  /* Semantic status: text/icon colour on its -bg tint (≥ 4.98:1) */
+  --erp-status-success: #2F7050;
   --erp-status-success-bg: #EAF5EE;
-  --erp-status-warning: #B88636;
+  --erp-status-warning: #8A6420;
   --erp-status-warning-bg: #FDF6E9;
-  --erp-status-error: #C65E5E;
+  --erp-status-error: #A84848;
   --erp-status-error-bg: #FAEEEE;
-  --erp-status-info: #4E88A8;
+  --erp-status-info: #3A6E8C;
   --erp-status-info-bg: #ECF4F8;
 
-  /* Focus & Accessibility */
   --erp-focus-ring: #79A88B;
 
-  /* Radius Scale */
-  --erp-radius-sm: 6px;
-  --erp-radius-md: 8px;
-  --erp-radius-lg: 12px;
-  --erp-radius-xl: 16px;
+  /* Radius: controls 6, surfaces 8 */
+  --erp-radius-sm: 4px;
+  --erp-radius-md: 6px;
+  --erp-radius-lg: 8px;
+  --erp-radius-xl: 10px;
 
-  /* Shadows */
-  --erp-shadow-sm: 0 1px 3px rgba(52, 76, 64, 0.05);
-  --erp-shadow-md: 0 4px 12px rgba(52, 76, 64, 0.08);
-  --erp-shadow-lg: 0 12px 28px rgba(52, 76, 64, 0.12);
+  /* Elevation: overlays only (menus, dialogs, popovers) */
+  --erp-shadow-sm: 0 1px 2px rgba(52, 76, 64, 0.06);
+  --erp-shadow-md: 0 4px 12px rgba(52, 76, 64, 0.1);
+  --erp-shadow-lg: 0 12px 28px rgba(52, 76, 64, 0.14);
+
+  /* Type scale (Inter) */
+  --erp-fs-title: 22px;
+  --erp-fs-section: 15px;
+  --erp-fs-body: 14px;
+  --erp-fs-table: 13px;
+  --erp-fs-label: 13px;
+  --erp-fs-meta: 12px;
+
+  /* Layout metrics */
+  --erp-topbar-h: 48px;
+  --erp-tabs-h: 38px;
+  --erp-page-pad: 20px;
+  --erp-control-h: 36px;
+  --erp-table-head-h: 36px;
+  --erp-table-row-h: 40px;
+  --erp-table-pad-y: 8px;
+  --erp-table-pad-x: 12px;
 }
 
-/* Global focus-visible accessibility standard (exclude form controls that manage their own border/focus) */
+@media (max-width: 600px) {
+  :root {
+    --erp-page-pad: 12px;
+  }
+}
+
+/* Global focus-visible standard (form controls manage their own focus) */
 :focus-visible:not(input):not(textarea):not(select) {
   outline: 2px solid var(--erp-focus-ring);
   outline-offset: 2px;
 }
 
-/* Form controls manage their own borders/states — never show awkward inner outlines */
 input:focus,
 input:focus-visible,
 textarea:focus,
@@ -64,11 +96,12 @@ select:focus-visible,
   box-shadow: none !important;
 }
 
-/* Base resets & typography */
-html, body {
+html,
+body {
   background-color: var(--erp-background);
   color: var(--erp-text-primary);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-size: var(--erp-fs-body);
   margin: 0;
   padding: 0;
   height: 100%;
@@ -76,21 +109,101 @@ html, body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Scrollbar refinement */
+::selection {
+  background-color: var(--erp-primary-soft);
+  color: var(--erp-text-primary);
+}
+
+/* Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--erp-border-strong) transparent;
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--erp-background);
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #CBD5CD;
+  background: var(--erp-border-strong);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--erp-primary);
+  background: var(--erp-text-muted);
+}
+
+/* ==========================================================================
+   Strict table standard: every header and body cell is left-aligned, in every
+   table of the application (DataTable, wp-table, Vuetify tables, bespoke tables).
+   Specificity (:root …) beats utility classes such as .text-end, also inside teleported overlays.
+   ========================================================================== */
+:root table :is(th, td),
+:root table :is(th, td) > :is(div, p, span) {
+  text-align: left !important;
+}
+
+:root table :is(th, td) > :is(.justify-end, .justify-center, .justify-space-between, .d-flex.justify-end) {
+  justify-content: flex-start !important;
+}
+
+:root table :is(th, td) :is(.ml-auto, .ms-auto) {
+  margin-left: 0 !important;
+}
+
+:root table {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Values typed into line editors follow the same rule */
+:root table :is(th, td) :is(input, textarea, .v-field__input) {
+  text-align: left !important;
+}
+
+/* Buttons: sentence case, no tracking (Vuetify adds 0.089em by default) */
+:root .v-btn {
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  font-weight: 600;
+}
+
+:root .v-btn.v-btn--size-default {
+  --v-btn-height: 34px;
+}
+
+/* Field labels and hints */
+:root .v-label {
+  letter-spacing: 0;
+}
+
+:root .v-messages__message {
+  font-size: var(--erp-fs-meta);
+}
+
+/* Tooltips: Deep Sage, compact, readable */
+:root .v-tooltip > .v-overlay__content {
+  background-color: var(--erp-text-primary);
+  color: #FFFFFF;
+  font-size: var(--erp-fs-meta);
+  line-height: 1.4;
+  padding: 5px 8px;
+  border-radius: var(--erp-radius-sm);
+  max-width: 360px;
+}
+
+/* Form controls: 14px values and labels (Vuetify defaults to 16px) */
+:root .v-field,
+:root .v-field__input,
+:root .v-field .v-label,
+:root .v-select__selection-text {
+  font-size: var(--erp-fs-body);
+}
+
+:root .v-field--variant-outlined .v-label.v-field-label--floating {
+  font-size: var(--erp-fs-meta);
 }

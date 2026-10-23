@@ -1,409 +1,331 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { useAppStore } from '@/stores/app';
+import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { useModuleRegistryStore, type LegacyModuleMetadata } from '@/stores/moduleRegistry';
 import { useWorkspaceStore } from '@/stores/workspace';
-import { useAuthStore } from '@/stores/auth';
-import { useRouter } from 'vue-router';
 
+/**
+ * App Launcher: every module in one compact, grouped list. Type to filter, arrow keys to move, Enter to open.
+ * Modules that are not installed or not licensed are listed with their state and lead to the Apps Catalog.
+ */
 const appStore = useAppStore();
-const moduleRegistry = useModuleRegistryStore();
-const workspaceStore = useWorkspaceStore();
-const authStore = useAuthStore();
+const registry = useModuleRegistryStore();
+const workspace = useWorkspaceStore();
+const auth = useAuthStore();
+const license = useLicenseStore();
 const router = useRouter();
 
-const searchQuery = ref('');
-const showUninstalledNotice = ref(false);
-const uninstalledNoticeAppName = ref('');
+const query = ref('');
+const selected = ref(0);
+const search = ref<{ focus: () => void } | null>(null);
+const listEl = ref<HTMLElement | null>(null);
 
-// Refresh catalog whenever launcher is opened
+const GROUPS: Array<{ key: string; label: string }> = [
+  { key: 'core', label: 'Data utama' },
+  { key: 'sales', label: 'Penjualan & CRM' },
+  { key: 'supply_chain', label: 'Pengadaan & persediaan' },
+  { key: 'operations', label: 'Operasional & aplikasi usaha' },
+  { key: 'finance', label: 'Keuangan' },
+  { key: 'system', label: 'Sistem & analitik' },
+];
+
 watch(
   () => appStore.isAppLauncherOpen,
-  (isOpen) => {
-    if (isOpen) {
-      moduleRegistry.fetchCatalog();
-      moduleRegistry.fetchInstalled();
-      moduleRegistry.fetchNavigation();
-    }
+  (open) => {
+    if (!open) return;
+    query.value = '';
+    selected.value = 0;
+    registry.fetchCatalog();
+    registry.fetchNavigation();
+    license.load();
+    nextTick(() => setTimeout(() => search.value?.focus(), 60));
   },
 );
 
-const canManageModules = computed(() => {
-  return authStore.hasPermission('modules.read') || authStore.isSystemAdmin;
+type State = 'active' | 'installed' | 'available' | 'locked';
+function stateOf(mod: LegacyModuleMetadata): State {
+  if (mod.id === registry.activeModuleId) return 'active';
+  if (mod.isInstalled) return mod.edition === 'enterprise' && !license.hasModule(mod.id) ? 'locked' : 'installed';
+  return mod.edition === 'enterprise' && !license.hasModule(mod.id) ? 'locked' : 'available';
+}
+const STATE_LABEL: Record<State, string> = { active: 'Sedang dibuka', installed: '', available: 'Belum dipasang', locked: 'Perlu lisensi Enterprise' };
+
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase();
+  return registry.modules.filter((m) => !q || `${m.name} ${m.summary}`.toLowerCase().includes(q));
 });
 
-const filteredModules = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase();
-  if (!q) return moduleRegistry.modules;
-  return moduleRegistry.modules.filter(
-    (m) =>
-      m.name.toLowerCase().includes(q) ||
-      m.summary.toLowerCase().includes(q) ||
-      m.category.toLowerCase().includes(q),
-  );
+/** Groups in a fixed order; unknown categories go last. Installed modules first inside a group. */
+const grouped = computed(() => {
+  const order = (m: LegacyModuleMetadata) => (m.isInstalled ? 0 : 1);
+  const groups = GROUPS.map((g) => ({ ...g, items: filtered.value.filter((m) => m.category === g.key) }));
+  const rest = filtered.value.filter((m) => !GROUPS.some((g) => g.key === m.category));
+  if (rest.length) groups.push({ key: 'other', label: 'Lainnya', items: rest });
+  return groups.filter((g) => g.items.length).map((g) => ({ ...g, items: [...g.items].sort((a, b) => order(a) - order(b)) }));
 });
+const flat = computed(() => grouped.value.flatMap((g) => g.items));
+watch(query, () => (selected.value = 0));
 
-function launchModule(mod: LegacyModuleMetadata) {
-  if (!mod.isInstalled) {
-    uninstalledNoticeAppName.value = mod.name;
-    showUninstalledNotice.value = true;
+function launch(mod: LegacyModuleMetadata) {
+  const state = stateOf(mod);
+  appStore.closeAppLauncher();
+  if (state === 'available' || state === 'locked') {
+    if (auth.hasPermission('modules.read')) router.push('/admin/apps');
     return;
   }
-
-  moduleRegistry.setActiveModule(mod.id);
-  const primaryNav = mod.navigation && mod.navigation.length > 0 ? mod.navigation[0]! : null;
-
-  const targetPath = primaryNav?.path || mod.defaultPath || '/';
-  const targetLabel = primaryNav?.label || mod.name;
-  const targetIcon = primaryNav?.icon || mod.icon;
-
-  workspaceStore.openTab({
+  if (mod.id === 'workspace') {
+    router.push('/');
+    return;
+  }
+  registry.setActiveModule(mod.id);
+  const first = mod.navigation[0];
+  const path = first?.path || mod.defaultPath || '/';
+  workspace.openTab({
     moduleId: mod.id,
-    viewId: primaryNav ? primaryNav.id.replace(`${mod.id}-`, '') : 'overview',
-    title: targetLabel,
-    icon: targetIcon,
-    path: targetPath,
+    viewId: first ? first.id.replace(`${mod.id}-`, '') : 'overview',
+    title: first?.label || mod.name,
+    icon: first?.icon || mod.icon,
+    path,
   });
-
-  router.push(targetPath);
-  appStore.closeAppLauncher();
+  router.push(path);
 }
 
-function openAppsCatalog() {
-  appStore.closeAppLauncher();
-  moduleRegistry.setActiveModule('workspace');
-  workspaceStore.openTab({
-    moduleId: 'workspace',
-    viewId: 'admin-apps',
-    title: 'Apps Catalog',
-    icon: 'mdi-apps',
-    path: '/admin/apps',
-  });
-  router.push('/admin/apps');
+function onKey(e: KeyboardEvent) {
+  const n = flat.value.length;
+  if (!n) return;
+  const columns = window.matchMedia('(min-width: 720px)').matches ? 2 : 1;
+  const move = (d: number) => {
+    e.preventDefault();
+    selected.value = (selected.value + d + n) % n;
+    nextTick(() => listEl.value?.querySelector<HTMLElement>('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
+  };
+  if (e.key === 'ArrowDown') move(columns);
+  else if (e.key === 'ArrowUp') move(-columns);
+  else if (e.key === 'ArrowRight' && columns > 1) move(1);
+  else if (e.key === 'ArrowLeft' && columns > 1) move(-1);
+  else if (e.key === 'Enter') {
+    e.preventDefault();
+    launch(flat.value[selected.value]!);
+  }
 }
+const indexOf = (mod: LegacyModuleMetadata) => flat.value.indexOf(mod);
 </script>
 
 <template>
-  <!-- App Launcher Dialog -->
-  <v-dialog
-    v-model="appStore.isAppLauncherOpen"
-    max-width="660"
-    transition="fade-transition"
-    class="app-launcher-modal"
-  >
-    <div class="launcher-container pa-6">
-      <!-- Header & Search -->
-      <div class="d-flex align-center justify-space-between mb-4">
-        <div>
-          <h2 class="launcher-title mb-1">Aplikasi & Modul Bisnis</h2>
-          <p class="launcher-subtitle mb-0">Pilih aplikasi aktif untuk dibuka pada Business Desktop Workspace</p>
-        </div>
-        <button
-          type="button"
-          class="close-btn d-flex align-center justify-center"
-          aria-label="Tutup"
-          @click="appStore.closeAppLauncher()"
-        >
-          <v-icon icon="mdi-close" size="18" />
-        </button>
-      </div>
-
-      <!-- Search Input -->
-      <div class="search-box d-flex align-center px-3 mb-4">
-        <v-icon icon="mdi-magnify" size="18" color="var(--erp-text-muted)" class="mr-2" />
-        <input
-          v-model="searchQuery"
-          type="text"
-          placeholder="Cari modul (Sales, Contacts, CRM, Purchase, Inventory)..."
-          class="search-input"
-          spellcheck="false"
+  <v-dialog v-model="appStore.isAppLauncherOpen" max-width="760" scrollable>
+    <div class="launcher" role="dialog" aria-label="App Launcher" @keydown="onKey">
+      <div class="launcher-head">
+        <v-text-field
+          ref="search"
+          v-model="query"
+          placeholder="Cari aplikasi"
+          prepend-inner-icon="mdi-magnify"
+          density="compact"
+          hide-details
           autocomplete="off"
-          autofocus
+          aria-label="Cari aplikasi"
+          aria-controls="launcher-list"
         />
-        <span v-if="searchQuery" class="clear-btn" @click="searchQuery = ''">✕</span>
+        <v-btn icon="mdi-close" variant="text" size="small" aria-label="Tutup App Launcher" @click="appStore.closeAppLauncher()" />
       </div>
 
-      <!-- Uninstalled Module Alert Notice -->
-      <v-alert
-        v-if="showUninstalledNotice"
-        type="info"
-        variant="tonal"
-        color="info"
-        closable
-        class="mb-4 rounded-md text-caption"
-        @click:close="showUninstalledNotice = false"
-      >
-        <div class="d-flex align-center justify-space-between">
-          <span>Modul <strong>{{ uninstalledNoticeAppName }}</strong> belum dipasang di instans ini.</span>
-          <v-btn
-            v-if="canManageModules"
-            size="x-small"
-            variant="flat"
-            color="var(--erp-primary)"
-            class="text-white ml-2 text-none"
-            @click="openAppsCatalog"
-          >
-            Buka Apps Catalog
-          </v-btn>
-        </div>
-      </v-alert>
-
-      <!-- Apps Grid -->
-      <div class="modules-grid mb-4">
-        <div
-          v-for="mod in filteredModules"
-          :key="mod.id"
-          class="app-card pa-4 d-flex flex-column justify-space-between"
-          :class="{
-            'is-active': moduleRegistry.activeModuleId === mod.id,
-            'is-disabled': !mod.isInstalled,
-          }"
-          tabindex="0"
-          role="button"
-          @click="launchModule(mod)"
-          @keydown.enter="launchModule(mod)"
-        >
-          <div class="d-flex align-center justify-space-between mb-3">
-            <div class="app-icon-box d-flex align-center justify-center">
-              <v-icon :icon="mod.icon" size="22" />
-            </div>
-
-            <span
-              class="status-badge"
-              :class="mod.isInstalled ? 'badge-installed' : 'badge-uninstalled'"
+      <div id="launcher-list" ref="listEl" class="launcher-body" role="listbox" aria-label="Aplikasi">
+        <p v-if="!flat.length" class="empty">Tidak ada aplikasi yang cocok dengan "{{ query }}".</p>
+        <section v-for="group in grouped" :key="group.key" class="group">
+          <h3 class="group-title">{{ group.label }}</h3>
+          <div class="grid">
+            <button
+              v-for="mod in group.items"
+              :key="mod.id"
+              type="button"
+              role="option"
+              class="app"
+              :class="[stateOf(mod), { selected: indexOf(mod) === selected }]"
+              :data-selected="indexOf(mod) === selected"
+              :aria-selected="indexOf(mod) === selected"
+              @click="launch(mod)"
+              @mousemove="selected = indexOf(mod)"
             >
-              {{ mod.isInstalled ? (moduleRegistry.activeModuleId === mod.id ? 'Aktif' : 'Terpasang') : (mod.edition === 'enterprise' ? 'Enterprise' : 'Tersedia') }}
-            </span>
+              <span class="app-icon"><v-icon :icon="mod.icon" size="20" /></span>
+              <span class="app-text">
+                <span class="app-name">
+                  {{ mod.id === 'workspace' ? 'Beranda' : mod.name }}
+                  <v-icon v-if="stateOf(mod) === 'locked'" icon="mdi-lock-outline" size="14" class="ml-1" />
+                </span>
+                <span class="app-summary">{{ STATE_LABEL[stateOf(mod)] || mod.summary }}</span>
+              </span>
+            </button>
           </div>
-
-          <div>
-            <h3 class="app-name mb-1">{{ mod.name }}</h3>
-            <p class="app-summary mb-0">{{ mod.summary }}</p>
-          </div>
-
-          <div class="d-flex align-center justify-space-between mt-3 pt-2 app-card-footer">
-            <span class="app-category">{{ mod.edition }}</span>
-            <span v-if="mod.isInstalled" class="open-link font-weight-medium">
-              Buka Modul
-            </span>
-            <span v-else class="text-muted text-caption">
-              {{ mod.edition === 'enterprise' ? 'Terkunci' : 'Belum Dipasang' }}
-            </span>
-          </div>
-        </div>
+        </section>
       </div>
 
-      <!-- Footer with quick link to Apps Catalog for Admins -->
-      <div v-if="canManageModules" class="launcher-footer pt-3 d-flex align-center justify-space-between">
-        <span class="footer-hint">Administrator Instans</span>
-        <button type="button" class="btn-catalog-link d-flex align-center ga-1" @click="openAppsCatalog">
-          <v-icon icon="mdi-apps" size="16" />
-          <span>Kelola Aplikasi di Apps Catalog</span>
-        </button>
+      <div class="launcher-foot">
+        <span class="hint"><kbd>↑</kbd><kbd>↓</kbd> pilih, <kbd>Enter</kbd> buka</span>
+        <v-btn v-if="auth.hasPermission('modules.read')" variant="text" size="small" color="primary" prepend-icon="mdi-apps" @click="appStore.closeAppLauncher(); router.push('/admin/apps')">
+          Kelola di Apps Catalog
+        </v-btn>
       </div>
     </div>
   </v-dialog>
 </template>
 
 <style scoped>
-.launcher-container {
+.launcher {
+  display: flex;
+  flex-direction: column;
+  max-height: min(680px, 86vh);
   background-color: var(--erp-surface);
-  border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-lg);
-  box-shadow: var(--erp-shadow-lg);
+  overflow: hidden;
 }
 
-.launcher-title {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--erp-text-primary);
-  line-height: 1.2;
+.launcher-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 10px 16px;
+  border-bottom: 1px solid var(--erp-divider);
 }
 
-.launcher-subtitle {
-  font-size: 13px;
-  color: var(--erp-text-secondary);
-}
-
-.close-btn {
-  width: 28px;
-  height: 28px;
-  background: transparent;
-  border: none;
-  border-radius: var(--erp-radius-sm);
-  color: var(--erp-text-muted);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.close-btn:hover {
-  background-color: var(--erp-hover);
-  color: var(--erp-text-primary);
-}
-
-.close-btn:focus-visible,
-.app-card:focus-visible {
-  outline: 2px solid var(--erp-focus-ring);
-  outline-offset: 2px;
-}
-
-.search-box {
-  height: 38px;
-  background-color: var(--erp-hover);
-  border: 1px solid var(--erp-border);
-  border-radius: var(--erp-radius-md);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.search-box:focus-within {
-  border-color: var(--erp-primary);
-  box-shadow: 0 0 0 1px var(--erp-primary);
-}
-
-.search-input {
-  width: 100%;
-  border: none !important;
-  background: transparent;
-  outline: none !important;
-  box-shadow: none !important;
-  font-size: 13px;
-  color: var(--erp-text-primary);
-}
-
-.search-input:focus,
-.search-input:focus-visible {
-  border: none !important;
-  outline: none !important;
-  box-shadow: none !important;
-}
-
-.search-input::placeholder {
-  color: var(--erp-text-muted);
-}
-
-.clear-btn {
-  font-size: 12px;
-  color: var(--erp-text-muted);
-  cursor: pointer;
-}
-
-.modules-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-  max-height: 400px;
+.launcher-body {
+  flex: 1 1 auto;
   overflow-y: auto;
+  padding: 8px 12px 12px;
 }
 
-.app-card {
-  background-color: var(--erp-surface);
+.group + .group {
+  margin-top: 10px;
+}
+
+.group-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--erp-text-secondary);
+  margin: 6px 6px 4px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 8px;
+}
+
+@media (max-width: 719px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.app {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--erp-radius-md);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app.selected {
+  background-color: var(--erp-hover);
+}
+
+.app.active .app-icon {
+  background-color: var(--erp-primary-soft);
+  color: var(--erp-link);
+}
+
+.app-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
   border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-md);
-  cursor: pointer;
-  transition: all 0.15s ease-in-out;
-  min-height: 130px;
-}
-
-.app-card:hover:not(.is-disabled) {
-  background-color: var(--erp-hover);
-  border-color: #CBD5CD;
-  box-shadow: var(--erp-shadow-sm);
-}
-
-.app-card.is-active {
-  border-color: var(--erp-primary);
-  background-color: var(--erp-primary-soft);
-}
-
-.app-card.is-disabled {
-  opacity: 0.7;
-  background-color: #F8F9F8;
-  cursor: pointer;
-}
-
-.app-icon-box {
-  width: 36px;
-  height: 36px;
-  background-color: var(--erp-primary-soft);
   color: var(--erp-text-primary);
-  border-radius: var(--erp-radius-md);
 }
 
-.is-active .app-icon-box {
-  background-color: var(--erp-primary);
-  color: #FFFFFF;
+.app.available .app-icon,
+.app.locked .app-icon {
+  color: var(--erp-text-muted);
+  border-style: dashed;
+}
+
+.app-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .app-name {
+  display: inline-flex;
+  align-items: center;
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--erp-text-primary);
+}
+
+.app.available .app-name,
+.app.locked .app-name {
+  color: var(--erp-text-secondary);
 }
 
 .app-summary {
   font-size: 12px;
-  color: var(--erp-text-secondary);
-  line-height: 1.35;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  color: var(--erp-text-muted);
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.status-badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 12px;
+.app.active .app-summary {
+  color: var(--erp-link);
+  font-weight: 500;
 }
 
-.badge-installed {
-  background-color: var(--erp-primary-soft);
-  color: var(--erp-text-primary);
-}
-
-.badge-uninstalled {
-  background-color: #F0F2F1;
-  color: var(--erp-text-muted);
-}
-
-.app-card-footer {
+.launcher-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px 6px 16px;
   border-top: 1px solid var(--erp-divider);
+  background-color: var(--erp-background);
 }
 
-.app-category {
+.hint {
+  font-size: 12px;
+  color: var(--erp-text-muted);
+}
+
+kbd {
+  font-family: inherit;
   font-size: 11px;
-  text-transform: uppercase;
-  color: var(--erp-text-muted);
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  padding: 0 4px;
+  margin-right: 2px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-sm);
+  background-color: var(--erp-surface);
 }
 
-.open-link {
-  font-size: 12px;
-  color: var(--erp-text-primary);
+.empty {
+  padding: 24px 8px;
+  margin: 0;
+  color: var(--erp-text-secondary);
 }
 
-.launcher-footer {
-  border-top: 1px solid var(--erp-divider);
-}
-
-.footer-hint {
-  font-size: 12px;
-  color: var(--erp-text-muted);
-}
-
-.btn-catalog-link {
-  background: transparent;
-  border: none;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--erp-primary);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.btn-catalog-link:hover {
-  text-decoration: underline;
+@media (max-width: 599px) {
+  .hint {
+    display: none;
+  }
 }
 </style>

@@ -75,7 +75,7 @@ export const purchaseManifest: ModuleManifest = {
   navigation: [
     {
       id: 'purchase-overview',
-      label: 'Overview',
+      label: 'Ringkasan',
       icon: 'mdi-view-dashboard-outline',
       path: '/purchase/overview',
       order: 10,
@@ -83,7 +83,7 @@ export const purchaseManifest: ModuleManifest = {
     },
     {
       id: 'purchase-rfq',
-      label: 'Requests for Quotation',
+      label: 'Permintaan Penawaran',
       icon: 'mdi-file-document-edit-outline',
       path: '/purchase/rfq',
       order: 20,
@@ -91,7 +91,7 @@ export const purchaseManifest: ModuleManifest = {
     },
     {
       id: 'purchase-orders',
-      label: 'Purchase Orders',
+      label: 'Pesanan Pembelian',
       icon: 'mdi-clipboard-check-outline',
       path: '/purchase/orders',
       order: 30,
@@ -99,7 +99,7 @@ export const purchaseManifest: ModuleManifest = {
     },
     {
       id: 'purchase-vendors',
-      label: 'Vendors',
+      label: 'Vendor',
       icon: 'mdi-domain',
       path: '/contacts?filter=vendor',
       order: 40,

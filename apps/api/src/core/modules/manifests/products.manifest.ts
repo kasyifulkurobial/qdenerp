@@ -83,5 +83,22 @@ export const productsManifest: ModuleManifest = {
       order: 30,
       permissions: ['products.uom.manage'],
     },
+    // Phase 14: variants are Products linked to a template (shared by Retail and Garment)
+    {
+      id: 'products-templates',
+      label: 'Varian Produk',
+      icon: 'mdi-shape-plus-outline',
+      path: '/products/templates',
+      order: 40,
+      permissions: ['products.read'],
+    },
+    {
+      id: 'products-attributes',
+      label: 'Atribut Varian',
+      icon: 'mdi-format-list-checks',
+      path: '/products/attributes',
+      order: 50,
+      permissions: ['products.read'],
+    },
   ],
 };

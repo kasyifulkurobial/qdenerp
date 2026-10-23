@@ -67,6 +67,8 @@ export interface ModuleCatalogItem {
   canDisable: boolean;
   canEnable: boolean;
   reverseDependencies: string[];
+  /** False when an enterprise module has no entitlement in the verified license (installed data is kept). */
+  isEntitled: boolean;
 }
 
 export interface InstalledModuleRecord {

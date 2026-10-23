@@ -130,6 +130,8 @@ export class AuthGuard implements CanActivate {
     // Attach to request
     request.user = {
       id: user.id,
+      // Controllers consume the TenantContext contract, which names the actor `userId`
+      userId: user.id,
       email: user.email,
       fullName: user.fullName,
       avatarUrl: user.avatarUrl,

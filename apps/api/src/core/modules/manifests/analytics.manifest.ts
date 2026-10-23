@@ -4,8 +4,8 @@ export const analyticsManifest: ModuleManifest = {
   id: 'analytics',
   name: 'Advanced Analytics',
   version: '1.0.0',
-  summary: 'Analitik prediktif bisnis, proyeksi pendapatan, dan dasbor eksekutif AI',
-  description: 'Wawasan bisnis tingkat lanjut, analisis tren penjualan berbasis pembelajaran mesin, dan konsolidasi laporan eksekutif.',
+  summary: 'Dasbor eksekutif penjualan terkonfirmasi dan proyeksi tren pendapatan',
+  description: 'Ringkasan pendapatan bulanan, pelanggan utama, dan proyeksi tren linear tiga bulan dari pesanan penjualan terkonfirmasi. Memerlukan lisensi Enterprise; proyeksi memerlukan hak fitur analytics.forecasts.',
   author: 'Nusa Enterprise Team',
   edition: 'enterprise',
   category: 'system',
@@ -32,7 +32,7 @@ export const analyticsManifest: ModuleManifest = {
   navigation: [
     {
       id: 'analytics-overview',
-      label: 'Executive Dashboard',
+      label: 'Dasbor Eksekutif',
       icon: 'mdi-chart-line',
       path: '/analytics/overview',
       order: 10,
@@ -40,7 +40,7 @@ export const analyticsManifest: ModuleManifest = {
     },
     {
       id: 'analytics-forecasts',
-      label: 'Revenue Forecast',
+      label: 'Proyeksi Pendapatan',
       icon: 'mdi-finance',
       path: '/analytics/forecasts',
       order: 20,

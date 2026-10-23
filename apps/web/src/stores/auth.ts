@@ -125,10 +125,7 @@ export const useAuthStore = defineStore('auth', () => {
       // Ignore network errors on logout
     } finally {
       clearSessionData();
-      // Clear sensitive workspace tabs and reload home
-      try {
-        localStorage.removeItem('nusa_erp_workspace_tabs_v3');
-      } catch {}
+      // Forget this user's workspace tabs
       workspaceStore.resetToDefault();
     }
   }

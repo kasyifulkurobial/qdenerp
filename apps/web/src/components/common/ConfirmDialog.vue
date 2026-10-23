@@ -1,5 +1,7 @@
 <script setup lang="ts">
-withDefaults(
+import { computed } from 'vue';
+
+const props = withDefaults(
   defineProps<{
     modelValue: boolean;
     title: string;
@@ -13,7 +15,7 @@ withDefaults(
   {
     confirmText: 'Konfirmasi',
     cancelText: 'Batal',
-    color: '#79A88B',
+    color: '#50785F',
     icon: 'mdi-alert-circle-outline',
     loading: false,
   },
@@ -24,6 +26,17 @@ const emit = defineEmits<{
   (e: 'confirm'): void;
   (e: 'cancel'): void;
 }>();
+
+/** Accepts a theme colour name (primary, error, warning, …) or a CSS colour. */
+const THEME_VARS: Record<string, string> = {
+  primary: 'var(--erp-action)',
+  error: 'var(--erp-status-error)',
+  warning: 'var(--erp-status-warning)',
+  success: 'var(--erp-status-success)',
+  info: 'var(--erp-status-info)',
+  secondary: 'var(--erp-text-primary)',
+};
+const cssColor = computed(() => THEME_VARS[props.color] ?? props.color);
 
 function onConfirm() {
   emit('confirm');
@@ -44,7 +57,7 @@ function onCancel() {
   >
     <v-card class="erp-confirm-card" rounded="lg" elevation="6">
       <v-card-title class="dialog-header">
-        <div class="icon-wrap" :style="{ backgroundColor: `${color}1A`, color: color }">
+        <div class="icon-wrap" :style="{ backgroundColor: `color-mix(in srgb, ${cssColor} 12%, transparent)`, color: cssColor }">
           <v-icon :icon="icon" size="22" />
         </div>
         <span class="dialog-title">{{ title }}</span>
@@ -67,7 +80,6 @@ function onCancel() {
         </v-btn>
         <v-btn
           :color="color"
-          theme="dark"
           class="text-none confirm-btn"
           rounded="md"
           elevation="0"
@@ -83,8 +95,8 @@ function onCancel() {
 
 <style scoped>
 .erp-confirm-card {
-  background-color: var(--erp-surface, #FFFFFF);
-  border: 1px solid var(--erp-border, #E4EAE3);
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
   padding: 8px;
 }
 
@@ -108,7 +120,7 @@ function onCancel() {
 .dialog-title {
   font-size: 16px;
   font-weight: 600;
-  color: var(--erp-text-primary, #344C40);
+  color: var(--erp-text-primary);
 }
 
 .dialog-body {
@@ -118,17 +130,17 @@ function onCancel() {
 .dialog-message {
   font-size: 13px;
   line-height: 1.5;
-  color: var(--erp-text-secondary, #63776B);
+  color: var(--erp-text-secondary);
   margin: 0;
 }
 
 .dialog-actions {
   padding: 8px 16px 12px;
-  border-top: 1px solid var(--erp-divider, #EEF1EC);
+  border-top: 1px solid var(--erp-divider);
 }
 
 .text-secondary-btn {
-  color: var(--erp-text-secondary, #63776B);
+  color: var(--erp-text-secondary);
   font-weight: 500;
 }
 

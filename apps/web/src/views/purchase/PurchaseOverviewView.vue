@@ -3,8 +3,11 @@ import { onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { usePurchaseStore } from '@/stores/purchase';
 import { useWorkspaceStore } from '@/stores/workspace';
-import LoadingState from '@/components/common/LoadingState.vue';
-import type { PurchaseOrderListItemDto } from '@nusa-erp/core-manifest';
+import { useAuthStore } from '@/stores/auth';
+import PageHeader from '@/components/common/PageHeader.vue';
+import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
+import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
+import type { PurchaseOrderListItemDto, PurchaseOrderStatus } from '@nusa-erp/core-manifest';
 
 const router = useRouter();
 const purchaseStore = usePurchaseStore();
@@ -15,6 +18,24 @@ onMounted(async () => {
 });
 
 const kpis = computed(() => purchaseStore.kpis);
+const authStore = useAuthStore();
+const canCreate = computed(() => authStore.hasPermission('purchase.create'));
+const canManagePrices = computed(() => authStore.hasPermission('purchase.pricelists.manage'));
+
+const columns: DataTableColumn[] = [
+  { key: 'documentNumber', label: 'Nomor', width: '160px' },
+  { key: 'vendorName', label: 'Vendor' },
+  { key: 'orderDate', label: 'Tanggal', width: '130px' },
+  { key: 'status', label: 'Status', width: '150px' },
+  { key: 'totalAmount', label: 'Total', width: '160px' },
+];
+
+const STATUS_LABELS: Record<PurchaseOrderStatus, string> = {
+  DRAFT: 'Draf RFQ',
+  RFQ_SENT: 'RFQ terkirim',
+  CONFIRMED: 'Pesanan pembelian',
+  CANCELLED: 'Dibatalkan',
+};
 
 function formatIdr(amount: string | number | undefined | null): string {
   const num = typeof amount === 'string' ? parseFloat(amount) : Number(amount || 0);
@@ -97,291 +118,87 @@ function createNewRfq() {
 </script>
 
 <template>
-  <div class="purchase-overview pa-6">
-    <!-- Header -->
-    <div class="d-flex align-center justify-space-between mb-6">
-      <div>
-        <h1 class="text-h5 font-weight-bold deep-sage--text mb-1">
-          Ikhtisar Pengadaan & Pembelian
-        </h1>
-        <p class="text-body-2 text-medium-emphasis">
-          Kelola permintaan penawaran (RFQ), konfirmasi pesanan (PO), dan referensi harga vendor
-        </p>
-      </div>
-      <div class="d-flex gap-3">
-        <v-btn
-          color="primary"
-          prepend-icon="mdi-plus"
-          class="text-none font-weight-medium shadow-sm"
-          @click="createNewRfq"
-        >
-          Buat RFQ Baru
-        </v-btn>
-      </div>
+  <div class="wp-page pa-4 pa-md-6">
+    <PageHeader title="Ringkasan Pembelian" subtitle="Jumlah RFQ dan pesanan pembelian menurut status, serta dokumen yang terakhir diperbarui.">
+      <template #actions>
+        <v-btn v-if="canManagePrices" variant="text" color="primary" class="text-none" @click="navigateToPricelists">Daftar harga vendor</v-btn>
+        <v-btn variant="outlined" class="text-none" @click="navigateToOrders">Pesanan pembelian</v-btn>
+        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="createNewRfq">RFQ Baru</v-btn>
+      </template>
+    </PageHeader>
+
+    <v-alert v-if="purchaseStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ purchaseStore.error }}</v-alert>
+
+    <div class="wp-stat-strip mb-6" :aria-busy="purchaseStore.isLoading">
+      <template v-if="!kpis">
+        <div v-for="n in 4" :key="n" class="wp-stat static" />
+      </template>
+      <template v-else>
+        <button type="button" class="wp-stat" @click="navigateToRfqs">
+          <span class="wp-stat-value">{{ kpis.draftCount }}</span>
+          <span class="wp-stat-label">Draf RFQ</span>
+          <span class="wp-stat-hint">Belum dikirim ke vendor</span>
+        </button>
+        <button type="button" class="wp-stat" @click="navigateToRfqs">
+          <span class="wp-stat-value">{{ kpis.rfqSentCount }}</span>
+          <span class="wp-stat-label">RFQ terkirim</span>
+          <span class="wp-stat-hint">Menunggu penawaran vendor</span>
+        </button>
+        <button type="button" class="wp-stat" @click="navigateToOrders">
+          <span class="wp-stat-value">{{ kpis.confirmedCount }}</span>
+          <span class="wp-stat-label">Pesanan dikonfirmasi</span>
+          <span class="wp-stat-hint">Pesanan pembelian resmi</span>
+        </button>
+        <div class="wp-stat static">
+          <span class="wp-stat-value">{{ formatIdr(kpis.totalConfirmedAmount) }}</span>
+          <span class="wp-stat-label">Nilai pesanan dikonfirmasi</span>
+          <span class="wp-stat-hint">Jumlah total pesanan pembelian</span>
+        </div>
+      </template>
     </div>
 
-    <LoadingState v-if="purchaseStore.isLoading && !kpis" message="Memuat metrik pengadaan..." />
-
-    <template v-else-if="kpis">
-      <!-- KPI Cards Row -->
-      <v-row class="mb-6">
-        <v-col cols="12" sm="6" md="3">
-          <v-card
-            class="kpi-card pa-4 rounded-lg cursor-pointer"
-            elevation="0"
-            border
-            @click="navigateToRfqs"
-          >
-            <div class="d-flex justify-space-between align-center mb-2">
-              <span class="text-caption font-weight-bold text-uppercase text-medium-emphasis">
-                Draf RFQ
-              </span>
-              <v-avatar size="36" color="soft-sage" rounded="lg">
-                <v-icon color="primary" size="20">mdi-file-document-edit-outline</v-icon>
-              </v-avatar>
-            </div>
-            <div class="text-h4 font-weight-bold deep-sage--text mb-1">
-              {{ kpis.draftCount }}
-            </div>
-            <div class="text-caption text-medium-emphasis">
-              Permintaan harga belum dikirim
-            </div>
-          </v-card>
-        </v-col>
-
-        <v-col cols="12" sm="6" md="3">
-          <v-card
-            class="kpi-card pa-4 rounded-lg cursor-pointer"
-            elevation="0"
-            border
-            @click="navigateToRfqs"
-          >
-            <div class="d-flex justify-space-between align-center mb-2">
-              <span class="text-caption font-weight-bold text-uppercase text-medium-emphasis">
-                RFQ Terkirim
-              </span>
-              <v-avatar size="36" color="blue-lighten-5" rounded="lg">
-                <v-icon color="blue-darken-2" size="20">mdi-send-check-outline</v-icon>
-              </v-avatar>
-            </div>
-            <div class="text-h4 font-weight-bold deep-sage--text mb-1">
-              {{ kpis.rfqSentCount }}
-            </div>
-            <div class="text-caption text-medium-emphasis">
-              Menunggu penawaran vendor
-            </div>
-          </v-card>
-        </v-col>
-
-        <v-col cols="12" sm="6" md="3">
-          <v-card
-            class="kpi-card pa-4 rounded-lg cursor-pointer"
-            elevation="0"
-            border
-            @click="navigateToOrders"
-          >
-            <div class="d-flex justify-space-between align-center mb-2">
-              <span class="text-caption font-weight-bold text-uppercase text-medium-emphasis">
-                PO Terkonfirmasi
-              </span>
-              <v-avatar size="36" color="green-lighten-5" rounded="lg">
-                <v-icon color="green-darken-2" size="20">mdi-check-decagram</v-icon>
-              </v-avatar>
-            </div>
-            <div class="text-h4 font-weight-bold deep-sage--text mb-1">
-              {{ kpis.confirmedCount }}
-            </div>
-            <div class="text-caption text-medium-emphasis">
-              Pesanan resmi disetujui
-            </div>
-          </v-card>
-        </v-col>
-
-        <v-col cols="12" sm="6" md="3">
-          <v-card
-            class="kpi-card pa-4 rounded-lg"
-            elevation="0"
-            border
-          >
-            <div class="d-flex justify-space-between align-center mb-2">
-              <span class="text-caption font-weight-bold text-uppercase text-medium-emphasis">
-                Total Belanja PO
-              </span>
-              <v-avatar size="36" color="amber-lighten-5" rounded="lg">
-                <v-icon color="amber-darken-3" size="20">mdi-cash-multiple</v-icon>
-              </v-avatar>
-            </div>
-            <div class="text-h5 font-weight-bold deep-sage--text mb-1">
-              {{ formatIdr(kpis.totalConfirmedAmount) }}
-            </div>
-            <div class="text-caption text-medium-emphasis">
-              Akumulasi PO terkonfirmasi
-            </div>
-          </v-card>
-        </v-col>
-      </v-row>
-
-      <!-- Quick Navigation & Recent Orders -->
-      <v-row>
-        <!-- Recent Purchase Documents -->
-        <v-col cols="12" md="8">
-          <v-card elevation="0" border rounded="lg" class="pa-4">
-            <div class="d-flex align-center justify-space-between mb-4">
-              <h2 class="text-subtitle-1 font-weight-bold deep-sage--text">
-                Aktivitas Dokumen Terbaru
-              </h2>
-              <v-btn
-                variant="text"
-                size="small"
-                color="primary"
-                class="text-none font-weight-medium"
-                @click="navigateToOrders"
-              >
-                Lihat Semua
-              </v-btn>
-            </div>
-
-            <v-table v-if="kpis.recentOrders.length > 0" density="comfortable" hover>
-              <thead>
-                <tr>
-                  <th class="text-left font-weight-bold">Nomor</th>
-                  <th class="text-left font-weight-bold">Vendor</th>
-                  <th class="text-left font-weight-bold">Tanggal</th>
-                  <th class="text-left font-weight-bold">Status</th>
-                  <th class="text-right font-weight-bold">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="item in kpis.recentOrders"
-                  :key="item.id"
-                  class="cursor-pointer"
-                  @click="openOrderDetail(item)"
-                >
-                  <td class="font-weight-medium primary--text">
-                    {{ item.documentNumber }}
-                  </td>
-                  <td>{{ item.vendorName }}</td>
-                  <td class="text-medium-emphasis">{{ formatDate(item.orderDate) }}</td>
-                  <td>
-                    <v-chip
-                      size="small"
-                      :color="
-                        item.status === 'CONFIRMED'
-                          ? 'success'
-                          : item.status === 'RFQ_SENT'
-                          ? 'info'
-                          : item.status === 'CANCELLED'
-                          ? 'error'
-                          : 'default'
-                      "
-                      variant="flat"
-                      class="text-caption font-weight-medium"
-                    >
-                      {{
-                        item.status === 'CONFIRMED'
-                          ? 'Pesanan (PO)'
-                          : item.status === 'RFQ_SENT'
-                          ? 'RFQ Terkirim'
-                          : item.status === 'CANCELLED'
-                          ? 'Dibatalkan'
-                          : 'Draf RFQ'
-                      }}
-                    </v-chip>
-                  </td>
-                  <td class="text-right font-weight-medium">
-                    {{ formatIdr(item.totalAmount) }}
-                  </td>
-                </tr>
-              </tbody>
-            </v-table>
-
-            <div v-else class="text-center py-8 text-medium-emphasis text-body-2">
-              Belum ada riwayat dokumen pengadaan.
-            </div>
-          </v-card>
-        </v-col>
-
-        <!-- Procurement Short-cuts -->
-        <v-col cols="12" md="4">
-          <v-card elevation="0" border rounded="lg" class="pa-4 mb-4">
-            <h2 class="text-subtitle-1 font-weight-bold deep-sage--text mb-3">
-              Navigasi Cepat Pengadaan
-            </h2>
-
-            <v-list density="compact" nav class="pa-0">
-              <v-list-item
-                prepend-icon="mdi-file-document-edit-outline"
-                title="Permintaan Penawaran (RFQ)"
-                subtitle="Daftar draft dan pengajuan harga ke pemasok"
-                rounded="lg"
-                class="mb-2"
-                @click="navigateToRfqs"
-              />
-              <v-list-item
-                prepend-icon="mdi-shopping-outline"
-                title="Pesanan Pembelian Resmi (PO)"
-                subtitle="Daftar kontrak pengadaan yang telah disahkan"
-                rounded="lg"
-                class="mb-2"
-                @click="navigateToOrders"
-              />
-              <v-list-item
-                prepend-icon="mdi-tag-multiple-outline"
-                title="Daftar Harga & Rekanan Vendor"
-                subtitle="Katalog harga referensi dan ketentuan kuantitas minimal"
-                rounded="lg"
-                class="mb-2"
-                @click="navigateToPricelists"
-              />
-            </v-list>
-          </v-card>
-
-          <!-- Integration Notice (Future Invoicing & Inventory) -->
-          <v-card elevation="0" border rounded="lg" class="pa-4 bg-soft-sage">
-            <div class="d-flex align-start gap-3">
-              <v-icon color="primary" class="mt-1">mdi-information-outline</v-icon>
-              <div>
-                <div class="text-subtitle-2 font-weight-bold deep-sage--text">
-                  Kesiapan Integrasi Fase Lanjutan
-                </div>
-                <div class="text-caption text-medium-emphasis mt-1">
-                  Kontrak data terstandarisasi untuk <strong>Penerimaan Barang (Goods Receipt)</strong> dan <strong>Tagihan Vendor (3-Way Matching)</strong> telah dipersiapkan tanpa simulasi palsu.
-                </div>
-              </div>
-            </div>
-          </v-card>
-        </v-col>
-      </v-row>
-    </template>
+    <div class="section-head">
+      <h2 class="wp-section-title mb-0">Dokumen terbaru</h2>
+      <v-btn variant="text" color="primary" size="small" class="text-none" @click="navigateToOrders">Semua pesanan</v-btn>
+    </div>
+    <DataTable
+      :columns="columns"
+      :rows="kpis?.recentOrders ?? []"
+      :loading="purchaseStore.isLoading"
+      hide-pagination
+      empty-icon="mdi-cart-outline"
+      empty-title="Belum ada dokumen pembelian"
+      empty-description="RFQ dan pesanan pembelian yang dibuat akan muncul di sini."
+      @row-click="openOrderDetail"
+    >
+      <template #cell:documentNumber="{ value }"><span class="wp-code">{{ value }}</span></template>
+      <template #cell:orderDate="{ value }">{{ formatDate(value) }}</template>
+      <template #cell:status="{ item }"><ErpStatusChip :status="item.status" :label="STATUS_LABELS[item.status as PurchaseOrderStatus]" /></template>
+      <template #cell:totalAmount="{ value }"><span class="wp-num wp-strong">{{ formatIdr(value) }}</span></template>
+    </DataTable>
   </div>
 </template>
 
 <style scoped>
-.purchase-overview {
-  background-color: var(--color-background-primary, #fafaf6);
-  min-height: 100%;
+.wp-stat.static {
+  cursor: default;
 }
 
-.kpi-card {
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-  background-color: #ffffff;
+.wp-stat.static:hover {
+  background: none;
 }
 
-.kpi-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(52, 76, 64, 0.08) !important;
+.wp-stat:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: -2px;
 }
 
-.deep-sage--text {
-  color: #344c40;
-}
-
-.bg-soft-sage {
-  background-color: #eaf3eb !important;
-}
-
-.gap-3 {
-  gap: 12px;
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 </style>

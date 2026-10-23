@@ -16,6 +16,7 @@
     "db:generate": "pnpm --filter @nusa-erp/api db:generate",
     "db:push": "pnpm --filter @nusa-erp/api db:push",
     "db:studio": "pnpm --filter @nusa-erp/api db:studio",
+    "license": "node tools/license-issuer/cli.mjs",
     "clean": "pnpm -r --parallel exec rm -rf dist node_modules"
   },
   "devDependencies": {

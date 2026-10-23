@@ -68,7 +68,7 @@ export const crmManifest: ModuleManifest = {
   navigation: [
     {
       id: 'crm-overview',
-      label: 'Overview',
+      label: 'Ringkasan',
       icon: 'mdi-view-dashboard-outline',
       path: '/crm/overview',
       order: 10,
@@ -76,7 +76,7 @@ export const crmManifest: ModuleManifest = {
     },
     {
       id: 'crm-leads',
-      label: 'Leads',
+      label: 'Prospek',
       icon: 'mdi-account-filter-outline',
       path: '/crm/leads',
       order: 20,
@@ -92,7 +92,7 @@ export const crmManifest: ModuleManifest = {
     },
     {
       id: 'crm-opportunities',
-      label: 'Opportunities',
+      label: 'Peluang',
       icon: 'mdi-handshake-outline',
       path: '/crm/opportunities',
       order: 40,
@@ -100,7 +100,7 @@ export const crmManifest: ModuleManifest = {
     },
     {
       id: 'crm-activities',
-      label: 'Activities',
+      label: 'Aktivitas',
       icon: 'mdi-calendar-check-outline',
       path: '/crm/activities',
       order: 50,
@@ -108,7 +108,7 @@ export const crmManifest: ModuleManifest = {
     },
     {
       id: 'crm-reporting',
-      label: 'Reporting',
+      label: 'Laporan',
       icon: 'mdi-chart-line',
       path: '/crm/reporting',
       order: 60,

@@ -7,6 +7,7 @@ import {
 import { PrismaService } from '../../core/prisma/prisma.service.js';
 import { PurchaseRepository } from './purchase.repository.js';
 import { PdfService } from '../../common/pdf/pdf.service.js';
+import { DomainEventsService } from '../../core/events/domain-events.service.js';
 import { Prisma, PurchaseOrderStatus } from '@prisma/client';
 import type {
   CreatePurchaseOrderPayload,
@@ -27,6 +28,7 @@ export class PurchaseService {
     private readonly prisma: PrismaService,
     private readonly purchaseRepository: PurchaseRepository,
     private readonly pdfService: PdfService,
+    private readonly domainEvents: DomainEventsService,
   ) {}
 
   // -------------------------------------------------------------
@@ -315,6 +317,8 @@ export class PurchaseService {
       updatedById: userId,
     });
 
+    await this.domainEvents.emit('purchase.order.confirmed', { tenantId, companyId, userId, orderId: id });
+
     const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
     return updated!;
   }
@@ -342,6 +346,8 @@ export class PurchaseService {
       cancelReason: reason.trim(),
       updatedById: userId,
     });
+
+    await this.domainEvents.emit('purchase.order.cancelled', { tenantId, companyId, userId, orderId: id });
 
     const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
     return updated!;

@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
+import type { SalesOrderListItemDto } from '@nusa-erp/core-manifest';
 import { useSalesStore } from '@/stores/sales';
 import { useWorkspaceStore } from '@/stores/workspace';
+import PageHeader from '@/components/common/PageHeader.vue';
+import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
+import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 
 const router = useRouter();
 const salesStore = useSalesStore();
@@ -15,13 +19,16 @@ onMounted(async () => {
 
 const metrics = computed(() => salesStore.dashboardMetrics);
 
+const columns: DataTableColumn[] = [
+  { key: 'documentNumber', label: 'Nomor', width: '160px' },
+  { key: 'customerName', label: 'Pelanggan' },
+  { key: 'status', label: 'Status', width: '130px' },
+  { key: 'totalAmount', label: 'Total', width: '160px' },
+];
+
 function formatIdr(amount: string | number | undefined | null): string {
   const num = typeof amount === 'string' ? parseFloat(amount) : Number(amount || 0);
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(num);
+  return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(num);
 }
 
 const conversionRate = computed(() => {
@@ -43,227 +50,68 @@ const cancellationRate = computed(() => {
   return Math.round((metrics.value.totalCancelledOrders / total) * 100);
 });
 
-function openOrderDetail(id: string, docNum: string) {
+function openOrderDetail(order: SalesOrderListItemDto) {
   workspaceStore.openTab({
     moduleId: 'sales',
     viewId: 'order-detail',
-    recordId: id,
-    title: docNum,
+    recordId: order.id,
+    title: order.documentNumber,
     icon: 'mdi-file-document-outline',
-    path: `/sales/orders/${id}`,
+    path: `/sales/orders/${order.id}`,
     closable: true,
   });
-  router.push(`/sales/orders/${id}`);
+  router.push(`/sales/orders/${order.id}`);
 }
 </script>
 
 <template>
-  <div class="sales-reports-view pa-4">
-    <!-- PAGE HEADER -->
-    <div class="d-flex align-center justify-space-between mb-4">
-      <div>
-        <h1 class="text-h5 font-weight-bold text-slate-800 mb-1">
-          Laporan Kinerja Penjualan (Sales Reporting)
-        </h1>
-        <p class="text-body-2 text-slate-500 mb-0">
-          Analisis metrik konversi penawaran, omzet penjualan terkonfirmasi, dan efektivitas tim komersial.
-        </p>
-      </div>
-    </div>
+  <div class="wp-page pa-4 pa-md-6">
+    <PageHeader title="Laporan Penjualan" subtitle="Nilai pesanan dikonfirmasi, penawaran terbuka, serta rasio konversi dan pembatalan dari semua dokumen penjualan." />
 
-    <!-- LOADING STATE -->
-    <LoadingState v-if="salesStore.isLoading && !metrics" message="Menyiapkan data laporan penjualan..." />
+    <v-alert v-if="salesStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ salesStore.error }}</v-alert>
+
+    <LoadingState v-if="salesStore.isLoading && !metrics" :rows="2" :columns="4" />
 
     <template v-else-if="metrics">
-      <!-- SUMMARY METRICS -->
-      <v-row class="mb-4">
-        <!-- Confirmed Revenue -->
-        <v-col cols="12" sm="6" md="3">
-          <v-card class="stat-card pa-4" elevation="0">
-            <span class="text-caption font-weight-bold text-slate-500 text-uppercase">
-              Total Omzet Penjualan
-            </span>
-            <div class="text-h5 font-weight-bold text-primary-dark mt-1">
-              {{ formatIdr(metrics.totalConfirmedAmount) }}
-            </div>
-            <div class="text-caption text-slate-500 mt-1">
-              Dari {{ metrics.totalConfirmedOrders }} pesanan terkonfirmasi
-            </div>
-          </v-card>
-        </v-col>
+      <section class="wp-card mb-6" aria-label="Ringkasan">
+        <dl class="wp-facts">
+          <div>
+            <dt>Omzet pesanan dikonfirmasi</dt>
+            <dd>{{ formatIdr(metrics.totalConfirmedAmount) }}</dd>
+            <dd class="wp-muted">{{ metrics.totalConfirmedOrders }} pesanan</dd>
+          </div>
+          <div>
+            <dt>Nilai penawaran terkirim</dt>
+            <dd>{{ formatIdr(metrics.totalSentQuotationsAmount) }}</dd>
+            <dd class="wp-muted">{{ metrics.totalSentQuotations }} penawaran menunggu konfirmasi</dd>
+          </div>
+          <div>
+            <dt>Tingkat konversi</dt>
+            <dd>{{ conversionRate }}%</dd>
+            <dd class="wp-muted">Pesanan dikonfirmasi dibanding semua draf, penawaran terkirim, dan pesanan</dd>
+          </div>
+          <div>
+            <dt>Tingkat pembatalan</dt>
+            <dd>{{ cancellationRate }}%</dd>
+            <dd class="wp-muted">{{ metrics.totalCancelledOrders }} dokumen dibatalkan</dd>
+          </div>
+        </dl>
+      </section>
 
-        <!-- Pipeline Value -->
-        <v-col cols="12" sm="6" md="3">
-          <v-card class="stat-card pa-4" elevation="0">
-            <span class="text-caption font-weight-bold text-slate-500 text-uppercase">
-              Nilai Penawaran Terkirim
-            </span>
-            <div class="text-h5 font-weight-bold text-slate-800 mt-1">
-              {{ formatIdr(metrics.totalSentQuotationsAmount) }}
-            </div>
-            <div class="text-caption text-slate-500 mt-1">
-              {{ metrics.totalSentQuotations }} penawaran aktif menunggu konfirmasi
-            </div>
-          </v-card>
-        </v-col>
-
-        <!-- Conversion Rate -->
-        <v-col cols="12" sm="6" md="3">
-          <v-card class="stat-card pa-4" elevation="0">
-            <span class="text-caption font-weight-bold text-slate-500 text-uppercase">
-              Tingkat Konversi (Win Rate)
-            </span>
-            <div class="text-h5 font-weight-bold text-emerald-700 mt-1">
-              {{ conversionRate }}%
-            </div>
-            <div class="text-caption text-slate-500 mt-1">
-              Rasio penawaran yang berhasil dikonfirmasi
-            </div>
-          </v-card>
-        </v-col>
-
-        <!-- Cancellation Rate -->
-        <v-col cols="12" sm="6" md="3">
-          <v-card class="stat-card pa-4" elevation="0">
-            <span class="text-caption font-weight-bold text-slate-500 text-uppercase">
-              Tingkat Pembatalan
-            </span>
-            <div class="text-h5 font-weight-bold text-rose-700 mt-1">
-              {{ cancellationRate }}%
-            </div>
-            <div class="text-caption text-slate-500 mt-1">
-              {{ metrics.totalCancelledOrders }} dokumen dibatalkan
-            </div>
-          </v-card>
-        </v-col>
-      </v-row>
-
-      <!-- REPORT DETAILS -->
-      <v-card class="stat-card pa-4" elevation="0">
-        <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-3">
-          Transaksi Penjualan Terkini dalam Laporan
-        </h2>
-
-        <div v-if="metrics.recentOrders.length === 0" class="text-center py-6 text-slate-500">
-          <p class="text-body-2 mb-0">Belum ada transaksi untuk dianalisis.</p>
-        </div>
-
-        <div v-else class="table-responsive">
-          <table class="report-table">
-            <thead>
-              <tr>
-                <th>No. Dokumen</th>
-                <th>Nama Pelanggan</th>
-                <th>Status</th>
-                <th class="text-right">Total Transaksi</th>
-                <th class="text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="order in metrics.recentOrders" :key="order.id">
-                <td class="font-weight-bold text-slate-800">
-                  {{ order.documentNumber }}
-                </td>
-                <td class="text-slate-700 font-weight-medium">
-                  {{ order.customerName }}
-                </td>
-                <td>
-                  <v-chip
-                    size="x-small"
-                    class="font-weight-bold text-uppercase"
-                    :color="
-                      order.status === 'CONFIRMED'
-                        ? '#344C40'
-                        : order.status === 'SENT'
-                        ? '#0284C7'
-                        : order.status === 'CANCELLED'
-                        ? '#DC2626'
-                        : '#D97706'
-                    "
-                    :variant="order.status === 'CONFIRMED' ? 'flat' : 'tonal'"
-                    :class="{ 'text-white': order.status === 'CONFIRMED' }"
-                  >
-                    {{ order.status }}
-                  </v-chip>
-                </td>
-                <td class="text-right font-weight-bold text-slate-800">
-                  {{ formatIdr(order.totalAmount) }}
-                </td>
-                <td class="text-center">
-                  <v-btn
-                    size="x-small"
-                    variant="tonal"
-                    color="#79A88B"
-                    class="text-none font-weight-bold"
-                    @click="openOrderDetail(order.id, order.documentNumber)"
-                  >
-                    Rincian
-                  </v-btn>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </v-card>
+      <h2 class="wp-section-title">Transaksi terbaru</h2>
+      <DataTable
+        :columns="columns"
+        :rows="metrics.recentOrders"
+        hide-pagination
+        empty-icon="mdi-chart-box-outline"
+        empty-title="Belum ada transaksi"
+        empty-description="Transaksi penjualan muncul di sini setelah penawaran dibuat."
+        @row-click="openOrderDetail"
+      >
+        <template #cell:documentNumber="{ value }"><span class="wp-code">{{ value }}</span></template>
+        <template #cell:status="{ value }"><ErpStatusChip :status="value" /></template>
+        <template #cell:totalAmount="{ value }"><span class="wp-num wp-strong">{{ formatIdr(value) }}</span></template>
+      </DataTable>
     </template>
   </div>
 </template>
-
-<style scoped>
-.sales-reports-view {
-  background-color: #FAFAF6;
-  min-height: 100%;
-}
-
-.stat-card {
-  background-color: #FFFFFF;
-  border: 1px solid #E5E9E4;
-  border-radius: 8px;
-}
-
-.report-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.report-table th {
-  background-color: #FAFAF6;
-  color: #344C40;
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  padding: 10px 12px;
-  border-bottom: 2px solid #E5E9E4;
-}
-
-.report-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid #F0F4F1;
-  vertical-align: middle;
-  font-size: 0.875rem;
-}
-
-.text-slate-800 {
-  color: #1E293B;
-}
-
-.text-slate-700 {
-  color: #334155;
-}
-
-.text-slate-500 {
-  color: #64748B;
-}
-
-.text-emerald-700 {
-  color: #047857;
-}
-
-.text-rose-700 {
-  color: #BE123C;
-}
-
-.text-primary-dark {
-  color: #344C40;
-}
-</style>

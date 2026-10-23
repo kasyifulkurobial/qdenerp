@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useSalesStore } from '@/stores/sales';
 import { useContactsStore } from '@/stores/contacts';
@@ -7,6 +7,9 @@ import { useCrmStore } from '@/stores/crm';
 import { useWorkspaceStore } from '@/stores/workspace';
 import SalesOrderLines, { type EditableOrderLine } from './SalesOrderLines.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
+import PageHeader from '@/components/common/PageHeader.vue';
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
+import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import type { CreateSalesOrderInput, UpdateSalesOrderInput } from '@nusa-erp/core-manifest';
 
 const route = useRoute();
@@ -35,8 +38,15 @@ const lines = ref<EditableOrderLine[]>([]);
 
 const formError = ref<string | null>(null);
 const isSubmitting = ref(false);
+const isLoadingOrder = ref(false);
+const documentNumber = ref('');
+const isDirty = ref(false);
+const isDiscardConfirmOpen = ref(false);
+// Menu, tab and route changes ask before unsaved changes are lost
+const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 
 onMounted(async () => {
+  isLoadingOrder.value = isEditMode.value;
   // 1. Fetch contacts
   if (contactsStore.contacts.length === 0) {
     await contactsStore.fetchContacts({ isActive: true, limit: 100 });
@@ -56,7 +66,9 @@ onMounted(async () => {
     try {
       const existing = await salesStore.fetchOrderById(orderId.value);
       if (existing) {
+        documentNumber.value = existing.documentNumber;
         customerId.value = existing.customerId;
+        currentCustomer.value = { id: existing.customerId, name: existing.customerName };
         opportunityId.value = existing.opportunityId || null;
         quotationDate.value = existing.quotationDate ? existing.quotationDate.substring(0, 10) : '';
         expirationDate.value = existing.expirationDate ? existing.expirationDate.substring(0, 10) : '';
@@ -78,6 +90,8 @@ onMounted(async () => {
       }
     } catch (err: any) {
       formError.value = err.message || 'Gagal memuat rincian pesanan untuk diedit.';
+    } finally {
+      isLoadingOrder.value = false;
     }
   } else {
     // Seed one empty line for convenience
@@ -92,20 +106,29 @@ onMounted(async () => {
       },
     ];
   }
+  setTimeout(() => (isDirty.value = false));
 });
 
-// Dropdown item maps
+watch([customerId, opportunityId, quotationDate, expirationDate, notes, termsAndConditions, lines], () => (isDirty.value = true), { deep: true });
+
+// Dropdown item maps. The loaded contact page may not include the order's customer, so it is added from the order
+const currentCustomer = ref<{ id: string; name: string } | null>(null);
 const customerOptions = computed(() => {
-  return contactsStore.contacts.map((c) => ({
+  const options = contactsStore.contacts.map((c) => ({
     id: c.id,
     name: c.name,
     displayName: c.email ? `${c.name} (${c.email})` : c.name,
   }));
+  const current = currentCustomer.value;
+  if (current && !options.some((o) => o.id === current.id)) {
+    options.unshift({ id: current.id, name: current.name, displayName: current.name });
+  }
+  return options;
 });
 
 const opportunityOptions = computed(() => {
   return [
-    { id: null, displayName: '— Tidak Terkait Peluang CRM —' },
+    { id: null, displayName: 'Tanpa peluang CRM' },
     ...crmStore.opportunities.map((opp) => ({
       id: opp.id,
       displayName: `[${opp.status}] ${opp.title} — ${opp.contactName || 'Klien'}`,
@@ -219,6 +242,7 @@ async function handleSave(sendAfterSave = false) {
       result = await salesStore.createOrder(createPayload);
     }
 
+    isDirty.value = false;
     if (sendAfterSave && result?.id) {
       await salesStore.markAsSent(result.id);
     }
@@ -242,6 +266,18 @@ async function handleSave(sendAfterSave = false) {
 }
 
 function handleCancel() {
+  if (isDirty.value) isDiscardConfirmOpen.value = true;
+  else navigateBack();
+}
+
+function confirmDiscard() {
+  if (leaveGuard.leave()) return;
+  isDirty.value = false;
+  isDiscardConfirmOpen.value = false;
+  navigateBack();
+}
+
+function navigateBack() {
   if (isEditMode.value) {
     router.push(`/sales/orders/${orderId.value}`);
   } else {
@@ -251,321 +287,120 @@ function handleCancel() {
 </script>
 
 <template>
-  <div class="sales-form-container pa-4">
-    <!-- TOP HEADER -->
-    <div class="d-flex align-center justify-space-between mb-4">
-      <div>
-        <h1 class="text-h5 font-weight-bold text-slate-800 mb-1">
-          {{ isEditMode ? 'Edit Dokumen Penjualan' : 'Buat Penawaran Harga Baru' }}
-        </h1>
-        <p class="text-body-2 text-slate-500 mb-0">
-          Lengkapi data pelanggan, tanggal berlaku, dan daftar produk penawaran komersial.
-        </p>
-      </div>
-
-      <div class="d-flex align-center gap-2">
-        <v-btn
-          variant="outlined"
-          color="grey-darken-1"
-          class="text-none font-weight-medium"
-          :disabled="isSubmitting"
-          @click="handleCancel"
-        >
-          Batal
-        </v-btn>
-        <v-btn
-          color="#79A88B"
-          variant="tonal"
-          class="text-none font-weight-bold"
-          :loading="isSubmitting"
-          @click="handleSave(false)"
-        >
-          Simpan Draf
-        </v-btn>
-        <v-btn
-          color="#344C40"
-          variant="flat"
-          class="text-white text-none font-weight-bold"
-          prepend-icon="mdi-send-outline"
-          :loading="isSubmitting"
-          @click="handleSave(true)"
-        >
-          Simpan & Tandai Terkirim
-        </v-btn>
-      </div>
-    </div>
-
-    <!-- ERROR BANNER -->
-    <v-alert
-      v-if="formError"
-      type="error"
-      variant="tonal"
-      closable
-      class="mb-4"
-      @click:close="formError = null"
+  <div class="wp-page pa-4 pa-md-6">
+    <PageHeader
+      :title="isEditMode ? `Ubah ${documentNumber || 'Dokumen Penjualan'}` : 'Penawaran Baru'"
+      subtitle="Pelanggan, masa berlaku, dan baris produk penawaran. Draf dapat diubah sampai dikonfirmasi."
     >
+      <template #actions>
+        <v-btn variant="text" class="text-none" :disabled="isSubmitting" @click="handleCancel">Batal</v-btn>
+        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-content-save-outline" :loading="isSubmitting" :disabled="isLoadingOrder" @click="handleSave(false)">
+          Simpan draf
+        </v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-send-outline" :loading="isSubmitting" :disabled="isLoadingOrder" @click="handleSave(true)">
+          Simpan dan tandai terkirim
+        </v-btn>
+      </template>
+    </PageHeader>
+
+    <v-alert v-if="formError" type="error" variant="tonal" density="compact" closable class="mb-4" @click:close="formError = null">
       {{ formError }}
     </v-alert>
 
-    <v-row>
-      <!-- LEFT SECTION: CUSTOMER & DATES -->
-      <v-col cols="12" md="8">
-        <v-card class="form-card pa-4 mb-4" elevation="0">
-          <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-3">
-            Informasi Pelanggan & Transaksi
-          </h2>
+    <LoadingState v-if="isLoadingOrder" :rows="4" :columns="3" />
 
-          <v-row dense>
-            <!-- Customer Selector -->
-            <v-col cols="12" sm="6">
-              <label class="field-label">Pelanggan *</label>
-              <v-autocomplete
-                v-model="customerId"
-                :items="customerOptions"
-                item-title="displayName"
-                item-value="id"
-                placeholder="Pilih kontak pelanggan..."
-                variant="outlined"
-                density="comfortable"
-                color="#79A88B"
-                hide-details="auto"
-                class="mb-3"
-              />
-            </v-col>
-
-            <!-- CRM Opportunity Selector (Optional) -->
-            <v-col cols="12" sm="6">
-              <label class="field-label">Tautkan ke Peluang CRM (Opsional)</label>
-              <v-autocomplete
-                v-model="opportunityId"
-                :items="opportunityOptions"
-                item-title="displayName"
-                item-value="id"
-                placeholder="Pilih peluang CRM..."
-                variant="outlined"
-                density="comfortable"
-                color="#79A88B"
-                hide-details="auto"
-                clearable
-                class="mb-3"
-              />
-            </v-col>
-
-            <!-- Quotation Date -->
-            <v-col cols="12" sm="4">
-              <label class="field-label">Tanggal Penawaran *</label>
-              <v-text-field
-                v-model="quotationDate"
-                type="date"
-                variant="outlined"
-                density="comfortable"
-                color="#79A88B"
-                hide-details="auto"
-                class="mb-3"
-              />
-            </v-col>
-
-            <!-- Expiration Date -->
-            <v-col cols="12" sm="4">
-              <label class="field-label">Tanggal Kedaluwarsa</label>
-              <v-text-field
-                v-model="expirationDate"
-                type="date"
-                variant="outlined"
-                density="comfortable"
-                color="#79A88B"
-                hide-details="auto"
-                class="mb-3"
-              />
-            </v-col>
-
-            <!-- Currency -->
-            <v-col cols="12" sm="4">
-              <label class="field-label">Mata Uang</label>
-              <v-text-field
-                v-model="currencyCode"
-                variant="outlined"
-                density="comfortable"
-                color="#79A88B"
-                disabled
-                hide-details="auto"
-                class="mb-3"
-              />
-            </v-col>
-          </v-row>
-        </v-card>
-
-        <!-- PRODUCT LINES EDITOR -->
-        <div class="mb-4">
-          <div class="d-flex align-center justify-space-between mb-2">
-            <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-0">
-              Rincian Item Produk & Jasa
-            </h2>
-            <span class="text-caption text-slate-500">
-              {{ lines.length }} item dikonfigurasi
-            </span>
-          </div>
-
-          <SalesOrderLines v-model="lines" />
+    <div v-else class="wp-card">
+      <section class="wp-doc-section" aria-labelledby="so-partner">
+        <h2 id="so-partner" class="wp-doc-section-title">Pelanggan dan tanggal</h2>
+        <div class="wp-form-grid">
+          <v-autocomplete
+            v-model="customerId"
+            :items="customerOptions"
+            item-title="displayName"
+            item-value="id"
+            label="Pelanggan *"
+            variant="outlined"
+            density="comfortable"
+            hide-details="auto"
+          />
+          <v-autocomplete
+            v-model="opportunityId"
+            :items="opportunityOptions"
+            item-title="displayName"
+            item-value="id"
+            label="Peluang CRM"
+            variant="outlined"
+            density="comfortable"
+            hide-details="auto"
+            clearable
+          />
+          <v-text-field v-model="quotationDate" type="date" label="Tanggal penawaran *" variant="outlined" density="comfortable" hide-details="auto" />
+          <v-text-field v-model="expirationDate" type="date" label="Berlaku sampai" variant="outlined" density="comfortable" hide-details="auto" />
+          <v-text-field v-model="currencyCode" label="Mata uang" variant="outlined" density="comfortable" disabled hide-details="auto" />
         </div>
+      </section>
 
-        <!-- NOTES & TERMS -->
-        <v-card class="form-card pa-4 mb-4" elevation="0">
-          <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-3">
-            Catatan & Syarat Ketentuan
-          </h2>
+      <section class="wp-doc-section" aria-labelledby="so-lines">
+        <h2 id="so-lines" class="wp-doc-section-title">Baris</h2>
+        <SalesOrderLines v-model="lines" />
+        <dl class="doc-totals">
+          <div><dt>Subtotal</dt><dd>{{ formatIdr(subtotalGross) }}</dd></div>
+          <div><dt>Diskon</dt><dd>− {{ formatIdr(discountTotal) }}</dd></div>
+          <div class="grand"><dt>Total</dt><dd>{{ formatIdr(totalAmount) }}</dd></div>
+        </dl>
+      </section>
 
-          <v-row dense>
-            <v-col cols="12" sm="6">
-              <label class="field-label">Catatan Tambahan (Internal / Eksternal)</label>
-              <v-textarea
-                v-model="notes"
-                placeholder="Tuliskan catatan khusus untuk pesanan ini..."
-                variant="outlined"
-                density="comfortable"
-                rows="3"
-                color="#79A88B"
-                hide-details="auto"
-              />
-            </v-col>
+      <section class="wp-doc-section" aria-labelledby="so-notes">
+        <h2 id="so-notes" class="wp-doc-section-title">Catatan dan syarat</h2>
+        <div class="wp-form-grid">
+          <v-textarea v-model="notes" label="Catatan" variant="outlined" density="comfortable" rows="3" auto-grow hide-details="auto" />
+          <v-textarea v-model="termsAndConditions" label="Syarat dan ketentuan" variant="outlined" density="comfortable" rows="3" auto-grow hide-details="auto" />
+        </div>
+      </section>
+    </div>
 
-            <v-col cols="12" sm="6">
-              <label class="field-label">Syarat & Ketentuan Pembayaran</label>
-              <v-textarea
-                v-model="termsAndConditions"
-                placeholder="Syarat pengiriman, garansi, atau metode pembayaran..."
-                variant="outlined"
-                density="comfortable"
-                rows="3"
-                color="#79A88B"
-                hide-details="auto"
-              />
-            </v-col>
-          </v-row>
-        </v-card>
-      </v-col>
-
-      <!-- RIGHT SECTION: FINANCIAL TOTALS SUMMARY -->
-      <v-col cols="12" md="4">
-        <v-card class="summary-card pa-4 sticky-summary" elevation="0">
-          <h2 class="text-subtitle-1 font-weight-bold text-slate-800 mb-4 pb-2 border-b">
-            Ringkasan Finansial
-          </h2>
-
-          <div class="summary-row d-flex justify-space-between mb-2">
-            <span class="text-body-2 text-slate-600">Subtotal Kotor</span>
-            <span class="text-body-2 font-weight-medium text-slate-800">
-              {{ formatIdr(subtotalGross) }}
-            </span>
-          </div>
-
-          <div class="summary-row d-flex justify-space-between mb-2">
-            <span class="text-body-2 text-slate-600">Total Potongan Diskon</span>
-            <span class="text-body-2 font-weight-medium text-rose-600">
-              - {{ formatIdr(discountTotal) }}
-            </span>
-          </div>
-
-          <v-divider class="my-3" />
-
-          <div class="summary-total d-flex justify-space-between align-center mb-4">
-            <div>
-              <span class="text-h6 font-weight-bold text-primary-dark d-block">
-                Total Bersih
-              </span>
-              <span class="text-caption text-slate-500">Nilai yang harus dibayar</span>
-            </div>
-            <span class="text-h5 font-weight-bold text-primary-dark">
-              {{ formatIdr(totalAmount) }}
-            </span>
-          </div>
-
-          <div class="action-buttons-box d-flex flex-column gap-2">
-            <v-btn
-              color="#344C40"
-              variant="flat"
-              block
-              size="large"
-              class="text-white text-none font-weight-bold"
-              prepend-icon="mdi-send-outline"
-              :loading="isSubmitting"
-              @click="handleSave(true)"
-            >
-              Simpan & Tandai Terkirim
-            </v-btn>
-            <v-btn
-              color="#79A88B"
-              variant="tonal"
-              block
-              class="text-none font-weight-bold"
-              :loading="isSubmitting"
-              @click="handleSave(false)"
-            >
-              Simpan Sebagai Draft
-            </v-btn>
-          </div>
-        </v-card>
-      </v-col>
-    </v-row>
+    <ConfirmDialog
+      v-model="isDiscardConfirmOpen"
+      title="Buang perubahan?"
+      message="Perubahan pada dokumen penjualan ini belum disimpan dan akan hilang."
+      confirm-text="Buang perubahan"
+      cancel-text="Lanjutkan mengubah"
+      color="error"
+      icon="mdi-alert-outline"
+      @confirm="confirmDiscard"
+    />
   </div>
 </template>
 
 <style scoped>
-.sales-form-container {
-  background-color: #FAFAF6;
-  min-height: 100%;
+.wp-form-grid {
+  gap: 16px;
 }
 
-.form-card {
-  background-color: #FFFFFF;
-  border: 1px solid #E5E9E4;
-  border-radius: 8px;
+.doc-totals {
+  margin: 16px 0 0 auto;
+  max-width: 360px;
 }
 
-.summary-card {
-  background-color: #FFFFFF;
-  border: 1px solid #E5E9E4;
-  border-radius: 8px;
+.doc-totals div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--erp-text-secondary);
 }
 
-.sticky-summary {
-  position: sticky;
-  top: 16px;
+.doc-totals dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--erp-text-primary);
 }
 
-.field-label {
-  display: block;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: #344C40;
-  margin-bottom: 6px;
-}
-
-.text-slate-800 {
-  color: #1E293B;
-}
-
-.text-slate-600 {
-  color: #475569;
-}
-
-.text-slate-500 {
-  color: #64748B;
-}
-
-.text-rose-600 {
-  color: #E11D48;
-}
-
-.text-primary-dark {
-  color: #344C40;
-}
-
-.border-b {
-  border-bottom: 1px solid #E5E9E4;
-}
-
-.gap-2 {
-  gap: 8px;
+.doc-totals .grand {
+  border-top: 1px solid var(--erp-divider);
+  padding-top: 8px;
+  font-size: 14px;
+  font-weight: 700;
 }
 </style>

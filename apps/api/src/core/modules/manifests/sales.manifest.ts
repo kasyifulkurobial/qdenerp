@@ -62,7 +62,7 @@ export const salesManifest: ModuleManifest = {
   navigation: [
     {
       id: 'sales-overview',
-      label: 'Overview',
+      label: 'Ringkasan',
       icon: 'mdi-view-dashboard-outline',
       path: '/sales/overview',
       order: 10,
@@ -70,7 +70,7 @@ export const salesManifest: ModuleManifest = {
     },
     {
       id: 'sales-quotations',
-      label: 'Penawaran (Quotations)',
+      label: 'Penawaran',
       icon: 'mdi-file-document-outline',
       path: '/sales/quotations',
       order: 20,
@@ -78,7 +78,7 @@ export const salesManifest: ModuleManifest = {
     },
     {
       id: 'sales-orders',
-      label: 'Pesanan Penjualan (Orders)',
+      label: 'Pesanan Penjualan',
       icon: 'mdi-clipboard-list-outline',
       path: '/sales/orders',
       order: 30,

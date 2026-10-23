@@ -81,7 +81,7 @@ const actions = computed<CommandAction[]>(() => {
       id: `comp-${comp.id}`,
       category: 'Entitas',
       title: `Beralih ke: ${comp.name}`,
-      subtitle: `Kode Entitas: ${comp.code} · Mata Uang: ${comp.currency}`,
+      subtitle: `Kode Entitas: ${comp.code}, Mata Uang: ${comp.currency}`,
       icon: 'mdi-domain',
       action: () => {
         tenantStore.switchCompany(comp.id);
@@ -292,7 +292,7 @@ onUnmounted(() => {
 }
 
 .is-selected .item-icon-box {
-  background-color: var(--erp-primary);
+  background-color: var(--erp-action);
   color: #FFFFFF;
 }
 

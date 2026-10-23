@@ -52,6 +52,12 @@ const visibleButtons = computed(() => {
   });
 });
 
+/** A count is shown only when known ("…" while loading); a button without a count shows its label alone. */
+function countText(btn: SmartButtonItem): string {
+  if (btn.count !== undefined && btn.count !== null) return `${btn.countPrefix ?? ''}${btn.count}`;
+  return btn.loading ? '…' : '';
+}
+
 function handleClick(btn: SmartButtonItem) {
   if (btn.disabled || btn.loading) return;
 
@@ -80,77 +86,104 @@ function handleClick(btn: SmartButtonItem) {
 </script>
 
 <template>
-  <div v-if="visibleButtons.length > 0" class="smart-buttons-bar d-flex flex-wrap align-center ga-2">
-    <button
-      v-for="btn in visibleButtons"
-      :key="btn.id"
-      type="button"
-      class="smart-btn d-flex align-center px-3 py-2 rounded-lg"
-      :class="{
-        'is-disabled': btn.disabled,
-        'is-loading': btn.loading,
-      }"
-      :disabled="btn.disabled || btn.loading"
-      :title="btn.disabled ? (btn.disabledTooltip || 'Fitur belum tersedia') : `${btn.label}: ${btn.count ?? ''}`"
-      @click="handleClick(btn)"
-    >
-      <div class="smart-btn-icon mr-2 d-flex align-center justify-center">
-        <v-progress-circular v-if="btn.loading" indeterminate size="16" width="2" color="var(--erp-primary)" />
-        <v-icon v-else :icon="btn.icon" size="20" color="var(--erp-text-secondary)" />
-      </div>
-      <div class="smart-btn-text d-flex flex-column text-left">
-        <span class="smart-btn-count font-weight-bold">
-          {{ btn.count !== undefined && btn.count !== null ? btn.count : '—' }}
+  <div v-if="visibleButtons.length > 0" class="smart-buttons" role="group" aria-label="Dokumen terkait">
+    <v-tooltip v-for="btn in visibleButtons" :key="btn.id" :text="btn.disabled ? btn.disabledTooltip || btn.disabledReason || 'Belum tersedia' : btn.tooltip" :disabled="!(btn.disabled || btn.tooltip)">
+      <template #activator="{ props: tip }">
+        <!-- Wrapper keeps the tooltip working on disabled buttons -->
+        <span v-bind="tip" class="smart-wrap">
+          <button
+            type="button"
+            class="smart-btn"
+            :class="{ 'is-disabled': btn.disabled }"
+            :disabled="btn.disabled || btn.loading"
+            :aria-label="countText(btn) ? `${btn.label}: ${countText(btn)}` : btn.label"
+            @click="handleClick(btn)"
+          >
+            <v-progress-circular v-if="btn.loading" indeterminate size="16" width="2" color="primary" />
+            <v-icon v-else :icon="btn.icon" size="18" class="smart-icon" />
+            <span class="smart-text">
+              <span v-if="countText(btn)" class="smart-count">{{ countText(btn) }}</span>
+              <span class="smart-label">{{ btn.label }}</span>
+            </span>
+          </button>
         </span>
-        <span class="smart-btn-label text-caption">
-          {{ btn.label }}
-        </span>
-      </div>
-    </button>
+      </template>
+    </v-tooltip>
   </div>
 </template>
 
 <style scoped>
-.smart-buttons-bar {
+.smart-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-bottom: 16px;
 }
 
-.smart-btn {
-  background-color: #FFFFFF;
-  border: 1px solid var(--erp-border, #E4EAE3);
-  min-width: 110px;
-  cursor: pointer;
-  transition: all 0.15s ease-in-out;
-  outline: none;
+.smart-wrap {
+  display: inline-flex;
 }
 
-.smart-btn:hover:not(.is-disabled):not(.is-loading) {
-  border-color: var(--erp-primary, #79A88B);
-  background-color: var(--erp-hover, #F3F6F3);
-  box-shadow: 0 2px 4px rgba(52, 76, 64, 0.06);
+.smart-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  min-width: 112px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-md);
+  background-color: var(--erp-surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.smart-btn:hover:not(:disabled) {
+  border-color: var(--erp-border-strong);
+  background-color: var(--erp-hover);
 }
 
 .smart-btn:focus-visible {
-  outline: 2px solid var(--erp-focus-ring, #79A88B);
+  outline: 2px solid var(--erp-focus-ring);
   outline-offset: 1px;
 }
 
 .smart-btn.is-disabled {
-  opacity: 0.55;
   cursor: not-allowed;
-  background-color: #FAFBF9;
+  background-color: var(--erp-background);
 }
 
-.smart-btn-count {
+.smart-icon {
+  color: var(--erp-link);
+}
+
+.smart-btn.is-disabled .smart-icon {
+  color: var(--erp-text-muted);
+}
+
+.smart-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.smart-count {
   font-size: 14px;
-  line-height: 1.2;
-  color: var(--erp-text-primary, #344C40);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--erp-text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
-.smart-btn-label {
-  font-size: 11px;
+.smart-label {
+  font-size: 12px;
   line-height: 1.2;
-  color: var(--erp-text-secondary, #63776B);
+  color: var(--erp-text-secondary);
   white-space: nowrap;
+}
+
+.smart-btn.is-disabled .smart-count,
+.smart-btn.is-disabled .smart-label {
+  color: var(--erp-text-muted);
 }
 </style>

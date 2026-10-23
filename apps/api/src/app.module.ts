@@ -16,6 +16,17 @@ import { ProductsModule } from './modules/products/products.module';
 import { CrmModule } from './modules/crm/crm.module';
 import { SalesModule } from './modules/sales/sales.module';
 import { PurchaseModule } from './modules/purchase/purchase.module.js';
+import { InventoryModule } from './modules/inventory/inventory.module';
+import { InvoicingModule } from './modules/invoicing/invoicing.module';
+import { AccountingModule } from './modules/accounting/accounting.module';
+import { PosModule } from './modules/pos/pos.module';
+import { RetailModule } from './modules/retail/retail.module';
+import { RestaurantModule } from './modules/restaurant/restaurant.module';
+import { GarmentModule } from './modules/garment/garment.module';
+import { ProjectsModule } from './modules/projects/projects.module';
+import { DomainEventsModule } from './core/events/domain-events.module';
+import { LicensingModule } from './core/licensing/licensing.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
 
 @Module({
   imports: [
@@ -33,6 +44,8 @@ import { PurchaseModule } from './modules/purchase/purchase.module.js';
     PrismaModule,
     CoreManifestModule,
     AuditModule,
+    LicensingModule,
+    DomainEventsModule,
     AuthModule,
     UsersModule,
     CompaniesModule,
@@ -45,6 +58,15 @@ import { PurchaseModule } from './modules/purchase/purchase.module.js';
     CrmModule,
     SalesModule,
     PurchaseModule,
+    InventoryModule,
+    InvoicingModule,
+    AccountingModule,
+    PosModule,
+    RetailModule,
+    RestaurantModule,
+    GarmentModule,
+    ProjectsModule,
+    AnalyticsModule,
   ],
 })
 export class AppModule {}

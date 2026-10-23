@@ -24,13 +24,14 @@ function selectFilter(id: string) {
 
 <template>
   <div class="erp-filter-toolbar">
-    <div class="filter-chips-container">
+    <div class="filter-chips-container" role="group" aria-label="Filter">
       <button
         v-for="opt in options"
         :key="opt.id"
         type="button"
         class="filter-chip"
         :class="{ active: modelValue === opt.id }"
+        :aria-pressed="modelValue === opt.id"
         @click="selectFilter(opt.id)"
       >
         <v-icon v-if="opt.icon" :icon="opt.icon" size="15" class="chip-icon" />
@@ -48,72 +49,105 @@ function selectFilter(id: string) {
 </template>
 
 <style scoped>
+/* Segmented filter: one bordered group of compact options (status/type quick filters) */
 .erp-filter-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  overflow-x: auto;
-  padding: 4px 0;
+  min-width: 0;
 }
 
 .filter-chips-container {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: inline-flex;
+  align-items: stretch;
   flex-wrap: wrap;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-md);
+  background-color: var(--erp-surface);
+  overflow: hidden;
 }
 
 .filter-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
+  height: 32px;
+  padding: 0 12px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--erp-text-secondary, #63776B);
-  background: var(--erp-surface, #FFFFFF);
-  border: 1px solid var(--erp-border, #E4EAE3);
-  border-radius: 20px;
+  color: var(--erp-text-secondary);
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--erp-divider);
   cursor: pointer;
-  transition: all 0.2s ease;
   white-space: nowrap;
 }
 
+.filter-chip:last-child {
+  border-right: none;
+}
+
 .filter-chip:hover {
-  background: var(--erp-hover, #F2F6F0);
-  color: var(--erp-text-primary, #344C40);
-  border-color: #D3DFD2;
+  background-color: var(--erp-hover);
+  color: var(--erp-text-primary);
+}
+
+.filter-chip:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: -2px;
 }
 
 .filter-chip.active {
-  background: var(--erp-primary-soft, #EAF3EB);
-  color: var(--erp-text-primary, #344C40);
-  border-color: var(--erp-primary, #79A88B);
+  background-color: var(--erp-primary-soft);
+  color: var(--erp-text-primary);
   font-weight: 600;
 }
 
 .chip-icon {
-  margin-right: -2px;
+  color: var(--erp-text-muted);
+}
+
+.filter-chip.active .chip-icon {
+  color: var(--erp-link);
 }
 
 .chip-badge {
-  background: rgba(52, 76, 64, 0.08);
-  color: var(--erp-text-primary, #344C40);
-  padding: 1px 6px;
-  border-radius: 10px;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background-color: var(--erp-disabled-bg);
+  color: var(--erp-text-secondary);
   font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .filter-chip.active .chip-badge {
-  background: var(--erp-primary, #79A88B);
-  color: #FFFFFF;
+  background-color: var(--erp-surface);
+  color: var(--erp-text-primary);
 }
 
 .filter-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
+}
+
+/* Narrow screens: filters and search take the full row instead of overflowing it */
+@media (max-width: 720px) {
+  .filter-actions {
+    flex-wrap: wrap;
+  }
+
+  .filter-actions > :deep(*) {
+    max-width: 100%;
+  }
 }
 </style>

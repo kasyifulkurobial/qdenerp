@@ -1,115 +1,72 @@
 <script setup lang="ts">
+import { onMounted, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import GlobalTopbar from '@/components/shell/GlobalTopbar.vue';
-import ContextualNav from '@/components/shell/ContextualNav.vue';
 import WorkspaceTabs from '@/components/shell/WorkspaceTabs.vue';
 import AppLauncher from '@/components/shell/AppLauncher.vue';
 import CommandPalette from '@/components/shell/CommandPalette.vue';
+import { useAuthStore } from '@/stores/auth';
+import { useModuleRegistryStore } from '@/stores/moduleRegistry';
+import { useWorkspaceStore } from '@/stores/workspace';
+import { useLicenseStore } from '@/stores/license';
+
+const router = useRouter();
+const auth = useAuthStore();
+const registry = useModuleRegistryStore();
+const workspace = useWorkspaceStore();
+const license = useLicenseStore();
+
+/** Module menus, catalog and entitlements are needed on every screen, including after a reload or deep link. */
+function loadShell() {
+  if (!auth.isAuthenticated) return;
+  registry.fetchCatalog();
+  registry.fetchNavigation();
+  license.load();
+  if (auth.user?.id) {
+    workspace.restoreForUser(auth.user.id, (path) => (router.resolve(path).meta.tab as { title?: string } | undefined)?.title);
+  }
+}
+
+onMounted(loadShell);
+watch(() => auth.user?.id, loadShell);
+watch(() => auth.activeCompanyId, (now, before) => {
+  if (before && now !== before) registry.fetchNavigation();
+});
 </script>
 
 <template>
-  <div class="business-os-canvas pa-2 pa-sm-3 d-flex justify-center">
-    <!-- Main Framed Business Container (Full Width) -->
-    <div class="workspace-main-frame d-flex flex-column">
-      <!-- 1. Global Topbar -->
-      <GlobalTopbar />
+  <div class="desktop">
+    <GlobalTopbar />
+    <WorkspaceTabs />
 
-      <!-- 2. Contextual Module Navigation -->
-      <ContextualNav />
+    <main class="viewport">
+      <!-- Declarative-tab routes (meta.tab) open one tab per full path, so each path gets its own view instance -->
+      <router-view v-slot="{ Component, route }">
+        <component :is="Component" :key="route.meta.tab ? route.fullPath : undefined" />
+      </router-view>
+    </main>
 
-      <!-- 3. Business Desktop Workspace Tabs -->
-      <WorkspaceTabs />
-
-      <!-- 4. Active Workspace Viewport with smooth vertical scrolling -->
-      <main class="workspace-content-viewport flex-grow-1 overflow-y-auto">
-        <router-view />
-      </main>
-    </div>
-
-    <!-- 5. Global Dialogs -->
     <AppLauncher />
     <CommandPalette />
   </div>
 </template>
 
 <style scoped>
-.business-os-canvas {
-  width: 100%;
-  min-height: 100vh;
-  height: 100vh;
-  background-color: var(--erp-background);
-  box-sizing: border-box;
-  overflow: hidden;
-}
-
-.workspace-main-frame {
-  width: 100%;
-  background-color: var(--erp-surface);
-  border: 1px solid var(--erp-border);
-  border-radius: 12px;
-  box-shadow: 0 4px 20px rgba(52, 76, 64, 0.04);
+.desktop {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 24px);
-  max-height: calc(100vh - 24px);
+  height: 100vh;
+  height: 100dvh;
+  background-color: var(--erp-background);
   overflow: hidden;
 }
 
-.workspace-content-viewport {
-  background-color: var(--erp-surface);
+.viewport {
   position: relative;
   flex: 1 1 0;
   min-height: 0;
-  overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--erp-border) transparent;
-}
-
-.workspace-content-viewport::-webkit-scrollbar {
-  width: 6px;
-}
-
-.workspace-content-viewport::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.workspace-content-viewport::-webkit-scrollbar-thumb {
-  background-color: var(--erp-border);
-  border-radius: 3px;
-}
-
-.workspace-content-viewport::-webkit-scrollbar-thumb:hover {
-  background-color: var(--erp-text-muted);
-}
-
-@media (max-width: 960px) {
-  .business-os-canvas {
-    padding: 0 !important;
-  }
-  .workspace-main-frame {
-    max-width: 100%;
-    height: 100vh;
-    max-height: 100vh;
-    border-radius: 0;
-    border: none;
-    box-shadow: none;
-  }
-}
-
-@media (max-height: 600px) {
-  .business-os-canvas {
-    height: auto;
-    min-height: 100vh;
-    overflow-y: auto;
-  }
-  .workspace-main-frame {
-    height: auto;
-    min-height: 100vh;
-    max-height: none;
-    overflow: visible;
-  }
-  .workspace-content-viewport {
-    overflow-y: visible;
-  }
+  overflow-y: auto;
+  background-color: var(--erp-background);
 }
 </style>

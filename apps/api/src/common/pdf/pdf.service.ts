@@ -15,7 +15,17 @@ export interface CommercialPdfLine {
 }
 
 export interface CommercialPdfDocument {
-  documentType: 'QUOTATION' | 'SALES_ORDER' | 'RFQ' | 'PURCHASE_ORDER';
+  documentType:
+    | 'QUOTATION'
+    | 'SALES_ORDER'
+    | 'RFQ'
+    | 'PURCHASE_ORDER'
+    | 'CUSTOMER_INVOICE'
+    | 'CUSTOMER_CREDIT_NOTE'
+    | 'VENDOR_BILL'
+    | 'VENDOR_CREDIT_NOTE'
+    | 'PAYMENT_RECEIPT'
+    | 'POS_RECEIPT';
   documentTitle: string;
   documentNumber: string;
   date: string;
@@ -44,6 +54,10 @@ export interface CommercialPdfDocument {
   totalAmount: number;
   notes?: string | null;
   termsAndConditions?: string | null;
+  /** Extra rows under the total, e.g. amount paid and balance due. */
+  summaryRows?: Array<{ label: string; amount: number; bold?: boolean }>;
+  /** Statement printed above the page footer, e.g. that the document is not a tax invoice. */
+  footerNote?: string | null;
 }
 
 @Injectable()
@@ -282,6 +296,9 @@ export class PdfService {
       currentY += 4;
       doc.rect(totalsX, currentY - 2, 205, 1).fill('#CCD7D0');
       renderTotalLine('TOTAL AKHIR:', docData.totalAmount, true);
+      for (const row of docData.summaryRows ?? []) {
+        renderTotalLine(row.label, row.amount, row.bold);
+      }
 
       // 6. NOTES & SIGNATURES SECTION
       currentY = Math.max(currentY + 25, 620);
@@ -335,6 +352,9 @@ export class PdfService {
       const range = doc.bufferedPageRange();
       for (let i = range.start; i < range.start + range.count; i++) {
         doc.switchToPage(i);
+        if (docData.footerNote) {
+          doc.fontSize(7).font('Helvetica-Oblique').fillColor('#8A9992').text(docData.footerNote, 40, 788, { align: 'center', width: 515 });
+        }
         doc
           .fontSize(7.5)
           .font('Helvetica')

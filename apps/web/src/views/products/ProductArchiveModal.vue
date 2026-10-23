@@ -123,13 +123,13 @@ async function handleConfirm() {
 }
 
 .icon-badge.is-archive {
-  background-color: #FEF3C7;
+  background-color: var(--erp-status-warning-bg);
   color: #D97706;
 }
 
 .icon-badge.is-restore {
   background-color: var(--erp-primary-soft);
-  color: var(--erp-primary);
+  color: var(--erp-link);
 }
 
 .modal-title {
@@ -156,7 +156,7 @@ async function handleConfirm() {
 }
 
 .btn-cancel:hover {
-  background-color: #F0F0EB;
+  background-color: var(--erp-surface-raised);
 }
 
 .btn-cancel:focus-visible {
@@ -180,7 +180,7 @@ async function handleConfirm() {
 }
 
 .btn-confirm.is-restore-btn {
-  background-color: var(--erp-primary);
+  background-color: var(--erp-action);
 }
 
 .btn-confirm:hover:not(:disabled) {
