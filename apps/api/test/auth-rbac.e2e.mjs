@@ -17,7 +17,7 @@ test('Nusa ERP Core — Authentication & Authorization E2E Suite', async (t) => 
 
     assert.equal(res.status, 401, 'Should return 401 Unauthorized');
     const data = await res.json();
-    assert.match(data.message, /email atau password salah/i);
+    assert.match(data.message, /incorrect email or password/i);
   });
 
   await t.test('2. Reject protected /auth/me when unauthenticated', async () => {
@@ -90,7 +90,7 @@ test('Nusa ERP Core — Authentication & Authorization E2E Suite', async (t) => 
 
     assert.equal(res.status, 403, 'Should return 403 Forbidden');
     const data = await res.json();
-    assert.match(data.message, /tidak memiliki/i);
+    assert.match(data.message, /no permission or membership/i);
   });
 
   await t.test('7. Staff login has restricted permissions', async () => {
@@ -128,7 +128,7 @@ test('Nusa ERP Core — Authentication & Authorization E2E Suite', async (t) => 
 
     assert.equal(res.status, 403, 'Should be rejected with 403 Forbidden');
     const data = await res.json();
-    assert.match(data.message, /tidak memiliki izin/i);
+    assert.match(data.message, /lack the permission/i);
   });
 
   await t.test('9. RBAC Denial: Staff cannot create user', async () => {
@@ -149,7 +149,7 @@ test('Nusa ERP Core — Authentication & Authorization E2E Suite', async (t) => 
 
     assert.equal(res.status, 403, 'Should be rejected with 403 Forbidden');
     const data = await res.json();
-    assert.match(data.message, /tidak memiliki izin/i);
+    assert.match(data.message, /lack the permission/i);
   });
 
   await t.test('10. RBAC Success: Admin can create user', async () => {

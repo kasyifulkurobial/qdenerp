@@ -7,31 +7,31 @@ const tone = (label: string, kind: 'info' | 'success' | 'warning' | 'error' | 'n
     : { label, color: `var(--erp-status-${kind})`, bg: `var(--erp-status-${kind}-bg)` };
 
 export const PROJECT_STATUS: Record<ProjectStatus, Tone> = {
-  DRAFT: tone('Draf', 'neutral'),
-  ACTIVE: tone('Aktif', 'info'),
-  ON_HOLD: tone('Ditunda', 'warning'),
-  COMPLETED: tone('Selesai', 'success'),
-  CANCELLED: tone('Dibatalkan', 'error'),
+  DRAFT: tone('Draft', 'neutral'),
+  ACTIVE: tone('Active', 'info'),
+  ON_HOLD: tone('On hold', 'warning'),
+  COMPLETED: tone('Completed', 'success'),
+  CANCELLED: tone('Cancelled', 'error'),
 };
 
 export const TASK_STATUS: Record<ProjectTaskStatus, Tone> = {
-  TODO: tone('Akan dikerjakan', 'neutral'),
-  IN_PROGRESS: tone('Dikerjakan', 'info'),
-  REVIEW: tone('Ditinjau', 'warning'),
-  DONE: tone('Selesai', 'success'),
+  TODO: tone('To do', 'neutral'),
+  IN_PROGRESS: tone('In progress', 'info'),
+  REVIEW: tone('In review', 'warning'),
+  DONE: tone('Done', 'success'),
 };
 
-export const PRIORITY_LABEL: Record<ProjectTaskPriority, string> = { LOW: 'Rendah', MEDIUM: 'Sedang', HIGH: 'Tinggi', URGENT: 'Mendesak' };
+export const PRIORITY_LABEL: Record<ProjectTaskPriority, string> = { LOW: 'Low', MEDIUM: 'Medium', HIGH: 'High', URGENT: 'Urgent' };
 
 export const TIME_STATUS: Record<TimeEntryStatus, Tone> = {
-  DRAFT: tone('Draf', 'neutral'),
-  SUBMITTED: tone('Diajukan', 'warning'),
-  APPROVED: tone('Disetujui', 'success'),
-  REJECTED: tone('Ditolak', 'error'),
+  DRAFT: tone('Draft', 'neutral'),
+  SUBMITTED: tone('Submitted', 'warning'),
+  APPROVED: tone('Approved', 'success'),
+  REJECTED: tone('Rejected', 'error'),
 };
 
 export function formatMinutes(min: number): string {
   const h = Math.floor(min / 60);
   const m = min % 60;
-  return h ? `${h} j${m ? ` ${m} m` : ''}` : `${m} m`;
+  return h ? `${h} h${m ? ` ${m} m` : ''}` : `${m} m`;
 }

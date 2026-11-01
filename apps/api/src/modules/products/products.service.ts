@@ -1,3 +1,4 @@
+import { TaxesService } from '../../core/taxes/taxes.service';
 import {
   Injectable,
   NotFoundException,
@@ -30,6 +31,7 @@ export class ProductsService {
     private readonly prisma: PrismaService,
     private readonly productsRepo: ProductsRepository,
     private readonly audit: AuditService,
+    private readonly taxes: TaxesService,
   ) {}
 
   /**
@@ -47,7 +49,7 @@ export class ProductsService {
 
     if (!installation || installation.status !== 'INSTALLED') {
       throw new ForbiddenException(
-        'Modul Products belum dipasang atau sedang dinonaktifkan pada perusahaan ini.',
+        'The Products module is not installed or is disabled for this company.',
       );
     }
   }
@@ -143,6 +145,16 @@ export class ProductsService {
       purchaseUomSymbol: p.purchaseUom?.symbol || null,
       salePrice: p.salePrice.toFixed(2),
       purchasePrice: p.purchasePrice.toFixed(2),
+      averageCost: p.averageCost.toFixed(2),
+      purchasePolicy: p.purchasePolicy,
+      trackingMethod: p.trackingMethod,
+      useExpirationDate: p.useExpirationDate,
+      expirationTimeDays: p.expirationTimeDays,
+      useTimeDays: p.useTimeDays,
+      removalTimeDays: p.removalTimeDays,
+      alertTimeDays: p.alertTimeDays,
+      saleTaxCodeId: p.saleTaxCodeId,
+      purchaseTaxCodeId: p.purchaseTaxCodeId,
       currencyCode: p.currencyCode,
       canBeSold: p.canBeSold,
       canBePurchased: p.canBePurchased,
@@ -171,7 +183,7 @@ export class ProductsService {
     const product = await this.productsRepo.findById(tenantId, companyId, id);
 
     if (!product) {
-      throw new NotFoundException(`Produk dengan ID "${id}" tidak ditemukan dalam perusahaan aktif.`);
+      throw new NotFoundException(`Product "${id}" was not found in the active company.`);
     }
 
     // Build hierarchy breadcrumb for category
@@ -207,6 +219,16 @@ export class ProductsService {
       purchaseUomSymbol: product.purchaseUom?.symbol || null,
       salePrice: product.salePrice.toFixed(2),
       purchasePrice: product.purchasePrice.toFixed(2),
+      averageCost: product.averageCost.toFixed(2),
+      purchasePolicy: product.purchasePolicy,
+      trackingMethod: product.trackingMethod,
+      useExpirationDate: product.useExpirationDate,
+      expirationTimeDays: product.expirationTimeDays,
+      useTimeDays: product.useTimeDays,
+      removalTimeDays: product.removalTimeDays,
+      alertTimeDays: product.alertTimeDays,
+      saleTaxCodeId: product.saleTaxCodeId,
+      purchaseTaxCodeId: product.purchaseTaxCodeId,
       currencyCode: product.currencyCode,
       canBeSold: product.canBeSold,
       canBePurchased: product.canBePurchased,
@@ -222,6 +244,7 @@ export class ProductsService {
         roundingPrecision: product.baseUom.roundingPrecision.toString(),
         isBaseUnit: product.baseUom.isBaseUnit,
         isActive: product.baseUom.isActive,
+        coretaxUnitCode: product.baseUom.coretaxUnitCode,
         createdAt: product.baseUom.createdAt.toISOString(),
         updatedAt: product.baseUom.updatedAt.toISOString(),
       },
@@ -237,6 +260,7 @@ export class ProductsService {
             roundingPrecision: product.purchaseUom.roundingPrecision.toString(),
             isBaseUnit: product.purchaseUom.isBaseUnit,
             isActive: product.purchaseUom.isActive,
+            coretaxUnitCode: product.purchaseUom.coretaxUnitCode,
             createdAt: product.purchaseUom.createdAt.toISOString(),
             updatedAt: product.purchaseUom.updatedAt.toISOString(),
           }
@@ -264,7 +288,7 @@ export class ProductsService {
       const existingSku = await this.productsRepo.findBySku(companyId, dto.internalReference);
       if (existingSku) {
         throw new BadRequestException(
-          `Nomor SKU/Referensi internal "${dto.internalReference}" sudah digunakan oleh produk lain dalam perusahaan ini.`,
+          `SKU/internal reference "${dto.internalReference}" is already used by another product in this company.`,
         );
       }
     }
@@ -274,7 +298,7 @@ export class ProductsService {
       const existingBarcode = await this.productsRepo.findByBarcode(companyId, dto.barcode);
       if (existingBarcode) {
         throw new BadRequestException(
-          `Kode barcode "${dto.barcode}" sudah digunakan oleh produk lain dalam perusahaan ini.`,
+          `Barcode "${dto.barcode}" is already used by another product in this company.`,
         );
       }
     }
@@ -285,7 +309,7 @@ export class ProductsService {
         where: { id: dto.categoryId, tenantId, companyId },
       });
       if (!category) {
-        throw new BadRequestException('Kategori produk tidak ditemukan dalam lingkup perusahaan aktif.');
+        throw new BadRequestException('Product category not found in the active company.');
       }
     }
 
@@ -295,7 +319,7 @@ export class ProductsService {
       include: { category: true },
     });
     if (!baseUom) {
-      throw new BadRequestException('Satuan dasar (Base UoM) tidak valid.');
+      throw new BadRequestException('Invalid base unit of measure.');
     }
 
     // 5. Validate Purchase UoM compatibility
@@ -305,15 +329,17 @@ export class ProductsService {
         include: { category: true },
       });
       if (!purchaseUom) {
-        throw new BadRequestException('Satuan beli (Purchase UoM) tidak valid.');
+        throw new BadRequestException('Invalid purchase unit of measure.');
       }
       if (purchaseUom.categoryId !== baseUom.categoryId) {
         throw new BadRequestException(
-          `Satuan beli (${purchaseUom.name}) harus berada dalam kategori satuan yang sama dengan satuan dasar (${baseUom.name} - ${baseUom.category.name}).`,
+          `The purchase unit (${purchaseUom.name}) must be in the same UoM category as the base unit (${baseUom.name} - ${baseUom.category.name}).`,
         );
       }
     }
 
+    await this.taxes.assertDefaultCode(tenantId, companyId, dto.saleTaxCodeId, 'SALE');
+    await this.taxes.assertDefaultCode(tenantId, companyId, dto.purchaseTaxCodeId, 'PURCHASE');
     const salePriceDecimal = new Prisma.Decimal(dto.salePrice !== undefined ? dto.salePrice : 0);
     const purchasePriceDecimal = new Prisma.Decimal(dto.purchasePrice !== undefined ? dto.purchasePrice : 0);
 
@@ -325,9 +351,18 @@ export class ProductsService {
       barcode: dto.barcode || null,
       description: dto.description || null,
       productType: dto.productType || 'GOODS',
+      purchasePolicy: dto.purchasePolicy || 'ORDERED',
+      trackingMethod: dto.trackingMethod || 'NONE',
+      useExpirationDate: dto.useExpirationDate ?? false,
+      expirationTimeDays: dto.expirationTimeDays ?? null,
+      useTimeDays: dto.useTimeDays ?? null,
+      removalTimeDays: dto.removalTimeDays ?? null,
+      alertTimeDays: dto.alertTimeDays ?? null,
       category: dto.categoryId ? { connect: { id: dto.categoryId } } : undefined,
       baseUom: { connect: { id: dto.baseUomId } },
       purchaseUom: dto.purchaseUomId ? { connect: { id: dto.purchaseUomId } } : undefined,
+      saleTaxCode: dto.saleTaxCodeId ? { connect: { id: dto.saleTaxCodeId } } : undefined,
+      purchaseTaxCode: dto.purchaseTaxCodeId ? { connect: { id: dto.purchaseTaxCodeId } } : undefined,
       salePrice: salePriceDecimal,
       purchasePrice: purchasePriceDecimal,
       currencyCode: dto.currencyCode || 'IDR',
@@ -371,7 +406,7 @@ export class ProductsService {
     const existing = await this.productsRepo.findById(tenantId, companyId, id);
 
     if (!existing) {
-      throw new NotFoundException('Data produk tidak ditemukan.');
+      throw new NotFoundException('Product not found.');
     }
 
     // Check SKU uniqueness
@@ -380,7 +415,7 @@ export class ProductsService {
         const dupSku = await this.productsRepo.findBySku(companyId, dto.internalReference, id);
         if (dupSku) {
           throw new BadRequestException(
-            `Nomor SKU/Referensi "${dto.internalReference}" sudah digunakan oleh produk lain.`,
+            `SKU/reference "${dto.internalReference}" is already used by another product.`,
           );
         }
       }
@@ -391,7 +426,7 @@ export class ProductsService {
       if (dto.barcode !== null) {
         const dupBarcode = await this.productsRepo.findByBarcode(companyId, dto.barcode, id);
         if (dupBarcode) {
-          throw new BadRequestException(`Barcode "${dto.barcode}" sudah digunakan oleh produk lain.`);
+          throw new BadRequestException(`Barcode "${dto.barcode}" is already used by another product.`);
         }
       }
     }
@@ -402,7 +437,7 @@ export class ProductsService {
         where: { id: dto.categoryId, tenantId, companyId },
       });
       if (!category) {
-        throw new BadRequestException('Kategori produk tidak ditemukan dalam perusahaan aktif.');
+        throw new BadRequestException('Product category not found in the active company.');
       }
     }
 
@@ -415,7 +450,7 @@ export class ProductsService {
       where: { id: targetBaseUomId, tenantId },
     });
     if (!baseUom) {
-      throw new BadRequestException('Satuan dasar (Base UoM) tidak valid.');
+      throw new BadRequestException('Invalid base unit of measure.');
     }
 
     if (targetPurchaseUomId) {
@@ -423,11 +458,11 @@ export class ProductsService {
         where: { id: targetPurchaseUomId, tenantId },
       });
       if (!purchaseUom) {
-        throw new BadRequestException('Satuan beli (Purchase UoM) tidak valid.');
+        throw new BadRequestException('Invalid purchase unit of measure.');
       }
       if (purchaseUom.categoryId !== baseUom.categoryId) {
         throw new BadRequestException(
-          'Satuan beli harus berada dalam kategori satuan yang sama dengan satuan dasar.',
+          'The purchase unit must be in the same UoM category as the base unit.',
         );
       }
     }
@@ -441,6 +476,13 @@ export class ProductsService {
     if (dto.barcode !== undefined) updateData.barcode = dto.barcode;
     if (dto.description !== undefined) updateData.description = dto.description;
     if (dto.productType !== undefined) updateData.productType = dto.productType;
+    if (dto.purchasePolicy !== undefined) updateData.purchasePolicy = dto.purchasePolicy;
+    if (dto.trackingMethod !== undefined) updateData.trackingMethod = dto.trackingMethod;
+    if (dto.useExpirationDate !== undefined) updateData.useExpirationDate = dto.useExpirationDate;
+    if (dto.expirationTimeDays !== undefined) updateData.expirationTimeDays = dto.expirationTimeDays;
+    if (dto.useTimeDays !== undefined) updateData.useTimeDays = dto.useTimeDays;
+    if (dto.removalTimeDays !== undefined) updateData.removalTimeDays = dto.removalTimeDays;
+    if (dto.alertTimeDays !== undefined) updateData.alertTimeDays = dto.alertTimeDays;
     if (dto.categoryId !== undefined) {
       updateData.category = dto.categoryId ? { connect: { id: dto.categoryId } } : { disconnect: true };
     }
@@ -454,6 +496,14 @@ export class ProductsService {
     }
     if (dto.salePrice !== undefined) {
       updateData.salePrice = new Prisma.Decimal(dto.salePrice);
+    }
+    if (dto.saleTaxCodeId !== undefined) {
+      await this.taxes.assertDefaultCode(tenantId, companyId, dto.saleTaxCodeId, 'SALE');
+      updateData.saleTaxCode = dto.saleTaxCodeId ? { connect: { id: dto.saleTaxCodeId } } : { disconnect: true };
+    }
+    if (dto.purchaseTaxCodeId !== undefined) {
+      await this.taxes.assertDefaultCode(tenantId, companyId, dto.purchaseTaxCodeId, 'PURCHASE');
+      updateData.purchaseTaxCode = dto.purchaseTaxCodeId ? { connect: { id: dto.purchaseTaxCodeId } } : { disconnect: true };
     }
     if (dto.purchasePrice !== undefined) {
       updateData.purchasePrice = new Prisma.Decimal(dto.purchasePrice);
@@ -492,7 +542,7 @@ export class ProductsService {
     const product = await this.productsRepo.findById(tenantId, companyId, id);
 
     if (!product) {
-      throw new NotFoundException('Data produk tidak ditemukan.');
+      throw new NotFoundException('Product not found.');
     }
 
     await this.productsRepo.setActiveState(id, false, userId);
@@ -509,7 +559,7 @@ export class ProductsService {
 
     return {
       success: true,
-      message: `Produk "${product.name}" berhasil diarsipkan.`,
+      message: `Product "${product.name}" archived.`,
     };
   }
 
@@ -527,7 +577,7 @@ export class ProductsService {
     const product = await this.productsRepo.findById(tenantId, companyId, id);
 
     if (!product) {
-      throw new NotFoundException('Data produk tidak ditemukan.');
+      throw new NotFoundException('Product not found.');
     }
 
     await this.productsRepo.setActiveState(id, true, userId);
@@ -544,7 +594,7 @@ export class ProductsService {
 
     return {
       success: true,
-      message: `Produk "${product.name}" berhasil dipulihkan dari arsip.`,
+      message: `Product "${product.name}" restored.`,
     };
   }
 }

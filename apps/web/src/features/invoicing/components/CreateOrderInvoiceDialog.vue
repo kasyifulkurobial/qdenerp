@@ -52,7 +52,7 @@ async function submit() {
     emit('update:modelValue', false);
     nav.editInvoice(res.invoice);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membuat draf';
+    error.value = err instanceof Error ? err.message : 'The draft could not be created';
   } finally {
     saving.value = false;
   }
@@ -62,13 +62,13 @@ async function submit() {
 <template>
   <v-dialog :model-value="modelValue" max-width="500" persistent @update:model-value="emit('update:modelValue', $event)">
     <v-card class="dialog-card" rounded="lg">
-      <v-card-title class="dialog-title">{{ kind === 'sales' ? 'Buat Faktur dari Pesanan' : 'Buat Tagihan dari Pesanan' }}</v-card-title>
+      <v-card-title class="dialog-title">{{ kind === 'sales' ? 'Create invoice from order' : 'Create vendor bill from order' }}</v-card-title>
       <v-card-text>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
         <v-radio-group v-if="kind === 'sales'" v-model="invoiceKind" density="compact" hide-details class="mb-2">
-          <v-radio value="REGULAR" label="Faktur reguler (sisa kuantitas, uang muka diposting dipotong otomatis)" />
-          <v-radio value="DOWN_PAYMENT_PERCENT" label="Uang muka — persentase dari total pesanan" />
-          <v-radio value="DOWN_PAYMENT_FIXED" label="Uang muka — nominal tetap" />
+          <v-radio value="REGULAR" label="Regular invoice (remaining quantities, posted down payments are deducted automatically)" />
+          <v-radio value="DOWN_PAYMENT_PERCENT" label="Down payment: percentage of the order total" />
+          <v-radio value="DOWN_PAYMENT_FIXED" label="Down payment: fixed amount" />
         </v-radio-group>
 
         <v-text-field
@@ -78,10 +78,10 @@ async function submit() {
           min="0.01"
           max="100"
           suffix="%"
-          label="Persentase"
+          label="Percentage"
           density="comfortable"
           variant="outlined"
-          :hint="`Total pesanan ${formatIdr(orderTotal)} → uang muka ${formatIdr(preview)}`"
+          :hint="`Order total ${formatIdr(orderTotal)} → down payment ${formatIdr(preview)}`"
           persistent-hint
         />
         <v-text-field
@@ -90,10 +90,10 @@ async function submit() {
           type="number"
           min="0.01"
           prefix="Rp"
-          label="Nominal uang muka"
+          label="Down payment amount"
           density="comfortable"
           variant="outlined"
-          :hint="`Total pesanan ${formatIdr(orderTotal)}`"
+          :hint="`Order total ${formatIdr(orderTotal)}`"
           persistent-hint
         />
 
@@ -101,20 +101,20 @@ async function submit() {
           v-if="kind === 'purchase' || invoiceKind === 'REGULAR'"
           v-model="basis"
           :items="[
-            { value: 'ORDERED', title: 'Kuantitas dipesan' },
-            ...(inventoryInstalled ? [{ value: 'SHIPPED', title: kind === 'sales' ? 'Kuantitas yang sudah dikirim (Inventory)' : 'Kuantitas yang sudah diterima (Inventory)' }] : []),
+            { value: 'ORDERED', title: 'Ordered quantity' },
+            ...(inventoryInstalled ? [{ value: 'SHIPPED', title: kind === 'sales' ? 'Delivered quantity (Inventory)' : 'Received quantity (Inventory)' }] : []),
           ]"
-          label="Dasar penagihan"
+          label="Invoicing basis"
           density="comfortable"
           variant="outlined"
           class="mt-2"
         />
-        <p class="hint">Draf dibuat untuk ditinjau dan tidak langsung diposting. Kuantitas yang sudah ditagih tidak akan ditagih ulang.</p>
+        <p class="hint">A draft is created for review and is not posted right away. Quantities already invoiced are not invoiced again.</p>
       </v-card-text>
       <v-card-actions class="dialog-actions">
         <v-spacer />
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="emit('update:modelValue', false)">Batal</v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" :loading="saving" @click="submit">Buat Draf</v-btn>
+        <v-btn variant="text" class="text-none" :disabled="saving" @click="emit('update:modelValue', false)">Discard</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" :loading="saving" @click="submit">Create draft</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

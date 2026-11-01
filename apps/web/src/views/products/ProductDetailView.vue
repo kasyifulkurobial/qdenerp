@@ -6,16 +6,17 @@ import { useProductsStore } from '@/stores/products';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import ProductArchiveModal from './ProductArchiveModal.vue';
-import PageHeader from '@/components/common/PageHeader.vue';
+import ProductPackagingSection from './ProductPackagingSection.vue';
+import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
-import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import { useTabNavigation } from '@/composables/useTabNavigation';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useProductStockButtons } from '@/features/inventory/composables/useInventorySmartButtons';
 import { usePosOrdersButton } from '@/features/pos/composables/usePosSmartButtons';
 import { useRelatedButtons } from '@/composables/useRelatedButtons';
 import { variantsApi } from '@/features/products/variants.service';
+import { purchaseApiService } from '@/features/purchase/api/purchase.service';
 
 const route = useRoute();
 const productsStore = useProductsStore();
@@ -40,38 +41,70 @@ const stockButtons = useProductStockButtons(
 // POS orders containing this product (inert when POS is not installed)
 const posButtons = usePosOrdersButton('product', computed(() => product.value?.id));
 const variantButtons = useRelatedButtons('products', 'products.read', computed(() => product.value?.id), (id) => variantsApi.getVariantInfo(id), (d, id) =>
-  d?.templateId ? [{ id: `product-variants-${id}`, icon: 'mdi-shape-plus-outline', label: `Varian ${d.templateName ?? ''}`.trim(), count: d.siblingCount, tooltip: d.values.join(', '), to: `/products/templates/${d.templateId}` }] : [],
+  d?.templateId
+    ? [
+        {
+          id: `product-variants-${id}`,
+          icon: 'mdi-shape-plus-outline',
+          label: `${d.templateName ?? ''} variants`.trim(),
+          count: d.siblingCount,
+          tooltip: d.values.join(', '),
+          onClick: () => open(`/products/templates/${d.templateId}`, d.templateName || 'Template', 'mdi-shape-plus-outline', 'template', d.templateId!),
+        },
+      ]
+    : [],
 );
+// Vendor prices of a purchasable product, opened as the price list filtered to this product
+const openPurchase = useTabNavigation('purchase');
+const pricelistButtons = useRelatedButtons(
+  'purchase',
+  'purchase.pricelists.manage',
+  computed(() => (product.value?.canBePurchased ? product.value.id : undefined)),
+  (id) => purchaseApiService.getPricelists({ productId: id }),
+  (d, id) => [
+    {
+      id: `product-pricelists-${id}`,
+      icon: 'mdi-tag-multiple-outline',
+      label: 'Vendor Prices',
+      count: d ? d.length : null,
+      onClick: () => openPurchase(`/purchase/pricelists?productId=${id}`, 'Vendor Pricelists', 'mdi-tag-multiple-outline', 'pricelists', `productId=${id}`),
+    },
+  ],
+);
+
 
 const smartButtons = computed<SmartButtonItem[]>(() => {
   if (!product.value) return [];
-  const items: SmartButtonItem[] = [];
-  if (product.value.canBeSold) {
-    items.push({
-      id: 'sales-orders',
-      label: 'Pesanan Penjualan',
-      icon: 'mdi-cart-outline',
-      targetPath: `/sales/orders`,
+  const list = [...stockButtons.value, ...pricelistButtons.value, ...variantButtons.value, ...posButtons.value];
+  if (product.value.productType === 'GOODS' && product.value.trackingMethod && product.value.trackingMethod !== 'NONE') {
+    list.push({
+      id: `lots-${product.value.id}`,
+      icon: 'mdi-barcode-scan',
+      label: 'Lots / Serials',
+      to: { path: '/inventory/lots', query: { productId: product.value.id } },
+      module: 'inventory',
     });
   }
-  if (product.value.canBePurchased) {
-    items.push({
-      id: 'purchase-orders',
-      label: 'Pesanan Pembelian',
-      icon: 'mdi-truck-outline',
-      targetPath: `/purchase/orders`,
-    });
-    items.push({
-      id: 'vendor-pricelists',
-      label: 'Harga Vendor',
-      icon: 'mdi-tag-multiple-outline',
-      targetPath: `/purchase/pricelists`,
-    });
+  return list;
+});
+
+const ACTIVE_TONE = { label: 'Active', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' };
+const ARCHIVED_TONE = { label: 'Archived', color: 'var(--erp-text-secondary)', bg: 'var(--erp-disabled-bg)' };
+
+// avoid-ai-design-ignore-file: K7 (the page has no own controls; RecordHeader renders and styles the buttons)
+const actions = computed<RecordAction[]>(() => {
+  const p = product.value;
+  if (!p) return [];
+  const list: RecordAction[] = [];
+  if (canUpdate.value) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: openEditForm });
+  if (canArchive.value) {
+    list.push(
+      p.isActive
+        ? { id: 'archive', label: 'Archive', icon: 'mdi-archive-arrow-down-outline', danger: true, onClick: () => (isArchiveModalOpen.value = true) }
+        : { id: 'restore', label: 'Restore', icon: 'mdi-restore', onClick: () => (isArchiveModalOpen.value = true) },
+    );
   }
-  items.push(...stockButtons.value);
-  items.push(...variantButtons.value);
-  items.push(...posButtons.value);
-  return items;
+  return list;
 });
 
 async function loadProduct() {
@@ -92,24 +125,24 @@ watch(productId, () => {
 });
 
 function goBack() {
-  open('/products', 'Semua Produk', 'mdi-package-variant-closed', 'all');
+  open('/products', 'Products', 'mdi-package-variant-closed', 'all');
 }
 
 function openEditForm() {
-  open(`/products/${productId.value}/edit`, `Ubah ${product.value?.name || 'Produk'}`, 'mdi-pencil-box-outline', 'product-edit', productId.value);
+  open(`/products/${productId.value}/edit`, `Edit ${product.value?.name || 'product'}`, 'mdi-pencil-box-outline', 'product-edit', productId.value);
 }
 
-const formatDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID');
+const formatDateTime = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 
 const headerSubtitle = computed(() => {
   const p = product.value;
   if (!p) return '';
-  return [p.internalReference, p.productType === 'GOODS' ? 'Barang' : 'Jasa', p.category?.name].filter(Boolean).join(' · ');
+  return [p.internalReference, p.productType === 'GOODS' ? 'Goods' : 'Service', p.category?.name].filter(Boolean).join(' · ');
 });
 
 const categoryLabel = computed(() => {
   const c = product.value?.category;
-  if (!c) return 'Tanpa kategori';
+  if (!c) return 'No category';
   return c.code ? `${c.name} (${c.code})` : c.name;
 });
 
@@ -131,95 +164,131 @@ onMounted(() => {
     <div v-else-if="!product" class="wp-card">
       <EmptyState
         icon="mdi-alert-circle-outline"
-        title="Produk tidak ditemukan"
-        description="Produk ini tidak ada atau sudah dihapus."
-        action-label="Kembali ke daftar produk"
+        title="Product not found"
+        description="This product does not exist or was deleted."
+        action-label="Back to products"
         action-icon="mdi-arrow-left"
         @action="goBack"
       />
     </div>
 
     <template v-else>
-      <PageHeader :title="product.name" :subtitle="headerSubtitle">
-        <template #actions>
-          <v-btn v-if="canUpdate" variant="outlined" color="primary" class="text-none" prepend-icon="mdi-pencil-outline" @click="openEditForm">Ubah</v-btn>
-          <v-btn
-            v-if="canArchive"
-            variant="text"
-            :color="product.isActive ? 'error' : 'primary'"
-            class="text-none"
-            :prepend-icon="product.isActive ? 'mdi-archive-arrow-down-outline' : 'mdi-restore'"
-            @click="isArchiveModalOpen = true"
-          >
-            {{ product.isActive ? 'Arsipkan' : 'Pulihkan' }}
-          </v-btn>
-        </template>
-      </PageHeader>
-
-      <div class="record-status mb-4">
-        <ErpStatusChip :status="product.isActive ? 'active' : 'archived'" />
-      </div>
-
-      <RecordSmartButtons :items="smartButtons" class="mb-4" />
+      <RecordHeader
+        :title="product.name"
+        :subtitle="headerSubtitle"
+        :status="product.isActive ? ACTIVE_TONE : ARCHIVED_TONE"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+      />
 
       <article class="wp-card">
         <section class="wp-doc-section">
-          <h2 class="wp-doc-section-title">Identitas</h2>
+          <h2 class="wp-doc-section-title">Identity</h2>
           <dl class="wp-facts">
-            <div><dt>Nama produk</dt><dd>{{ product.name }}</dd></div>
-            <div><dt>Tipe</dt><dd>{{ product.productType === 'GOODS' ? 'Barang (dengan stok)' : 'Jasa' }}</dd></div>
-            <div><dt>SKU / referensi internal</dt><dd>{{ product.internalReference || '—' }}</dd></div>
+            <div><dt>Product name</dt><dd>{{ product.name }}</dd></div>
+            <div><dt>Type</dt><dd>{{ product.productType === 'GOODS' ? 'Goods (stocked)' : 'Service' }}</dd></div>
+            <div><dt>SKU / internal reference</dt><dd>{{ product.internalReference || '—' }}</dd></div>
             <div><dt>Barcode / EAN</dt><dd>{{ product.barcode || '—' }}</dd></div>
-            <div><dt>Kategori</dt><dd>{{ categoryLabel }}</dd></div>
+            <div><dt>Category</dt><dd>{{ categoryLabel }}</dd></div>
           </dl>
         </section>
 
         <section class="wp-doc-section">
-          <h2 class="wp-doc-section-title">Harga dan penggunaan</h2>
+          <h2 class="wp-doc-section-title">Prices and use</h2>
           <dl class="wp-facts">
             <div>
-              <dt>Harga jual acuan</dt>
+              <dt>Reference sales price</dt>
               <dd>{{ productsStore.formatIDR(product.salePrice) }} <span class="wp-muted">per {{ product.baseUomSymbol }}</span></dd>
             </div>
             <div>
-              <dt>Harga beli acuan</dt>
+              <dt>Reference purchase price</dt>
               <dd>{{ productsStore.formatIDR(product.purchasePrice) }} <span class="wp-muted">per {{ product.purchaseUomSymbol || product.baseUomSymbol }}</span></dd>
             </div>
-            <div><dt>Mata uang</dt><dd>{{ product.currencyCode }}</dd></div>
-            <div><dt>Penjualan</dt><dd>{{ product.canBeSold ? 'Dapat dijual' : 'Tidak dijual' }}</dd></div>
-            <div><dt>Pembelian</dt><dd>{{ product.canBePurchased ? 'Dapat dibeli' : 'Tidak dibeli' }}</dd></div>
+            <div><dt>Currency</dt><dd>{{ product.currencyCode }}</dd></div>
+            <div><dt>Sales</dt><dd>{{ product.canBeSold ? 'Can be sold' : 'Not sold' }}</dd></div>
+            <div><dt>Purchase</dt><dd>{{ product.canBePurchased ? 'Can be purchased' : 'Not purchased' }}</dd></div>
+            <div v-if="product.canBePurchased && product.productType === 'GOODS'">
+              <dt>Purchase billing policy</dt>
+              <dd>{{ product.purchasePolicy === 'RECEIVED' ? 'On received quantities' : 'On ordered quantities' }}</dd>
+            </div>
           </dl>
         </section>
 
-        <section class="wp-doc-section">
-          <h2 class="wp-doc-section-title">Satuan</h2>
+
+        <section v-if="product.productType === 'GOODS'" class="wp-doc-section">
+          <h2 class="wp-doc-section-title">Inventory Tracking & Shelf-Life</h2>
           <dl class="wp-facts">
-            <div><dt>Satuan dasar</dt><dd>{{ product.baseUomName }} ({{ product.baseUomSymbol }})</dd></div>
-            <div><dt>Kategori satuan</dt><dd>{{ product.baseUom?.categoryName || '—' }}</dd></div>
             <div>
-              <dt>Satuan pembelian</dt>
+              <dt>Tracking method</dt>
+              <dd>
+                {{
+                  product.trackingMethod === 'SERIAL'
+                    ? 'By Unique Serial Number'
+                    : product.trackingMethod === 'LOT'
+                    ? 'By Unique Lots'
+                    : 'No Tracking'
+                }}
+              </dd>
+            </div>
+            <template v-if="product.trackingMethod && product.trackingMethod !== 'NONE'">
+              <div>
+                <dt>Expiration tracking</dt>
+                <dd>{{ product.useExpirationDate ? 'Enabled' : 'Disabled' }}</dd>
+              </div>
+              <div v-if="product.useExpirationDate">
+                <dt>Expiration time</dt>
+                <dd>{{ product.expirationTimeDays ? `${product.expirationTimeDays} days` : '—' }}</dd>
+              </div>
+              <div v-if="product.useExpirationDate">
+                <dt>Best before time</dt>
+                <dd>{{ product.useTimeDays ? `${product.useTimeDays} days` : '—' }}</dd>
+              </div>
+              <div v-if="product.useExpirationDate">
+                <dt>Removal time</dt>
+                <dd>{{ product.removalTimeDays ? `${product.removalTimeDays} days` : '—' }}</dd>
+              </div>
+              <div v-if="product.useExpirationDate">
+                <dt>Alert time</dt>
+                <dd>{{ product.alertTimeDays ? `${product.alertTimeDays} days` : '—' }}</dd>
+              </div>
+            </template>
+          </dl>
+        </section>
+        <section class="wp-doc-section">
+          <h2 class="wp-doc-section-title">Units</h2>
+          <dl class="wp-facts">
+            <div><dt>Base unit</dt><dd>{{ product.baseUomName }} ({{ product.baseUomSymbol }})</dd></div>
+            <div><dt>Unit category</dt><dd>{{ product.baseUom?.categoryName || '—' }}</dd></div>
+            <div>
+              <dt>Purchase unit</dt>
               <dd v-if="product.purchaseUom">{{ product.purchaseUom.name }} ({{ product.purchaseUom.symbol }})</dd>
-              <dd v-else>Sama dengan satuan dasar ({{ product.baseUomSymbol }})</dd>
+              <dd v-else>Same as the base unit ({{ product.baseUomSymbol }})</dd>
             </div>
             <div v-if="purchaseRatio !== null && product.purchaseUom">
-              <dt>Rasio konversi</dt>
+              <dt>Conversion ratio</dt>
               <dd>1 {{ product.purchaseUom.symbol }} = {{ purchaseRatio }} {{ product.baseUomSymbol }}</dd>
             </div>
           </dl>
         </section>
 
+        <ProductPackagingSection
+          v-if="product.productType === 'GOODS'"
+          :product-id="product.id"
+          :base-uom-symbol="product.baseUomSymbol"
+          :readonly="!canUpdate"
+        />
+
         <section class="wp-doc-section">
-          <h2 class="wp-doc-section-title">Deskripsi</h2>
+          <h2 class="wp-doc-section-title">Description</h2>
           <p v-if="product.description" class="description">{{ product.description }}</p>
-          <p v-else class="wp-hint">Belum ada deskripsi atau spesifikasi.</p>
+          <p v-else class="wp-hint">No description or specification yet.</p>
         </section>
 
         <section class="wp-doc-section">
-          <h2 class="wp-doc-section-title">Informasi sistem</h2>
+          <h2 class="wp-doc-section-title">System information</h2>
           <dl class="wp-facts">
-            <div><dt>Dibuat</dt><dd>{{ formatDateTime(product.createdAt) }}</dd></div>
-            <div><dt>Terakhir diperbarui</dt><dd>{{ formatDateTime(product.updatedAt) }}</dd></div>
-            <div><dt>ID produk</dt><dd class="system-id">{{ product.id }}</dd></div>
+            <div><dt>Created</dt><dd>{{ formatDateTime(product.createdAt) }}</dd></div>
+            <div><dt>Last updated</dt><dd>{{ formatDateTime(product.updatedAt) }}</dd></div>
           </dl>
         </section>
       </article>
@@ -236,11 +305,12 @@ onMounted(() => {
 
 <style scoped>
 .product-detail {
+  width: 100%;
   padding: 20px var(--erp-page-pad);
 }
 
 .product-detail > * {
-  max-width: 1120px;
+  width: 100%;
 }
 
 .description {

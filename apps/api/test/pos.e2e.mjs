@@ -324,7 +324,7 @@ test('Nusa ERP — Point of Sale E2E (Phase 13)', async (t) => {
     const key = randomUUID();
     const r = await api('POST', '/pos/orders', { ...A(), body: { idempotencyKey: key, sessionId: ctx.session, lines: [{ productId: ctx.roti, quantity: 100 }], payments: [cash(1000000)] } });
     assert.equal(r.status, 400);
-    assert.match(r.data.message, /Stok tidak mencukupi/);
+    assert.match(r.data.message, /Insufficient stock/);
     assert.equal(await prisma.posOrder.count({ where: { idempotencyKey: key } }), 0, 'no order left behind');
     assert.equal((await api('GET', `/pos/orders/by-key/${key}`, A())).status, 404);
   });

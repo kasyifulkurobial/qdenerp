@@ -14,3 +14,17 @@ export function useTabNavigation(moduleId: string) {
     router.push(path);
   };
 }
+
+/**
+ * Leaves a page the way it was entered: back to the previous breadcrumb of the active tab, or `fallback` when the
+ * page is the tab's first step (opened from a menu or a URL).
+ */
+export function useTabBack() {
+  const router = useRouter();
+  const workspace = useWorkspaceStore();
+  return function back(fallback: () => void) {
+    const tab = workspace.getActiveTab();
+    if (!tab.trail.length) return fallback();
+    router.push(workspace.backTo(tab.trail.length - 1).path);
+  };
+}

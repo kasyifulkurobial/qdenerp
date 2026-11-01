@@ -2,7 +2,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PageResult, PosOverviewDto, PosPaymentDto, PosReportDto } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { PdfService } from '../../common/pdf/pdf.service';
+import { CompanyProfileService } from '../../core/companies/company-profile.service';
+import { PdfService, taxRowsFor } from '../../common/pdf/pdf.service';
 import { ZERO } from '../invoicing/invoicing.constants';
 import { utcTimestamp } from '../accounting/accounting.constants';
 import { PosActor } from './pos-access';
@@ -25,6 +26,7 @@ export class PosReportsService {
     private readonly pdf: PdfService,
     private readonly config: PosConfigService,
     private readonly orders: PosOrdersService,
+    private readonly companyProfile: CompanyProfileService,
   ) {}
 
   async overview(actor: PosActor): Promise<PosOverviewDto> {
@@ -33,14 +35,15 @@ export class PosReportsService {
     const [sales, openSessions, pending, registers] = await Promise.all([
       this.prisma.posOrder.aggregate({
         where: { ...scope, status: { in: [...SETTLED_STATUSES] }, completedAt: { gte: localDayStart(today), lt: localDayStart(addDays(today, 1)) } },
-        _sum: { totalAmount: true },
+        _sum: { totalAmount: true, taxTotal: true },
         _count: { _all: true },
       }),
       this.prisma.posSession.count({ where: { ...scope, status: { in: ['OPEN', 'CLOSING'] } } }),
       this.prisma.posOrder.count({ where: { ...scope, status: 'DRAFT' } }),
       this.config.registers(actor, false),
     ]);
-    return { todayNetSales: d2(sales._sum.totalAmount), todayOrders: sales._count._all, openSessions, pendingVerifications: pending, registers };
+    // Net sales exclude PPN (collected for the state)
+    return { todayNetSales: untaxed(sales._sum), todayOrders: sales._count._all, openSessions, pendingVerifications: pending, registers };
   }
 
   async payments(actor: PosActor, q: QueryPaymentsDto): Promise<PageResult<PosPaymentDto>> {
@@ -83,28 +86,29 @@ export class PosReportsService {
     const refundRegister = q.registerId ? Prisma.sql`AND o."registerId" = ${q.registerId}` : Prisma.empty;
 
     const [totals, refunds, byRegister, byCashier, byProduct, byMethod, salesByDay, refundsByDay, sessions, registers, users] = await Promise.all([
-      this.prisma.posOrder.aggregate({ where: orderWhere, _sum: { subtotal: true, discountTotal: true, totalAmount: true }, _count: { _all: true } }),
-      this.prisma.posRefund.aggregate({ where: refundWhere, _sum: { amount: true } }),
-      this.prisma.posOrder.groupBy({ by: ['registerId'], where: orderWhere, _sum: { totalAmount: true }, _count: { _all: true } }),
-      this.prisma.posOrder.groupBy({ by: ['createdById'], where: orderWhere, _sum: { totalAmount: true }, _count: { _all: true } }),
+      this.prisma.posOrder.aggregate({ where: orderWhere, _sum: { subtotal: true, discountTotal: true, totalAmount: true, taxTotal: true }, _count: { _all: true } }),
+      this.prisma.posRefund.aggregate({ where: refundWhere, _sum: { amount: true, taxAmount: true } }),
+      this.prisma.posOrder.groupBy({ by: ['registerId'], where: orderWhere, _sum: { totalAmount: true, taxTotal: true }, _count: { _all: true } }),
+      this.prisma.posOrder.groupBy({ by: ['createdById'], where: orderWhere, _sum: { totalAmount: true, taxTotal: true }, _count: { _all: true } }),
+      // Grouped by tax inclusion too, so the untaxed amount can be derived (included prices contain the PPN)
       this.prisma.posOrderLine.groupBy({
-        by: ['productId', 'productNameSnapshot'],
+        by: ['productId', 'productNameSnapshot', 'taxPriceIncluded'],
         where: { order: orderWhere },
-        _sum: { quantity: true, refundedQuantity: true, totalAmount: true },
+        _sum: { quantity: true, refundedQuantity: true, totalAmount: true, taxAmount: true },
         orderBy: { _sum: { totalAmount: 'desc' } },
-        take: 50,
+        take: 100,
       }),
       this.prisma.posPayment.groupBy({ by: ['methodName', 'methodType'], where: { verificationStatus: 'VERIFIED', order: orderWhere }, _sum: { amount: true }, orderBy: { methodName: 'asc' } }),
       // Local business day of completion (stored UTC → Asia/Jakarta)
       this.prisma.$queryRaw<Array<{ day: string; n: bigint; net: Prisma.Decimal }>>`
-        SELECT to_char((o."completedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${BUSINESS_TZ}, 'YYYY-MM-DD') AS day, COUNT(*)::bigint AS n, SUM(o."totalAmount") AS net
+        SELECT to_char((o."completedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${BUSINESS_TZ}, 'YYYY-MM-DD') AS day, COUNT(*)::bigint AS n, SUM(o."totalAmount" - o."taxTotal") AS net
         FROM mod_pos_orders o
         WHERE o."companyId" = ${actor.companyId} AND o."tenantId" = ${actor.tenantId}
           AND o.status::text IN ('COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED')
           AND o."completedAt" >= ${utcTimestamp(from)} AND o."completedAt" < ${utcTimestamp(to)} ${register}
         GROUP BY 1 ORDER BY 1`,
       this.prisma.$queryRaw<Array<{ day: string; amount: Prisma.Decimal }>>`
-        SELECT to_char((r."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${BUSINESS_TZ}, 'YYYY-MM-DD') AS day, SUM(r.amount) AS amount
+        SELECT to_char((r."createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${BUSINESS_TZ}, 'YYYY-MM-DD') AS day, SUM(r.amount - r."taxAmount") AS amount
         FROM mod_pos_refunds r JOIN mod_pos_orders o ON o.id = r."orderId"
         WHERE r."companyId" = ${actor.companyId} AND r."tenantId" = ${actor.tenantId}
           AND r."createdAt" >= ${utcTimestamp(from)} AND r."createdAt" < ${utcTimestamp(to)} ${refundRegister}
@@ -118,8 +122,17 @@ export class PosReportsService {
       this.prisma.user.findMany({ where: { tenantId: actor.tenantId }, select: { id: true, fullName: true } }),
     ]);
 
-    const net = totals._sum.totalAmount ?? ZERO;
-    const refundTotal = refunds._sum.amount ?? ZERO;
+    const net = (totals._sum.totalAmount ?? ZERO).sub(totals._sum.taxTotal ?? ZERO);
+    const refundTotal = (refunds._sum.amount ?? ZERO).sub(refunds._sum.taxAmount ?? ZERO);
+    const taxes = (totals._sum.taxTotal ?? ZERO).sub(refunds._sum.taxAmount ?? ZERO);
+    const products = new Map<string, { productId: string; productName: string; quantity: Prisma.Decimal; refundedQuantity: Prisma.Decimal; net: Prisma.Decimal }>();
+    for (const r of byProduct) {
+      const p = products.get(r.productId) ?? { productId: r.productId, productName: r.productNameSnapshot, quantity: ZERO, refundedQuantity: ZERO, net: ZERO };
+      p.quantity = p.quantity.add(r._sum.quantity ?? ZERO);
+      p.refundedQuantity = p.refundedQuantity.add(r._sum.refundedQuantity ?? ZERO);
+      p.net = p.net.add((r._sum.totalAmount ?? ZERO).sub(r.taxPriceIncluded ? (r._sum.taxAmount ?? ZERO) : ZERO));
+      products.set(r.productId, p);
+    }
     const days = new Map<string, { day: string; orderCount: number; netSales: Prisma.Decimal; refunds: Prisma.Decimal }>();
     for (const r of salesByDay) days.set(r.day, { day: r.day, orderCount: Number(r.n), netSales: new Prisma.Decimal(r.net ?? 0), refunds: ZERO });
     for (const r of refundsByDay) {
@@ -136,21 +149,19 @@ export class PosReportsService {
         grossSales: d2(totals._sum.subtotal),
         discounts: d2(totals._sum.discountTotal),
         netSales: net.toFixed(2),
+        taxes: taxes.toFixed(2),
         refunds: refundTotal.toFixed(2),
         netAfterRefunds: net.sub(refundTotal).toFixed(2),
       },
       byDay: Array.from(days.values())
         .sort((a, b) => a.day.localeCompare(b.day))
         .map((d) => ({ day: d.day, orderCount: d.orderCount, netSales: d.netSales.toFixed(2), refunds: d.refunds.toFixed(2) })),
-      byRegister: byRegister.map((r) => ({ registerId: r.registerId, registerName: registers.find((x) => x.id === r.registerId)?.name ?? '—', orderCount: r._count._all, netSales: d2(r._sum.totalAmount) })),
-      byCashier: byCashier.map((r) => ({ userId: r.createdById, cashierName: users.find((u) => u.id === r.createdById)?.fullName ?? 'Tidak diketahui', orderCount: r._count._all, netSales: d2(r._sum.totalAmount) })),
-      byProduct: byProduct.map((r) => ({
-        productId: r.productId,
-        productName: r.productNameSnapshot,
-        quantity: (r._sum.quantity ?? ZERO).toFixed(4),
-        refundedQuantity: (r._sum.refundedQuantity ?? ZERO).toFixed(4),
-        netSales: d2(r._sum.totalAmount),
-      })),
+      byRegister: byRegister.map((r) => ({ registerId: r.registerId, registerName: registers.find((x) => x.id === r.registerId)?.name ?? '—', orderCount: r._count._all, netSales: untaxed(r._sum) })),
+      byCashier: byCashier.map((r) => ({ userId: r.createdById, cashierName: users.find((u) => u.id === r.createdById)?.fullName ?? 'Unknown', orderCount: r._count._all, netSales: untaxed(r._sum) })),
+      byProduct: Array.from(products.values())
+        .sort((a, b) => b.net.comparedTo(a.net))
+        .slice(0, 50)
+        .map((p) => ({ productId: p.productId, productName: p.productName, quantity: p.quantity.toFixed(4), refundedQuantity: p.refundedQuantity.toFixed(4), netSales: p.net.toFixed(2) })),
       byPaymentMethod: byMethod.map((m) => ({ methodName: m.methodName, methodType: m.methodType, amount: d2(m._sum.amount) })),
       sessions: sessions.map((s) => ({
         sessionId: s.id,
@@ -181,9 +192,9 @@ export class PosReportsService {
   /** A4 receipt from the stored snapshot through the shared PDF service; not a tax invoice. */
   async receiptPdf(actor: PosActor, orderId: string): Promise<{ buffer: Buffer; filename: string }> {
     const o = await this.orders.get(actor, orderId);
-    if (!o.orderNumber) throw new NotFoundException('Struk hanya tersedia untuk transaksi yang sudah selesai');
-    // Company has no address fields yet; nothing is invented on the receipt
-    const company = await this.prisma.company.findUniqueOrThrow({ where: { id: actor.companyId }, select: { name: true, code: true } });
+    if (!o.orderNumber) throw new NotFoundException('A receipt is available only for completed orders');
+    const c = await this.companyProfile.documentHeader(actor.tenantId, actor.companyId);
+    const company = { name: c.name, code: c.code, address: c.address, phone: c.phone, email: c.email, npwp: c.isPkp ? c.npwp : null, logo: c.logo };
     const at = new Date(o.completedAt ?? o.createdAt).toLocaleString('id-ID', { timeZone: BUSINESS_TZ, dateStyle: 'long', timeStyle: 'short' });
     const buffer = await this.pdf.generateCommercialDocumentPdf({
       documentType: 'POS_RECEIPT',
@@ -208,14 +219,21 @@ export class PosReportsService {
       })),
       subtotal: Number(o.subtotal),
       discountTotal: Number(o.discountTotal),
+      taxRows: taxRowsFor(o.lines, o.untaxedTotal),
       totalAmount: Number(o.totalAmount),
       summaryRows: [
+        ...(Number(o.roundingAmount) ? [{ label: 'Pembulatan', amount: Number(o.roundingAmount) }, { label: 'Total dibayar', amount: Number(o.paidAmount), bold: true }] : []),
         ...o.payments.map((p) => ({ label: `${p.methodName}${p.tenderedAmount ? ' (diterima)' : ''}`, amount: Number(p.tenderedAmount ?? p.amount) })),
         ...(Number(o.changeAmount) > 0 ? [{ label: 'Kembalian', amount: Number(o.changeAmount) }] : []),
         ...(Number(o.refundedAmount) > 0 ? [{ label: 'Diretur', amount: Number(o.refundedAmount), bold: true }] : []),
       ],
-      footerNote: 'Struk ini bukan Faktur Pajak dan tidak memuat perhitungan PPN.',
+      footerNote: 'Struk ini bukan Faktur Pajak.',
     });
     return { buffer, filename: `${o.orderNumber.replace(/\//g, '-')}.pdf` };
   }
+}
+
+/** Sum of order totals without PPN. */
+function untaxed(sum: { totalAmount: Prisma.Decimal | null; taxTotal: Prisma.Decimal | null }): string {
+  return (sum.totalAmount ?? ZERO).sub(sum.taxTotal ?? ZERO).toFixed(2);
 }

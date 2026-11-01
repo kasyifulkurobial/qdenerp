@@ -5,6 +5,10 @@ import type {
   ProductListItemDto,
   ProductDetailDto,
   ProductCategoryDto,
+  CostingMethod,
+  ValuationMode,
+  PurchaseBillingPolicy,
+  TrackingMethod,
   UomCategoryDto,
   UomDto,
   UomConversionResultDto,
@@ -26,11 +30,15 @@ export interface ProductsQueryParams {
 }
 
 export interface CreateProductPayload {
+  /** Default PPN codes for new document lines (Phase 17.2); null clears */
+  saleTaxCodeId?: string | null;
+  purchaseTaxCodeId?: string | null;
   name: string;
   internalReference?: string;
   barcode?: string;
   description?: string;
   productType: ProductType;
+  purchasePolicy?: PurchaseBillingPolicy;
   categoryId?: string;
   baseUomId: string;
   purchaseUomId?: string;
@@ -39,14 +47,24 @@ export interface CreateProductPayload {
   currencyCode?: string;
   canBeSold?: boolean;
   canBePurchased?: boolean;
+  trackingMethod?: TrackingMethod;
+  useExpirationDate?: boolean;
+  expirationTimeDays?: number | null;
+  useTimeDays?: number | null;
+  removalTimeDays?: number | null;
+  alertTimeDays?: number | null;
 }
 
 export interface UpdateProductPayload {
+  /** Default PPN codes for new document lines (Phase 17.2); null clears */
+  saleTaxCodeId?: string | null;
+  purchaseTaxCodeId?: string | null;
   name?: string;
   internalReference?: string | null;
   barcode?: string | null;
   description?: string | null;
   productType?: ProductType;
+  purchasePolicy?: PurchaseBillingPolicy;
   categoryId?: string | null;
   baseUomId?: string;
   purchaseUomId?: string | null;
@@ -56,6 +74,12 @@ export interface UpdateProductPayload {
   canBeSold?: boolean;
   canBePurchased?: boolean;
   isActive?: boolean;
+  trackingMethod?: TrackingMethod;
+  useExpirationDate?: boolean;
+  expirationTimeDays?: number | null;
+  useTimeDays?: number | null;
+  removalTimeDays?: number | null;
+  alertTimeDays?: number | null;
 }
 
 export const useProductsStore = defineStore('products', () => {
@@ -103,7 +127,7 @@ export const useProductsStore = defineStore('products', () => {
       limit.value = result.meta.limit;
       totalPages.value = result.meta.totalPages;
     } catch (err: any) {
-      error.value = err.message || 'Terjadi kesalahan sistem saat memuat produk';
+      error.value = err.message || 'Could not load products';
     } finally {
       isLoading.value = false;
     }
@@ -121,7 +145,7 @@ export const useProductsStore = defineStore('products', () => {
       currentProduct.value = data;
       return data;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat detail produk';
+      error.value = err.message || 'Could not load the product';
       return null;
     } finally {
       isLoading.value = false;
@@ -139,7 +163,7 @@ export const useProductsStore = defineStore('products', () => {
       const created = await productsApiService.createProduct(payload);
       return created;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat produk baru';
+      error.value = err.message || 'Could not create the product';
       return null;
     } finally {
       isSaving.value = false;
@@ -160,7 +184,7 @@ export const useProductsStore = defineStore('products', () => {
       }
       return updated;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui produk';
+      error.value = err.message || 'Could not update the product';
       return null;
     } finally {
       isSaving.value = false;
@@ -176,7 +200,7 @@ export const useProductsStore = defineStore('products', () => {
       await productsApiService.archiveProduct(id);
       return true;
     } catch (err: any) {
-      error.value = err.message || 'Gagal mengarsipkan produk';
+      error.value = err.message || 'Could not archive the product';
       return false;
     } finally {
       isSaving.value = false;
@@ -192,7 +216,7 @@ export const useProductsStore = defineStore('products', () => {
       await productsApiService.restoreProduct(id);
       return true;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memulihkan produk';
+      error.value = err.message || 'Could not restore the product';
       return false;
     } finally {
       isSaving.value = false;
@@ -213,14 +237,14 @@ export const useProductsStore = defineStore('products', () => {
   /**
    * Create category
    */
-  async function createCategory(payload: { name: string; code?: string; parentId?: string }): Promise<ProductCategoryDto | null> {
+  async function createCategory(payload: { name: string; code?: string; parentId?: string; costingMethod?: CostingMethod; valuationMode?: ValuationMode }): Promise<ProductCategoryDto | null> {
     isSaving.value = true;
     try {
       const cat = await productsApiService.createCategory(payload);
       await fetchCategories();
       return cat;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat kategori';
+      error.value = err.message || 'Could not create the category';
       return null;
     } finally {
       isSaving.value = false;
@@ -230,14 +254,14 @@ export const useProductsStore = defineStore('products', () => {
   /**
    * Update category
    */
-  async function updateCategory(id: string, payload: { name?: string; code?: string; parentId?: string | null }): Promise<ProductCategoryDto | null> {
+  async function updateCategory(id: string, payload: { name?: string; code?: string; parentId?: string | null; costingMethod?: CostingMethod; valuationMode?: ValuationMode }): Promise<ProductCategoryDto | null> {
     isSaving.value = true;
     try {
       const cat = await productsApiService.updateCategory(id, payload);
       await fetchCategories();
       return cat;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui kategori';
+      error.value = err.message || 'Could not update the category';
       return null;
     } finally {
       isSaving.value = false;
@@ -254,7 +278,7 @@ export const useProductsStore = defineStore('products', () => {
       await fetchCategories();
       return true;
     } catch (err: any) {
-      error.value = err.message || 'Gagal menghapus kategori';
+      error.value = err.message || 'Could not delete the category';
       return false;
     } finally {
       isSaving.value = false;
@@ -293,7 +317,7 @@ export const useProductsStore = defineStore('products', () => {
       await fetchUoms();
       return uom;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat satuan';
+      error.value = err.message || 'Could not create the unit';
       return null;
     } finally {
       isSaving.value = false;
@@ -310,7 +334,7 @@ export const useProductsStore = defineStore('products', () => {
       await fetchUoms();
       return uom;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui satuan';
+      error.value = err.message || 'Could not update the unit';
       return null;
     } finally {
       isSaving.value = false;
@@ -332,7 +356,7 @@ export const useProductsStore = defineStore('products', () => {
     try {
       return await productsApiService.convertUom(payload);
     } catch (err: any) {
-      error.value = err.message || 'Konversi satuan gagal';
+      error.value = err.message || 'The unit conversion failed';
       return null;
     }
   }

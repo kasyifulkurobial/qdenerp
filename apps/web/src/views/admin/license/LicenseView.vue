@@ -41,17 +41,17 @@ const canManage = computed(() => auth.hasPermission('licensing.manage'));
 const accessibleModules = computed(() => registry.catalog.filter((m) => m.isEntitled).map((m) => m.name));
 
 const filters: FilterOption[] = [
-  { id: 'all', label: 'Semua' },
-  { id: 'LICENSE_ACTIVATED', label: 'Aktivasi' },
-  { id: 'LICENSE_RENEWED', label: 'Perpanjangan' },
-  { id: 'LICENSE_REPLACED', label: 'Penggantian' },
-  { id: 'LICENSE_ACTIVATION_REJECTED', label: 'Ditolak' },
+  { id: 'all', label: 'All' },
+  { id: 'LICENSE_ACTIVATED', label: 'Activation' },
+  { id: 'LICENSE_RENEWED', label: 'Renewal' },
+  { id: 'LICENSE_REPLACED', label: 'Replacement' },
+  { id: 'LICENSE_ACTIVATION_REJECTED', label: 'Rejected' },
 ];
 const historyColumns: DataTableColumn[] = [
-  { key: 'timestamp', label: 'Waktu', width: '180px' },
-  { key: 'action', label: 'Kejadian', width: '140px' },
-  { key: 'summary', label: 'Keterangan' },
-  { key: 'actorName', label: 'Oleh', width: '200px' },
+  { key: 'timestamp', label: 'Time', width: '180px' },
+  { key: 'action', label: 'Event', width: '140px' },
+  { key: 'summary', label: 'Details' },
+  { key: 'actorName', label: 'By', width: '200px' },
 ];
 
 const copied = ref(false);
@@ -66,22 +66,22 @@ async function copyDeploymentId() {
   }
 }
 
-const openActivation = () => open('/admin/license/activate', 'Aktivasi Lisensi', 'mdi-key-outline', 'license-activate');
+const openActivation = () => open('/admin/license/activate', 'License activation', 'mdi-key-outline', 'license-activate');
 
 function daysText(days: number | null): string {
   if (days === null) return '';
-  if (days > 0) return `${days} hari lagi`;
-  if (days === 0) return 'berakhir hari ini';
-  return `berakhir ${-days} hari lalu`;
+  if (days > 0) return `${days} days left`;
+  if (days === 0) return 'expires today';
+  return `expired ${-days} days ago`;
 }
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Lisensi" subtitle="Edisi dan lisensi instalasi ini. Lisensi diverifikasi oleh server secara offline, tanpa koneksi internet.">
+    <PageHeader title="License" subtitle="Edition and license of this installation. The server verifies the license offline, without an internet connection.">
       <template #actions>
         <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-key-outline" @click="openActivation">
-          {{ lic ? 'Perbarui Lisensi' : 'Aktifkan Lisensi Enterprise' }}
+          {{ lic ? 'Update license' : 'Activate Enterprise license' }}
         </v-btn>
       </template>
     </PageHeader>
@@ -100,83 +100,83 @@ function daysText(days: number | null): string {
           <ToneChip :tone="LICENSE_STATE[s.state]" />
         </div>
         <p v-if="!lic" class="wp-hint mb-4">
-          Belum ada lisensi Enterprise yang terpasang. Seluruh modul Community dapat digunakan tanpa batas jumlah pengguna atau perusahaan.
+          No Enterprise license is installed. Every Community module can be used without limits on users or companies.
         </p>
         <dl class="wp-facts">
           <template v-if="lic">
-            <div><dt>Organisasi</dt><dd>{{ lic.licensedOrganization }}</dd></div>
-            <div><dt>ID lisensi</dt><dd class="mono">{{ lic.licenseId }}</dd></div>
-            <div><dt>Berlaku sejak</dt><dd>{{ formatDate(lic.validFrom) }}</dd></div>
+            <div><dt>Organization</dt><dd>{{ lic.licensedOrganization }}</dd></div>
+            <div><dt>License ID</dt><dd class="mono">{{ lic.licenseId }}</dd></div>
+            <div><dt>Valid from</dt><dd>{{ formatDate(lic.validFrom) }}</dd></div>
             <div>
-              <dt>Berakhir</dt>
+              <dt>Expires</dt>
               <dd>{{ formatDate(lic.expiresAt) }} <span class="wp-muted">({{ daysText(s.daysRemaining) }})</span></dd>
             </div>
             <div>
-              <dt>Masa tenggang</dt>
-              <dd>{{ lic.gracePeriodDays ? `${lic.gracePeriodDays} hari, hingga ${formatDate(lic.graceEndsAt)}` : 'Tidak ada' }}</dd>
+              <dt>Grace period</dt>
+              <dd>{{ lic.gracePeriodDays ? `${lic.gracePeriodDays} days, until ${formatDate(lic.graceEndsAt)}` : 'None' }}</dd>
             </div>
-            <div><dt>Diaktifkan</dt><dd>{{ formatDateTime(lic.activatedAt) }}<span v-if="lic.activatedBy" class="wp-muted"> oleh {{ lic.activatedBy }}</span></dd></div>
+            <div><dt>Activated</dt><dd>{{ formatDateTime(lic.activatedAt) }}<span v-if="lic.activatedBy" class="wp-muted"> by {{ lic.activatedBy }}</span></dd></div>
           </template>
           <div class="deployment">
             <dt>Deployment ID</dt>
             <dd class="d-flex align-center ga-1">
               <span class="mono">{{ s.deploymentId }}</span>
-              <v-btn size="x-small" variant="text" :icon="copied ? 'mdi-check' : 'mdi-content-copy'" :aria-label="copied ? 'Disalin' : 'Salin Deployment ID'" @click="copyDeploymentId" />
+              <v-btn size="x-small" variant="text" :icon="copied ? 'mdi-check' : 'mdi-content-copy'" :aria-label="copied ? 'Copied' : 'Copy Deployment ID'" @click="copyDeploymentId" />
             </dd>
           </div>
-          <div v-if="lic"><dt>Kunci penanda tangan</dt><dd class="mono">{{ lic.keyId }}</dd></div>
+          <div v-if="lic"><dt>Signing key</dt><dd class="mono">{{ lic.keyId }}</dd></div>
         </dl>
       </section>
 
       <section class="wp-card mb-4" aria-labelledby="entitlements-title">
-        <h2 id="entitlements-title" class="wp-section-title">Hak Enterprise</h2>
+        <h2 id="entitlements-title" class="wp-section-title">Enterprise entitlements</h2>
         <div class="wp-table-scroll">
           <table class="wp-table">
             <thead>
               <tr>
-                <th>Hak</th>
-                <th>Kode</th>
-                <th>Lisensi</th>
-                <th>Keterangan</th>
+                <th>Entitlement</th>
+                <th>Code</th>
+                <th>License</th>
+                <th>Details</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="m in s.enterpriseModules" :key="m.id">
-                <td class="wp-strong">Modul {{ m.name }}</td>
+                <td class="wp-strong">{{ m.name }} module</td>
                 <td class="mono">{{ m.id }}</td>
-                <td><span :class="m.entitled ? 'wp-ok' : 'wp-muted'">{{ m.entitled ? 'Termasuk' : 'Tidak termasuk' }}</span></td>
-                <td class="wp-muted">{{ m.installed ? 'Terpasang' : 'Belum dipasang' }}{{ m.installed && !m.entitled ? ', data tetap tersimpan' : '' }}</td>
+                <td><span :class="m.entitled ? 'wp-ok' : 'wp-muted'">{{ m.entitled ? 'Included' : 'Not included' }}</span></td>
+                <td class="wp-muted">{{ m.installed ? 'Installed' : 'Not installed' }}{{ m.installed && !m.entitled ? ', data is kept' : '' }}</td>
               </tr>
               <tr v-for="f in s.enterpriseFeatures" :key="f.key">
-                <td class="wp-strong">Fitur {{ f.name }}</td>
+                <td class="wp-strong">{{ f.name }} feature</td>
                 <td class="mono">{{ f.key }}</td>
-                <td><span :class="f.entitled ? 'wp-ok' : 'wp-muted'">{{ f.entitled ? 'Termasuk' : 'Tidak termasuk' }}</span></td>
+                <td><span :class="f.entitled ? 'wp-ok' : 'wp-muted'">{{ f.entitled ? 'Included' : 'Not included' }}</span></td>
                 <td class="wp-muted">{{ f.description }}</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p v-if="accessibleModules.length" class="wp-hint mt-3">Modul yang dapat digunakan saat ini: {{ accessibleModules.join(', ') }}.</p>
+        <p v-if="accessibleModules.length" class="wp-hint mt-3">Modules available now: {{ accessibleModules.join(', ') }}.</p>
       </section>
 
       <section class="wp-card mb-4" aria-labelledby="usage-title">
-        <h2 id="usage-title" class="wp-section-title">Batas Penggunaan</h2>
+        <h2 id="usage-title" class="wp-section-title">Usage limits</h2>
         <v-alert v-if="usage.error.value" type="error" variant="tonal" density="compact" class="mb-3">{{ usage.error.value }}</v-alert>
         <div v-if="usage.data.value" class="wp-table-scroll">
           <table class="wp-table">
             <thead>
               <tr>
-                <th>Sumber daya</th>
-                <th class="wp-num">Digunakan</th>
-                <th class="wp-num">Batas</th>
-                <th class="wp-num">Sisa</th>
+                <th>Resource</th>
+                <th class="wp-num">Used</th>
+                <th class="wp-num">Limit</th>
+                <th class="wp-num">Remaining</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="u in usage.data.value.items" :key="u.key">
                 <td class="wp-strong">{{ u.label }}</td>
                 <td class="wp-num" :class="{ 'wp-negative': u.overLimit }">{{ u.used }}</td>
-                <td class="wp-num">{{ u.limit ?? 'Tanpa batas' }}</td>
+                <td class="wp-num">{{ u.limit ?? 'Unlimited' }}</td>
                 <td class="wp-num">{{ u.remaining ?? '—' }}</td>
               </tr>
             </tbody>
@@ -184,14 +184,14 @@ function daysText(days: number | null): string {
         </div>
         <p class="wp-hint mt-3">
           {{ usage.data.value?.limitsApply
-            ? 'Dihitung untuk seluruh instalasi. Pengguna dan perusahaan nonaktif tidak dihitung. Jika batas tercapai, data yang ada tetap dapat digunakan; hanya penambahan atau pengaktifan kembali yang ditolak.'
-            : 'Edisi Community tidak membatasi jumlah pengguna dan perusahaan.' }}
+            ? 'Counted for the whole installation. Inactive users and companies are not counted. When a limit is reached, existing data stays usable; only adding or reactivating is refused.'
+            : 'The Community edition does not limit the number of users and companies.' }}
         </p>
       </section>
 
       <section class="wp-card" aria-labelledby="history-title">
         <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-3">
-          <h2 id="history-title" class="wp-section-title mb-0">Riwayat Lisensi</h2>
+          <h2 id="history-title" class="wp-section-title mb-0">License history</h2>
           <FilterToolbar v-model="action" :options="filters" @change="page = 1; loadHistory()" />
         </div>
         <v-alert v-if="history.error.value" type="error" variant="tonal" density="compact" class="mb-3">{{ history.error.value }}</v-alert>
@@ -203,15 +203,15 @@ function daysText(days: number | null): string {
           :page="page"
           :limit="pageSize"
           empty-icon="mdi-history"
-          empty-title="Belum ada riwayat"
-          empty-description="Aktivasi, perpanjangan, dan upaya yang ditolak tercatat di sini."
+          empty-title="No history yet"
+          empty-description="Activations, renewals and rejected attempts are recorded here."
           @update:page="(p: number) => { page = p; loadHistory(); }"
           @update:limit="(l: number) => { pageSize = l; page = 1; loadHistory(); }"
         >
           <template #cell:timestamp="{ item }"><span class="wp-muted">{{ formatDateTime(item.timestamp) }}</span></template>
           <template #cell:action="{ item }"><ToneChip :tone="HISTORY_ACTION[item.action] ?? { label: item.action, color: 'var(--erp-text-secondary)', bg: 'var(--erp-disabled-bg)' }" /></template>
           <template #cell:summary="{ item }">{{ item.summary || '—' }}</template>
-          <template #cell:actorName="{ item }"><span class="wp-muted">{{ item.actorName ?? 'Sistem' }}</span></template>
+          <template #cell:actorName="{ item }"><span class="wp-muted">{{ item.actorName ?? 'System' }}</span></template>
         </DataTable>
       </section>
     </template>

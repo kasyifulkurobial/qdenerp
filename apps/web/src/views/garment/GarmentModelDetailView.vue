@@ -5,8 +5,8 @@ import type { ContactListItemDto, GarmentModelDetailDto } from '@nusa-erp/core-m
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
-import PageHeader from '@/components/common/PageHeader.vue';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -18,6 +18,8 @@ const route = useRoute();
 const auth = useAuthStore();
 const workspace = useWorkspaceStore();
 const openTab = useTabNavigation('garment');
+const openSales = useTabNavigation('sales');
+const openProducts = useTabNavigation('products');
 
 const m = ref<GarmentModelDetailDto | null>(null);
 const loading = ref(true);
@@ -41,7 +43,7 @@ async function load() {
     workspace.updateTabTitle(`garment:model:${m.value.id}`, m.value.name);
     error.value = null;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat model';
+    error.value = err instanceof Error ? err.message : 'The model could not be loaded';
   } finally {
     loading.value = false;
   }
@@ -85,9 +87,9 @@ function setQty(key: string, raw: string) {
 }
 
 const problem = computed(() => {
-  if (!customerId.value) return 'Pilih pelanggan';
-  if (totalQty.value <= 0) return 'Isi kuantitas minimal pada satu ukuran';
-  if (Object.values(sizePrice.value).some((p) => p !== null && p !== undefined && p < 0)) return 'Harga per ukuran tidak boleh negatif';
+  if (!customerId.value) return 'Select a customer';
+  if (totalQty.value <= 0) return 'Enter a quantity for at least one size';
+  if (Object.values(sizePrice.value).some((p) => p !== null && p !== undefined && p < 0)) return 'A size price cannot be negative';
   return null;
 });
 
@@ -103,46 +105,61 @@ async function submit() {
     const res = await garmentApi.createMatrixOrder(m.value.id, { requestKey, customerId: customerId.value!, notes: notes.value.trim() || null, cells, sizePrices });
     requestKey = null;
     qty.value = {};
-    notice.value = `Penawaran ${res.documentNumber} dibuat: ${Number(res.totalQuantity)} pcs, ${formatIdr(res.totalAmount)}.`;
+    notice.value = `Quotation ${res.documentNumber} created: ${Number(res.totalQuantity)} pcs, ${formatIdr(res.totalAmount)}.`;
     await load();
     await nextTick();
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membuat penawaran';
+    error.value = err instanceof Error ? err.message : 'The quotation could not be created';
   } finally {
     busy.value = false;
     confirmOpen.value = false;
   }
 }
 
-const openSalesOrder = (id: string, number: string | null) => openTab(`/sales/orders/${id}`, number ?? 'Penawaran', 'mdi-cart-outline', 'rel-so', id);
+const openSalesOrder = (id: string, number: string | null) => openSales(`/sales/orders/${id}`, number ?? 'Quotation', 'mdi-cart-outline', 'order-detail', id);
+const ordersSection = ref<HTMLElement | null>(null);
+/** One order opens its form; the Sales list cannot be filtered by model, so several scroll to the in-page list. */
+function openOrders() {
+  const orders = m.value?.salesOrders ?? [];
+  if (orders.length === 1) return openSalesOrder(orders[0]!.id, orders[0]!.documentNumber);
+  ordersSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 const smartButtons = computed<SmartButtonItem[]>(() =>
   m.value
     ? [
-        { id: `gm-so-${m.value.id}`, icon: 'mdi-cart-outline', label: 'Pesanan Penjualan', count: m.value.salesOrders.length, disabled: m.value.salesOrders.length === 0, disabledTooltip: 'Belum ada pesanan dari matriks', onClick: () => m.value!.salesOrders[0] && openSalesOrder(m.value!.salesOrders[0].id, m.value!.salesOrders[0].documentNumber), module: 'sales', permission: 'sales.read' },
-        { id: `gm-wo-${m.value.id}`, icon: 'mdi-factory', label: 'Perintah Produksi', count: m.value.workOrderCount, onClick: () => openTab(`/garment/work-orders?modelId=${m.value!.id}`, 'Produksi model', 'mdi-factory', 'work-orders', `modelId=${m.value!.id}`) },
-        { id: `gm-tpl-${m.value.id}`, icon: 'mdi-shape-plus-outline', label: 'Template varian', count: m.value.variantCount, to: `/products/templates/${m.value.templateId}`, module: 'products', permission: 'products.read' },
+        { id: `gm-so-${m.value.id}`, icon: 'mdi-cart-outline', label: 'Sales Orders', count: m.value.salesOrders.length, onClick: openOrders, module: 'sales', permission: 'sales.read' },
+        { id: `gm-wo-${m.value.id}`, icon: 'mdi-factory', label: 'Work Orders', count: m.value.workOrderCount, onClick: () => openTab(`/garment/work-orders?modelId=${m.value!.id}`, 'Work Orders', 'mdi-factory', 'work-orders', `modelId=${m.value!.id}`) },
+        { id: `gm-tpl-${m.value.id}`, icon: 'mdi-shape-plus-outline', label: 'Variants', count: m.value.variantCount, onClick: () => openProducts(`/products/templates/${m.value!.templateId}`, m.value!.templateName, 'mdi-shape-plus-outline', 'template', m.value!.templateId), module: 'products', permission: 'products.read' },
       ]
     : [],
 );
+
+const actions = computed<RecordAction[]>(() => {
+  const model = m.value;
+  if (!model || !auth.hasPermission('garment.production.manage')) return [];
+  return [
+    { id: 'work-order', label: 'New work order', icon: 'mdi-factory', onClick: () => openTab(`/garment/work-orders/new?modelId=${model.id}`, 'New Work Order', 'mdi-plus-box-outline', 'work-order-new', `modelId=${model.id}`) },
+  ];
+});
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
     <LoadingState v-if="loading && !m" :rows="5" :columns="6" />
-    <EmptyState v-else-if="error && !m" icon="mdi-alert-circle-outline" title="Model tidak dapat dimuat" :description="error" />
+    <EmptyState v-else-if="error && !m" icon="mdi-alert-circle-outline" title="The model could not be loaded" :description="error" />
     <template v-else-if="m">
-      <PageHeader :title="`${m.code}, ${m.name}`" :subtitle="`${m.templateName}, ${m.sizeAttributeName}${m.colorAttributeName ? ` × ${m.colorAttributeName}` : ''}`">
-        <template #actions>
-          <v-btn v-if="auth.hasPermission('garment.production.manage')" variant="outlined" color="primary" class="text-none" prepend-icon="mdi-factory" @click="openTab(`/garment/work-orders/new?modelId=${m.id}`, 'Perintah Produksi Baru', 'mdi-plus-box-outline', 'work-order-new', `modelId=${m.id}`)">Perintah produksi</v-btn>
-        </template>
-      </PageHeader>
+      <RecordHeader
+        :title="`${m.code}, ${m.name}`"
+        :subtitle="`${m.templateName}, ${m.sizeAttributeName}${m.colorAttributeName ? ` × ${m.colorAttributeName}` : ''}`"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+      />
       <v-alert v-if="notice" type="success" variant="tonal" density="compact" class="mb-4" closable @click:close="notice = null">{{ notice }}</v-alert>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
-      <section class="wp-card mb-4"><RecordSmartButtons :items="smartButtons" /></section>
 
-      <section class="wp-card mb-4" aria-label="Matriks ukuran">
-        <h2 class="wp-section-title">Matriks ukuran</h2>
-        <EmptyState v-if="m.matrix.sizes.length === 0" icon="mdi-grid" title="Belum ada varian" description="Buat varian di template produk terlebih dahulu." />
+      <section class="wp-card mb-4" aria-label="Size matrix">
+        <h2 class="wp-section-title">Size matrix</h2>
+        <EmptyState v-if="m.matrix.sizes.length === 0" icon="mdi-grid" title="No variants yet" description="Create the variants on the product template first." />
         <template v-else>
           <div ref="grid" class="wp-table-scroll">
             <table class="wp-table matrix">
@@ -150,7 +167,7 @@ const smartButtons = computed<SmartButtonItem[]>(() =>
                 <tr>
                   <th>{{ m.colorAttributeName ?? '' }}</th>
                   <th v-for="s in m.matrix.sizes" :key="s.valueId" class="wp-num">{{ s.name }}</th>
-                  <th class="wp-num">Jumlah</th>
+                  <th class="wp-num">Total</th>
                 </tr>
               </thead>
               <tbody>
@@ -164,25 +181,25 @@ const smartButtons = computed<SmartButtonItem[]>(() =>
                       :value="qty[cellKey(c.valueId, s.valueId)] || ''"
                       :data-r="r"
                       :data-c="ci"
-                      :aria-label="`${c.name} ukuran ${s.name}`"
+                      :aria-label="`${c.name} size ${s.name}`"
                       placeholder="0"
                       @input="setQty(cellKey(c.valueId, s.valueId), ($event.target as HTMLInputElement).value)"
                       @keydown="move($event, r, ci)"
                       @focus="($event.target as HTMLInputElement).select()"
                     />
-                    <span v-else class="wp-muted" title="Varian belum dibuat">—</span>
+                    <span v-else class="wp-muted" title="Variant not created yet">—</span>
                   </td>
                   <td class="wp-num wp-strong">{{ rowQty(c.valueId) }}</td>
                 </tr>
               </tbody>
               <tfoot>
                 <tr>
-                  <td>Jumlah</td>
+                  <td>Total</td>
                   <td v-for="s in m.matrix.sizes" :key="s.valueId" class="wp-num">{{ colQty(s.valueId) }}</td>
                   <td class="wp-num">{{ totalQty }}</td>
                 </tr>
                 <tr class="price-row">
-                  <td>Harga / pcs</td>
+                  <td>Price / pcs</td>
                   <td v-for="s in m.matrix.sizes" :key="s.valueId" class="wp-num">
                     <input
                       class="cell price"
@@ -191,7 +208,7 @@ const smartButtons = computed<SmartButtonItem[]>(() =>
                       step="0.01"
                       :value="sizePrice[s.valueId] ?? ''"
                       :placeholder="m.matrix.cells.find((x) => x.sizeValueId === s.valueId && x.salePrice)?.salePrice ?? ''"
-                      :aria-label="`Harga ukuran ${s.name}`"
+                      :aria-label="`Price for size ${s.name}`"
                       @input="sizePrice[s.valueId] = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value)"
                     />
                   </td>
@@ -200,27 +217,27 @@ const smartButtons = computed<SmartButtonItem[]>(() =>
               </tfoot>
             </table>
           </div>
-          <p class="wp-hint mt-2">Panah dan Enter berpindah antar sel. Harga per ukuran kosong = harga jual varian. Total final dihitung server.</p>
+          <p class="wp-hint mt-2">Arrow keys and Enter move between cells. An empty size price uses the variant sales price. The server calculates the final total.</p>
           <div v-if="auth.hasPermission('garment.orders.create') && auth.hasPermission('sales.create')" class="order-row mt-3">
-            <v-autocomplete v-model="customerId" :items="customers.map((c) => ({ value: c.id, title: c.name }))" label="Pelanggan *" density="comfortable" variant="outlined" hide-details />
-            <v-text-field v-model="notes" label="Catatan pesanan" density="comfortable" variant="outlined" hide-details maxlength="2000" />
-            <v-btn color="primary" elevation="0" size="large" class="text-none" prepend-icon="mdi-cart-plus" :disabled="Boolean(problem)" :title="problem ?? undefined" @click="confirmOpen = true">Buat penawaran</v-btn>
+            <v-autocomplete v-model="customerId" :items="customers.map((c) => ({ value: c.id, title: c.name }))" label="Customer *" density="comfortable" variant="outlined" hide-details />
+            <v-text-field v-model="notes" label="Order notes" density="comfortable" variant="outlined" hide-details maxlength="2000" />
+            <v-btn color="primary" elevation="0" size="large" class="text-none" prepend-icon="mdi-cart-plus" :disabled="Boolean(problem)" :title="problem ?? undefined" @click="confirmOpen = true">Create quotation</v-btn>
           </div>
         </template>
       </section>
 
-      <section v-if="m.salesOrders.length" class="wp-card" aria-label="Pesanan dari matriks">
-        <h2 class="wp-section-title">Pesanan dari matriks</h2>
+      <section v-if="m.salesOrders.length" ref="ordersSection" class="wp-card" aria-label="Orders from the matrix">
+        <h2 class="wp-section-title">Orders from the matrix</h2>
         <button v-for="s in m.salesOrders" :key="s.id" type="button" class="so" @click="openSalesOrder(s.id, s.documentNumber)">
-          <span class="wp-code">{{ s.documentNumber }}</span> <span class="wp-muted">{{ s.status }}, {{ new Date(s.createdAt).toLocaleDateString('id-ID') }}</span>
+          <span class="wp-code">{{ s.documentNumber }}</span> <span class="wp-muted">{{ s.status }}, {{ new Date(s.createdAt).toLocaleDateString('en-GB') }}</span>
         </button>
       </section>
 
       <ConfirmDialog
         v-model="confirmOpen"
-        title="Buat penawaran penjualan?"
-        :message="`${totalQty} pcs, perkiraan ${formatIdr(totalCents / 100)}. Penawaran dibuat sebagai draf di modul Sales; konfirmasi dan pengiriman dilakukan dari sana.`"
-        confirm-text="Buat penawaran"
+        title="Create a sales quotation?"
+        :message="`${totalQty} pcs, estimated ${formatIdr(totalCents / 100)}. The quotation is created as a draft in Sales; confirm and deliver it from there.`"
+        confirm-text="Create quotation"
         icon="mdi-cart-plus"
         :loading="busy"
         @confirm="submit"

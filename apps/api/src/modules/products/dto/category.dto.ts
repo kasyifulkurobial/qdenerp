@@ -1,9 +1,10 @@
-import { IsString, IsNotEmpty, IsOptional, IsBoolean } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsBoolean, IsIn } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { CostingMethod, ValuationMode } from '@nusa-erp/core-manifest';
 
 export class CreateProductCategoryDto {
   @IsString()
-  @IsNotEmpty({ message: 'Nama kategori wajib diisi' })
+  @IsNotEmpty({ message: 'Category name is required' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   name: string;
 
@@ -15,12 +16,20 @@ export class CreateProductCategoryDto {
   @IsOptional()
   @IsString()
   parentId?: string;
+
+  @IsOptional()
+  @IsIn(['AVCO', 'FIFO', 'STANDARD'])
+  costingMethod?: CostingMethod;
+
+  @IsOptional()
+  @IsIn(['AUTOMATED', 'MANUAL'])
+  valuationMode?: ValuationMode;
 }
 
 export class UpdateProductCategoryDto {
   @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'Nama kategori tidak boleh kosong' })
+  @IsNotEmpty({ message: 'Category name cannot be empty' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   name?: string;
 
@@ -35,4 +44,12 @@ export class UpdateProductCategoryDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsIn(['AVCO', 'FIFO', 'STANDARD'])
+  costingMethod?: CostingMethod;
+
+  @IsOptional()
+  @IsIn(['AUTOMATED', 'MANUAL'])
+  valuationMode?: ValuationMode;
 }

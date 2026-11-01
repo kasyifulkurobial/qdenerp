@@ -1,12 +1,12 @@
 import { IsEmail, IsNotEmpty, IsString, MinLength } from 'class-validator';
 
 export class LoginDto {
-  @IsEmail({}, { message: 'Format email tidak valid' })
-  @IsNotEmpty({ message: 'Email wajib diisi' })
+  @IsEmail({}, { message: 'Invalid email format' })
+  @IsNotEmpty({ message: 'Email is required' })
   email!: string;
 
-  @IsString({ message: 'Password harus berupa teks' })
-  @IsNotEmpty({ message: 'Password wajib diisi' })
-  @MinLength(6, { message: 'Password minimal 6 karakter' })
+  @IsString({ message: 'Password must be text' })
+  @IsNotEmpty({ message: 'Password is required' })
+  @MinLength(6, { message: 'Password must be at least 6 characters' })
   password!: string;
 }

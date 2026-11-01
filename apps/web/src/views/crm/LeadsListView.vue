@@ -20,16 +20,16 @@ const open = useTabNavigation('crm');
 type FilterPreset = 'all' | 'high_priority' | 'archived';
 const activePreset = ref<FilterPreset>('all');
 const filterOptions: FilterOption[] = [
-  { id: 'all', label: 'Aktif' },
-  { id: 'high_priority', label: 'Prioritas tinggi' },
-  { id: 'archived', label: 'Arsip' },
+  { id: 'all', label: 'Active' },
+  { id: 'high_priority', label: 'High priority' },
+  { id: 'archived', label: 'Archived' },
 ];
 
 const PRIORITY_ITEMS = [
-  { value: 'LOW', title: 'Rendah' },
-  { value: 'MEDIUM', title: 'Sedang' },
-  { value: 'HIGH', title: 'Tinggi' },
-  { value: 'URGENT', title: 'Mendesak' },
+  { value: 'LOW', title: 'Low' },
+  { value: 'MEDIUM', title: 'Medium' },
+  { value: 'HIGH', title: 'High' },
+  { value: 'URGENT', title: 'Urgent' },
 ];
 const SOURCE_ITEMS = ['Website', 'Referral', 'Exhibition', 'Cold Call', 'Social Media'];
 
@@ -51,12 +51,12 @@ const canUpdate = computed(() => authStore.hasPermission('crm.update'));
 const canArchive = computed(() => authStore.hasPermission('crm.archive'));
 
 const columns: DataTableColumn[] = [
-  { key: 'title', label: 'Prospek', sortable: true },
-  { key: 'contactName', label: 'Kontak', width: '200px' },
-  { key: 'source', label: 'Sumber', width: '130px' },
-  { key: 'expectedRevenue', label: 'Estimasi nilai', sortable: true, width: '160px' },
-  { key: 'priority', label: 'Prioritas', width: '110px' },
-  { key: 'createdAt', label: 'Dibuat', width: '120px' },
+  { key: 'title', label: 'Lead', sortable: true },
+  { key: 'contactName', label: 'Contact', width: '200px' },
+  { key: 'source', label: 'Source', width: '130px' },
+  { key: 'expectedRevenue', label: 'Expected revenue', sortable: true, width: '160px' },
+  { key: 'priority', label: 'Priority', width: '110px' },
+  { key: 'createdAt', label: 'Created', width: '120px' },
 ];
 
 function buildQueryParams() {
@@ -116,15 +116,15 @@ function handleLimitChange(limit: number) {
 }
 
 function openNew() {
-  open('/crm/leads/new', 'Prospek baru', 'mdi-account-plus-outline', 'lead-new');
+  open('/crm/leads/new', 'New lead', 'mdi-account-plus-outline', 'lead-new');
 }
 
 function openEdit(lead: CrmRecordListItemDto) {
-  open(`/crm/leads/${lead.id}/edit`, `Ubah: ${lead.title}`, 'mdi-account-edit-outline', 'lead-edit', lead.id);
+  open(`/crm/leads/${lead.id}/edit`, `Edit ${lead.title}`, 'mdi-account-edit-outline', 'lead-edit', lead.id);
 }
 
 function openDetail(lead: CrmRecordListItemDto) {
-  open(`/crm/leads/${lead.id}`, `Prospek: ${lead.title}`, 'mdi-account-filter-outline', 'lead-detail', lead.id);
+  open(`/crm/leads/${lead.id}`, lead.title, 'mdi-account-filter-outline', 'lead-detail', lead.id);
 }
 
 function askConvert(lead: CrmRecordListItemDto) {
@@ -153,14 +153,14 @@ function formatIdr(amount: string | number): string {
   return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(num || 0);
 }
 
-const formatDate = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+const formatDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 </script>
 
 <template>
   <div class="wp-page crm-page">
-    <PageHeader title="Prospek" subtitle="Calon pelanggan yang dikualifikasi sebelum dikonversi menjadi peluang.">
+    <PageHeader title="Leads" subtitle="Potential customers to qualify before converting them to opportunities.">
       <template #actions>
-        <v-btn v-if="canCreate" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">Prospek baru</v-btn>
+        <v-btn v-if="canCreate" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">New lead</v-btn>
       </template>
     </PageHeader>
 
@@ -170,14 +170,14 @@ const formatDate = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { 
           <v-select
             v-model="selectedPriority"
             :items="PRIORITY_ITEMS"
-            label="Prioritas"
+            label="Priority"
             density="compact"
             hide-details
             clearable
             :disabled="activePreset === 'high_priority'"
           />
-          <v-select v-model="selectedSource" :items="SOURCE_ITEMS" label="Sumber" density="compact" hide-details clearable />
-          <SearchField v-model="searchQuery" class="wp-grow" placeholder="Cari prospek, kontak, email, telepon…" @search="handleSearch" />
+          <v-select v-model="selectedSource" :items="SOURCE_ITEMS" label="Source" density="compact" hide-details clearable />
+          <SearchField v-model="searchQuery" class="wp-grow" placeholder="Search leads, contacts, email, phone…" @search="handleSearch" />
         </div>
       </template>
     </FilterToolbar>
@@ -192,9 +192,9 @@ const formatDate = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { 
       :sort-by="sortBy"
       :sort-order="sortOrder"
       empty-icon="mdi-account-filter-outline"
-      :empty-title="activePreset === 'archived' ? 'Tidak ada prospek diarsipkan' : 'Belum ada prospek'"
-      empty-description="Prospek yang sesuai filter akan tampil di sini."
-      :empty-action-label="canCreate && activePreset === 'all' && !searchQuery ? 'Prospek baru' : undefined"
+      :empty-title="activePreset === 'archived' ? 'No archived leads' : 'No leads yet'"
+      empty-description="Leads that match the filter appear here."
+      :empty-action-label="canCreate && activePreset === 'all' && !searchQuery ? 'New lead' : undefined"
       @empty-action="openNew"
       @sort="handleSort"
       @update:page="handlePageChange"
@@ -212,18 +212,18 @@ const formatDate = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { 
       <template #cell:createdAt="{ item }"><span class="wp-num wp-muted">{{ formatDate(item.createdAt) }}</span></template>
 
       <template v-if="canUpdate || canArchive" #actions="{ item }">
-        <v-tooltip v-if="canConvertRow(item)" text="Konversi ke peluang" location="top">
+        <v-tooltip v-if="canConvertRow(item)" text="Convert to opportunity" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-transit-connection-variant" size="small" variant="text" aria-label="Konversi ke peluang" @click="askConvert(item)" />
+            <v-btn v-bind="tip" icon="mdi-transit-connection-variant" size="small" variant="text" aria-label="Convert to opportunity" @click="askConvert(item)" />
           </template>
         </v-tooltip>
         <v-menu v-if="canUpdate || canArchiveRow(item)" location="bottom end">
           <template #activator="{ props: menu }">
-            <v-btn v-bind="menu" icon="mdi-dots-vertical" size="small" variant="text" aria-label="Tindakan lain" title="Tindakan lain" />
+            <v-btn v-bind="menu" icon="mdi-dots-vertical" size="small" variant="text" aria-label="More actions" title="More actions" />
           </template>
           <v-list density="compact">
-            <v-list-item v-if="canUpdate" prepend-icon="mdi-pencil-outline" title="Ubah" @click="openEdit(item)" />
-            <v-list-item v-if="canArchiveRow(item)" prepend-icon="mdi-archive-outline" title="Arsipkan" @click="askArchive(item)" />
+            <v-list-item v-if="canUpdate" prepend-icon="mdi-pencil-outline" title="Edit" @click="openEdit(item)" />
+            <v-list-item v-if="canArchiveRow(item)" prepend-icon="mdi-archive-outline" title="Archive" @click="askArchive(item)" />
           </v-list>
         </v-menu>
       </template>
@@ -233,9 +233,9 @@ const formatDate = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { 
 
     <ConfirmDialog
       v-model="isArchiveOpen"
-      title="Arsipkan prospek?"
-      :message="`Prospek '${leadToArchive?.title}' akan disembunyikan dari daftar aktif. Prospek tetap dapat dilihat di filter Arsip.`"
-      confirm-text="Arsipkan"
+      title="Archive lead?"
+      :message="`The lead '${leadToArchive?.title}' will be hidden from the active list. You can still find it under the Archived filter.`"
+      confirm-text="Archive"
       color="secondary"
       @confirm="confirmArchive"
     />

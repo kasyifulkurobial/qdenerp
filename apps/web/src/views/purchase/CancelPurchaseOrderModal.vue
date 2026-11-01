@@ -23,7 +23,7 @@ function close() {
 
 function submit() {
   if (!reason.value.trim()) {
-    error.value = 'Alasan pembatalan wajib diisi untuk kepatuhan audit';
+    error.value = 'Enter a cancellation reason (required for the audit trail)';
     return;
   }
   emit('confirm', reason.value.trim());
@@ -44,22 +44,22 @@ function submit() {
         </v-avatar>
         <div>
           <h3 class="text-subtitle-1 font-weight-bold text-error">
-            Batalkan Dokumen Pembelian
+            Cancel purchase document
           </h3>
           <p class="text-caption text-medium-emphasis">
-            Nomor Dokumen: {{ documentNumber }}
+            Document number: {{ documentNumber }}
           </p>
         </div>
       </div>
 
       <p class="text-body-2 mb-4 text-high-emphasis">
-        Tindakan ini bersifat final. Dokumen yang telah dibatalkan tidak dapat dikonfirmasi kembali menjadi pesanan resmi.
+        This cannot be undone. A cancelled document can no longer be confirmed as a purchase order.
       </p>
 
       <v-textarea
         v-model="reason"
-        label="Alasan Pembatalan (Audit Requirement) *"
-        placeholder="Contoh: Penawaran vendor melebihi plafon anggaran atau barang tidak lagi dibutuhkan"
+        label="Cancellation reason *"
+        placeholder="For example: the vendor quotation exceeds the budget, or the goods are no longer needed"
         rows="3"
         variant="outlined"
         density="comfortable"
@@ -75,7 +75,7 @@ function submit() {
           :disabled="isLoading"
           @click="close"
         >
-          Kembali
+          Back
         </v-btn>
         <v-btn
           color="error"
@@ -84,7 +84,7 @@ function submit() {
           :loading="isLoading"
           @click="submit"
         >
-          Konfirmasi Pembatalan
+          Cancel document
         </v-btn>
       </div>
     </v-card>

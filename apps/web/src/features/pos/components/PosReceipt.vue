@@ -29,7 +29,11 @@ defineExpose({ print });
 <template>
   <div class="pos-receipt" :class="`w${width}`" aria-label="Struk">
     <header class="center">
-      <div class="store">{{ order.companyName }}</div>
+      <div class="store">{{ order.receiptProfile.name }}</div>
+      <div v-if="order.receiptProfile.address" class="small">{{ order.receiptProfile.address }}</div>
+      <div v-if="order.receiptProfile.phone" class="small">Telp {{ order.receiptProfile.phone }}</div>
+      <div v-if="order.receiptProfile.npwp" class="small">NPWP {{ order.receiptProfile.npwp }}</div>
+      <div v-if="order.receiptProfile.header" class="note">{{ order.receiptProfile.header }}</div>
       <div>{{ order.registerName }}</div>
       <div>{{ formatDateTime(order.completedAt ?? order.createdAt) }}</div>
       <div>No. {{ order.orderNumber ?? 'BELUM SELESAI' }}</div>
@@ -51,7 +55,15 @@ defineExpose({ print });
     <div class="rule" />
     <div class="row"><span>Subtotal</span><span>{{ formatIdr(order.subtotal) }}</span></div>
     <div v-if="Number(order.discountTotal)" class="row"><span>Diskon</span><span>−{{ formatIdr(order.discountTotal) }}</span></div>
+    <template v-if="Number(order.taxTotal)">
+      <div class="row"><span>DPP (tanpa PPN)</span><span>{{ formatIdr(order.untaxedTotal) }}</span></div>
+      <div class="row"><span>PPN</span><span>{{ formatIdr(order.taxTotal) }}</span></div>
+    </template>
     <div class="row total"><span>TOTAL</span><span>{{ formatIdr(order.totalAmount) }}</span></div>
+    <template v-if="Number(order.roundingAmount)">
+      <div class="row"><span>Pembulatan</span><span>{{ formatIdr(order.roundingAmount) }}</span></div>
+      <div class="row total"><span>DIBAYAR</span><span>{{ formatIdr(order.paidAmount) }}</span></div>
+    </template>
     <div class="rule" />
     <div v-for="p in order.payments" :key="p.id" class="row">
       <span>{{ p.methodName }}{{ p.verificationStatus === 'PENDING' ? ' (belum dikonfirmasi)' : '' }}</span>
@@ -61,7 +73,7 @@ defineExpose({ print });
     <div v-if="Number(order.refundedAmount)" class="row"><span>Diretur</span><span>−{{ formatIdr(order.refundedAmount) }}</span></div>
     <div class="rule" />
     <footer class="center">
-      <div>Terima kasih</div>
+      <div class="note">{{ order.receiptProfile.footer || 'Terima kasih' }}</div>
       <div class="small">Struk ini bukan faktur pajak.</div>
     </footer>
   </div>
@@ -115,6 +127,11 @@ defineExpose({ print });
 .rule {
   border-top: 1px dashed #000;
   margin: 6px 0;
+}
+
+/* Header and footer texts from the company profile keep the owner's line breaks */
+.note {
+  white-space: pre-line;
 }
 
 .small {

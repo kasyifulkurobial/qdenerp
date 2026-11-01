@@ -4,8 +4,9 @@ import { useRoute } from 'vue-router';
 import type { CreateVendorProductPricePayload } from '@nusa-erp/core-manifest';
 import PageHeader from '@/components/common/PageHeader.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
-import { useTabNavigation } from '@/composables/useTabNavigation';
+import { useTabBack, useTabNavigation } from '@/composables/useTabNavigation';
 import { usePurchaseStore } from '@/stores/purchase';
 import { useContactsStore } from '@/stores/contacts';
 import { useProductsStore } from '@/stores/products';
@@ -16,6 +17,7 @@ const purchaseStore = usePurchaseStore();
 const contactsStore = useContactsStore();
 const productsStore = useProductsStore();
 const open = useTabNavigation('purchase');
+const tabBack = useTabBack();
 
 const priceId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null));
 const isEditing = computed(() => Boolean(priceId.value));
@@ -86,16 +88,16 @@ function onProduct(id: string) {
   if (p?.baseUomId) uomId.value = p.baseUomId;
 }
 
-const backToList = () => open('/purchase/pricelists', 'Daftar Harga Vendor', 'mdi-tag-text-outline', 'pricelists');
+const backToList = () => open('/purchase/pricelists', 'Vendor Pricelists', 'mdi-tag-text-outline', 'pricelists');
 
 async function save() {
   error.value = null;
-  if (!vendorId.value) return void (error.value = 'Pilih vendor.');
-  if (!productId.value) return void (error.value = 'Pilih produk.');
-  if (!uomId.value) return void (error.value = 'Pilih satuan.');
-  if (Number(minQuantity.value) <= 0) return void (error.value = 'Kuantitas minimal harus lebih dari 0.');
-  if (Number(unitPrice.value) < 0) return void (error.value = 'Harga satuan tidak boleh negatif.');
-  if (validFrom.value && validTo.value && validTo.value < validFrom.value) return void (error.value = 'Tanggal akhir tidak boleh sebelum tanggal mulai.');
+  if (!vendorId.value) return void (error.value = 'Select a vendor.');
+  if (!productId.value) return void (error.value = 'Select a product.');
+  if (!uomId.value) return void (error.value = 'Select a unit.');
+  if (Number(minQuantity.value) <= 0) return void (error.value = 'The minimum quantity must be greater than 0.');
+  if (Number(unitPrice.value) < 0) return void (error.value = 'The unit price cannot be negative.');
+  if (validFrom.value && validTo.value && validTo.value < validFrom.value) return void (error.value = 'The end date cannot be before the start date.');
 
   saving.value = true;
   try {
@@ -121,7 +123,7 @@ async function save() {
     isDirty.value = false;
     backToList();
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Harga vendor gagal disimpan.';
+    error.value = e instanceof Error ? e.message : 'The vendor price could not be saved.';
   } finally {
     saving.value = false;
   }
@@ -131,73 +133,73 @@ function confirmDiscard() {
   if (leaveGuard.leave()) return;
   isDirty.value = false;
   discardOpen.value = false;
-  backToList();
+  tabBack(backToList);
 }
 
 function discard() {
   if (isDirty.value) discardOpen.value = true;
-  else backToList();
+  else tabBack(backToList);
 }
 </script>
 
 <template>
   <div class="wp-page price-form">
     <PageHeader
-      :title="isEditing ? 'Ubah harga vendor' : 'Harga vendor baru'"
-      subtitle="Harga beli acuan per vendor dan produk. Dipakai untuk mengisi harga otomatis pada RFQ dan pesanan pembelian."
+      :title="isEditing ? 'Edit vendor price' : 'New vendor price'"
+      subtitle="Reference purchase price per vendor and product. Used to fill in prices on RFQs and purchase orders automatically."
     >
       <template #actions>
-        <v-btn variant="outlined" :disabled="saving" @click="discard">Batal</v-btn>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading || notFound" @click="save">Simpan</v-btn>
+        <v-btn variant="outlined" :disabled="saving" @click="discard">Discard</v-btn>
+        <v-btn color="primary" variant="flat" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading || notFound" @click="save">Save</v-btn>
       </template>
     </PageHeader>
 
-    <v-alert v-if="notFound" type="error" variant="tonal" density="compact" class="mb-4">Harga vendor ini tidak ditemukan atau sudah dihapus.</v-alert>
+    <v-alert v-if="notFound" type="error" variant="tonal" density="compact" class="mb-4">This vendor price was not found or has been deleted.</v-alert>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
     <v-skeleton-loader v-if="loading" type="article" />
 
     <form v-else-if="!notFound" class="wp-card" @submit.prevent="save">
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Vendor dan produk</h2>
+        <h2 class="wp-doc-section-title">Vendor and product</h2>
         <div class="wp-form-grid">
           <template v-if="isEditing">
             <v-text-field :model-value="vendorName" label="Vendor" readonly />
-            <v-text-field :model-value="productName" label="Produk" readonly />
+            <v-text-field :model-value="productName" label="Product" readonly />
           </template>
           <template v-else>
             <v-autocomplete v-model="vendorId" :items="vendorOptions" item-value="id" label="Vendor *" />
-            <v-autocomplete v-model="productId" :items="productOptions" item-value="id" label="Produk *" @update:model-value="onProduct" />
+            <v-autocomplete v-model="productId" :items="productOptions" item-value="id" label="Product *" @update:model-value="onProduct" />
           </template>
         </div>
-        <p v-if="isEditing" class="wp-hint mt-n2">Vendor dan produk tidak dapat diubah; buat harga baru untuk kombinasi lain.</p>
+        <p v-if="isEditing" class="wp-hint mt-n2">Vendor and product cannot be changed; create a new price for another combination.</p>
       </section>
 
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Harga</h2>
+        <h2 class="wp-doc-section-title">Price</h2>
         <div class="wp-form-grid">
-          <v-text-field v-model.number="minQuantity" type="number" min="1" label="Kuantitas minimal *" />
-          <v-select v-model="uomId" :items="uomOptions" item-value="id" label="Satuan *" />
-          <v-text-field v-model.number="unitPrice" type="number" min="0" label="Harga satuan (IDR) *" prefix="Rp" />
-          <v-text-field v-model.number="leadTimeDays" type="number" min="1" label="Waktu kirim" suffix="hari" />
+          <v-text-field v-model.number="minQuantity" type="number" min="1" label="Minimum quantity *" />
+          <v-select v-model="uomId" :items="uomOptions" item-value="id" label="Unit *" />
+          <v-text-field v-model.number="unitPrice" type="number" min="0" label="Unit price (IDR) *" prefix="Rp" />
+          <v-text-field v-model.number="leadTimeDays" type="number" min="1" label="Lead time" suffix="days" />
         </div>
       </section>
 
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Masa berlaku</h2>
+        <h2 class="wp-doc-section-title">Validity</h2>
         <div class="wp-form-grid">
-          <v-text-field v-model="validFrom" type="date" label="Berlaku mulai" />
-          <v-text-field v-model="validTo" type="date" label="Berlaku sampai" />
+          <AppDatePicker v-model="validFrom" label="Valid from" />
+          <AppDatePicker v-model="validTo" label="Valid to" />
         </div>
-        <p class="wp-hint mt-n2">Kosongkan keduanya bila harga berlaku tanpa batas waktu.</p>
+        <p class="wp-hint mt-n2">Leave both empty when the price has no end date.</p>
       </section>
     </form>
 
     <ConfirmDialog
       v-model="discardOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada harga vendor ini belum disimpan."
-      confirm-text="Buang perubahan"
-      cancel-text="Lanjutkan mengubah"
+      title="Discard changes?"
+      message="The changes to this vendor price are not saved."
+      confirm-text="Discard changes"
+      cancel-text="Keep editing"
       color="error"
       @confirm="confirmDiscard"
     />

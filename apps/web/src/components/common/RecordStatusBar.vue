@@ -24,7 +24,7 @@ const props = withDefaults(
     currentStatus: '',
     steps: undefined,
     stages: undefined,
-    cancelledTitle: 'Dokumen ini dibatalkan',
+    cancelledTitle: 'This document is cancelled',
   },
 );
 
@@ -33,8 +33,8 @@ const effectiveStatus = computed(() => props.status || props.currentStatus || 'D
 const effectiveSteps = computed(() => {
   return props.steps || props.stages || [
     { key: 'DRAFT', label: 'Draft', icon: 'mdi-file-edit-outline' },
-    { key: 'SENT', label: 'Terkirim', icon: 'mdi-send-check-outline' },
-    { key: 'CONFIRMED', label: 'Dikonfirmasi', icon: 'mdi-check-decagram-outline' },
+    { key: 'SENT', label: 'Sent', icon: 'mdi-send-check-outline' },
+    { key: 'CONFIRMED', label: 'Confirmed', icon: 'mdi-check-decagram-outline' },
   ];
 });
 
@@ -48,11 +48,11 @@ const currentStepIndex = computed(() => {
     <div v-if="effectiveStatus === 'CANCELLED'" class="cancelled" role="status">
       <v-icon icon="mdi-cancel" size="18" />
       <span class="cancelled-title">{{ cancelledTitle }}</span>
-      <span v-if="cancelReason" class="cancelled-reason">Alasan: {{ cancelReason }}</span>
+      <span v-if="cancelReason" class="cancelled-reason">Reason: {{ cancelReason }}</span>
     </div>
 
     <!-- Workflow steps: done (check), current (filled), upcoming; the state is spelled out for screen readers -->
-    <ol v-else class="steps" aria-label="Status dokumen">
+    <ol v-else class="steps" aria-label="Document status">
       <li
         v-for="(step, idx) in effectiveSteps"
         :key="step.key"
@@ -62,7 +62,7 @@ const currentStepIndex = computed(() => {
       >
         <v-icon :icon="currentStepIndex > idx ? 'mdi-check' : step.icon || 'mdi-circle-small'" size="15" />
         <span>{{ step.label }}</span>
-        <span class="sr-only">{{ currentStepIndex > idx ? '(selesai)' : currentStepIndex === idx ? '(saat ini)' : '' }}</span>
+        <span class="sr-only">{{ currentStepIndex > idx ? '(done)' : currentStepIndex === idx ? '(current)' : '' }}</span>
       </li>
     </ol>
   </div>

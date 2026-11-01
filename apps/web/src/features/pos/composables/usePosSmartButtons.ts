@@ -5,7 +5,10 @@ import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 import { posApi } from '../api/pos.service';
 import { usePosNavigation } from './usePosNavigation';
 
-/** "POS Orders" Smart Button on a product or contact, with a real count; inert when POS is not installed. */
+/**
+ * "POS Orders" Smart Button on a product or contact, with a real count; inert when POS is not installed.
+ * One order opens its form, several open the filtered list (inside the current tab).
+ */
 export function usePosOrdersButton(kind: 'product' | 'contact', recordId: Ref<string | undefined>) {
   const auth = useAuthStore();
   const registry = useModuleRegistryStore();
@@ -35,13 +38,18 @@ export function usePosOrdersButton(kind: 'product' | 'contact', recordId: Ref<st
       {
         id: `pos-orders-${kind}-${recordId.value}`,
         icon: 'mdi-storefront-outline',
-        label: 'Transaksi POS',
+        label: 'POS Orders',
         count: count.value,
         module: 'pos',
         permission: 'pos.read',
-        disabled: count.value === 0,
-        disabledTooltip: 'Belum ada transaksi POS',
-        onClick: () => nav.open(`/pos/orders?${query}`, 'Transaksi POS terkait', 'mdi-storefront-outline', 'orders', query),
+        onClick: async () => {
+          if (count.value === 1) {
+            const page = await posApi.getOrders({ [key]: recordId.value, limit: 1 }).catch(() => null);
+            const only = page?.items[0];
+            if (only) return nav.openOrder(only);
+          }
+          nav.open(`/pos/orders?${query}`, 'POS Orders', 'mdi-storefront-outline', 'orders', query);
+        },
       },
     ];
   });

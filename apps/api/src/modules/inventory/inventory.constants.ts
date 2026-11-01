@@ -12,6 +12,7 @@ export const VIRTUAL_LOCATIONS: Array<{ code: string; name: string; type: StockL
   { code: 'VIRTUAL/SUPPLIER', name: 'Pemasok (Virtual)', type: 'SUPPLIER' },
   { code: 'VIRTUAL/CUSTOMER', name: 'Pelanggan (Virtual)', type: 'CUSTOMER' },
   { code: 'VIRTUAL/ADJUSTMENT', name: 'Penyesuaian Stok (Virtual)', type: 'INVENTORY_ADJUSTMENT' },
+  { code: 'VIRTUAL/SCRAP', name: 'Barang Rusak / Scrap (Virtual)', type: 'INVENTORY_ADJUSTMENT' },
 ];
 
 export const OPERATION_SEQUENCE: Record<StockOperationType, { sequenceType: string; prefix: string }> = {

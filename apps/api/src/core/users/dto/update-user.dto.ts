@@ -7,17 +7,17 @@ import {
 
 export class UpdateUserDto {
   @IsOptional()
-  @IsString({ message: 'Nama lengkap harus berupa teks' })
-  @MinLength(2, { message: 'Nama lengkap minimal 2 karakter' })
+  @IsString({ message: 'Full name must be text' })
+  @MinLength(2, { message: 'Full name must be at least 2 characters' })
   fullName?: string;
 
   @IsOptional()
-  @IsString({ message: 'Password harus berupa teks' })
-  @MinLength(6, { message: 'Password minimal 6 karakter' })
+  @IsString({ message: 'Password must be text' })
+  @MinLength(6, { message: 'Password must be at least 6 characters' })
   password?: string;
 
   @IsOptional()
-  @IsBoolean({ message: 'Status aktif harus berupa boolean' })
+  @IsBoolean({ message: 'Active status must be a boolean' })
   isActive?: boolean;
 
   @IsOptional()

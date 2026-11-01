@@ -24,20 +24,23 @@ onMounted(() => crmStore.fetchStages());
 const rows = computed(() => [...crmStore.stages].sort((a, b) => a.sequence - b.sequence));
 
 const columns: DataTableColumn[] = [
-  { key: 'sequence', label: 'Urutan', width: '100px' },
-  { key: 'name', label: 'Nama tahapan' },
-  { key: 'isDefault', label: 'Tahapan awal', width: '160px' },
+  { key: 'sequence', label: 'Sequence', width: '90px' },
+  { key: 'name', label: 'Stage name', width: '220px' },
+  { key: 'options', label: 'Properties', width: '240px' },
+  { key: 'requirements', label: 'Requirements' },
 ];
 
-const DEFAULT_TONE = { label: 'Tahapan awal', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' };
+const DEFAULT_TONE = { label: 'Initial', color: 'var(--erp-status-info)', bg: 'var(--erp-status-info-bg)' };
+const WON_TONE = { label: 'Won Stage', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' };
+const FOLDED_TONE = { label: 'Folded', color: 'var(--erp-muted)', bg: 'rgba(0, 0, 0, 0.05)' };
 
 function openNew() {
-  open('/crm/stages/new', 'Tahapan baru', 'mdi-plus-box-outline', 'stage-new');
+  open('/crm/stages/new', 'New stage', 'mdi-plus-box-outline', 'stage-new');
 }
 
 function openEdit(stage: CrmStageDto) {
   if (!canManage.value) return;
-  open(`/crm/stages/${stage.id}/edit`, `Ubah: ${stage.name}`, 'mdi-pencil-outline', 'stage-edit', stage.id);
+  open(`/crm/stages/${stage.id}/edit`, `Edit ${stage.name}`, 'mdi-pencil-outline', 'stage-edit', stage.id);
 }
 
 function askDelete(stage: CrmStageDto) {
@@ -53,16 +56,16 @@ async function confirmDelete() {
     isDeleteOpen.value = false;
     stageToDelete.value = null;
   } catch (err) {
-    errorMessage.value = err instanceof Error ? err.message : 'Gagal menghapus tahapan pipeline.';
+    errorMessage.value = err instanceof Error ? err.message : 'Could not delete the stage.';
   }
 }
 </script>
 
 <template>
   <div class="wp-page crm-page">
-    <PageHeader title="Tahapan pipeline" subtitle="Nama dan urutan langkah yang dilalui peluang di papan pipeline.">
+    <PageHeader title="Stages" subtitle="The names and order of the steps an opportunity moves through on the pipeline board.">
       <template #actions>
-        <v-btn v-if="canManage" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">Tahapan baru</v-btn>
+        <v-btn v-if="canManage" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">New stage</v-btn>
       </template>
     </PageHeader>
 
@@ -78,25 +81,35 @@ async function confirmDelete() {
       hide-pagination
       :clickable-rows="canManage"
       empty-icon="mdi-view-column-outline"
-      empty-title="Belum ada tahapan"
-      empty-description="Tambahkan tahapan agar peluang dapat dipindahkan di papan pipeline."
-      :empty-action-label="canManage ? 'Tahapan baru' : undefined"
+      empty-title="No stages yet"
+      empty-description="Add stages so opportunities can move across the pipeline board."
+      :empty-action-label="canManage ? 'New stage' : undefined"
       @empty-action="openNew"
       @row-click="openEdit"
     >
       <template #cell:sequence="{ item }"><span class="wp-num">{{ item.sequence }}</span></template>
       <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
-      <template #cell:isDefault="{ item }">
-        <ToneChip v-if="item.isDefault" :tone="DEFAULT_TONE" />
+      <template #cell:options="{ item }">
+        <div class="d-flex align-center flex-wrap gap-1">
+          <ToneChip v-if="item.isDefault" :tone="DEFAULT_TONE" />
+          <ToneChip v-if="item.isWonStage" :tone="WON_TONE" />
+          <ToneChip v-if="item.isFolded" :tone="FOLDED_TONE" />
+          <span v-if="!item.isDefault && !item.isWonStage && !item.isFolded" class="wp-muted">—</span>
+        </div>
+      </template>
+      <template #cell:requirements="{ item }">
+        <span v-if="item.requirements" class="text-caption text-truncate d-inline-block" style="max-width: 380px;" :title="item.requirements">
+          {{ item.requirements }}
+        </span>
         <span v-else class="wp-muted">—</span>
       </template>
       <template v-if="canManage" #actions="{ item }">
-        <v-tooltip text="Ubah tahapan" location="top">
+        <v-tooltip text="Edit stage" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Ubah tahapan" @click="openEdit(item)" />
+            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Edit stage" @click="openEdit(item)" />
           </template>
         </v-tooltip>
-        <v-tooltip :text="item.isDefault ? 'Tahapan awal tidak dapat dihapus' : 'Hapus tahapan'" location="top">
+        <v-tooltip :text="item.isDefault ? 'The initial stage cannot be deleted' : 'Delete stage'" location="top">
           <template #activator="{ props: tip }">
             <span v-bind="tip">
               <v-btn
@@ -104,7 +117,7 @@ async function confirmDelete() {
                 size="small"
                 variant="text"
                 color="error"
-                aria-label="Hapus tahapan"
+                aria-label="Delete stage"
                 :disabled="item.isDefault"
                 @click="askDelete(item)"
               />
@@ -116,9 +129,9 @@ async function confirmDelete() {
 
     <ConfirmDialog
       v-model="isDeleteOpen"
-      title="Hapus tahapan?"
-      :message="`Tahapan '${stageToDelete?.name}' hanya dapat dihapus jika tidak ada peluang aktif di dalamnya.`"
-      confirm-text="Hapus"
+      title="Delete stage?"
+      :message="`The stage '${stageToDelete?.name}' can only be deleted when it has no active opportunities.`"
+      confirm-text="Delete"
       color="error"
       @confirm="confirmDelete"
     />

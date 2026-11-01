@@ -35,7 +35,7 @@ const toBool = ({ value }: { value: unknown }) => (value === undefined || value 
 // -------------------------------------------------------------
 
 export class CreateAccountDto {
-  @Matches(/^[0-9]{3,10}(\.[0-9]{1,4})?$/, { message: 'Kode akun 3–10 digit (opsional sub-kode, mis. 6100.01)' })
+  @Matches(/^[0-9]{3,10}(\.[0-9]{1,4})?$/, { message: 'The account code has 3–10 digits (optional sub-code, e.g. 6100.01)' })
   code: string;
 
   @IsString()
@@ -43,11 +43,11 @@ export class CreateAccountDto {
   @MaxLength(120)
   name: string;
 
-  @IsIn(TYPES, { message: 'Tipe akun tidak valid' })
+  @IsIn(TYPES, { message: 'Invalid account type' })
   type: (typeof TYPES)[number];
 
   @IsOptional()
-  @IsIn(GROUPS, { message: 'Kelompok laporan tidak valid' })
+  @IsIn(GROUPS, { message: 'Invalid report group' })
   reportGroup?: (typeof GROUPS)[number] | null;
 
   @IsOptional()
@@ -61,7 +61,7 @@ export class CreateAccountDto {
 
 export class UpdateAccountDto {
   @IsOptional()
-  @Matches(/^[0-9]{3,10}(\.[0-9]{1,4})?$/, { message: 'Kode akun 3–10 digit (opsional sub-kode, mis. 6100.01)' })
+  @Matches(/^[0-9]{3,10}(\.[0-9]{1,4})?$/, { message: 'The account code has 3–10 digits (optional sub-code, e.g. 6100.01)' })
   code?: string;
 
   @IsOptional()
@@ -128,7 +128,7 @@ export class UpdateJournalDto {
 // -------------------------------------------------------------
 
 export class ManualEntryLineDto {
-  @IsUUID('all', { message: 'Akun wajib dipilih' })
+  @IsUUID('all', { message: 'Select an account' })
   accountId: string;
 
   @IsOptional()
@@ -136,37 +136,37 @@ export class ManualEntryLineDto {
   partnerId?: string | null;
 
   @IsString()
-  @MinLength(1, { message: 'Keterangan baris wajib diisi' })
+  @MinLength(1, { message: 'Enter a line label' })
   @MaxLength(255)
   label: string;
 
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Debit harus berupa angka (maks. 2 desimal)' })
-  @Min(0, { message: 'Debit tidak boleh negatif' })
+  @IsNumber(MONEY, { message: 'Debit must be a number (max. 2 decimals)' })
+  @Min(0, { message: 'Debit cannot be negative' })
   @Max(MAX_AMOUNT)
   debit: number;
 
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Kredit harus berupa angka (maks. 2 desimal)' })
-  @Min(0, { message: 'Kredit tidak boleh negatif' })
+  @IsNumber(MONEY, { message: 'Credit must be a number (max. 2 decimals)' })
+  @Min(0, { message: 'Credit cannot be negative' })
   @Max(MAX_AMOUNT)
   credit: number;
 }
 
 export class CreateManualEntryDto {
-  @IsUUID('all', { message: 'Jurnal wajib dipilih' })
+  @IsUUID('all', { message: 'Select a journal' })
   journalId: string;
 
-  @IsDateString({}, { message: 'Format tanggal tidak valid' })
+  @IsDateString({}, { message: 'Invalid date format' })
   date: string;
 
   @IsString()
-  @MinLength(3, { message: 'Referensi/keterangan minimal 3 karakter' })
+  @MinLength(3, { message: 'The reference needs at least 3 characters' })
   @MaxLength(255)
   reference: string;
 
   @IsArray()
-  @ArrayMinSize(2, { message: 'Jurnal minimal memiliki dua baris' })
+  @ArrayMinSize(2, { message: 'A journal entry needs at least two lines' })
   @ArrayMaxSize(200)
   @ValidateNested({ each: true })
   @Type(() => ManualEntryLineDto)
@@ -175,7 +175,7 @@ export class CreateManualEntryDto {
 
 export class UpdateManualEntryDto {
   @Type(() => Number)
-  @IsInt({ message: 'Versi dokumen wajib disertakan' })
+  @IsInt({ message: 'The document version is required' })
   version: number;
 
   @IsOptional()
@@ -183,7 +183,7 @@ export class UpdateManualEntryDto {
   journalId?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal tidak valid' })
+  @IsDateString({}, { message: 'Invalid date format' })
   date?: string;
 
   @IsOptional()
@@ -194,7 +194,7 @@ export class UpdateManualEntryDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMinSize(2, { message: 'Jurnal minimal memiliki dua baris' })
+  @ArrayMinSize(2, { message: 'A journal entry needs at least two lines' })
   @ArrayMaxSize(200)
   @ValidateNested({ each: true })
   @Type(() => ManualEntryLineDto)
@@ -203,13 +203,13 @@ export class UpdateManualEntryDto {
 
 export class VersionDto {
   @Type(() => Number)
-  @IsInt({ message: 'Versi dokumen wajib disertakan' })
+  @IsInt({ message: 'The document version is required' })
   version: number;
 }
 
 export class ReasonDto extends VersionDto {
   @IsString()
-  @MinLength(3, { message: 'Alasan minimal 3 karakter' })
+  @MinLength(3, { message: 'The reason needs at least 3 characters' })
   @MaxLength(500)
   reason: string;
 }
@@ -243,7 +243,7 @@ export class QueryEntriesDto {
 // -------------------------------------------------------------
 
 export class QueryLedgerDto {
-  @IsUUID('all', { message: 'Akun wajib dipilih' })
+  @IsUUID('all', { message: 'Select an account' })
   accountId: string;
 
   @IsOptional()
@@ -303,16 +303,16 @@ export class CreatePeriodDto {
   @MaxLength(60)
   name: string;
 
-  @IsDateString({}, { message: 'Format tanggal awal tidak valid' })
+  @IsDateString({}, { message: 'Invalid start date format' })
   startDate: string;
 
-  @IsDateString({}, { message: 'Format tanggal akhir tidak valid' })
+  @IsDateString({}, { message: 'Invalid end date format' })
   endDate: string;
 }
 
 export class UnlockPeriodDto {
   @IsString()
-  @MinLength(5, { message: 'Alasan membuka kunci minimal 5 karakter' })
+  @MinLength(5, { message: 'The unlock reason needs at least 5 characters' })
   @MaxLength(500)
   reason: string;
 }
@@ -322,11 +322,11 @@ export class UnlockPeriodDto {
 // -------------------------------------------------------------
 
 export class StatementLineDto {
-  @IsDateString({}, { message: 'Format tanggal transaksi tidak valid' })
+  @IsDateString({}, { message: 'Invalid transaction date format' })
   transactionDate: string;
 
   @IsString()
-  @MinLength(2, { message: 'Deskripsi minimal 2 karakter' })
+  @MinLength(2, { message: 'The description needs at least 2 characters' })
   @MaxLength(255)
   description: string;
 
@@ -342,15 +342,15 @@ export class StatementLineDto {
 
   /** Positive = money in, negative = money out. */
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Nominal harus berupa angka (maks. 2 desimal)' })
-  @NotEquals(0, { message: 'Nominal tidak boleh 0' })
+  @IsNumber(MONEY, { message: 'The amount must be a number (max. 2 decimals)' })
+  @NotEquals(0, { message: 'The amount cannot be 0' })
   @Min(-MAX_AMOUNT)
   @Max(MAX_AMOUNT)
   amount: number;
 }
 
 export class CreateStatementLinesDto {
-  @IsUUID('all', { message: 'Jurnal kas/bank wajib dipilih' })
+  @IsUUID('all', { message: 'Select a bank or cash journal' })
   journalId: string;
 
   @IsArray()
@@ -392,10 +392,35 @@ export class CreateMatchDto {
   entryLineId: string;
 
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Nominal pencocokan harus berupa angka (maks. 2 desimal)' })
-  @Min(0.01, { message: 'Nominal pencocokan harus lebih dari 0' })
+  @IsNumber(MONEY, { message: 'The match amount must be a number (max. 2 decimals)' })
+  @Min(0.01, { message: 'The match amount must be greater than 0' })
   @Max(MAX_AMOUNT)
   amount: number;
+}
+
+export class ImportBankCsvDto {
+  @IsUUID('all', { message: 'Select a bank or cash journal' })
+  journalId: string;
+
+  @IsString()
+  @MinLength(5, { message: 'Paste or upload a valid CSV file' })
+  csvText: string;
+
+  @IsOptional()
+  @IsIn(['AUTO', 'BCA', 'MANDIRI', 'BRI', 'GENERIC'])
+  preset?: 'AUTO' | 'BCA' | 'MANDIRI' | 'BRI' | 'GENERIC';
+
+  @IsOptional()
+  @Transform(toInt)
+  @IsInt()
+  @Min(2000)
+  @Max(2100)
+  yearHint?: number;
+
+  @IsOptional()
+  @Transform(toBool)
+  @IsBoolean()
+  dryRun?: boolean;
 }
 
 // -------------------------------------------------------------
@@ -427,7 +452,7 @@ export class ApproveMatchDto {
   invoiceLineId: string;
 
   @IsString()
-  @MinLength(5, { message: 'Alasan persetujuan minimal 5 karakter' })
+  @MinLength(5, { message: 'The approval reason needs at least 5 characters' })
   @MaxLength(500)
   reason: string;
 }

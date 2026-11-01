@@ -13,7 +13,7 @@ const payment = computed(() => PAYMENT_STATE_META[props.paymentState]);
     <span v-if="status && props.status !== 'POSTED'" class="chip" :style="{ color: status.color, backgroundColor: status.bg }">{{ status.label }}</span>
     <template v-else>
       <span class="chip" :style="{ color: payment.color, backgroundColor: payment.bg }">{{ payment.label }}</span>
-      <span v-if="overdue" class="chip overdue">Jatuh tempo</span>
+      <span v-if="overdue" class="chip overdue">Overdue</span>
     </template>
   </span>
 </template>

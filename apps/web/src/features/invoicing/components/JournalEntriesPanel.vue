@@ -6,24 +6,24 @@ defineProps<{ entries: JournalEntryDto[] }>();
 </script>
 
 <template>
-  <section class="panel" aria-label="Jurnal">
-    <h2 class="section-title">Jurnal</h2>
-    <p v-if="entries.length === 0" class="empty">Belum ada jurnal. Dokumen draf tidak memengaruhi buku besar.</p>
+  <section class="panel" aria-label="Journal entries">
+    <h2 class="section-title">Journal entries</h2>
+    <p v-if="entries.length === 0" class="empty">No journal entries yet. Draft documents do not affect the general ledger.</p>
     <div v-for="e in entries" :key="e.id" class="entry">
       <div class="entry-head">
         <span class="entry-number">{{ e.entryNumber }}</span>
         <span class="muted">{{ e.journalCode }}, {{ formatDate(e.date) }}</span>
-        <span v-if="e.reversalOfId" class="badge reversal">Jurnal pembalik</span>
-        <span v-else-if="e.isReversed" class="badge reversed">Sudah dibalik</span>
+        <span v-if="e.reversalOfId" class="badge reversal">Reversing entry</span>
+        <span v-else-if="e.isReversed" class="badge reversed">Reversed</span>
       </div>
       <div class="table-scroll">
         <table class="entry-table">
           <thead>
             <tr>
-              <th>Akun</th>
-              <th>Keterangan</th>
+              <th>Account</th>
+              <th>Label</th>
               <th class="num">Debit</th>
-              <th class="num">Kredit</th>
+              <th class="num">Credit</th>
             </tr>
           </thead>
           <tbody>
@@ -36,7 +36,7 @@ defineProps<{ entries: JournalEntryDto[] }>();
           </tbody>
           <tfoot>
             <tr>
-              <td colspan="2" class="total-label">Total (seimbang)</td>
+              <td colspan="2" class="total-label">Total (balanced)</td>
               <td class="num">{{ formatIdr(e.totalDebit) }}</td>
               <td class="num">{{ formatIdr(e.totalCredit) }}</td>
             </tr>

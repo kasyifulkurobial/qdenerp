@@ -18,7 +18,7 @@ export function useInventoryNavigation() {
     openOperation: (op: { id: string; documentNumber: string; type: StockOperationType }) =>
       open(`/inventory/operations/${op.id}`, op.documentNumber, OPERATION_TYPE_META[op.type].icon, 'operation', op.id),
     newOperation: (type: StockOperationType) =>
-      open(`/inventory/operations/new?type=${type}`, `${OPERATION_TYPE_META[type].singular} Baru`, 'mdi-plus-box-outline', `operation-new-${type}`),
+      open(`/inventory/operations/new?type=${type}`, `New ${OPERATION_TYPE_META[type].singular.toLowerCase()}`, 'mdi-plus-box-outline', `operation-new-${type}`),
     editOperation: (op: { id: string; documentNumber: string }) =>
       open(`/inventory/operations/${op.id}/edit`, `Edit ${op.documentNumber}`, 'mdi-pencil-outline', 'operation-edit', op.id),
     openWarehouse: (w: { id: string; code: string }) => open(`/inventory/warehouses/${w.id}`, w.code, 'mdi-warehouse', 'warehouse', w.id),

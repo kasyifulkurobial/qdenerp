@@ -33,8 +33,8 @@ export class EntitlementsService {
     return {
       entitled: false,
       reason: ev.entitled
-        ? `Modul "${manifest.name}" memerlukan edisi Enterprise dengan hak modul "${manifest.id}", yang tidak termasuk dalam lisensi aktif.`
-        : `Modul "${manifest.name}" memerlukan edisi Enterprise dengan hak modul "${manifest.id}". Status lisensi saat ini: ${ev.state}.`,
+        ? `The "${manifest.name}" module requires the Enterprise edition with the "${manifest.id}" module entitlement, which the active license does not include.`
+        : `The "${manifest.name}" module requires the Enterprise edition with the "${manifest.id}" module entitlement. Current license state: ${ev.state}.`,
     };
   }
 
@@ -44,7 +44,7 @@ export class EntitlementsService {
     return (m) =>
       m.edition !== 'enterprise' || ev.modules.has(m.id)
         ? { entitled: true }
-        : { entitled: false, reason: `Modul "${m.name}" memerlukan edisi Enterprise dengan hak modul "${m.id}" pada lisensi aktif.` };
+        : { entitled: false, reason: `The "${m.name}" module requires the Enterprise edition with the "${m.id}" module entitlement on an active license.` };
   }
 
   async hasModuleEntitlement(moduleId: string): Promise<boolean> {
@@ -62,7 +62,7 @@ export class EntitlementsService {
 
   async assertModuleEntitlement(moduleId: string): Promise<void> {
     const manifest = MANIFESTS.get(moduleId);
-    if (!manifest) throw new ForbiddenException({ message: `Modul "${moduleId}" tidak dikenal.`, error: 'LICENSE_REQUIRED' });
+    if (!manifest) throw new ForbiddenException({ message: `Unknown module "${moduleId}".`, error: 'LICENSE_REQUIRED' });
     const result = await this.moduleEntitlement(manifest);
     if (!result.entitled) throw new ForbiddenException({ message: result.reason, error: 'LICENSE_REQUIRED' });
   }
@@ -71,7 +71,7 @@ export class EntitlementsService {
     if (await this.hasFeatureEntitlement(feature)) return;
     const def = LICENSED_FEATURE_CATALOG.find((f) => f.key === feature);
     throw new ForbiddenException({
-      message: `Fitur "${def?.name ?? feature}" memerlukan hak fitur "${feature}" pada lisensi Enterprise yang aktif.`,
+      message: `The "${def?.name ?? feature}" feature requires the "${feature}" feature entitlement on an active Enterprise license.`,
       error: 'LICENSE_FEATURE_REQUIRED',
     });
   }
@@ -88,7 +88,7 @@ export class EntitlementsService {
     const used = await this.licensing.countUsage(tx, key);
     if (used + additional > limit) {
       throw new ForbiddenException({
-        message: `Batas lisensi tercapai: ${USAGE_LABELS[key].toLowerCase()} ${used} dari ${limit}. Nonaktifkan yang tidak dipakai atau minta lisensi dengan batas lebih besar.`,
+        message: `License limit reached: ${USAGE_LABELS[key].toLowerCase()} ${used} of ${limit}. Deactivate unused ones or request a license with a higher limit.`,
         error: 'LICENSE_LIMIT_REACHED',
       });
     }

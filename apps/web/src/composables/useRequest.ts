@@ -16,7 +16,7 @@ export function useRequest<T, A extends unknown[] = []>(fn: (...args: A) => Prom
       if (id === callId) data.value = result;
       return result;
     } catch (err) {
-      if (id === callId) error.value = err instanceof Error ? err.message : 'Terjadi kesalahan saat memuat data';
+      if (id === callId) error.value = err instanceof Error ? err.message : 'Could not load the data';
       return null;
     } finally {
       if (id === callId) loading.value = false;

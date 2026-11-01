@@ -35,15 +35,15 @@ watch([filter, search], () => (page.value = 1));
 watch([filter, search, page, limit], () => list.run(), { immediate: true });
 
 const filters: FilterOption[] = [
-  { id: 'all', label: 'Semua' },
+  { id: 'all', label: 'All' },
   ...(Object.keys(ENTRY_STATUS_META) as ManualEntryStatus[]).map((s) => ({ id: s, label: ENTRY_STATUS_META[s].label })),
 ];
 
 const columns: DataTableColumn[] = [
-  { key: 'entryNumber', label: 'Nomor', width: '170px' },
-  { key: 'date', label: 'Tanggal', width: '120px' },
-  { key: 'journalCode', label: 'Jurnal', width: '100px' },
-  { key: 'reference', label: 'Referensi' },
+  { key: 'entryNumber', label: 'Number', width: '170px' },
+  { key: 'date', label: 'Date', width: '120px' },
+  { key: 'journalCode', label: 'Journal', width: '100px' },
+  { key: 'reference', label: 'Reference' },
   { key: 'totalDebit', label: 'Total', width: '170px' },
   { key: 'status', label: 'Status', width: '130px' },
 ];
@@ -51,15 +51,15 @@ const columns: DataTableColumn[] = [
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Jurnal Manual" subtitle="Penyesuaian, saldo awal, dan koreksi. Faktur, tagihan, dan pembayaran menjurnal otomatis dan tidak muncul di sini.">
+    <PageHeader title="Journal Entries" subtitle="Adjustments, opening balances and corrections. Invoices, bills and payments post automatically and do not appear here.">
       <template #actions>
-        <v-btn v-if="auth.hasPermission('accounting.entries.create')" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="nav.newEntry()">Jurnal Baru</v-btn>
+        <v-btn v-if="auth.hasPermission('accounting.entries.create')" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="nav.newEntry()">New journal entry</v-btn>
       </template>
     </PageHeader>
 
     <FilterToolbar v-model="filter" :options="filters" class="mb-4">
       <template #append>
-        <SearchField v-model="search" placeholder="Cari nomor atau referensi…" />
+        <SearchField v-model="search" placeholder="Search number or reference…" />
       </template>
     </FilterToolbar>
 
@@ -73,13 +73,13 @@ const columns: DataTableColumn[] = [
       :page="page"
       :limit="limit"
       empty-icon="mdi-notebook-edit-outline"
-      empty-title="Belum ada jurnal manual"
-      empty-description="Buat jurnal manual untuk saldo awal atau penyesuaian. Draf tidak berdampak ke buku besar."
+      empty-title="No journal entries yet"
+      empty-description="Create a journal entry for opening balances or adjustments. Drafts do not affect the General Ledger."
       @update:page="page = $event"
       @update:limit="limit = $event"
       @row-click="(row: ManualEntryListItemDto) => nav.openEntry(row)"
     >
-      <template #cell:entryNumber="{ item }"><span class="wp-code">{{ item.entryNumber ?? 'Draf' }}</span></template>
+      <template #cell:entryNumber="{ item }"><span class="wp-code">{{ item.entryNumber ?? 'Draft' }}</span></template>
       <template #cell:date="{ item }">{{ formatDate(item.date) }}</template>
       <template #cell:reference="{ item }">{{ item.reference }}</template>
       <template #cell:totalDebit="{ item }"><span class="wp-num">{{ formatIdr(item.totalDebit) }}</span></template>

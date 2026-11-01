@@ -1,23 +1,24 @@
-import { IsString, IsNotEmpty, IsOptional, IsBoolean, IsUUID } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsBoolean, IsUUID, IsIn, ValidateIf } from 'class-validator';
+import { CORETAX_UNIT_CODES } from '@nusa-erp/core-manifest';
 import { Transform } from 'class-transformer';
 
 export class CreateUomDto {
   @IsString()
-  @IsNotEmpty({ message: 'Kategori UoM wajib dipilih' })
-  @IsUUID('4', { message: 'ID Kategori UoM harus berupa UUID yang valid' })
+  @IsNotEmpty({ message: 'Select a UoM category' })
+  @IsUUID('4', { message: 'UoM category ID must be a valid UUID' })
   categoryId: string;
 
   @IsString()
-  @IsNotEmpty({ message: 'Nama satuan wajib diisi' })
+  @IsNotEmpty({ message: 'Unit name is required' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   name: string;
 
   @IsString()
-  @IsNotEmpty({ message: 'Simbol satuan wajib diisi (misal: pcs, kg, m)' })
+  @IsNotEmpty({ message: 'Unit symbol is required (e.g. pcs, kg, m)' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   symbol: string;
 
-  @IsNotEmpty({ message: 'Faktor konversi terhadap satuan dasar wajib diisi' })
+  @IsNotEmpty({ message: 'Conversion factor to the base unit is required' })
   conversionFactor: number | string;
 
   @IsOptional()
@@ -26,18 +27,24 @@ export class CreateUomDto {
   @IsOptional()
   @IsBoolean()
   isBaseUnit?: boolean = false;
+
+  /** DJP unit code for e-Faktur (Phase 17.3); null clears it */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsIn(CORETAX_UNIT_CODES.map((u) => u.code), { message: 'Unknown Coretax unit code' })
+  coretaxUnitCode?: string | null;
 }
 
 export class UpdateUomDto {
   @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'Nama satuan tidak boleh kosong' })
+  @IsNotEmpty({ message: 'Unit name cannot be empty' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   name?: string;
 
   @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'Simbol satuan tidak boleh kosong' })
+  @IsNotEmpty({ message: 'Unit symbol cannot be empty' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   symbol?: string;
 
@@ -50,19 +57,25 @@ export class UpdateUomDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  /** DJP unit code for e-Faktur (Phase 17.3); null clears it */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsIn(CORETAX_UNIT_CODES.map((u) => u.code), { message: 'Unknown Coretax unit code' })
+  coretaxUnitCode?: string | null;
 }
 
 export class ConvertUomDto {
   @IsString()
-  @IsNotEmpty({ message: 'ID Satuan asal wajib diisi' })
-  @IsUUID('4', { message: 'ID Satuan asal harus berupa UUID yang valid' })
+  @IsNotEmpty({ message: 'Source unit ID is required' })
+  @IsUUID('4', { message: 'Source unit ID must be a valid UUID' })
   fromUomId: string;
 
   @IsString()
-  @IsNotEmpty({ message: 'ID Satuan tujuan wajib diisi' })
-  @IsUUID('4', { message: 'ID Satuan tujuan harus berupa UUID yang valid' })
+  @IsNotEmpty({ message: 'Target unit ID is required' })
+  @IsUUID('4', { message: 'Target unit ID must be a valid UUID' })
   toUomId: string;
 
-  @IsNotEmpty({ message: 'Kuantitas yang akan dikonversi wajib diisi' })
+  @IsNotEmpty({ message: 'Quantity to convert is required' })
   quantity: number | string;
 }

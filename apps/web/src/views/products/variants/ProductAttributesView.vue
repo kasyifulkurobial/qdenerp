@@ -13,12 +13,12 @@ const list = useRequest(() => variantsApi.getAttributes());
 onMounted(() => list.run());
 
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Atribut', width: '220px' },
-  { key: 'values', label: 'Nilai (kode SKU)' },
-  { key: 'add', label: 'Tambah nilai', width: '330px' },
+  { key: 'name', label: 'Attribute', width: '220px' },
+  { key: 'values', label: 'Values (SKU code)' },
+  { key: 'add', label: 'Add value', width: '330px' },
 ];
 
-// New attribute: name + values typed as "Nama:KODE, Nama:KODE"
+// New attribute: name + values typed as "Name:CODE, Name:CODE"
 const name = ref('');
 const valuesText = ref('');
 const error = ref<string | null>(null);
@@ -37,7 +37,7 @@ const parsed = computed(() =>
 async function create() {
   error.value = null;
   if (name.value.trim().length < 2 || parsed.value.length === 0) {
-    error.value = 'Isi nama atribut dan minimal satu nilai';
+    error.value = 'Enter the attribute name and at least one value';
     return;
   }
   saving.value = true;
@@ -45,7 +45,7 @@ async function create() {
     list.data.value = await variantsApi.createAttribute({ name: name.value.trim(), values: parsed.value });
     name.value = valuesText.value = '';
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membuat atribut';
+    error.value = err instanceof Error ? err.message : 'Could not create the attribute';
   } finally {
     saving.value = false;
   }
@@ -60,7 +60,7 @@ async function addValue(a: ProductAttributeDto) {
     list.data.value = await variantsApi.addValue(a.id, { name: v.name.trim(), code: v.code.trim() });
     newValue.value[a.id] = { name: '', code: '' };
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menambah nilai';
+    error.value = err instanceof Error ? err.message : 'Could not add the value';
   }
 }
 const slot = (id: string) => (newValue.value[id] ??= { name: '', code: '' });
@@ -68,32 +68,32 @@ const slot = (id: string) => (newValue.value[id] ??= { name: '', code: '' });
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Atribut Varian" subtitle="Ukuran, warna, bahan, dan sejenisnya. Kode nilai dipakai untuk menyusun SKU varian, mis. KAOS-M-MRH." />
+    <PageHeader title="Variant Attributes" subtitle="Size, colour, material and the like. Value codes build the variant SKU, e.g. TEE-M-RED." />
     <v-alert v-if="error || list.error.value" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error || list.error.value }}</v-alert>
 
-    <section v-if="canManage" class="wp-card mb-4" aria-label="Atribut baru">
-      <h2 class="wp-section-title">Atribut baru</h2>
+    <section v-if="canManage" class="wp-card mb-4" aria-label="New attribute">
+      <h2 class="wp-section-title">New attribute</h2>
       <div class="wp-form-grid">
-        <v-text-field v-model="name" label="Nama atribut *" placeholder="Ukuran" density="comfortable" variant="outlined" maxlength="60" />
-        <v-text-field v-model="valuesText" label="Nilai *" placeholder="S, M, L, XL  atau  Merah:MRH, Biru:BRU" hint="Pisahkan dengan koma; opsional Nama:KODE" persistent-hint density="comfortable" variant="outlined" />
+        <v-text-field v-model="name" label="Attribute name *" placeholder="Size" density="comfortable" variant="outlined" maxlength="60" />
+        <v-text-field v-model="valuesText" label="Values *" placeholder="S, M, L, XL  or  Red:RED, Blue:BLU" hint="Separate with commas; optionally Name:CODE" persistent-hint density="comfortable" variant="outlined" />
       </div>
       <div class="wp-toolbar mt-3">
         <span class="wp-muted">{{ parsed.map((v) => `${v.name} (${v.code})`).join(', ') }}</span>
         <v-spacer />
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" :loading="saving" @click="create">Simpan atribut</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" :loading="saving" @click="create">Save attribute</v-btn>
       </div>
     </section>
 
-    <DataTable :columns="columns" :rows="list.data.value ?? []" :loading="list.loading.value" hide-pagination :clickable-rows="false" empty-icon="mdi-format-list-checks" empty-title="Belum ada atribut" empty-description="Buat atribut seperti Ukuran atau Warna sebelum membuat template varian.">
+    <DataTable :columns="columns" :rows="list.data.value ?? []" :loading="list.loading.value" hide-pagination :clickable-rows="false" empty-icon="mdi-format-list-checks" empty-title="No attributes yet" empty-description="Create attributes such as Size or Colour before creating a variant template.">
       <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
       <template #cell:values="{ item }">
         <span v-for="v in item.values" :key="v.id" class="chip">{{ v.name }} <span class="wp-muted">{{ v.code }}</span></span>
       </template>
       <template #cell:add="{ item }">
         <div v-if="canManage" class="add">
-          <input v-model="slot(item.id).name" class="mini" placeholder="Nama" :aria-label="`Nilai baru ${item.name}`" maxlength="60" />
-          <input v-model="slot(item.id).code" class="mini code" placeholder="Kode" :aria-label="`Kode nilai baru ${item.name}`" maxlength="10" @keydown.enter="addValue(item)" />
-          <v-btn size="small" variant="outlined" color="primary" class="text-none" @click="addValue(item)">Tambah</v-btn>
+          <input v-model="slot(item.id).name" class="mini" placeholder="Name" :aria-label="`New ${item.name} value`" maxlength="60" />
+          <input v-model="slot(item.id).code" class="mini code" placeholder="Code" :aria-label="`New ${item.name} value code`" maxlength="10" @keydown.enter="addValue(item)" />
+          <v-btn size="small" variant="outlined" color="primary" class="text-none" @click="addValue(item)">Add</v-btn>
         </div>
       </template>
     </DataTable>

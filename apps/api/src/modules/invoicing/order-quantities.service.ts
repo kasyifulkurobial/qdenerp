@@ -3,6 +3,7 @@ import { Invoice, InvoiceLine, Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { InvoicingRepository } from './invoicing.repository';
 import { ZERO, formatIdr } from './invoicing.constants';
+import { TaxSnapshot, snapshotOfLine } from '../../core/taxes/tax-amounts';
 
 type Db = Prisma.TransactionClient | PrismaService;
 export type OrderKind = 'sales' | 'purchase';
@@ -13,6 +14,7 @@ export interface OrderLineInfo {
   productName: string;
   productSku: string | null;
   productType: string | null;
+  purchasePolicy: 'ORDERED' | 'RECEIVED';
   description: string | null;
   quantity: Prisma.Decimal;
   uomId: string;
@@ -21,6 +23,8 @@ export interface OrderLineInfo {
   discountPercent: Prisma.Decimal;
   uomFactor: Prisma.Decimal;
   baseFactor: Prisma.Decimal | null;
+  /** The order line's tax snapshot, carried onto invoice lines (Phase 17.2) */
+  tax: TaxSnapshot;
 }
 
 const ACTIVE = ['DRAFT', 'POSTED'] as const;
@@ -39,26 +43,35 @@ export class OrderQuantitiesService {
 
   async orderLines(db: Db, kind: OrderKind, orderId: string): Promise<OrderLineInfo[]> {
     const include = {
-      product: { select: { productType: true, baseUom: { select: { conversionFactor: true } } } },
+      product: {
+        select: {
+          productType: true,
+          purchasePolicy: true,
+          baseUom: { select: { conversionFactor: true } },
+        },
+      },
       uom: { select: { conversionFactor: true } },
     } as const;
     const lines = kind === 'sales'
-      ? await db.salesOrderLine.findMany({ where: { salesOrderId: orderId }, include, orderBy: { sequence: 'asc' } })
+      ? await db.salesOrderLine.findMany({ where: { salesOrderId: orderId, lineType: 'PRODUCT' }, include, orderBy: { sequence: 'asc' } })
       : await db.purchaseOrderLine.findMany({ where: { purchaseOrderId: orderId }, include, orderBy: { sequence: 'asc' } });
-    return lines.map((l) => ({
+    const productLines = lines.filter((l: any) => l.uomId && l.uom);
+    return productLines.map((l: any) => ({
       id: l.id,
       productId: l.productId,
       productName: l.productNameSnapshot,
       productSku: l.productSkuSnapshot,
       productType: l.product?.productType ?? null,
+      purchasePolicy: (l.product?.purchasePolicy ?? 'ORDERED') as 'ORDERED' | 'RECEIVED',
       description: l.description,
       quantity: l.quantity,
-      uomId: l.uomId,
-      uomName: l.uomNameSnapshot,
+      uomId: l.uomId!,
+      uomName: l.uomNameSnapshot ?? '',
       unitPrice: l.unitPrice,
       discountPercent: l.discountPercent,
-      uomFactor: l.uom.conversionFactor,
+      uomFactor: l.uom!.conversionFactor,
       baseFactor: l.product?.baseUom.conversionFactor ?? null,
+      tax: snapshotOfLine(l),
     }));
   }
 
@@ -180,15 +193,15 @@ export class OrderQuantitiesService {
     const orderId = (inv.salesOrderId ?? inv.purchaseOrderId)!;
     const isCredit = inv.documentType === 'CUSTOMER_CREDIT_NOTE' || inv.documentType === 'VENDOR_CREDIT_NOTE';
     const order = await this.repo.lockOrder(tx, kind, actor.tenantId, actor.companyId, orderId);
-    if (!order) throw new BadRequestException('Pesanan sumber tidak ditemukan');
+    if (!order) throw new BadRequestException('Source order not found');
     if (isCredit) return;
-    if (order.status !== 'CONFIRMED') throw new BadRequestException('Pesanan sumber tidak lagi berstatus CONFIRMED');
+    if (order.status !== 'CONFIRMED') throw new BadRequestException('The source order is no longer CONFIRMED');
 
     if (inv.isDownPayment) {
       const so = await tx.salesOrder.findUniqueOrThrow({ where: { id: orderId }, select: { totalAmount: true } });
       const others = (await this.undeductedDownPayments(tx, orderId, POSTED, inv.id)).add(await this.regularInvoicedAmount(tx, orderId, POSTED));
       if (others.add(inv.totalAmount).gt(so.totalAmount)) {
-        throw new BadRequestException(`Uang muka ${formatIdr(inv.totalAmount)} melebihi sisa nilai pesanan yang belum ditagih ${formatIdr(so.totalAmount.sub(others))}`);
+        throw new BadRequestException(`The down payment ${formatIdr(inv.totalAmount)} exceeds the order amount not yet invoiced ${formatIdr(so.totalAmount.sub(others))}`);
       }
       return;
     }
@@ -197,7 +210,11 @@ export class OrderQuantitiesService {
     const linked = inv.lines.filter((l) => (kind === 'sales' ? l.salesOrderLineId : l.purchaseOrderLineId));
     const lineIds = linked.map((l) => (kind === 'sales' ? l.salesOrderLineId : l.purchaseOrderLineId)!);
     const invoiced = await this.invoicedQuantities(tx, kind, lineIds, POSTED, inv.id);
-    const shipped = inv.invoicingBasis && inv.invoicingBasis !== 'ORDERED' ? await this.shippedQuantities(tx, kind, lines) : null;
+    const invInstalled = await this.inventoryInstalled(tx, actor.tenantId);
+    const needsShipped =
+      (inv.invoicingBasis && inv.invoicingBasis !== 'ORDERED') ||
+      (kind === 'purchase' && invInstalled && lines.some((l) => l.productType === 'GOODS' && l.purchasePolicy === 'RECEIVED'));
+    const shipped = needsShipped ? await this.shippedQuantities(tx, kind, lines) : null;
     const thisDoc = new Map<string, Prisma.Decimal>();
     for (const l of linked) {
       const key = (kind === 'sales' ? l.salesOrderLineId : l.purchaseOrderLineId)!;
@@ -205,12 +222,19 @@ export class OrderQuantitiesService {
     }
     for (const [lineId, qty] of thisDoc) {
       const orderLine = lines.find((l) => l.id === lineId);
-      if (!orderLine) throw new BadRequestException('Baris pesanan sumber tidak ditemukan');
-      const cap = shipped && orderLine.productType === 'GOODS' ? Prisma.Decimal.min(orderLine.quantity, shipped.get(lineId) ?? ZERO) : orderLine.quantity;
+      if (!orderLine) throw new BadRequestException('Source order line not found');
+      const useShippedForLine =
+        orderLine.productType === 'GOODS' &&
+        ((inv.invoicingBasis && inv.invoicingBasis !== 'ORDERED') ||
+          (kind === 'purchase' && invInstalled && orderLine.purchasePolicy === 'RECEIVED'));
+      const cap =
+        shipped && useShippedForLine
+          ? Prisma.Decimal.min(orderLine.quantity, shipped.get(lineId) ?? ZERO)
+          : orderLine.quantity;
       const remaining = cap.sub(invoiced.get(lineId) ?? ZERO);
       if (qty.gt(remaining)) {
         throw new BadRequestException(
-          `Kuantitas "${orderLine.productName}" melebihi sisa yang dapat ditagih: sisa ${remaining.toString()} ${orderLine.uomName}, ditagih ${qty.toString()}`,
+          `The quantity of "${orderLine.productName}" exceeds what is left to invoice: ${remaining.toString()} ${orderLine.uomName} left, ${qty.toString()} invoiced`,
         );
       }
     }
@@ -218,11 +242,11 @@ export class OrderQuantitiesService {
     for (const d of inv.lines.filter((l) => l.lineKind === 'DOWN_PAYMENT_DEDUCTION')) {
       const dp = await tx.invoice.findUnique({ where: { id: d.downPaymentInvoiceId! } });
       if (!dp || dp.status !== 'POSTED' || !dp.isDownPayment || dp.salesOrderId !== inv.salesOrderId) {
-        throw new BadRequestException('Uang muka yang dipotong tidak valid atau belum diposting');
+        throw new BadRequestException('The deducted down payment is invalid or not posted');
       }
       const deducted = await this.deductedAmount(tx, dp.id, inv.id);
       if (deducted.add(d.totalAmount.neg()).gt(dp.totalAmount)) {
-        throw new BadRequestException(`Pemotongan uang muka ${dp.documentNumber} melebihi nilai uang muka yang tersisa`);
+        throw new BadRequestException(`The deduction of down payment ${dp.documentNumber} exceeds the remaining down payment amount`);
       }
     }
   }

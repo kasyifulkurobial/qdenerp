@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { formatQty } from '../inventory.meta';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
+
+const { openProduct } = useMasterDataNavigation();
 
 export interface EditableOperationLine {
   key: number;
@@ -54,6 +57,8 @@ function onQuantity(key: number, raw: string) {
   const value = raw === '' ? null : Number(raw);
   update(key, { quantity: value === null || Number.isNaN(value) ? null : value });
 }
+
+const getProductTitle = (id: string | null) => props.productOptions.find((p) => p.value === id)?.title;
 </script>
 
 <template>
@@ -63,31 +68,48 @@ function onQuantity(key: number, raw: string) {
         <thead>
           <tr>
             <th class="col-seq">#</th>
-            <th>Produk *</th>
-            <th class="col-uom">Satuan *</th>
-            <th v-if="mode === 'counted'" class="col-num">Stok sistem</th>
-            <th class="col-num">{{ mode === 'counted' ? 'Hasil hitung fisik *' : 'Kuantitas rencana *' }}</th>
-            <th v-if="!locked" class="col-action"><span class="sr-only">Aksi</span></th>
+            <th>Product *</th>
+            <th class="col-uom">Unit *</th>
+            <th v-if="mode === 'counted'" class="col-num">System stock</th>
+            <th class="col-num">{{ mode === 'counted' ? 'Counted quantity *' : 'Planned quantity *' }}</th>
+            <th v-if="!locked" class="col-action"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(line, idx) in modelValue" :key="line.key">
             <td class="col-seq">{{ idx + 1 }}</td>
             <td>
-              <v-autocomplete
-                :model-value="line.productId"
-                :items="productOptions"
-                :disabled="locked"
-                placeholder="Cari produk barang…"
-                density="compact"
-                variant="outlined"
-                hide-details="auto"
-                :error-messages="errors?.[line.key]"
-                no-data-text="Produk barang tidak ditemukan"
-                aria-label="Produk"
-                @update:search="(v: string) => emit('search-products', v)"
-                @update:model-value="(v: string | null) => onProduct(line.key, v)"
-              />
+              <div class="line-product-cell d-flex align-center gap-1">
+                <v-autocomplete
+                  :model-value="line.productId"
+                  :items="productOptions"
+                  :disabled="locked"
+                  placeholder="Search goods products…"
+                  density="compact"
+                  variant="outlined"
+                  hide-details="auto"
+                  :error-messages="errors?.[line.key]"
+                  no-data-text="No goods products found"
+                  aria-label="Product"
+                  class="flex-grow-1"
+                  @update:search="(v: string) => emit('search-products', v)"
+                  @update:model-value="(v: string | null) => onProduct(line.key, v)"
+                />
+                <v-tooltip v-if="line.productId" text="Open master product" location="top">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
+                      icon="mdi-arrow-top-right"
+                      variant="text"
+                      size="small"
+                      color="primary"
+                      class="product-link-btn flex-shrink-0"
+                      aria-label="Open master product"
+                      @click="openProduct(line.productId, getProductTitle(line.productId))"
+                    />
+                  </template>
+                </v-tooltip>
+              </div>
             </td>
             <td class="col-uom">
               <v-select
@@ -97,7 +119,7 @@ function onQuantity(key: number, raw: string) {
                 density="compact"
                 variant="outlined"
                 hide-details
-                aria-label="Satuan"
+                aria-label="Unit"
                 @update:model-value="(v: string) => update(line.key, { uomId: v })"
               />
             </td>
@@ -118,7 +140,7 @@ function onQuantity(key: number, raw: string) {
                 variant="outlined"
                 hide-details
                 class="qty-input"
-                :aria-label="mode === 'counted' ? 'Hasil hitung fisik' : 'Kuantitas rencana'"
+                :aria-label="mode === 'counted' ? 'Counted quantity' : 'Planned quantity'"
                 @update:model-value="(v: string) => onQuantity(line.key, v)"
               />
             </td>
@@ -129,7 +151,7 @@ function onQuantity(key: number, raw: string) {
                 size="small"
                 color="error"
                 :disabled="modelValue.length <= 1"
-                aria-label="Hapus baris"
+                aria-label="Delete line"
                 @click="removeLine(line.key)"
               />
             </td>
@@ -138,10 +160,10 @@ function onQuantity(key: number, raw: string) {
       </table>
     </div>
     <v-btn v-if="!locked" variant="text" color="primary" prepend-icon="mdi-plus" class="text-none mt-2" @click="addLine">
-      Tambah baris
+      Add a line
     </v-btn>
     <p v-if="mode === 'counted'" class="lines-hint">
-      Stok sistem hanya sebagai acuan. Selisih dihitung ulang oleh server terhadap stok saat penyesuaian diposting.
+      System stock is for reference only. The difference is recalculated against the stock when the adjustment is posted.
     </p>
   </div>
 </template>

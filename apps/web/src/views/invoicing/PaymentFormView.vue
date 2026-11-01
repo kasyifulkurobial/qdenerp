@@ -4,7 +4,9 @@ import { onBeforeRouteLeave, useRoute, useRouter, type RouteLocationNormalized }
 import type { ContactListItemDto, FinancialJournalDto, InvoiceListItemDto, PaymentMethod } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useTabBack } from '@/composables/useTabNavigation';
 import { contactsApiService } from '@/features/contacts/contacts.service';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
@@ -15,6 +17,7 @@ const route = useRoute();
 const router = useRouter();
 const workspace = useWorkspaceStore();
 const nav = useInvoicingNavigation();
+const tabBack = useTabBack();
 
 const side = ref<'CUSTOMER' | 'VENDOR'>(route.query.side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER');
 const partnerId = ref<string | null>((route.query.partnerId as string) || null);
@@ -58,7 +61,7 @@ async function loadDocuments() {
     ]);
     documents.value = [...notPaid.items, ...partial.items].sort((a, b) => (a.dueDate ?? a.invoiceDate).localeCompare(b.dueDate ?? b.invoiceDate));
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat dokumen terbuka';
+    error.value = err instanceof Error ? err.message : 'The open documents could not be loaded';
   } finally {
     loadingDocs.value = false;
   }
@@ -84,9 +87,9 @@ async function submit() {
     .filter((d) => (amounts.value[d.id] ?? 0) > 0)
     .map((d) => ({ invoiceId: d.id, amount: Math.round((amounts.value[d.id] ?? 0) * 100) / 100 }));
   const over = documents.value.find((d) => (amounts.value[d.id] ?? 0) > Number(d.amountDue));
-  if (over) return void (error.value = `Alokasi untuk ${over.documentNumber} melebihi sisa ${formatIdr(over.amountDue)}`);
-  if (allocations.length === 0) return void (error.value = 'Isi nominal pada minimal satu dokumen');
-  if (!journalId.value) return void (error.value = 'Pilih jurnal kas/bank');
+  if (over) return void (error.value = `The allocation for ${over.documentNumber} exceeds the amount due of ${formatIdr(over.amountDue)}`);
+  if (allocations.length === 0) return void (error.value = 'Enter an amount on at least one document');
+  if (!journalId.value) return void (error.value = 'Select a cash or bank journal');
   saving.value = true;
   try {
     const payment = await invoicingApi.registerPayment({
@@ -100,7 +103,7 @@ async function submit() {
     amounts.value = {};
     nav.openPayment(payment);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal mencatat pembayaran';
+    error.value = err instanceof Error ? err.message : 'The payment could not be registered';
   } finally {
     saving.value = false;
   }
@@ -130,11 +133,11 @@ function stay() {
 
 <template>
   <div class="fin-page pa-4 pa-md-6">
-    <PageHeader title="Pembayaran Baru" subtitle="Satu pembayaran dapat melunasi beberapa dokumen mitra yang sama. Nominal pembayaran = total alokasi.">
+    <PageHeader title="New payment" subtitle="One payment can settle several documents of the same partner. The payment amount is the total of the allocations.">
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="router.push('/invoicing/payments')">Batal</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="saving" @click="tabBack(() => router.push('/invoicing/payments'))">Discard</v-btn>
         <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-cash-check" :loading="saving" :disabled="total <= 0" @click="submit">
-          Catat {{ formatIdr(total) }}
+          Register {{ formatIdr(total) }}
         </v-btn>
       </template>
     </PageHeader>
@@ -145,31 +148,31 @@ function stay() {
       <div class="grid">
         <v-select
           v-model="side"
-          :items="[{ value: 'CUSTOMER', title: 'Penerimaan dari pelanggan' }, { value: 'VENDOR', title: 'Pembayaran ke vendor' }]"
-          label="Jenis"
+          :items="[{ value: 'CUSTOMER', title: 'Receipt from customer' }, { value: 'VENDOR', title: 'Payment to vendor' }]"
+          label="Type"
           density="comfortable"
           variant="outlined"
         />
-        <v-autocomplete v-model="partnerId" :items="partners.map((c) => ({ value: c.id, title: c.name }))" :label="side === 'CUSTOMER' ? 'Pelanggan *' : 'Vendor *'" density="comfortable" variant="outlined" />
-        <v-select v-model="journalId" :items="journals.map((j) => ({ value: j.id, title: `${j.code} — ${j.name}` }))" label="Jurnal kas/bank *" density="comfortable" variant="outlined" />
-        <v-select v-model="method" :items="Object.entries(METHOD_LABELS).map(([value, title]) => ({ value, title }))" label="Metode" density="comfortable" variant="outlined" />
-        <v-text-field v-model="paymentDate" type="date" label="Tanggal" density="comfortable" variant="outlined" />
-        <v-text-field v-model="reference" label="Referensi" density="comfortable" variant="outlined" maxlength="255" />
+        <v-autocomplete v-model="partnerId" :items="partners.map((c) => ({ value: c.id, title: c.name }))" :label="side === 'CUSTOMER' ? 'Customer *' : 'Vendor *'" density="comfortable" variant="outlined" />
+        <v-select v-model="journalId" :items="journals.map((j) => ({ value: j.id, title: `${j.code} — ${j.name}` }))" label="Cash or bank journal *" density="comfortable" variant="outlined" />
+        <v-select v-model="method" :items="Object.entries(METHOD_LABELS).map(([value, title]) => ({ value, title }))" label="Method" density="comfortable" variant="outlined" />
+        <AppDatePicker v-model="paymentDate" label="Date" />
+        <v-text-field v-model="reference" label="Reference" density="comfortable" variant="outlined" maxlength="255" />
       </div>
     </section>
 
     <section class="card">
       <div class="head">
-        <h2 class="section-title">Dokumen terbuka</h2>
-        <v-btn v-if="documents.length" variant="text" size="small" color="primary" class="text-none" prepend-icon="mdi-check-all" @click="payAll">Lunasi semua</v-btn>
+        <h2 class="section-title">Open documents</h2>
+        <v-btn v-if="documents.length" variant="text" size="small" color="primary" class="text-none" prepend-icon="mdi-check-all" @click="payAll">Pay all</v-btn>
       </div>
       <v-progress-linear v-if="loadingDocs" indeterminate color="primary" height="2" />
-      <p v-if="!partnerId" class="muted">Pilih mitra untuk menampilkan dokumen yang belum lunas.</p>
-      <p v-else-if="!loadingDocs && documents.length === 0" class="muted">Tidak ada dokumen terbuka untuk mitra ini.</p>
+      <p v-if="!partnerId" class="muted">Select a partner to show the documents that are not fully paid.</p>
+      <p v-else-if="!loadingDocs && documents.length === 0" class="muted">There are no open documents for this partner.</p>
       <div v-else class="table-scroll">
         <table class="lines">
           <thead>
-            <tr><th>Dokumen</th><th>Jatuh tempo</th><th class="num">Total</th><th class="num">Sisa</th><th class="num">Dibayar sekarang</th></tr>
+            <tr><th>Document</th><th>Due date</th><th class="num">Total</th><th class="num">Amount due</th><th class="num">Pay now</th></tr>
           </thead>
           <tbody>
             <tr v-for="d in documents" :key="d.id">
@@ -187,7 +190,7 @@ function stay() {
                   variant="outlined"
                   hide-details
                   class="right"
-                  :aria-label="`Nominal untuk ${d.documentNumber}`"
+                  :aria-label="`Amount for ${d.documentNumber}`"
                   @update:model-value="(v: string) => (amounts = { ...amounts, [d.id]: v === '' ? null : Number(v) })"
                 />
               </td>
@@ -199,10 +202,10 @@ function stay() {
 
     <ConfirmDialog
       v-model="discardOpen"
-      title="Buang alokasi?"
-      message="Nominal yang sudah diisi belum dicatat."
-      confirm-text="Buang"
-      cancel-text="Tetap di sini"
+      title="Discard allocations?"
+      message="The amounts you entered are not registered yet."
+      confirm-text="Discard"
+      cancel-text="Stay here"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"

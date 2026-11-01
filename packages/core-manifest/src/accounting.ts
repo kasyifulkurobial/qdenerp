@@ -284,6 +284,31 @@ export interface CreateStatementLinesResult {
   possibleDuplicates: string[];
 }
 
+export type BankCsvPreset = 'AUTO' | 'BCA' | 'MANDIRI' | 'BRI' | 'GENERIC';
+
+export interface ParsedBankCsvLineDto {
+  transactionDate: string;
+  description: string;
+  reference: string | null;
+  externalId: string | null;
+  amount: number;
+}
+
+export interface ImportBankCsvPayload {
+  journalId: string;
+  csvText: string;
+  preset?: BankCsvPreset;
+  yearHint?: number;
+  dryRun?: boolean;
+}
+
+export interface ImportBankCsvResult {
+  detectedPreset: BankCsvPreset;
+  parsedLines: ParsedBankCsvLineDto[];
+  created: StatementLineDto[];
+  possibleDuplicates: string[];
+}
+
 export interface ReconciliationCandidateDto {
   entryLineId: string;
   entryId: string;

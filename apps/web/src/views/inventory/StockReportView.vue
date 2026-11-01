@@ -5,7 +5,8 @@ import type { StockBalanceRowDto, StockReportGroupBy } from '@nusa-erp/core-mani
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
-import { useWorkspaceStore } from '@/stores/workspace';
+import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import PageHeader from '@/components/common/PageHeader.vue';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useRequest } from '@/composables/useRequest';
@@ -13,10 +14,11 @@ import { formatQty } from '@/features/inventory/inventory.meta';
 
 const route = useRoute();
 const router = useRouter();
-const workspace = useWorkspaceStore();
+const nav = useInventoryNavigation();
+const { openProduct } = useMasterDataNavigation();
 
 /** Products page defaults to per-product stock; Reporting defaults to per-warehouse. */
-/** Opened from a product's "Stok di Tangan" Smart Button: show where that product is stocked. */
+/** Opened from a product's "On Hand" Smart Button: show where that product is stocked. */
 const productId = ref<string | null>((route.query.productId as string) || null);
 const groupBy = ref<StockReportGroupBy>(productId.value ? 'location' : ((route.meta.stockGroupBy as StockReportGroupBy) ?? 'product'));
 const warehouseId = ref<string | null>(null);
@@ -45,40 +47,39 @@ function clearProduct() {
 }
 
 const groupOptions: FilterOption[] = [
-  { id: 'product', label: 'Per produk', icon: 'mdi-package-variant-closed' },
-  { id: 'warehouse', label: 'Per gudang', icon: 'mdi-warehouse' },
-  { id: 'location', label: 'Per lokasi', icon: 'mdi-map-marker-radius-outline' },
+  { id: 'product', label: 'By product', icon: 'mdi-package-variant-closed' },
+  { id: 'warehouse', label: 'By warehouse', icon: 'mdi-warehouse' },
+  { id: 'location', label: 'By location', icon: 'mdi-map-marker-radius-outline' },
 ];
 const warehouseItems = computed(() => [
-  { value: null, title: 'Semua gudang' },
+  { value: null, title: 'All warehouses' },
   ...(warehouses.data.value ?? []).map((w) => ({ value: w.id, title: `${w.code} — ${w.name}` })),
 ]);
 
 const columns = computed<DataTableColumn[]>(() => {
   const qty: DataTableColumn[] = [
-    { key: 'onHand', label: 'Stok di tangan', width: '150px' },
-    { key: 'reserved', label: 'Dicadangkan', width: '130px' },
-    { key: 'available', label: 'Tersedia', width: '130px' },
+    { key: 'onHand', label: 'On hand', width: '150px' },
+    { key: 'reserved', label: 'Reserved', width: '130px' },
+    { key: 'available', label: 'Available', width: '130px' },
   ];
   if (groupBy.value === 'warehouse') {
-    return [{ key: 'warehouseCode', label: 'Gudang', width: '160px' }, { key: 'productName', label: 'Produk' }, ...qty];
+    return [{ key: 'warehouseCode', label: 'Warehouse', width: '160px' }, { key: 'productName', label: 'Product' }, ...qty];
   }
   if (groupBy.value === 'location') {
-    return [{ key: 'locationCode', label: 'Lokasi', width: '220px' }, { key: 'productName', label: 'Produk' }, ...qty];
+    return [{ key: 'locationCode', label: 'Location', width: '220px' }, { key: 'productName', label: 'Product' }, ...qty];
   }
-  return [{ key: 'productName', label: 'Produk' }, { key: 'productSku', label: 'SKU', width: '150px' }, ...qty];
+  return [{ key: 'productName', label: 'Product' }, { key: 'productSku', label: 'SKU', width: '150px' }, ...qty];
 });
 
 function openRow(row: StockBalanceRowDto) {
   if (groupBy.value === 'warehouse' && row.warehouseId && !row.productId) {
-    workspace.openTab({ moduleId: 'inventory', viewId: 'warehouse', recordId: row.warehouseId, title: row.warehouseCode ?? 'Gudang', icon: 'mdi-warehouse', path: `/inventory/warehouses/${row.warehouseId}` });
-    router.push(`/inventory/warehouses/${row.warehouseId}`);
+    nav.openWarehouse({ id: row.warehouseId, code: row.warehouseCode ?? 'Warehouse' });
   } else if (row.productId) {
     const query: Record<string, string> = { productId: row.productId };
     if (row.locationId) query.locationId = row.locationId;
     else if (row.warehouseId) query.warehouseId = row.warehouseId;
-    workspace.openTab({ moduleId: 'inventory', viewId: 'movements', title: 'Stock Movements', icon: 'mdi-history', path: '/inventory/movements' });
-    router.push({ path: '/inventory/movements', query });
+    const qs = new URLSearchParams(query).toString();
+    nav.open(`/inventory/movements?${qs}`, 'Stock Moves', 'mdi-history', 'movements', qs);
   }
 }
 </script>
@@ -86,21 +87,21 @@ function openRow(row: StockBalanceRowDto) {
 <template>
   <div class="inv-page pa-4 pa-md-6">
     <PageHeader
-      :title="route.meta.stockGroupBy === 'product' ? 'Stok Produk' : 'Laporan Stok'"
-      subtitle="Saldo dihitung langsung dari mutasi yang diposting pada lokasi internal dan transit."
+      :title="route.meta.stockGroupBy === 'product' ? 'Stock on Hand' : 'Stock Report'"
+      subtitle="Balances are calculated directly from the moves posted to internal and transit locations."
     />
 
     <FilterToolbar v-model="groupBy" :options="groupOptions" class="mb-4">
       <template #append>
-        <v-select v-model="warehouseId" :items="warehouseItems" density="compact" variant="outlined" hide-details class="wh-select" aria-label="Filter gudang" />
-        <SearchField v-model="search" placeholder="Cari nama produk atau SKU…" />
+        <v-select v-model="warehouseId" :items="warehouseItems" density="compact" variant="outlined" hide-details class="wh-select" aria-label="Filter by warehouse" />
+        <SearchField v-model="search" placeholder="Search product name or SKU…" />
       </template>
     </FilterToolbar>
 
     <div v-if="productId" class="link-filter mb-3">
       <v-icon icon="mdi-link-variant" size="16" />
-      <span>Hanya menampilkan satu produk</span>
-      <button type="button" class="link-clear" @click="clearProduct">Hapus filter</button>
+      <span>Showing one product only</span>
+      <button type="button" class="link-clear" @click="clearProduct">Clear filter</button>
     </div>
     <v-alert v-if="report.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ report.error.value }}</v-alert>
 
@@ -112,15 +113,41 @@ function openRow(row: StockBalanceRowDto) {
       :page="page"
       :limit="limit"
       empty-icon="mdi-package-variant"
-      empty-title="Belum ada stok"
-      empty-description="Stok muncul setelah penerimaan atau penyesuaian divalidasi."
+      empty-title="No stock yet"
+      empty-description="Stock appears once a receipt or inventory adjustment is validated."
       @update:page="page = $event"
       @update:limit="limit = $event"
       @row-click="openRow"
     >
-      <template #cell:productName="{ item }"><span class="strong">{{ item.productName }}</span></template>
+      <template #cell:productName="{ item }">
+        <div class="d-flex align-center gap-1">
+          <button
+            v-if="item.productId"
+            type="button"
+            class="link-btn strong"
+            @click.stop="openProduct(item.productId, item.productName)"
+          >
+            {{ item.productName }}
+          </button>
+          <span v-else class="strong">{{ item.productName }}</span>
+          <v-tooltip v-if="item.productId" text="Open master product" location="top">
+            <template #activator="{ props: tip }">
+              <v-btn
+                v-bind="tip"
+                icon="mdi-arrow-top-right"
+                variant="text"
+                size="x-small"
+                color="primary"
+                class="product-link-btn"
+                aria-label="Open master product"
+                @click.stop="openProduct(item.productId, item.productName)"
+              />
+            </template>
+          </v-tooltip>
+        </div>
+      </template>
       <template #cell:productSku="{ item }"><span class="muted">{{ item.productSku || '—' }}</span></template>
-      <template #cell:warehouseCode="{ item }"><span class="strong">{{ item.warehouseCode || 'Tanpa gudang' }}</span></template>
+      <template #cell:warehouseCode="{ item }"><span class="strong">{{ item.warehouseCode || 'No warehouse' }}</span></template>
       <template #cell:locationCode="{ item }"><span class="strong">{{ item.locationCode }}</span></template>
       <template #cell:onHand="{ item }">
         <span class="num">{{ formatQty(item.onHand) }}</span> <span v-if="item.baseUomSymbol" class="muted">{{ item.baseUomSymbol }}</span>

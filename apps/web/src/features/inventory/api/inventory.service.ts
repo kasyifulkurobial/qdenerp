@@ -1,14 +1,31 @@
 import { apiClient } from '@/lib/api-client';
 import type {
   CancelStockOperationPayload,
+  CreateLotSerialPayload,
+  CreateOperationTypeConfigPayload,
+  CreateReorderingRulePayload,
+  CreateReturnOperationPayload,
+  CreateScrapOrderPayload,
   CreateStockLocationPayload,
   CreateStockOperationPayload,
   CreateWarehousePayload,
   InventoryOverviewDto,
   LinkedOperationRef,
   LinkedOperationsSummaryDto,
+  LotExpirationStatus,
+  LotSerialDto,
+  LotTraceabilityReportDto,
+  OperationScheduleBucket,
+  OperationTypeConfigDto,
   PaginatedResult,
   ProductStockSummaryDto,
+  QueryScrapOrdersPayload,
+  ReorderingRuleDto,
+  ReplenishmentSuggestionDto,
+  RunReplenishmentPayload,
+  RunReplenishmentResultDto,
+  ScrapOrderDto,
+  ScrapStatus,
   StockBalanceRowDto,
   StockLocationDto,
   StockLocationType,
@@ -18,9 +35,15 @@ import type {
   StockOperationStatus,
   StockOperationType,
   StockReportGroupBy,
+  StockValuationLayerDto,
+  StockValuationResponseDto,
+  UpdateLotSerialPayload,
+  UpdateOperationTypeConfigPayload,
+  UpdateReorderingRulePayload,
   UpdateStockLocationPayload,
   UpdateStockOperationPayload,
   UpdateWarehousePayload,
+  ValidateScrapOrderPayload,
   ValidateStockOperationPayload,
   ValidateStockOperationResult,
   WarehouseDto,
@@ -38,6 +61,10 @@ function qs(params: Record<string, string | number | boolean | undefined | null>
 export interface OperationQuery {
   type?: StockOperationType;
   status?: StockOperationStatus;
+  warehouseId?: string;
+  late?: boolean;
+  backorders?: boolean;
+  scheduleBucket?: OperationScheduleBucket;
   search?: string;
   salesOrderId?: string;
   purchaseOrderId?: string;
@@ -63,6 +90,40 @@ export interface StockQuery {
   locationId?: string;
   productId?: string;
   search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface ValuationQuery {
+  categoryId?: string;
+  costingMethod?: 'AVCO' | 'FIFO' | 'STANDARD';
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface ValuationLayersQuery {
+  productId?: string;
+  operationId?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface LotQuery {
+  productId?: string;
+  search?: string;
+  expirationStatus?: LotExpirationStatus;
+  page?: number;
+  limit?: number;
+}
+
+export interface ReorderingRuleQuery {
+  productId?: string;
+  locationId?: string;
+  warehouseId?: string;
+  search?: string;
+  isActive?: boolean;
   page?: number;
   limit?: number;
 }
@@ -96,6 +157,51 @@ export const inventoryApi = {
     apiClient.post<ValidateStockOperationResult>(`/inventory/operations/${id}/validate`, payload),
   cancel: (id: string, payload: CancelStockOperationPayload) =>
     apiClient.post<StockOperationDetailDto>(`/inventory/operations/${id}/cancel`, payload),
+  createReturn: (id: string, payload: CreateReturnOperationPayload) =>
+    apiClient.post<StockOperationDetailDto>(`/inventory/operations/${id}/return`, payload),
+
+  // Lots & Serial Numbers (Phase 18.5a)
+  getLots: (params: LotQuery = {}) =>
+    apiClient.get<PaginatedResult<LotSerialDto>>(`/inventory/lots${qs({ ...params })}`),
+  getLot: (id: string) => apiClient.get<LotSerialDto>(`/inventory/lots/${id}`),
+  createLot: (payload: CreateLotSerialPayload) => apiClient.post<LotSerialDto>('/inventory/lots', payload),
+  updateLot: (id: string, payload: UpdateLotSerialPayload) =>
+    apiClient.patch<LotSerialDto>(`/inventory/lots/${id}`, payload),
+  getLotTraceability: (id: string) =>
+    apiClient.get<LotTraceabilityReportDto>(`/inventory/lots/${id}/traceability`),
+
+  // Reordering Rules & Replenishment (Phase 18.5b)
+  getReorderingRules: (params: ReorderingRuleQuery = {}) =>
+    apiClient.get<PaginatedResult<ReorderingRuleDto>>(`/inventory/reordering-rules${qs({ ...params })}`),
+  getReorderingRule: (id: string) => apiClient.get<ReorderingRuleDto>(`/inventory/reordering-rules/${id}`),
+  createReorderingRule: (payload: CreateReorderingRulePayload) =>
+    apiClient.post<ReorderingRuleDto>('/inventory/reordering-rules', payload),
+  updateReorderingRule: (id: string, payload: UpdateReorderingRulePayload) =>
+    apiClient.put<ReorderingRuleDto>(`/inventory/reordering-rules/${id}`, payload),
+  deleteReorderingRule: (id: string) =>
+    apiClient.delete<{ success: boolean; message: string }>(`/inventory/reordering-rules/${id}`),
+  getReplenishmentSuggestions: () =>
+    apiClient.get<ReplenishmentSuggestionDto[]>('/inventory/replenishment'),
+  runReplenishment: (payload: RunReplenishmentPayload) =>
+    apiClient.post<RunReplenishmentResultDto>('/inventory/replenishment/order', payload),
+
+  // Scrap Orders (Phase 18.5c)
+  getScraps: (params: QueryScrapOrdersPayload = {}) =>
+    apiClient.get<PaginatedResult<ScrapOrderDto>>(`/inventory/scraps${qs({ ...params })}`),
+  getScrap: (id: string) => apiClient.get<ScrapOrderDto>(`/inventory/scraps/${id}`),
+  createScrap: (payload: CreateScrapOrderPayload) => apiClient.post<ScrapOrderDto>('/inventory/scraps', payload),
+  validateScrap: (id: string, payload: ValidateScrapOrderPayload = {}) =>
+    apiClient.post<ScrapOrderDto>(`/inventory/scraps/${id}/validate`, payload),
+  cancelScrap: (id: string) => apiClient.post<ScrapOrderDto>(`/inventory/scraps/${id}/cancel`),
+
+  // Operation Types Configuration (Odoo 19 stock.picking.type parity)
+  getOperationTypes: (params: { warehouseId?: string; type?: StockOperationType; search?: string; includeInactive?: boolean; isActive?: boolean } = {}) =>
+    apiClient.get<OperationTypeConfigDto[]>(`/inventory/operation-types${qs({ ...params })}`),
+  getOperationType: (id: string) => apiClient.get<OperationTypeConfigDto>(`/inventory/operation-types/${id}`),
+  createOperationType: (payload: CreateOperationTypeConfigPayload) =>
+    apiClient.post<OperationTypeConfigDto>('/inventory/operation-types', payload),
+  updateOperationType: (id: string, payload: UpdateOperationTypeConfigPayload) =>
+    apiClient.put<OperationTypeConfigDto>(`/inventory/operation-types/${id}`, payload),
 
   // Reporting
   getMovements: (params: MovementQuery = {}) =>
@@ -103,6 +209,10 @@ export const inventoryApi = {
   getStock: (params: StockQuery = {}) => apiClient.get<PaginatedResult<StockBalanceRowDto>>(`/inventory/stock${qs({ ...params })}`),
   getProductStockSummary: (productId: string) =>
     apiClient.get<ProductStockSummaryDto>(`/inventory/products/${productId}/stock-summary`),
+  getValuation: (params: ValuationQuery = {}) =>
+    apiClient.get<StockValuationResponseDto>(`/inventory/valuation${qs({ ...params })}`),
+  getValuationLayers: (params: ValuationLayersQuery = {}) =>
+    apiClient.get<PaginatedResult<StockValuationLayerDto>>(`/inventory/valuation/layers${qs({ ...params })}`),
 
   // Sales / Purchase integration
   getSalesOrderOperations: (salesOrderId: string) =>

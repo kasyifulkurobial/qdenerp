@@ -83,7 +83,7 @@ export class ProductVariantsService {
       });
       await this.log(actor, 'product.attribute.created', row.id, { name: row.name, values: dto.values.length });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Atribut "${dto.name.trim()}" sudah ada`);
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Attribute "${dto.name.trim()}" already exists`);
       throw err;
     }
     return this.attributes(actor);
@@ -92,11 +92,11 @@ export class ProductVariantsService {
   async addValue(actor: ModuleActor, attributeId: string, dto: AttributeValueDto): Promise<ProductAttributeDto[]> {
     await this.products.assertModuleActive(actor.tenantId);
     const attribute = await this.prisma.productAttribute.findFirst({ where: { id: attributeId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true } });
-    if (!attribute) throw new NotFoundException('Atribut tidak ditemukan');
+    if (!attribute) throw new NotFoundException('Attribute not found');
     try {
       await this.prisma.productAttributeValue.create({ data: { attributeId, name: dto.name.trim(), code: dto.code.toUpperCase(), sequence: dto.sequence ?? 0 } });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('Nama atau kode nilai sudah ada pada atribut ini');
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('This attribute already has a value with that name or code');
       throw err;
     }
     await this.log(actor, 'product.attribute.value_added', attributeId, { name: dto.name.trim(), code: dto.code.toUpperCase() });
@@ -106,7 +106,7 @@ export class ProductVariantsService {
   private assertUniqueValues(values: AttributeValueDto[]): void {
     const names = new Set(values.map((v) => v.name.trim().toLowerCase()));
     const codes = new Set(values.map((v) => v.code.toUpperCase()));
-    if (names.size !== values.length || codes.size !== values.length) throw new BadRequestException('Nama dan kode nilai atribut harus unik');
+    if (names.size !== values.length || codes.size !== values.length) throw new BadRequestException('Attribute value names and codes must be unique');
   }
 
   // -------------------------------------------------------------
@@ -146,7 +146,7 @@ export class ProductVariantsService {
         variants: { include: variantInclude, orderBy: { name: 'asc' } },
       },
     });
-    if (!t) throw new NotFoundException('Template produk tidak ditemukan');
+    if (!t) throw new NotFoundException('Product template not found');
     return {
       id: t.id,
       name: t.name,
@@ -169,15 +169,15 @@ export class ProductVariantsService {
   async createTemplate(actor: ModuleActor, dto: CreateTemplateDto): Promise<ProductTemplateDetailDto> {
     await this.products.assertModuleActive(actor.tenantId);
     const ids = Array.from(new Set(dto.attributeIds));
-    if (ids.length !== dto.attributeIds.length) throw new BadRequestException('Atribut tidak boleh dipilih dua kali');
+    if (ids.length !== dto.attributeIds.length) throw new BadRequestException('An attribute cannot be selected twice');
     const [attributes, uom, category] = await Promise.all([
       this.prisma.productAttribute.findMany({ where: { id: { in: ids }, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true } }),
       this.prisma.uom.findFirst({ where: { id: dto.baseUomId, tenantId: actor.tenantId, isActive: true }, select: { id: true } }),
       dto.categoryId ? this.prisma.productCategory.findFirst({ where: { id: dto.categoryId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true }, select: { id: true } }) : null,
     ]);
-    if (attributes.length !== ids.length) throw new BadRequestException('Atribut tidak ditemukan di perusahaan ini');
-    if (!uom) throw new BadRequestException('Satuan dasar tidak ditemukan atau tidak aktif');
-    if (dto.categoryId && !category) throw new BadRequestException('Kategori tidak ditemukan atau tidak aktif');
+    if (attributes.length !== ids.length) throw new BadRequestException('Attribute not found in this company');
+    if (!uom) throw new BadRequestException('Base unit not found or inactive');
+    if (dto.categoryId && !category) throw new BadRequestException('Category not found or inactive');
     try {
       const row = await this.prisma.productTemplate.create({
         data: {
@@ -197,7 +197,7 @@ export class ProductVariantsService {
       await this.log(actor, 'product.template.created', row.id, { name: row.name, attributes: ids.length });
       return this.template(actor, row.id);
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Prefiks SKU ${dto.skuPrefix.toUpperCase()} sudah dipakai template lain`);
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`SKU prefix ${dto.skuPrefix.toUpperCase()} is already used by another template`);
       throw err;
     }
   }
@@ -212,28 +212,28 @@ export class ProductVariantsService {
       where: { id: templateId, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { attributes: { include: { attribute: { include: attributeInclude } }, orderBy: { sequence: 'asc' } }, _count: { select: { variants: true } } },
     });
-    if (!t) throw new NotFoundException('Template produk tidak ditemukan');
-    if (!t.isActive) throw new BadRequestException('Template tidak aktif');
+    if (!t) throw new NotFoundException('Product template not found');
+    if (!t.isActive) throw new BadRequestException('The template is inactive');
     if (dto.selections.length !== t.attributes.length || new Set(dto.selections.map((s) => s.attributeId)).size !== t.attributes.length) {
-      throw new BadRequestException('Pilih nilai untuk setiap atribut template, masing-masing sekali');
+      throw new BadRequestException('Select values for each template attribute, each attribute once');
     }
 
     // Values per attribute in template order
     const axes = t.attributes.map(({ attribute }) => {
       const sel = dto.selections.find((s) => s.attributeId === attribute.id);
-      if (!sel) throw new BadRequestException(`Atribut ${attribute.name} tidak termasuk template ini`);
+      if (!sel) throw new BadRequestException(`Attribute ${attribute.name} is not part of this template`);
       const valueIds = Array.from(new Set(sel.valueIds));
       const values = valueIds.map((vid) => {
         const v = attribute.values.find((x) => x.id === vid);
-        if (!v) throw new BadRequestException(`Nilai tidak valid untuk atribut ${attribute.name}`);
+        if (!v) throw new BadRequestException(`Invalid value for attribute ${attribute.name}`);
         return v;
       });
-      if (values.length === 0) throw new BadRequestException(`Pilih minimal satu nilai ${attribute.name}`);
+      if (values.length === 0) throw new BadRequestException(`Select at least one ${attribute.name} value`);
       return values;
     });
     const total = axes.reduce((n, a) => n * a.length, 1);
     if (total > MAX_VARIANTS_PER_REQUEST) {
-      throw new BadRequestException(`Kombinasi terpilih (${total}) melebihi batas ${MAX_VARIANTS_PER_REQUEST} varian per proses. Kurangi nilai yang dipilih.`);
+      throw new BadRequestException(`The selected combinations (${total}) exceed the limit of ${MAX_VARIANTS_PER_REQUEST} variants per run. Select fewer values.`);
     }
     let combos: Array<typeof axes[number]> = [[]];
     for (const axis of axes) combos = combos.flatMap((c) => axis.map((v) => [...c, v]));
@@ -244,7 +244,7 @@ export class ProductVariantsService {
     );
     const fresh = combos.filter((c) => !existing.has(keyOf(c)));
     if (t._count.variants + fresh.length > MAX_VARIANTS_PER_TEMPLATE) {
-      throw new BadRequestException(`Template ini akan melebihi batas ${MAX_VARIANTS_PER_TEMPLATE} varian`);
+      throw new BadRequestException(`This template would exceed the limit of ${MAX_VARIANTS_PER_TEMPLATE} variants`);
     }
     const planned = fresh.map((values) => ({
       values,
@@ -254,7 +254,7 @@ export class ProductVariantsService {
     }));
     if (planned.length > 0) {
       const clash = await this.prisma.product.findMany({ where: { companyId: actor.companyId, internalReference: { in: planned.map((p) => p.sku) } }, select: { internalReference: true } });
-      if (clash.length > 0) throw new ConflictException(`SKU sudah dipakai produk lain: ${clash.map((c) => c.internalReference).join(', ')}`);
+      if (clash.length > 0) throw new ConflictException(`SKU already used by another product: ${clash.map((c) => c.internalReference).join(', ')}`);
     }
 
     try {
@@ -281,7 +281,7 @@ export class ProductVariantsService {
       }, { timeout: 30000, maxWait: 10000 });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        throw new ConflictException('Varian atau SKU yang sama baru saja dibuat oleh proses lain. Muat ulang lalu coba lagi.');
+        throw new ConflictException('The same variant or SKU was just created by another process. Reload and try again.');
       }
       throw err;
     }
@@ -292,7 +292,7 @@ export class ProductVariantsService {
   /** Template membership of one product (Smart Button on the product page). */
   async variantInfo(actor: ModuleActor, productId: string): Promise<ProductVariantInfoDto> {
     const p = await this.prisma.product.findFirst({ where: { id: productId, tenantId: actor.tenantId, companyId: actor.companyId }, include: { ...variantInclude, template: { select: { name: true } } } });
-    if (!p) throw new NotFoundException('Produk tidak ditemukan');
+    if (!p) throw new NotFoundException('Product not found');
     if (!p.templateId) return { templateId: null, templateName: null, siblingCount: 0, values: [] };
     const siblingCount = await this.prisma.product.count({ where: { templateId: p.templateId } });
     return { templateId: p.templateId, templateName: p.template?.name ?? null, siblingCount, values: variantValues(p).map((v) => `${v.attributeName}: ${v.valueName}`) };

@@ -207,17 +207,17 @@ test('Nusa ERP — Invoicing, Vendor Bills & Payments E2E (Phase 11)', async (t)
 
     await assert.rejects(
       prisma.$transaction((tx) => ledger.post(tx, { ...base, sourceKey: `test:${TAG}:unbalanced`, lines: [{ accountId: ar, label: 'a', debit: D(100) }, { accountId: rev, label: 'b', credit: D(99.99) }] })),
-      /tidak seimbang/,
+      /not balanced/,
     );
     await assert.rejects(
       prisma.$transaction((tx) => ledger.post(tx, { ...base, sourceKey: `test:${TAG}:both`, lines: [{ accountId: ar, label: 'a', debit: D(5), credit: D(5) }, { accountId: rev, label: 'b', credit: D(0) }] })),
-      /minimal dua baris|debit atau kredit/,
+      /at least two lines|debit or credit/,
     );
     const foreign = await prisma.financialAccount.findFirst({ where: { companyId: ctx.jktId } });
     if (foreign) {
       await assert.rejects(
         prisma.$transaction((tx) => ledger.post(tx, { ...base, sourceKey: `test:${TAG}:foreign`, lines: [{ accountId: foreign.id, label: 'a', debit: D(1) }, { accountId: rev, label: 'b', credit: D(1) }] })),
-        /perusahaan lain/,
+        /another company/,
       );
     }
     // Atomicity: a failure after a successful posting rolls everything back
@@ -230,7 +230,7 @@ test('Nusa ERP — Invoicing, Vendor Bills & Payments E2E (Phase 11)', async (t)
     );
     await assert.rejects(
       prisma.$transaction((tx) => ledger.post(tx, { ...base, sourceKey: `invoice:${ctx.inv1}:post`, lines: [{ accountId: ar, label: 'a', debit: D(1) }, { accountId: rev, label: 'b', credit: D(1) }] })),
-      /sudah diposting/,
+      /already posted/,
       'duplicate sourceKey is rejected by the database',
     );
     assert.equal(await prisma.journalEntry.count({ where: { companyId: ctx.hqId } }), beforeCount, 'nothing persisted');

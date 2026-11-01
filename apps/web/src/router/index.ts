@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router';
+import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router';
 import WorkspaceHome from '@/views/WorkspaceHome.vue';
 import LoginView from '@/views/auth/LoginView.vue';
 import UserManagementView from '@/views/admin/UserManagementView.vue';
@@ -10,6 +10,9 @@ import SalesOrdersListView from '@/views/sales/SalesOrdersListView.vue';
 import SalesOrderDetailView from '@/views/sales/SalesOrderDetailView.vue';
 import SalesOrderFormView from '@/views/sales/SalesOrderFormView.vue';
 import SalesReportsView from '@/views/sales/SalesReportsView.vue';
+import OrdersToInvoiceView from '@/views/sales/OrdersToInvoiceView.vue';
+import QuotationTemplatesListView from '@/views/sales/QuotationTemplatesListView.vue';
+import QuotationTemplateFormView from '@/views/sales/QuotationTemplateFormView.vue';
 import CrmOverviewView from '@/views/crm/CrmOverviewView.vue';
 import LeadsListView from '@/views/crm/LeadsListView.vue';
 import OpportunitiesListView from '@/views/crm/OpportunitiesListView.vue';
@@ -21,6 +24,8 @@ import UomFormView from '@/views/products/UomFormView.vue';
 import PipelineStageFormView from '@/views/crm/PipelineStageFormView.vue';
 import ActivityFormView from '@/views/crm/ActivityFormView.vue';
 import ActivitiesListView from '@/views/crm/ActivitiesListView.vue';
+import MyActivitiesView from '@/views/activities/MyActivitiesView.vue';
+import ActivityTypesView from '@/views/activities/ActivityTypesView.vue';
 import CrmRecordDetailView from '@/views/crm/CrmRecordDetailView.vue';
 import PipelineStagesView from '@/views/crm/PipelineStagesView.vue';
 import ContactsListView from '@/views/contacts/ContactsListView.vue';
@@ -54,8 +59,16 @@ import WarehouseFormView from '@/views/inventory/WarehouseFormView.vue';
 import WarehouseDetailView from '@/views/inventory/WarehouseDetailView.vue';
 import LocationsListView from '@/views/inventory/LocationsListView.vue';
 import LocationFormView from '@/views/inventory/LocationFormView.vue';
+import OperationTypesListView from '@/views/inventory/OperationTypesListView.vue';
+import OperationTypeFormView from '@/views/inventory/OperationTypeFormView.vue';
 import StockMovementsView from '@/views/inventory/StockMovementsView.vue';
 import StockReportView from '@/views/inventory/StockReportView.vue';
+import InventoryValuationView from '@/views/inventory/InventoryValuationView.vue';
+import InventoryLotsView from '@/views/inventory/InventoryLotsView.vue';
+import LotDetailView from '@/views/inventory/LotDetailView.vue';
+import ReorderingRulesListView from '@/views/inventory/ReorderingRulesListView.vue';
+import ReplenishmentView from '@/views/inventory/ReplenishmentView.vue';
+import ScrapOrdersListView from '@/views/inventory/ScrapOrdersListView.vue';
 import InvoicingOverviewView from '@/views/invoicing/InvoicingOverviewView.vue';
 import InvoicesListView from '@/views/invoicing/InvoicesListView.vue';
 import InvoiceDetailView from '@/views/invoicing/InvoiceDetailView.vue';
@@ -64,7 +77,11 @@ import PaymentsListView from '@/views/invoicing/PaymentsListView.vue';
 import PaymentDetailView from '@/views/invoicing/PaymentDetailView.vue';
 import PaymentFormView from '@/views/invoicing/PaymentFormView.vue';
 import InvoicingReportingView from '@/views/invoicing/InvoicingReportingView.vue';
+import TaxCodeFormView from '@/views/invoicing/TaxCodeFormView.vue';
 import InvoicingConfigurationView from '@/views/invoicing/InvoicingConfigurationView.vue';
+import EfakturView from '@/views/invoicing/EfakturView.vue';
+import WithholdingCertificatesView from '@/views/invoicing/WithholdingCertificatesView.vue';
+import WithholdingTaxCodeFormView from '@/views/invoicing/WithholdingTaxCodeFormView.vue';
 import AccountingOverviewView from '@/views/accounting/AccountingOverviewView.vue';
 import AccountsListView from '@/views/accounting/AccountsListView.vue';
 import AccountFormView from '@/views/accounting/AccountFormView.vue';
@@ -117,6 +134,13 @@ import ProjectTaskFormView from '@/views/projects/ProjectTaskFormView.vue';
 import MyTasksView from '@/views/projects/MyTasksView.vue';
 import TimesheetsView from '@/views/projects/TimesheetsView.vue';
 import TimeEntryFormView from '@/views/projects/TimeEntryFormView.vue';
+import PaymentTermsListView from '@/views/invoicing/PaymentTermsListView.vue';
+import PaymentTermFormView from '@/views/invoicing/PaymentTermFormView.vue';
+import SalesTeamsListView from '@/views/commercial/SalesTeamsListView.vue';
+import SalesTeamFormView from '@/views/commercial/SalesTeamFormView.vue';
+import TagsListView from '@/views/commercial/TagsListView.vue';
+import CrmLostReasonsView from '@/views/commercial/CrmLostReasonsView.vue';
+import UtmConfigView from '@/views/commercial/UtmConfigView.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useModuleRegistryStore } from '@/stores/moduleRegistry';
@@ -152,7 +176,7 @@ const router = createRouter({
       path: '/admin/users/new',
       name: 'admin-user-new',
       component: UserFormView,
-      meta: { permission: 'users.manage', tab: { viewId: 'user-new', title: 'Pengguna Baru', icon: 'mdi-account-plus-outline' } },
+      meta: { permission: 'users.manage', tab: { viewId: 'user-new', title: 'New User', icon: 'mdi-account-plus-outline' } },
     },
     {
       path: '/admin/companies',
@@ -164,26 +188,32 @@ const router = createRouter({
       path: '/admin/companies/new',
       name: 'admin-company-new',
       component: CompanyFormView,
-      meta: { permission: 'companies.manage', tab: { viewId: 'company-new', title: 'Entitas Baru', icon: 'mdi-domain-plus' } },
+      meta: { permission: 'companies.manage', tab: { viewId: 'company-new', title: 'New Company', icon: 'mdi-domain-plus' } },
+    },
+    {
+      path: '/admin/companies/:id/edit',
+      name: 'admin-company-edit',
+      component: CompanyFormView,
+      meta: { permission: 'companies.manage', tab: { viewId: 'company-edit', title: 'Edit Company', icon: 'mdi-pencil-outline' } },
     },
     // Licensing (Phase 15): workspace settings, deployment-wide
     {
       path: '/admin/license',
       name: 'admin-license',
       component: LicenseView,
-      meta: { permission: 'licensing.read', tab: { viewId: 'license', title: 'Lisensi', icon: 'mdi-license' } },
+      meta: { permission: 'licensing.read', tab: { viewId: 'license', title: 'License', icon: 'mdi-license' } },
     },
     {
       path: '/admin/license/activate',
       name: 'admin-license-activate',
       component: LicenseActivationView,
-      meta: { permission: 'licensing.manage', tab: { viewId: 'license-activate', title: 'Aktivasi Lisensi', icon: 'mdi-key-outline' } },
+      meta: { permission: 'licensing.manage', tab: { viewId: 'license-activate', title: 'License Activation', icon: 'mdi-key-outline' } },
     },
     {
       path: '/license-required',
       name: 'license-required',
       component: LicenseRequiredView,
-      meta: { tab: { viewId: 'license-required', title: 'Lisensi Diperlukan', icon: 'mdi-lock-outline' } },
+      meta: { tab: { viewId: 'license-required', title: 'License Required', icon: 'mdi-lock-outline' } },
     },
     // Contacts Module Routes
     {
@@ -231,13 +261,13 @@ const router = createRouter({
       path: '/products/categories/new',
       name: 'products-category-new',
       component: ProductCategoryFormView,
-      meta: { moduleId: 'products', permission: 'products.categories.manage', tab: { viewId: 'category-new', title: 'Kategori Baru', icon: 'mdi-shape-plus-outline' } },
+      meta: { moduleId: 'products', permission: 'products.categories.manage', tab: { viewId: 'category-new', title: 'New Category', icon: 'mdi-shape-plus-outline' } },
     },
     {
       path: '/products/categories/:id/edit',
       name: 'products-category-edit',
       component: ProductCategoryFormView,
-      meta: { moduleId: 'products', permission: 'products.categories.manage', tab: { viewId: 'category-edit', title: 'Ubah Kategori', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'products', permission: 'products.categories.manage', tab: { viewId: 'category-edit', title: 'Edit Category', icon: 'mdi-pencil-outline' } },
     },
     {
       path: '/products/uom',
@@ -249,13 +279,13 @@ const router = createRouter({
       path: '/products/uom/new',
       name: 'products-uom-new',
       component: UomFormView,
-      meta: { moduleId: 'products', permission: 'products.uom.manage', tab: { viewId: 'uom-new', title: 'Satuan Baru', icon: 'mdi-ruler-square' } },
+      meta: { moduleId: 'products', permission: 'products.uom.manage', tab: { viewId: 'uom-new', title: 'New Unit', icon: 'mdi-ruler-square' } },
     },
     {
       path: '/products/uom/:id/edit',
       name: 'products-uom-edit',
       component: UomFormView,
-      meta: { moduleId: 'products', permission: 'products.uom.manage', tab: { viewId: 'uom-edit', title: 'Ubah Satuan', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'products', permission: 'products.uom.manage', tab: { viewId: 'uom-edit', title: 'Edit Unit', icon: 'mdi-pencil-outline' } },
     },
     {
       path: '/products/new',
@@ -313,6 +343,36 @@ const router = createRouter({
       meta: { moduleId: 'sales', permission: 'sales.update' },
     },
     {
+      path: '/sales/to-invoice',
+      name: 'sales-to-invoice',
+      component: OrdersToInvoiceView,
+      meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'sales-to-invoice', title: 'Orders to Invoice', icon: 'mdi-receipt-text-outline' } },
+    },
+    {
+      path: '/sales/quotation-templates',
+      name: 'sales-quotation-templates',
+      component: QuotationTemplatesListView,
+      meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'sales-quotation-templates', title: 'Quotation Templates', icon: 'mdi-file-table-box-outline' } },
+    },
+    {
+      path: '/sales/quotation-templates/new',
+      name: 'sales-quotation-template-new',
+      component: QuotationTemplateFormView,
+      meta: { moduleId: 'sales', permission: 'sales.manage', tab: { viewId: 'quotation-template-new', title: 'New Quotation Template', icon: 'mdi-file-table-box-outline' } },
+    },
+    {
+      path: '/sales/quotation-templates/:id',
+      name: 'sales-quotation-template-detail',
+      component: QuotationTemplateFormView,
+      meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'quotation-template-detail', title: 'Quotation Template', icon: 'mdi-file-table-box-outline' } },
+    },
+    {
+      path: '/sales/quotation-templates/:id/edit',
+      name: 'sales-quotation-template-edit',
+      component: QuotationTemplateFormView,
+      meta: { moduleId: 'sales', permission: 'sales.manage', tab: { viewId: 'quotation-template-edit', title: 'Edit Quotation Template', icon: 'mdi-file-table-box-outline' } },
+    },
+    {
       path: '/sales/customers',
       redirect: '/contacts?filter=customer',
     },
@@ -322,6 +382,42 @@ const router = createRouter({
       component: SalesReportsView,
       meta: { moduleId: 'sales', permission: 'sales.reports.read' },
     },
+    {
+      path: '/sales/teams',
+      name: 'sales-teams',
+      component: SalesTeamsListView,
+      meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'sales-teams', title: 'Sales Teams', icon: 'mdi-account-group-outline' } },
+    },
+    {
+      path: '/sales/teams/new',
+      name: 'sales-team-new',
+      component: SalesTeamFormView,
+      meta: { moduleId: 'sales', permission: 'sales.manage', tab: { viewId: 'sales-team-new', title: 'New Sales Team', icon: 'mdi-account-multiple-plus-outline' } },
+    },
+    {
+      path: '/sales/teams/:id/edit',
+      name: 'sales-team-edit',
+      component: SalesTeamFormView,
+      meta: { moduleId: 'sales', permission: 'sales.manage', tab: { viewId: 'sales-team-edit', title: 'Edit Sales Team', icon: 'mdi-pencil-outline' } },
+    },
+    {
+      path: '/sales/teams/:id',
+      name: 'sales-team-detail',
+      component: SalesTeamFormView,
+      meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'sales-team-detail', title: 'Sales Team', icon: 'mdi-account-group-outline' } },
+    },
+    {
+      path: '/sales/tags',
+      name: 'sales-tags',
+      component: TagsListView,
+      meta: { moduleId: 'sales', permission: 'sales.manage', tab: { viewId: 'sales-tags', title: 'Tags', icon: 'mdi-tag-multiple-outline' } },
+    },
+    {
+      path: '/sales/activity-types',
+      name: 'sales-activity-types',
+      component: ActivityTypesView,
+      meta: { moduleId: 'sales', permission: 'sales.manage', tab: { viewId: 'sales-activity-types', title: 'Activity Types', icon: 'mdi-format-list-checks' } },
+    },
     // Inventory Module Routes (Phase 10). `meta.tab` drives the generic workspace-tab branch in afterEach.
     { path: '/inventory', redirect: '/inventory/overview' },
     { path: '/inventory/stock', redirect: '/inventory/products' },
@@ -329,115 +425,169 @@ const router = createRouter({
       path: '/inventory/overview',
       name: 'inventory-overview',
       component: InventoryOverviewView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'overview', title: 'Ringkasan', icon: 'mdi-view-dashboard-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'overview', title: 'Overview', icon: 'mdi-view-dashboard-outline' } },
     },
     {
       path: '/inventory/operations',
       name: 'inventory-operations',
       component: StockOperationsListView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'operations', title: 'Operasi', icon: 'mdi-swap-horizontal' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'operations', title: 'Operations', icon: 'mdi-swap-horizontal' } },
     },
     {
       path: '/inventory/receipts',
       name: 'inventory-receipts',
       component: StockOperationsListView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', operationType: 'RECEIPT', tab: { viewId: 'receipts', title: 'Penerimaan', icon: 'mdi-tray-arrow-down' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', operationType: 'RECEIPT', tab: { viewId: 'receipts', title: 'Receipts', icon: 'mdi-tray-arrow-down' } },
     },
     {
       path: '/inventory/deliveries',
       name: 'inventory-deliveries',
       component: StockOperationsListView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', operationType: 'DELIVERY', tab: { viewId: 'deliveries', title: 'Pengiriman', icon: 'mdi-truck-delivery-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', operationType: 'DELIVERY', tab: { viewId: 'deliveries', title: 'Deliveries', icon: 'mdi-truck-delivery-outline' } },
     },
     {
       path: '/inventory/transfers',
       name: 'inventory-transfers',
       component: StockOperationsListView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', operationType: 'INTERNAL_TRANSFER', tab: { viewId: 'transfers', title: 'Transfer Internal', icon: 'mdi-transfer' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', operationType: 'INTERNAL_TRANSFER', tab: { viewId: 'transfers', title: 'Internal Transfers', icon: 'mdi-transfer' } },
     },
     {
       path: '/inventory/adjustments',
       name: 'inventory-adjustments',
       component: StockOperationsListView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', operationType: 'ADJUSTMENT', tab: { viewId: 'adjustments', title: 'Penyesuaian', icon: 'mdi-scale-balance' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', operationType: 'ADJUSTMENT', tab: { viewId: 'adjustments', title: 'Adjustments', icon: 'mdi-scale-balance' } },
     },
     {
       path: '/inventory/operations/new',
       name: 'inventory-operation-new',
       component: StockOperationFormView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'operation-new', title: 'Operasi Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'operation-new', title: 'New Operation', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/inventory/operations/:id/edit',
       name: 'inventory-operation-edit',
       component: StockOperationFormView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'operation-edit', title: 'Ubah Operasi', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'operation-edit', title: 'Edit Operation', icon: 'mdi-pencil-outline' } },
     },
     {
       path: '/inventory/operations/:id',
       name: 'inventory-operation-detail',
       component: StockOperationDetailView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'operation', title: 'Operasi Stok', icon: 'mdi-swap-horizontal' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'operation', title: 'Operation', icon: 'mdi-swap-horizontal' } },
     },
     {
       path: '/inventory/products',
       name: 'inventory-products',
       component: StockReportView,
-      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', stockGroupBy: 'product', tab: { viewId: 'products', title: 'Stok Produk', icon: 'mdi-package-variant-closed' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', stockGroupBy: 'product', tab: { viewId: 'products', title: 'Stock on Hand', icon: 'mdi-package-variant-closed' } },
     },
     {
       path: '/inventory/reporting',
       name: 'inventory-reporting',
       component: StockReportView,
-      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', stockGroupBy: 'warehouse', tab: { viewId: 'reporting', title: 'Laporan', icon: 'mdi-chart-box-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', stockGroupBy: 'warehouse', tab: { viewId: 'reporting', title: 'Reporting', icon: 'mdi-chart-box-outline' } },
+    },
+    {
+      path: '/inventory/valuation',
+      name: 'inventory-valuation',
+      component: InventoryValuationView,
+      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', tab: { viewId: 'valuation', title: 'Valuation', icon: 'mdi-calculator-variant-outline' } },
+    },
+    {
+      path: '/inventory/lots',
+      name: 'inventory-lots',
+      component: InventoryLotsView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'lots', title: 'Lots & Serials', icon: 'mdi-barcode-scan' } },
+    },
+    {
+      path: '/inventory/lots/:id',
+      name: 'inventory-lot-detail',
+      component: LotDetailView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'lot-detail', title: 'Lot Detail', icon: 'mdi-barcode-scan' } },
+    },
+    {
+      path: '/inventory/reordering-rules',
+      name: 'inventory-reordering-rules',
+      component: ReorderingRulesListView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'reordering-rules', title: 'Reordering Rules', icon: 'mdi-repeat' } },
+    },
+    {
+      path: '/inventory/replenishment',
+      name: 'inventory-replenishment',
+      component: ReplenishmentView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'replenishment', title: 'Replenishment', icon: 'mdi-cart-arrow-down' } },
+    },
+    {
+      path: '/inventory/scraps',
+      name: 'inventory-scraps',
+      component: ScrapOrdersListView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'scraps', title: 'Scrap Orders', icon: 'mdi-delete-alert' } },
     },
     {
       path: '/inventory/movements',
       name: 'inventory-movements',
       component: StockMovementsView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'movements', title: 'Mutasi Stok', icon: 'mdi-history' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'movements', title: 'Stock Moves', icon: 'mdi-history' } },
     },
     {
       path: '/inventory/warehouses',
       name: 'inventory-warehouses',
       component: WarehousesListView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'warehouses', title: 'Gudang', icon: 'mdi-warehouse' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'warehouses', title: 'Warehouses', icon: 'mdi-warehouse' } },
     },
     {
       path: '/inventory/warehouses/new',
       name: 'inventory-warehouse-new',
       component: WarehouseFormView,
-      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'warehouse-new', title: 'Gudang Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'warehouse-new', title: 'New Warehouse', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/inventory/warehouses/:id/edit',
       name: 'inventory-warehouse-edit',
       component: WarehouseFormView,
-      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'warehouse-edit', title: 'Ubah Gudang', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'warehouse-edit', title: 'Edit Warehouse', icon: 'mdi-pencil-outline' } },
     },
     {
       path: '/inventory/warehouses/:id',
       name: 'inventory-warehouse-detail',
       component: WarehouseDetailView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'warehouse', title: 'Gudang', icon: 'mdi-warehouse' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'warehouse', title: 'Warehouses', icon: 'mdi-warehouse' } },
     },
     {
       path: '/inventory/locations',
       name: 'inventory-locations',
       component: LocationsListView,
-      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'locations', title: 'Lokasi', icon: 'mdi-map-marker-radius-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'locations', title: 'Locations', icon: 'mdi-map-marker-radius-outline' } },
     },
     {
       path: '/inventory/locations/new',
       name: 'inventory-location-new',
       component: LocationFormView,
-      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'location-new', title: 'Lokasi Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'location-new', title: 'New Location', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/inventory/locations/:id/edit',
       name: 'inventory-location-edit',
       component: LocationFormView,
-      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'location-edit', title: 'Ubah Lokasi', icon: 'mdi-map-marker-outline' } },
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'location-edit', title: 'Edit Location', icon: 'mdi-map-marker-outline' } },
+    },
+    {
+      path: '/inventory/operation-types',
+      name: 'inventory-operation-types',
+      component: OperationTypesListView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'operation-types', title: 'Operation Types', icon: 'mdi-cog-outline' } },
+    },
+    {
+      path: '/inventory/operation-types/new',
+      name: 'inventory-operation-type-new',
+      component: OperationTypeFormView,
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'operation-type-new', title: 'New Operation Type', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/inventory/operation-types/:id/edit',
+      name: 'inventory-operation-type-edit',
+      component: OperationTypeFormView,
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'operation-type-edit', title: 'Edit Operation Type', icon: 'mdi-cog-outline' } },
     },
     // CRM Module Routes
     {
@@ -476,12 +626,14 @@ const router = createRouter({
       component: PipelineKanbanView,
       meta: { moduleId: 'crm', permission: 'crm.read' },
     },
+    // Pipeline: one menu, kanban and list are two modes of it
     {
-      path: '/crm/opportunities',
+      path: '/crm/pipeline/list',
       name: 'crm-opportunities',
       component: OpportunitiesListView,
       meta: { moduleId: 'crm', permission: 'crm.read' },
     },
+    { path: '/crm/opportunities', redirect: '/crm/pipeline/list' },
     {
       path: '/crm/opportunities/new',
       name: 'crm-opportunity-new',
@@ -501,28 +653,28 @@ const router = createRouter({
       meta: { moduleId: 'crm', permission: 'crm.read' },
     },
     {
+      path: '/activities/my',
+      name: 'my-activities',
+      component: MyActivitiesView,
+      meta: { moduleId: 'workspace', tab: { viewId: 'my-activities', title: 'My Activities', icon: 'mdi-clock-check-outline' } },
+    },
+    {
       path: '/crm/activities',
       name: 'crm-activities',
-      component: ActivitiesListView,
-      meta: { moduleId: 'crm', permission: 'crm.read' },
+      component: MyActivitiesView,
+      meta: { moduleId: 'crm', permission: 'crm.read', tab: { viewId: 'crm-activities', title: 'My Activities', icon: 'mdi-clock-check-outline' } },
     },
     {
-      path: '/crm/activities/new',
-      name: 'crm-activity-new',
-      component: ActivityFormView,
-      meta: { moduleId: 'crm', permission: 'crm.activities.manage', tab: { viewId: 'activity-new', title: 'Aktivitas baru', icon: 'mdi-plus-box-outline' } },
-    },
-    {
-      path: '/crm/activities/:id/edit',
-      name: 'crm-activity-edit',
-      component: ActivityFormView,
-      meta: { moduleId: 'crm', permission: 'crm.activities.manage', tab: { viewId: 'activity-edit', title: 'Ubah aktivitas', icon: 'mdi-calendar-edit' } },
+      path: '/crm/activity-types',
+      name: 'crm-activity-types',
+      component: ActivityTypesView,
+      meta: { moduleId: 'crm', permission: 'crm.manage', tab: { viewId: 'crm-activity-types', title: 'Activity Types', icon: 'mdi-format-list-checks' } },
     },
     {
       path: '/crm/reporting',
       name: 'crm-reporting',
       component: CrmOverviewView,
-      meta: { moduleId: 'crm', permission: 'crm.reports.read', tab: { viewId: 'reporting', title: 'Laporan CRM', icon: 'mdi-chart-box-outline' } },
+      meta: { moduleId: 'crm', permission: 'crm.reports.read', tab: { viewId: 'reporting', title: 'Reporting', icon: 'mdi-chart-box-outline' } },
     },
     {
       path: '/crm/stages',
@@ -534,13 +686,55 @@ const router = createRouter({
       path: '/crm/stages/new',
       name: 'crm-stage-new',
       component: PipelineStageFormView,
-      meta: { moduleId: 'crm', permission: 'crm.stages.manage', tab: { viewId: 'stage-new', title: 'Tahapan Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'crm', permission: 'crm.stages.manage', tab: { viewId: 'stage-new', title: 'New Stage', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/crm/stages/:id/edit',
       name: 'crm-stage-edit',
       component: PipelineStageFormView,
-      meta: { moduleId: 'crm', permission: 'crm.stages.manage', tab: { viewId: 'stage-edit', title: 'Ubah Tahapan', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'crm', permission: 'crm.stages.manage', tab: { viewId: 'stage-edit', title: 'Edit Stage', icon: 'mdi-pencil-outline' } },
+    },
+    {
+      path: '/crm/sales-teams',
+      name: 'crm-sales-teams',
+      component: SalesTeamsListView,
+      meta: { moduleId: 'crm', permission: 'crm.read', tab: { viewId: 'crm-sales-teams', title: 'Sales Teams', icon: 'mdi-account-group-outline' } },
+    },
+    {
+      path: '/crm/sales-teams/new',
+      name: 'crm-sales-team-new',
+      component: SalesTeamFormView,
+      meta: { moduleId: 'crm', permission: 'crm.manage', tab: { viewId: 'crm-sales-team-new', title: 'New Sales Team', icon: 'mdi-account-multiple-plus-outline' } },
+    },
+    {
+      path: '/crm/sales-teams/:id/edit',
+      name: 'crm-sales-team-edit',
+      component: SalesTeamFormView,
+      meta: { moduleId: 'crm', permission: 'crm.manage', tab: { viewId: 'crm-sales-team-edit', title: 'Edit Sales Team', icon: 'mdi-pencil-outline' } },
+    },
+    {
+      path: '/crm/sales-teams/:id',
+      name: 'crm-sales-team-detail',
+      component: SalesTeamFormView,
+      meta: { moduleId: 'crm', permission: 'crm.read', tab: { viewId: 'crm-sales-team-detail', title: 'Sales Team', icon: 'mdi-account-group-outline' } },
+    },
+    {
+      path: '/crm/tags',
+      name: 'crm-tags',
+      component: TagsListView,
+      meta: { moduleId: 'crm', permission: 'crm.manage', tab: { viewId: 'crm-tags', title: 'Tags', icon: 'mdi-tag-multiple-outline' } },
+    },
+    {
+      path: '/crm/lost-reasons',
+      name: 'crm-lost-reasons',
+      component: CrmLostReasonsView,
+      meta: { moduleId: 'crm', permission: 'crm.stages.manage', tab: { viewId: 'crm-lost-reasons', title: 'Lost Reasons', icon: 'mdi-close-circle-outline' } },
+    },
+    {
+      path: '/crm/utm',
+      name: 'crm-utm',
+      component: UtmConfigView,
+      meta: { moduleId: 'crm', permission: 'crm.manage', tab: { viewId: 'crm-utm', title: 'UTM Tracking', icon: 'mdi-bullhorn-outline' } },
     },
     // Purchase Module Routes (Phase 9)
     {
@@ -593,13 +787,13 @@ const router = createRouter({
       path: '/purchase/pricelists/new',
       name: 'purchase-pricelist-new',
       component: VendorPriceFormView,
-      meta: { moduleId: 'purchase', permission: 'purchase.pricelists.manage', tab: { viewId: 'pricelist-new', title: 'Harga vendor baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'purchase', permission: 'purchase.pricelists.manage', tab: { viewId: 'pricelist-new', title: 'New Vendor Price', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/purchase/pricelists/:id/edit',
       name: 'purchase-pricelist-edit',
       component: VendorPriceFormView,
-      meta: { moduleId: 'purchase', permission: 'purchase.pricelists.manage', tab: { viewId: 'pricelist-edit', title: 'Ubah harga vendor', icon: 'mdi-tag-text-outline' } },
+      meta: { moduleId: 'purchase', permission: 'purchase.pricelists.manage', tab: { viewId: 'pricelist-edit', title: 'Edit Vendor Price', icon: 'mdi-tag-text-outline' } },
     },
     {
       path: '/purchase/comparison/:groupId?',
@@ -621,73 +815,133 @@ const router = createRouter({
       path: '/invoicing/overview',
       name: 'invoicing-overview',
       component: InvoicingOverviewView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'overview', title: 'Ringkasan', icon: 'mdi-view-dashboard-outline' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'overview', title: 'Overview', icon: 'mdi-view-dashboard-outline' } },
     },
     {
       path: '/invoicing/customer-invoices',
       name: 'invoicing-customer-invoices',
       component: InvoicesListView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.read', documentGroup: 'customer', tab: { viewId: 'customer-invoices', title: 'Faktur Pelanggan', icon: 'mdi-receipt-text-outline' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', documentGroup: 'customer', tab: { viewId: 'customer-invoices', title: 'Customer Invoices', icon: 'mdi-receipt-text-outline' } },
     },
     {
       path: '/invoicing/vendor-bills',
       name: 'invoicing-vendor-bills',
       component: InvoicesListView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.read', documentGroup: 'vendor', tab: { viewId: 'vendor-bills', title: 'Tagihan Vendor', icon: 'mdi-file-document-arrow-right-outline' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', documentGroup: 'vendor', tab: { viewId: 'vendor-bills', title: 'Vendor Bills', icon: 'mdi-file-document-arrow-right-outline' } },
     },
     {
       path: '/invoicing/credit-notes',
       name: 'invoicing-credit-notes',
       component: InvoicesListView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.read', documentGroup: 'credit', tab: { viewId: 'credit-notes', title: 'Nota Kredit', icon: 'mdi-file-undo-outline' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', documentGroup: 'credit', tab: { viewId: 'credit-notes', title: 'Credit Notes', icon: 'mdi-file-undo-outline' } },
     },
     {
       path: '/invoicing/invoices/new',
       name: 'invoicing-invoice-new',
       component: InvoiceFormView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.create', tab: { viewId: 'invoice-new', title: 'Dokumen Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.create', tab: { viewId: 'invoice-new', title: 'New Document', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/invoicing/invoices/:id/edit',
       name: 'invoicing-invoice-edit',
       component: InvoiceFormView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.update', tab: { viewId: 'invoice-edit', title: 'Ubah Dokumen', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.update', tab: { viewId: 'invoice-edit', title: 'Edit Document', icon: 'mdi-pencil-outline' } },
     },
     {
       path: '/invoicing/invoices/:id',
       name: 'invoicing-invoice-detail',
       component: InvoiceDetailView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'invoice', title: 'Dokumen', icon: 'mdi-receipt-text-outline' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'invoice', title: 'Document', icon: 'mdi-receipt-text-outline' } },
     },
     {
       path: '/invoicing/payments',
       name: 'invoicing-payments',
       component: PaymentsListView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.payments.read', tab: { viewId: 'payments', title: 'Pembayaran', icon: 'mdi-cash-multiple' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.payments.read', tab: { viewId: 'payments', title: 'Payments', icon: 'mdi-cash-multiple' } },
     },
     {
       path: '/invoicing/payments/new',
       name: 'invoicing-payment-new',
       component: PaymentFormView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.payments.register', tab: { viewId: 'payment-new', title: 'Pembayaran Baru', icon: 'mdi-cash-plus' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.payments.register', tab: { viewId: 'payment-new', title: 'New Payment', icon: 'mdi-cash-plus' } },
     },
     {
       path: '/invoicing/payments/:id',
       name: 'invoicing-payment-detail',
       component: PaymentDetailView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.payments.read', tab: { viewId: 'payment', title: 'Pembayaran', icon: 'mdi-cash-multiple' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.payments.read', tab: { viewId: 'payment', title: 'Payments', icon: 'mdi-cash-multiple' } },
+    },
+    {
+      path: '/invoicing/efaktur',
+      name: 'invoicing-efaktur',
+      component: EfakturView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'efaktur', title: 'e-Faktur', icon: 'mdi-file-certificate-outline' } },
+    },
+    {
+      path: '/invoicing/bukti-potong',
+      name: 'invoicing-bukti-potong',
+      component: WithholdingCertificatesView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'bukti-potong', title: 'Bukti Potong (PPh)', icon: 'mdi-file-percent-outline' } },
     },
     {
       path: '/invoicing/reporting',
       name: 'invoicing-reporting',
       component: InvoicingReportingView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.reports.read', tab: { viewId: 'reporting', title: 'Laporan', icon: 'mdi-chart-box-outline' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.reports.read', tab: { viewId: 'reporting', title: 'Reporting', icon: 'mdi-chart-box-outline' } },
     },
     {
       path: '/invoicing/configuration',
       name: 'invoicing-configuration',
       component: InvoicingConfigurationView,
-      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'configuration', title: 'Pengaturan', icon: 'mdi-cog-outline' } },
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'configuration', title: 'Configuration', icon: 'mdi-cog-outline' } },
+    },
+    {
+      path: '/invoicing/taxes/new',
+      name: 'invoicing-tax-new',
+      component: TaxCodeFormView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.manage', tab: { viewId: 'tax-new', title: 'New Tax', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/invoicing/taxes/:id/edit',
+      name: 'invoicing-tax-edit',
+      component: TaxCodeFormView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.manage', tab: { viewId: 'tax-edit', title: 'Edit Tax', icon: 'mdi-pencil-outline' } },
+    },
+    {
+      path: '/invoicing/withholding-taxes/new',
+      name: 'invoicing-withholding-tax-new',
+      component: WithholdingTaxCodeFormView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.manage', tab: { viewId: 'wht-new', title: 'New PPh Code', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/invoicing/withholding-taxes/:id/edit',
+      name: 'invoicing-withholding-tax-edit',
+      component: WithholdingTaxCodeFormView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.manage', tab: { viewId: 'wht-edit', title: 'Edit PPh Code', icon: 'mdi-pencil-outline' } },
+    },
+    {
+      path: '/invoicing/payment-terms',
+      name: 'invoicing-payment-terms',
+      component: PaymentTermsListView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'payment-terms', title: 'Payment Terms', icon: 'mdi-calendar-clock-outline' } },
+    },
+    {
+      path: '/invoicing/payment-terms/new',
+      name: 'invoicing-payment-term-new',
+      component: PaymentTermFormView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.manage', tab: { viewId: 'payment-term-new', title: 'New Payment Term', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/invoicing/payment-terms/:id/edit',
+      name: 'invoicing-payment-term-edit',
+      component: PaymentTermFormView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.manage', tab: { viewId: 'payment-term-edit', title: 'Edit Payment Term', icon: 'mdi-pencil-outline' } },
+    },
+    {
+      path: '/invoicing/payment-terms/:id',
+      name: 'invoicing-payment-term-detail',
+      component: PaymentTermFormView,
+      meta: { moduleId: 'invoicing', permission: 'invoicing.read', tab: { viewId: 'payment-term-detail', title: 'Payment Term', icon: 'mdi-calendar-clock-outline' } },
     },
     // Accounting Module Routes (Phase 12), declarative tabs
     { path: '/accounting', redirect: '/accounting/overview' },
@@ -695,110 +949,122 @@ const router = createRouter({
       path: '/accounting/overview',
       name: 'accounting-overview',
       component: AccountingOverviewView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'overview', title: 'Ringkasan', icon: 'mdi-view-dashboard-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'overview', title: 'Overview', icon: 'mdi-view-dashboard-outline' } },
     },
     {
       path: '/accounting/accounts',
       name: 'accounting-accounts',
       component: AccountsListView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'accounts', title: 'Bagan Akun', icon: 'mdi-file-tree-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'accounts', title: 'Chart of Accounts', icon: 'mdi-file-tree-outline' } },
     },
     {
       path: '/accounting/accounts/new',
       name: 'accounting-account-new',
       component: AccountFormView,
-      meta: { moduleId: 'accounting', permission: 'accounting.accounts.manage', tab: { viewId: 'account-new', title: 'Akun Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.accounts.manage', tab: { viewId: 'account-new', title: 'New Account', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/accounting/accounts/:id/edit',
       name: 'accounting-account-edit',
       component: AccountFormView,
-      meta: { moduleId: 'accounting', permission: 'accounting.accounts.manage', tab: { viewId: 'account-edit', title: 'Ubah Akun', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.accounts.manage', tab: { viewId: 'account-edit', title: 'Edit Account', icon: 'mdi-pencil-outline' } },
     },
     {
       path: '/accounting/accounts/:id',
       name: 'accounting-account-detail',
       component: AccountDetailView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'account', title: 'Akun', icon: 'mdi-file-tree-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'account', title: 'Account', icon: 'mdi-file-tree-outline' } },
     },
     {
       path: '/accounting/entries',
       name: 'accounting-entries',
       component: EntriesListView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'entries', title: 'Jurnal', icon: 'mdi-notebook-edit-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'entries', title: 'Journal Entries', icon: 'mdi-notebook-edit-outline' } },
     },
     {
       path: '/accounting/entries/new',
       name: 'accounting-entry-new',
       component: EntryFormView,
-      meta: { moduleId: 'accounting', permission: 'accounting.entries.create', tab: { viewId: 'entry-new', title: 'Jurnal Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.entries.create', tab: { viewId: 'entry-new', title: 'New Journal', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/accounting/entries/:id/edit',
       name: 'accounting-entry-edit',
       component: EntryFormView,
-      meta: { moduleId: 'accounting', permission: 'accounting.entries.create', tab: { viewId: 'entry-edit', title: 'Ubah Jurnal', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.entries.create', tab: { viewId: 'entry-edit', title: 'Edit Journal', icon: 'mdi-pencil-outline' } },
     },
     {
       path: '/accounting/entries/:id',
       name: 'accounting-entry-detail',
       component: EntryDetailView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'entry', title: 'Jurnal', icon: 'mdi-notebook-edit-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'entry', title: 'Journal Entries', icon: 'mdi-notebook-edit-outline' } },
     },
     {
       path: '/accounting/ledger',
       name: 'accounting-ledger',
       component: GeneralLedgerView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'ledger', title: 'Buku Besar', icon: 'mdi-book-open-page-variant-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'ledger', title: 'General Ledger', icon: 'mdi-book-open-page-variant-outline' } },
     },
     { path: '/accounting/reports', redirect: '/accounting/reports/trial-balance' },
     {
       path: '/accounting/reports/trial-balance',
       name: 'accounting-report-trial-balance',
       component: FinancialReportsView,
-      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'trial-balance', tab: { viewId: 'report-trial-balance', title: 'Neraca Saldo', icon: 'mdi-scale-balance' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'trial-balance', tab: { viewId: 'report-trial-balance', title: 'Trial Balance', icon: 'mdi-scale-balance' } },
     },
     {
       path: '/accounting/reports/profit-loss',
       name: 'accounting-report-profit-loss',
       component: FinancialReportsView,
-      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'profit-loss', tab: { viewId: 'report-profit-loss', title: 'Laba Rugi', icon: 'mdi-chart-line' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'profit-loss', tab: { viewId: 'report-profit-loss', title: 'Profit and Loss', icon: 'mdi-chart-line' } },
     },
     {
       path: '/accounting/reports/balance-sheet',
       name: 'accounting-report-balance-sheet',
       component: FinancialReportsView,
-      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'balance-sheet', tab: { viewId: 'report-balance-sheet', title: 'Neraca', icon: 'mdi-bank-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'balance-sheet', tab: { viewId: 'report-balance-sheet', title: 'Balance Sheet', icon: 'mdi-bank-outline' } },
+    },
+    {
+      path: '/accounting/reports/aged-balances',
+      name: 'accounting-report-aged-balances',
+      component: FinancialReportsView,
+      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'aged-balances', tab: { viewId: 'report-aged-balances', title: 'Aged AR / AP', icon: 'mdi-clock-alert-outline' } },
+    },
+    {
+      path: '/accounting/reports/partner-ledger',
+      name: 'accounting-report-partner-ledger',
+      component: FinancialReportsView,
+      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'partner-ledger', tab: { viewId: 'report-partner-ledger', title: 'Partner Ledger', icon: 'mdi-account-details-outline' } },
     },
     {
       path: '/accounting/bank',
       name: 'accounting-bank',
       component: BankStatementsView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'bank', title: 'Kas & Bank', icon: 'mdi-bank-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'bank', title: 'Bank & Cash', icon: 'mdi-bank-outline' } },
     },
     {
       path: '/accounting/reconciliation',
       name: 'accounting-reconciliation',
       component: ReconciliationView,
-      meta: { moduleId: 'accounting', permission: 'accounting.reconcile', tab: { viewId: 'reconciliation', title: 'Rekonsiliasi', icon: 'mdi-check-all' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.reconcile', tab: { viewId: 'reconciliation', title: 'Reconciliation', icon: 'mdi-check-all' } },
     },
     {
       path: '/accounting/matching',
       name: 'accounting-matching',
       component: BillMatchingView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'matching', title: 'Pencocokan Tagihan', icon: 'mdi-compare-horizontal' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'matching', title: 'Bill Matching', icon: 'mdi-compare-horizontal' } },
     },
     {
       path: '/accounting/periods',
       name: 'accounting-periods',
       component: PeriodsView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'periods', title: 'Periode Akuntansi', icon: 'mdi-calendar-lock-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'periods', title: 'Accounting Periods', icon: 'mdi-calendar-lock-outline' } },
     },
     {
       path: '/accounting/configuration',
       name: 'accounting-configuration',
       component: AccountingConfigurationView,
-      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'configuration', title: 'Pengaturan', icon: 'mdi-cog-outline' } },
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'configuration', title: 'Configuration', icon: 'mdi-cog-outline' } },
     },
     // Point of Sale Module Routes (Phase 13). The register screen uses the focus layout (no ERP shell, no tab).
     { path: '/pos', redirect: '/pos/overview' },
@@ -806,13 +1072,13 @@ const router = createRouter({
       path: '/pos/overview',
       name: 'pos-overview',
       component: PosOverviewView,
-      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'overview', title: 'Ringkasan', icon: 'mdi-view-dashboard-outline' } },
+      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'overview', title: 'Overview', icon: 'mdi-view-dashboard-outline' } },
     },
     {
       path: '/pos/register',
       name: 'pos-register-launcher',
       component: PosRegisterLauncherView,
-      meta: { moduleId: 'pos', permission: 'pos.sell', tab: { viewId: 'register', title: 'Buka Kasir', icon: 'mdi-cash-register' } },
+      meta: { moduleId: 'pos', permission: 'pos.sell', tab: { viewId: 'register', title: 'Open Register', icon: 'mdi-cash-register' } },
     },
     {
       path: '/pos/register/:registerId',
@@ -824,74 +1090,74 @@ const router = createRouter({
       path: '/pos/orders',
       name: 'pos-orders',
       component: PosOrdersListView,
-      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'orders', title: 'Pesanan', icon: 'mdi-receipt-text-outline' } },
+      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'orders', title: 'Orders', icon: 'mdi-receipt-text-outline' } },
     },
     {
       path: '/pos/orders/:id/refund',
       name: 'pos-order-refund',
       component: PosRefundFormView,
-      meta: { moduleId: 'pos', permission: 'pos.orders.refund', tab: { viewId: 'order-refund', title: 'Retur', icon: 'mdi-undo-variant' } },
+      meta: { moduleId: 'pos', permission: 'pos.orders.refund', tab: { viewId: 'order-refund', title: 'Refund', icon: 'mdi-undo-variant' } },
     },
     {
       path: '/pos/orders/:id',
       name: 'pos-order-detail',
       component: PosOrderDetailView,
-      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'order', title: 'Transaksi POS', icon: 'mdi-receipt-text-outline' } },
+      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'order', title: 'POS Order', icon: 'mdi-receipt-text-outline' } },
     },
     {
       path: '/pos/sessions',
       name: 'pos-sessions',
       component: PosSessionsListView,
-      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'sessions', title: 'Sesi', icon: 'mdi-account-clock-outline' } },
+      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'sessions', title: 'Sessions', icon: 'mdi-account-clock-outline' } },
     },
     {
       path: '/pos/sessions/:id',
       name: 'pos-session-detail',
       component: PosSessionDetailView,
-      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'session', title: 'Sesi Kasir', icon: 'mdi-account-clock-outline' } },
+      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'session', title: 'Session', icon: 'mdi-account-clock-outline' } },
     },
     {
       path: '/pos/payments',
       name: 'pos-payments',
       component: PosPaymentsView,
-      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'payments', title: 'Pembayaran', icon: 'mdi-cash-multiple' } },
+      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'payments', title: 'Payments', icon: 'mdi-cash-multiple' } },
     },
     {
       path: '/pos/reporting',
       name: 'pos-reporting',
       component: PosReportingView,
-      meta: { moduleId: 'pos', permission: 'pos.reports.read', tab: { viewId: 'reporting', title: 'Laporan', icon: 'mdi-chart-box-outline' } },
+      meta: { moduleId: 'pos', permission: 'pos.reports.read', tab: { viewId: 'reporting', title: 'Reporting', icon: 'mdi-chart-box-outline' } },
     },
     {
       path: '/pos/configuration',
       name: 'pos-configuration',
       component: PosConfigurationView,
-      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'configuration', title: 'Pengaturan', icon: 'mdi-cog-outline' } },
+      meta: { moduleId: 'pos', permission: 'pos.read', tab: { viewId: 'configuration', title: 'Configuration', icon: 'mdi-cog-outline' } },
     },
     {
       path: '/pos/registers/new',
       name: 'pos-register-new',
       component: PosRegisterFormView,
-      meta: { moduleId: 'pos', permission: 'pos.config.manage', tab: { viewId: 'register-new', title: 'Kasir Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'pos', permission: 'pos.config.manage', tab: { viewId: 'register-new', title: 'New Register', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/pos/registers/:id/edit',
       name: 'pos-register-edit',
       component: PosRegisterFormView,
-      meta: { moduleId: 'pos', permission: 'pos.config.manage', tab: { viewId: 'register-edit', title: 'Ubah Kasir', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'pos', permission: 'pos.config.manage', tab: { viewId: 'register-edit', title: 'Edit Register', icon: 'mdi-pencil-outline' } },
     },
     // Phase 14: product variants (Products) and the optional UMKM apps, declarative tabs
     {
       path: '/products/templates',
       name: 'products-templates',
       component: ProductTemplatesView,
-      meta: { moduleId: 'products', permission: 'products.read', tab: { viewId: 'templates', title: 'Varian Produk', icon: 'mdi-shape-plus-outline' } },
+      meta: { moduleId: 'products', permission: 'products.read', tab: { viewId: 'templates', title: 'Product Variants', icon: 'mdi-shape-plus-outline' } },
     },
     {
       path: '/products/templates/new',
       name: 'products-template-new',
       component: ProductTemplateFormView,
-      meta: { moduleId: 'products', permission: 'products.create', tab: { viewId: 'template-new', title: 'Template Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'products', permission: 'products.create', tab: { viewId: 'template-new', title: 'New Template', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/products/templates/:id',
@@ -903,7 +1169,7 @@ const router = createRouter({
       path: '/products/attributes',
       name: 'products-attributes',
       component: ProductAttributesView,
-      meta: { moduleId: 'products', permission: 'products.read', tab: { viewId: 'attributes', title: 'Atribut Varian', icon: 'mdi-format-list-checks' } },
+      meta: { moduleId: 'products', permission: 'products.read', tab: { viewId: 'attributes', title: 'Variant Attributes', icon: 'mdi-format-list-checks' } },
     },
     { path: '/retail', redirect: '/retail/catalog' },
     { path: '/retail/templates', redirect: '/products/templates' },
@@ -911,159 +1177,159 @@ const router = createRouter({
       path: '/retail/catalog',
       name: 'retail-catalog',
       component: RetailCatalogView,
-      meta: { moduleId: 'retail', permission: 'retail.read', tab: { viewId: 'catalog', title: 'Katalog', icon: 'mdi-view-grid-outline' } },
+      meta: { moduleId: 'retail', permission: 'retail.read', tab: { viewId: 'catalog', title: 'Catalog', icon: 'mdi-view-grid-outline' } },
     },
     {
       path: '/retail/price-lists',
       name: 'retail-price-lists',
       component: PriceListsView,
-      meta: { moduleId: 'retail', permission: 'retail.read', tab: { viewId: 'price-lists', title: 'Daftar Harga', icon: 'mdi-tag-multiple-outline' } },
+      meta: { moduleId: 'retail', permission: 'retail.read', tab: { viewId: 'price-lists', title: 'Pricelists', icon: 'mdi-tag-multiple-outline' } },
     },
     {
       path: '/retail/price-lists/new',
       name: 'retail-price-list-new',
       component: PriceListFormView,
-      meta: { moduleId: 'retail', permission: 'retail.pricelists.manage', tab: { viewId: 'price-list-new', title: 'Daftar Harga Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'retail', permission: 'retail.pricelists.manage', tab: { viewId: 'price-list-new', title: 'New Pricelist', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/retail/price-lists/:id',
       name: 'retail-price-list',
       component: PriceListFormView,
-      meta: { moduleId: 'retail', permission: 'retail.read', tab: { viewId: 'price-list', title: 'Daftar Harga', icon: 'mdi-tag-multiple-outline' } },
+      meta: { moduleId: 'retail', permission: 'retail.read', tab: { viewId: 'price-list', title: 'Pricelists', icon: 'mdi-tag-multiple-outline' } },
     },
     { path: '/restaurant', redirect: '/restaurant/floor' },
     {
       path: '/restaurant/floor',
       name: 'restaurant-floor',
       component: RestaurantFloorView,
-      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'floor', title: 'Meja', icon: 'mdi-table-furniture' } },
+      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'floor', title: 'Tables', icon: 'mdi-table-furniture' } },
     },
     {
       path: '/restaurant/orders',
       name: 'restaurant-orders',
       component: RestaurantOrdersView,
-      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'orders', title: 'Pesanan', icon: 'mdi-receipt-text-outline' } },
+      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'orders', title: 'Orders', icon: 'mdi-receipt-text-outline' } },
     },
     {
       path: '/restaurant/orders/:id',
       name: 'restaurant-order',
       component: RestaurantOrderView,
-      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'order', title: 'Pesanan', icon: 'mdi-receipt-text-outline' } },
+      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'order', title: 'Orders', icon: 'mdi-receipt-text-outline' } },
     },
     {
       path: '/restaurant/kitchen',
       name: 'restaurant-kitchen',
       component: KitchenBoardView,
-      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'kitchen', title: 'Dapur', icon: 'mdi-chef-hat' } },
+      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'kitchen', title: 'Kitchen', icon: 'mdi-chef-hat' } },
     },
     {
       path: '/restaurant/configuration',
       name: 'restaurant-configuration',
       component: RestaurantConfigView,
-      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'configuration', title: 'Pengaturan', icon: 'mdi-cog-outline' } },
+      meta: { moduleId: 'restaurant', permission: 'restaurant.read', tab: { viewId: 'configuration', title: 'Configuration', icon: 'mdi-cog-outline' } },
     },
     {
       path: '/restaurant/tables/new',
       name: 'restaurant-table-new',
       component: RestaurantTableFormView,
-      meta: { moduleId: 'restaurant', permission: 'restaurant.config.manage', tab: { viewId: 'table-new', title: 'Meja Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'restaurant', permission: 'restaurant.config.manage', tab: { viewId: 'table-new', title: 'New Table', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/restaurant/tables/:id',
       name: 'restaurant-table',
       component: RestaurantTableFormView,
-      meta: { moduleId: 'restaurant', permission: 'restaurant.config.manage', tab: { viewId: 'table', title: 'Meja', icon: 'mdi-table-furniture' } },
+      meta: { moduleId: 'restaurant', permission: 'restaurant.config.manage', tab: { viewId: 'table', title: 'Tables', icon: 'mdi-table-furniture' } },
     },
     { path: '/garment', redirect: '/garment/models' },
     {
       path: '/garment/models',
       name: 'garment-models',
       component: GarmentModelsView,
-      meta: { moduleId: 'garment', permission: 'garment.read', tab: { viewId: 'models', title: 'Model', icon: 'mdi-tshirt-crew-outline' } },
+      meta: { moduleId: 'garment', permission: 'garment.read', tab: { viewId: 'models', title: 'Models', icon: 'mdi-tshirt-crew-outline' } },
     },
     {
       path: '/garment/models/new',
       name: 'garment-model-new',
       component: GarmentModelFormView,
-      meta: { moduleId: 'garment', permission: 'garment.models.manage', tab: { viewId: 'model-new', title: 'Model Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'garment', permission: 'garment.models.manage', tab: { viewId: 'model-new', title: 'New Model', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/garment/models/:id',
       name: 'garment-model',
       component: GarmentModelDetailView,
-      meta: { moduleId: 'garment', permission: 'garment.read', tab: { viewId: 'model', title: 'Model', icon: 'mdi-tshirt-crew-outline' } },
+      meta: { moduleId: 'garment', permission: 'garment.read', tab: { viewId: 'model', title: 'Models', icon: 'mdi-tshirt-crew-outline' } },
     },
     {
       path: '/garment/work-orders',
       name: 'garment-work-orders',
       component: GarmentWorkOrdersView,
-      meta: { moduleId: 'garment', permission: 'garment.read', tab: { viewId: 'work-orders', title: 'Produksi', icon: 'mdi-factory' } },
+      meta: { moduleId: 'garment', permission: 'garment.read', tab: { viewId: 'work-orders', title: 'Production', icon: 'mdi-factory' } },
     },
     {
       path: '/garment/work-orders/new',
       name: 'garment-work-order-new',
       component: GarmentWorkOrderFormView,
-      meta: { moduleId: 'garment', permission: 'garment.production.manage', tab: { viewId: 'work-order-new', title: 'Perintah Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'garment', permission: 'garment.production.manage', tab: { viewId: 'work-order-new', title: 'New Work Order', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/garment/work-orders/:id',
       name: 'garment-work-order',
       component: GarmentWorkOrderDetailView,
-      meta: { moduleId: 'garment', permission: 'garment.read', tab: { viewId: 'work-order', title: 'Perintah Produksi', icon: 'mdi-factory' } },
+      meta: { moduleId: 'garment', permission: 'garment.read', tab: { viewId: 'work-order', title: 'Work Order', icon: 'mdi-factory' } },
     },
     {
       path: '/projects',
       name: 'projects-list',
       component: ProjectsListView,
-      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'projects', title: 'Proyek', icon: 'mdi-briefcase-outline' } },
+      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'projects', title: 'Projects', icon: 'mdi-briefcase-outline' } },
     },
     {
       path: '/projects/new',
       name: 'project-new',
       component: ProjectFormView,
-      meta: { moduleId: 'service-projects', permission: 'projects.manage', tab: { viewId: 'project-new', title: 'Proyek Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'service-projects', permission: 'projects.manage', tab: { viewId: 'project-new', title: 'New Project', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/projects/tasks',
       name: 'project-my-tasks',
       component: MyTasksView,
-      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'my-tasks', title: 'Tugas Saya', icon: 'mdi-checkbox-marked-circle-outline' } },
+      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'my-tasks', title: 'My Tasks', icon: 'mdi-checkbox-marked-circle-outline' } },
     },
     {
       path: '/projects/tasks/:id',
       name: 'project-task',
       component: ProjectTaskFormView,
-      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'task', title: 'Tugas', icon: 'mdi-checkbox-marked-circle-outline' } },
+      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'task', title: 'Task', icon: 'mdi-checkbox-marked-circle-outline' } },
     },
     {
       path: '/projects/timesheets',
       name: 'project-timesheets',
       component: TimesheetsView,
-      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'timesheets', title: 'Catatan Waktu', icon: 'mdi-timer-outline' } },
+      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'timesheets', title: 'Timesheets', icon: 'mdi-timer-outline' } },
     },
     {
       path: '/projects/:id',
       name: 'project-detail',
       component: ProjectDetailView,
-      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'project', title: 'Proyek', icon: 'mdi-briefcase-outline' } },
+      meta: { moduleId: 'service-projects', permission: 'projects.read', tab: { viewId: 'project', title: 'Projects', icon: 'mdi-briefcase-outline' } },
     },
     {
       path: '/projects/:id/edit',
       name: 'project-edit',
       component: ProjectFormView,
-      meta: { moduleId: 'service-projects', permission: 'projects.manage', tab: { viewId: 'project-edit', title: 'Ubah Proyek', icon: 'mdi-pencil-outline' } },
+      meta: { moduleId: 'service-projects', permission: 'projects.manage', tab: { viewId: 'project-edit', title: 'Edit Project', icon: 'mdi-pencil-outline' } },
     },
     {
       path: '/projects/:id/tasks/new',
       name: 'project-task-new',
       component: ProjectTaskFormView,
-      meta: { moduleId: 'service-projects', permission: 'projects.manage', tab: { viewId: 'task-new', title: 'Tugas Baru', icon: 'mdi-plus-box-outline' } },
+      meta: { moduleId: 'service-projects', permission: 'projects.manage', tab: { viewId: 'task-new', title: 'New Task', icon: 'mdi-plus-box-outline' } },
     },
     {
       path: '/projects/:id/time/new',
       name: 'project-time-new',
       component: TimeEntryFormView,
-      meta: { moduleId: 'service-projects', permission: 'projects.time.log', tab: { viewId: 'time-new', title: 'Catat Waktu', icon: 'mdi-timer-plus-outline' } },
+      meta: { moduleId: 'service-projects', permission: 'projects.time.log', tab: { viewId: 'time-new', title: 'Log Time', icon: 'mdi-timer-plus-outline' } },
     },
     // Advanced Analytics (Enterprise). `meta.feature` names a licensed feature the route also needs.
     { path: '/analytics', redirect: '/analytics/overview' },
@@ -1071,13 +1337,13 @@ const router = createRouter({
       path: '/analytics/overview',
       name: 'analytics-overview',
       component: AnalyticsOverviewView,
-      meta: { moduleId: 'analytics', permission: 'analytics.read', tab: { viewId: 'overview', title: 'Dasbor Eksekutif', icon: 'mdi-chart-line' } },
+      meta: { moduleId: 'analytics', permission: 'analytics.read', tab: { viewId: 'overview', title: 'Executive Dashboard', icon: 'mdi-chart-line' } },
     },
     {
       path: '/analytics/forecasts',
       name: 'analytics-forecasts',
       component: AnalyticsForecastView,
-      meta: { moduleId: 'analytics', permission: 'analytics.read', feature: 'analytics.forecasts', tab: { viewId: 'forecasts', title: 'Proyeksi Pendapatan', icon: 'mdi-finance' } },
+      meta: { moduleId: 'analytics', permission: 'analytics.read', feature: 'analytics.forecasts', tab: { viewId: 'forecasts', title: 'Revenue Forecast', icon: 'mdi-finance' } },
     },
     {
       path: '/system/health',
@@ -1151,17 +1417,58 @@ router.beforeEach(async (to) => {
   return true;
 });
 
-router.afterEach((to) => {
+router.afterEach((to, from, failure) => {
+  if (failure) return;
   try {
-    const workspaceStore = useWorkspaceStore();
+    const workspace = useWorkspaceStore();
     const moduleRegistry = useModuleRegistryStore();
+    // The tab strip switched tabs: focus that tab, its own app and breadcrumb come with it
+    const switched = workspace.takeExpectedTab(to.fullPath);
+    if (switched) {
+      workspace.setActiveTab(switched.id);
+      moduleRegistry.setActiveModule(switched.appId);
+      return;
+    }
+    const active = workspace.getActiveTab();
+    // Browser back/forward within the active tab's breadcrumb
+    const crumb = active.trail.findIndex((c) => c.path === to.fullPath);
+    if (crumb >= 0) workspace.backTo(crumb);
+    // In-page navigation already moved the active tab here (record, smart button, New/Edit), or a menu/tab switch
+    // focused it: its app stays
+    if (active.path === to.fullPath && to.path !== '/') {
+      moduleRegistry.setActiveModule(active.appId);
+      return;
+    }
+    // The same page with other query parameters (filters, view modes): the tab follows, no breadcrumb
+    if (active.closable && from.matched.length && active.path.split('?')[0] === to.path) {
+      workspace.replaceActivePath(to.fullPath);
+      moduleRegistry.setActiveModule(active.appId);
+      return;
+    }
+    // The first load (typed URL, reload, bookmark) gets or focuses a tab of its own; any other navigation started
+    // inside a page (router.push / router-link without a navigation helper) drills into the active tab like one
+    const root = from.matched.length === 0 || to.path === '/';
+    const workspaceStore = { openTab: (p: Parameters<typeof workspace.openTab>[0]) => workspace.openTab(p, { root }) };
+    syncRouteTab(to, workspaceStore, moduleRegistry);
+    moduleRegistry.setActiveModule(workspace.getActiveTab().appId);
+  } catch {
+    // safe guard
+  }
+});
+
+function syncRouteTab(
+  to: RouteLocationNormalized,
+  workspaceStore: { openTab: (p: Parameters<ReturnType<typeof useWorkspaceStore>['openTab']>[0]) => unknown },
+  moduleRegistry: ReturnType<typeof useModuleRegistryStore>,
+) {
+  {
 
     if (to.name === 'workspace-home' || to.path === '/') {
       moduleRegistry.setActiveModule('workspace');
       workspaceStore.openTab({
         moduleId: 'workspace',
         viewId: 'home',
-        title: 'Beranda',
+        title: 'Home',
         icon: 'mdi-home-outline',
         path: '/',
         closable: false,
@@ -1180,7 +1487,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'workspace',
         viewId: 'admin-users',
-        title: 'Pengguna',
+        title: 'Users',
         icon: 'mdi-account-group-outline',
         path: to.fullPath,
       });
@@ -1189,14 +1496,14 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'workspace',
         viewId: 'admin-companies',
-        title: 'Entitas Bisnis',
+        title: 'Companies',
         icon: 'mdi-domain',
         path: to.fullPath,
       });
     } else if (to.name === 'contacts-list') {
       moduleRegistry.setActiveModule('contacts');
       const filter = to.query.filter;
-      const tabTitle = filter === 'customer' ? 'Pelanggan' : filter === 'vendor' ? 'Vendor' : 'Semua Kontak';
+      const tabTitle = filter === 'customer' ? 'Customers' : filter === 'vendor' ? 'Vendors' : 'All Contacts';
       const tabViewId = filter === 'customer' ? 'customers' : filter === 'vendor' ? 'vendors' : 'all';
       workspaceStore.openTab({
         moduleId: 'contacts',
@@ -1210,7 +1517,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'contacts',
         viewId: 'contact-new',
-        title: 'Kontak Baru',
+        title: 'New Contact',
         icon: 'mdi-account-plus-outline',
         path: to.fullPath,
         closable: true,
@@ -1222,7 +1529,7 @@ router.afterEach((to) => {
         moduleId: 'contacts',
         viewId: 'contact-edit',
         recordId: id,
-        title: 'Ubah Kontak',
+        title: 'Edit Contact',
         icon: 'mdi-account-edit-outline',
         path: to.fullPath,
         closable: true,
@@ -1234,7 +1541,7 @@ router.afterEach((to) => {
         moduleId: 'contacts',
         viewId: 'contact-detail',
         recordId: id,
-        title: 'Detail Kontak',
+        title: 'Contact',
         icon: 'mdi-card-account-phone-outline',
         path: to.fullPath,
       });
@@ -1243,7 +1550,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'products',
         viewId: 'all',
-        title: 'Semua Produk',
+        title: 'Products',
         icon: 'mdi-package-variant-closed',
         path: to.fullPath,
       });
@@ -1252,7 +1559,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'products',
         viewId: 'product-new',
-        title: 'Produk Baru',
+        title: 'New Product',
         icon: 'mdi-plus-box-outline',
         path: to.fullPath,
         closable: true,
@@ -1264,7 +1571,7 @@ router.afterEach((to) => {
         moduleId: 'products',
         viewId: 'product-edit',
         recordId: id,
-        title: 'Ubah Produk',
+        title: 'Edit Product',
         icon: 'mdi-pencil-box-outline',
         path: to.fullPath,
         closable: true,
@@ -1274,7 +1581,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'products',
         viewId: 'categories',
-        title: 'Kategori Produk',
+        title: 'Product Categories',
         icon: 'mdi-shape-outline',
         path: to.fullPath,
       });
@@ -1283,7 +1590,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'products',
         viewId: 'uom',
-        title: 'Satuan Ukuran (UoM)',
+        title: 'Units of Measure',
         icon: 'mdi-scale-balance',
         path: to.fullPath,
       });
@@ -1294,7 +1601,7 @@ router.afterEach((to) => {
         moduleId: 'products',
         viewId: 'product-detail',
         recordId: id,
-        title: 'Detail Produk',
+        title: 'Product',
         icon: 'mdi-package-variant-closed',
         path: to.fullPath,
       });
@@ -1305,7 +1612,7 @@ router.afterEach((to) => {
         moduleId: 'sales',
         viewId: 'order-detail',
         recordId: id,
-        title: id ? `Pesanan: ${id}` : 'Detail Dokumen',
+        title: 'Sales Order',
         icon: 'mdi-file-document-outline',
         path: to.fullPath,
         closable: true,
@@ -1317,7 +1624,7 @@ router.afterEach((to) => {
         moduleId: 'sales',
         viewId: 'order-edit',
         recordId: id,
-        title: `Ubah Pesanan`,
+        title: `Edit Order`,
         icon: 'mdi-file-edit-outline',
         path: to.fullPath,
         closable: true,
@@ -1327,7 +1634,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'sales',
         viewId: 'quotation-new',
-        title: 'Penawaran Baru',
+        title: 'New Quotation',
         icon: 'mdi-plus-circle-outline',
         path: to.fullPath,
         closable: true,
@@ -1337,7 +1644,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'sales',
         viewId: 'orders',
-        title: 'Pesanan Penjualan',
+        title: 'Sales Orders',
         icon: 'mdi-clipboard-list-outline',
         path: to.fullPath,
       });
@@ -1346,7 +1653,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'sales',
         viewId: 'overview',
-        title: 'Ikhtisar Penjualan',
+        title: 'Overview',
         icon: 'mdi-view-dashboard-outline',
         path: to.fullPath,
       });
@@ -1355,7 +1662,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'sales',
         viewId: 'quotations',
-        title: 'Penawaran Harga',
+        title: 'Quotations',
         icon: 'mdi-file-document-outline',
         path: to.fullPath,
       });
@@ -1364,7 +1671,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'sales',
         viewId: 'reports',
-        title: 'Laporan Penjualan',
+        title: 'Reporting',
         icon: 'mdi-chart-box-outline',
         path: to.fullPath,
       });
@@ -1373,7 +1680,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'crm',
         viewId: 'overview',
-        title: 'Ringkasan CRM',
+        title: 'Overview',
         icon: 'mdi-view-dashboard-outline',
         path: to.fullPath,
       });
@@ -1382,7 +1689,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'crm',
         viewId: 'leads',
-        title: 'Prospek',
+        title: 'Leads',
         icon: 'mdi-account-filter-outline',
         path: to.fullPath,
       });
@@ -1391,7 +1698,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'crm',
         viewId: 'lead-new',
-        title: 'Lead Baru',
+        title: 'New Lead',
         icon: 'mdi-account-plus-outline',
         path: to.fullPath,
         closable: true,
@@ -1401,7 +1708,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'crm',
         viewId: 'lead-edit',
-        title: 'Ubah Prospek',
+        title: 'Edit Lead',
         icon: 'mdi-account-edit-outline',
         path: to.fullPath,
         closable: true,
@@ -1413,7 +1720,7 @@ router.afterEach((to) => {
         moduleId: 'crm',
         viewId: 'lead-detail',
         recordId: id,
-        title: 'Detail Lead',
+        title: 'Lead',
         icon: 'mdi-account-filter-outline',
         path: to.fullPath,
         closable: true,
@@ -1423,7 +1730,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'crm',
         viewId: 'pipeline',
-        title: 'Pipeline Penjualan',
+        title: 'Pipeline',
         icon: 'mdi-view-column-outline',
         path: to.fullPath,
       });
@@ -1431,9 +1738,9 @@ router.afterEach((to) => {
       moduleRegistry.setActiveModule('crm');
       workspaceStore.openTab({
         moduleId: 'crm',
-        viewId: 'opportunities',
-        title: 'Daftar Peluang',
-        icon: 'mdi-handshake-outline',
+        viewId: 'pipeline',
+        title: 'Pipeline',
+        icon: 'mdi-view-column-outline',
         path: to.fullPath,
       });
     } else if (to.name === 'crm-opportunity-new') {
@@ -1441,7 +1748,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'crm',
         viewId: 'opportunity-new',
-        title: 'Peluang Baru',
+        title: 'New Opportunity',
         icon: 'mdi-plus-circle-outline',
         path: to.fullPath,
         closable: true,
@@ -1451,7 +1758,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'crm',
         viewId: 'opportunity-edit',
-        title: 'Ubah Peluang',
+        title: 'Edit Opportunity',
         icon: 'mdi-pencil-outline',
         path: to.fullPath,
         closable: true,
@@ -1463,7 +1770,7 @@ router.afterEach((to) => {
         moduleId: 'crm',
         viewId: 'opportunity-detail',
         recordId: id,
-        title: 'Detail Peluang',
+        title: 'Opportunity',
         icon: 'mdi-handshake-outline',
         path: to.fullPath,
         closable: true,
@@ -1473,7 +1780,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'crm',
         viewId: 'activities',
-        title: 'Aktivitas CRM',
+        title: 'Activities',
         icon: 'mdi-calendar-check-outline',
         path: to.fullPath,
       });
@@ -1482,7 +1789,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'crm',
         viewId: 'stages',
-        title: 'Tahap Pipeline',
+        title: 'Stages',
         icon: 'mdi-tune-variant',
         path: to.fullPath,
       });
@@ -1491,7 +1798,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'purchase',
         viewId: 'overview',
-        title: 'Ikhtisar Pengadaan',
+        title: 'Overview',
         icon: 'mdi-view-dashboard-outline',
         path: to.fullPath,
       });
@@ -1500,7 +1807,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'purchase',
         viewId: 'rfqs',
-        title: 'Permintaan Penawaran (RFQ)',
+        title: 'Requests for Quotation',
         icon: 'mdi-file-document-edit-outline',
         path: to.fullPath,
       });
@@ -1509,7 +1816,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'purchase',
         viewId: 'orders',
-        title: 'Pesanan Pembelian (PO)',
+        title: 'Purchase Orders',
         icon: 'mdi-clipboard-check-outline',
         path: to.fullPath,
       });
@@ -1518,7 +1825,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'purchase',
         viewId: 'order-new',
-        title: 'Dokumen Pengadaan Baru',
+        title: 'New RFQ',
         icon: 'mdi-plus-circle-outline',
         path: to.fullPath,
         closable: true,
@@ -1530,7 +1837,7 @@ router.afterEach((to) => {
         moduleId: 'purchase',
         viewId: 'order-edit',
         recordId: id,
-        title: 'Ubah Pengadaan',
+        title: 'Edit RFQ',
         icon: 'mdi-file-edit-outline',
         path: to.fullPath,
         closable: true,
@@ -1542,7 +1849,7 @@ router.afterEach((to) => {
         moduleId: 'purchase',
         viewId: 'order-detail',
         recordId: id,
-        title: id ? `Pengadaan: ${id}` : 'Detail Pengadaan',
+        title: id ? id : 'Purchase Order',
         icon: 'mdi-truck-outline',
         path: to.fullPath,
         closable: true,
@@ -1552,7 +1859,7 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'purchase',
         viewId: 'pricelists',
-        title: 'Daftar Harga Vendor',
+        title: 'Vendor Pricelists',
         icon: 'mdi-tag-multiple-outline',
         path: to.fullPath,
       });
@@ -1563,7 +1870,7 @@ router.afterEach((to) => {
         moduleId: 'purchase',
         viewId: 'comparison',
         recordId: groupId,
-        title: 'Bandingkan Harga Vendor',
+        title: 'Compare Vendor Prices',
         icon: 'mdi-scale-balance',
         path: to.fullPath,
         closable: true,
@@ -1588,14 +1895,12 @@ router.afterEach((to) => {
       workspaceStore.openTab({
         moduleId: 'workspace',
         viewId: 'health',
-        title: 'Status Sistem',
+        title: 'System Status',
         icon: 'mdi-heart-pulse',
         path: to.fullPath,
       });
     }
-  } catch {
-    // safe guard
   }
-});
+}
 
 export default router;

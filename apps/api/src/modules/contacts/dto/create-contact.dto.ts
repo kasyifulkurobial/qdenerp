@@ -8,8 +8,14 @@ import {
   IsUUID,
   MaxLength,
   ValidateNested,
+  ValidateIf,
+  IsIn,
+  IsNumber,
+  Min,
+  IsArray,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { TAX_ID_TYPES, type TaxIdType } from '@nusa-erp/core-manifest';
 
 export enum ContactTypeEnum {
   PERSON = 'PERSON',
@@ -57,18 +63,45 @@ export class CreateContactAddressDto {
   isPrimary?: boolean = true;
 }
 
+export class CreateContactBankAccountDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Bank name is required' })
+  @MaxLength(100)
+  bankName: string;
+
+  @IsString()
+  @IsNotEmpty({ message: 'Bank account number is required' })
+  @MaxLength(60)
+  accountNumber: string;
+
+  @IsString()
+  @IsNotEmpty({ message: 'Bank account holder name is required' })
+  @MaxLength(150)
+  accountHolder: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(100)
+  branch?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isPrimary?: boolean;
+}
+
 export class CreateContactDto {
   @IsString()
-  @IsNotEmpty({ message: 'Nama kontak wajib diisi' })
-  @MaxLength(200, { message: 'Nama kontak maksimal 200 karakter' })
+  @IsNotEmpty({ message: 'Contact name is required' })
+  @MaxLength(200, { message: 'Contact name must be at most 200 characters' })
   name: string;
 
-  @IsEnum(ContactTypeEnum, { message: 'Tipe kontak harus PERSON atau COMPANY' })
+  @IsEnum(ContactTypeEnum, { message: 'Contact type must be PERSON or COMPANY' })
   @IsNotEmpty()
   type: ContactTypeEnum;
 
   @IsOptional()
-  @IsEmail({}, { message: 'Format email tidak valid' })
+  @IsEmail({}, { message: 'Invalid email format' })
   @MaxLength(150)
   email?: string;
 
@@ -88,7 +121,7 @@ export class CreateContactDto {
   website?: string;
 
   @IsOptional()
-  @IsUUID('4', { message: 'ID induk kontak harus berupa UUID yang valid' })
+  @IsUUID('4', { message: 'Parent contact ID must be a valid UUID' })
   parentContactId?: string;
 
   @IsOptional()
@@ -108,4 +141,39 @@ export class CreateContactDto {
   @ValidateNested()
   @Type(() => CreateContactAddressDto)
   address?: CreateContactAddressDto;
+
+  // Tax identity (Phase 17.1); validated and normalised as a whole in ContactsService
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsIn(TAX_ID_TYPES as unknown as string[], { message: 'Tax ID type must be NPWP, NIK, PASSPORT or OTHER' })
+  taxIdType?: TaxIdType | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(40, { message: 'Tax ID number is too long' })
+  taxIdNumber?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(40, { message: 'NITKU is too long' })
+  nitku?: string | null;
+
+  @IsOptional()
+  @IsBoolean({ message: 'PKP status must be a boolean' })
+  isPkp?: boolean;
+
+  // Credit limit & Partner Bank Accounts (Phase 18.4d)
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Credit limit must be a valid number' })
+  @Min(0, { message: 'Credit limit cannot be negative' })
+  creditLimit?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateContactBankAccountDto)
+  bankAccounts?: CreateContactBankAccountDto[];
 }

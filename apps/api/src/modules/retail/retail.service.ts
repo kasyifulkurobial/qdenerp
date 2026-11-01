@@ -86,15 +86,16 @@ export class RetailService implements OnModuleInit {
       where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { register: { select: { name: true } }, items: { include: { product: { select: { name: true } }, template: { select: { name: true } } } } },
     });
-    if (!l) throw new NotFoundException('Daftar harga tidak ditemukan');
+    if (!l) throw new NotFoundException('Price list not found');
     return {
       ...this.toListDto(l, l.items.length),
-      items: l.items.map((i) => ({
+      items: l.items.map((i: any) => ({
         id: i.id,
         productId: i.productId,
         productName: i.product?.name ?? null,
         templateId: i.templateId,
         templateName: i.template?.name ?? null,
+        minQuantity: Number(i.minQuantity ?? 1),
         fixedPrice: i.fixedPrice?.toFixed(2) ?? null,
         discountPercent: i.discountPercent?.toFixed(2) ?? null,
       })),
@@ -120,18 +121,18 @@ export class RetailService implements OnModuleInit {
   async savePriceList(actor: ModuleActor, id: string | null, dto: PriceListDto): Promise<PriceListContract> {
     const startDate = dto.startDate ? day(dto.startDate) : null;
     const endDate = dto.endDate ? day(dto.endDate) : null;
-    if (startDate && endDate && endDate < startDate) throw new BadRequestException('Tanggal akhir tidak boleh sebelum tanggal mulai');
+    if (startDate && endDate && endDate < startDate) throw new BadRequestException('The end date cannot be before the start date');
     if (dto.registerId) {
       const reg = await this.prisma.posRegister.findFirst({ where: { id: dto.registerId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true } });
-      if (!reg) throw new BadRequestException('Kasir tidak ditemukan di perusahaan ini');
+      if (!reg) throw new BadRequestException('The register was not found in this company');
     }
     const items = await this.validateItems(actor, dto);
 
     const saved = await this.prisma.$transaction(async (tx) => {
       if (id) {
         const current = await tx.priceList.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
-        if (!current) throw new NotFoundException('Daftar harga tidak ditemukan');
-        if (dto.version !== undefined && dto.version !== current.version) throw new ConflictException('Daftar harga telah diubah pengguna lain. Muat ulang lalu coba lagi.');
+        if (!current) throw new NotFoundException('Price list not found');
+        if (dto.version !== undefined && dto.version !== current.version) throw new ConflictException('The price list was changed by another user. Reload and try again.');
       }
       // Lock the company's price lists so two saves cannot create an ambiguous pair at the same time
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`pricelists:${actor.companyId}`}, 0))::text AS locked`;
@@ -144,7 +145,7 @@ export class RetailService implements OnModuleInit {
         }
         return tx.priceList.create({ data: { ...data, tenantId: actor.tenantId, companyId: actor.companyId, createdById: actor.userId, items: { create: items } } });
       } catch (err) {
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Daftar harga "${dto.name.trim()}" sudah ada`);
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Price list "${dto.name.trim()}" already exists`);
         throw err;
       }
     });
@@ -156,21 +157,22 @@ export class RetailService implements OnModuleInit {
     const productIds = dto.items.map((i) => i.productId).filter((v): v is string => Boolean(v));
     const templateIds = dto.items.map((i) => i.templateId).filter((v): v is string => Boolean(v));
     if (new Set(productIds).size !== productIds.length || new Set(templateIds).size !== templateIds.length) {
-      throw new BadRequestException('Produk atau template yang sama tercantum lebih dari sekali');
+      throw new BadRequestException('The same product or template is listed more than once');
     }
     const [products, templates] = await Promise.all([
       this.prisma.product.count({ where: { id: { in: productIds }, tenantId: actor.tenantId, companyId: actor.companyId } }),
       this.prisma.productTemplate.count({ where: { id: { in: templateIds }, tenantId: actor.tenantId, companyId: actor.companyId } }),
     ]);
-    if (products !== productIds.length || templates !== templateIds.length) throw new BadRequestException('Produk atau template tidak ditemukan di perusahaan ini');
+    if (products !== productIds.length || templates !== templateIds.length) throw new BadRequestException('The product or template was not found in this company');
     return dto.items.map((i) => {
-      if (Boolean(i.productId) === Boolean(i.templateId)) throw new BadRequestException('Setiap baris harus memilih satu produk atau satu template');
+      if (Boolean(i.productId) === Boolean(i.templateId)) throw new BadRequestException('Every line must choose one product or one template');
       const fixed = i.fixedPrice !== undefined && i.fixedPrice !== null;
       const discount = i.discountPercent !== undefined && i.discountPercent !== null;
-      if (fixed === discount) throw new BadRequestException('Setiap baris harus berisi harga tetap atau diskon, tidak keduanya');
+      if (fixed === discount) throw new BadRequestException('Every line must have a fixed price or a discount, not both');
       return {
         productId: i.productId ?? null,
         templateId: i.templateId ?? null,
+        minQuantity: new Prisma.Decimal(Math.max(0.0001, Number(i.minQuantity) || 1)),
         fixedPrice: fixed ? new Prisma.Decimal(i.fixedPrice!) : null,
         discountPercent: discount ? new Prisma.Decimal(i.discountPercent!) : null,
       };
@@ -195,7 +197,7 @@ export class RetailService implements OnModuleInit {
       select: { name: true },
     });
     if (clash) {
-      throw new ConflictException(`Bentrok dengan daftar harga "${clash.name}": cakupan kasir dan prioritas sama dengan periode yang tumpang tindih. Ubah prioritas atau periode.`);
+      throw new ConflictException(`Conflicts with price list "${clash.name}": same register scope and priority with an overlapping period. Change the priority or the period.`);
     }
   }
 
@@ -236,14 +238,14 @@ export class RetailService implements OnModuleInit {
       },
       take: 2,
     });
-    if (matches.length === 0) throw new NotFoundException(`Tidak ada produk dengan barcode/SKU "${value}"`);
-    if (matches.length > 1) throw new ConflictException(`Kode "${value}" cocok dengan lebih dari satu produk`);
+    if (matches.length === 0) throw new NotFoundException(`No product with barcode/SKU "${value}"`);
+    if (matches.length > 1) throw new ConflictException(`Code "${value}" matches more than one product`);
     return (await this.toCatalog(actor, matches, registerId))[0]!;
   }
 
   async pricePreview(actor: ModuleActor, productId: string, registerId: string | null): Promise<ResolvedPriceDto> {
     const p = await this.prisma.product.findFirst({ where: { id: productId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true, salePrice: true } });
-    if (!p) throw new NotFoundException('Produk tidak ditemukan');
+    if (!p) throw new NotFoundException('Product not found');
     const r = (await this.resolve(this.prisma, { tenantId: actor.tenantId, companyId: actor.companyId, registerId, productIds: [p.id], at: new Date() })).get(p.id);
     return { productId: p.id, basePrice: p.salePrice.toFixed(2), price: (r?.price ?? p.salePrice).toFixed(2), priceListId: r?.priceListId ?? null, priceListName: r?.priceListName ?? null, rule: r?.rule ?? 'MASTER' };
   }

@@ -1,6 +1,7 @@
 import { apiClient } from '@/lib/api-client';
 import type {
   AccountDto,
+  AgedPartnerBalanceDto,
   AccountingOverviewDto,
   AccountingPeriodDto,
   ApproveMatchPayload,
@@ -15,11 +16,14 @@ import type {
   CreateStatementLinesResult,
   FinancialAccountType,
   GeneralLedgerDto,
+  ImportBankCsvPayload,
+  ImportBankCsvResult,
   JournalConfigDto,
   ManualEntryDetailDto,
   ManualEntryListItemDto,
   ManualEntryStatus,
   PageResult,
+  PartnerLedgerDto,
   ProfitLossDto,
   PurchaseOrderMatchDto,
   ReconciliationCandidateDto,
@@ -93,6 +97,10 @@ export const accountingApi = {
   getProfitLoss: (dateFrom?: string, dateTo?: string, compare = false) =>
     apiClient.get<ProfitLossDto>(`/accounting/reports/profit-loss${qs({ dateFrom, dateTo, compare: compare || undefined })}`),
   getBalanceSheet: (asOf?: string) => apiClient.get<BalanceSheetDto>(`/accounting/reports/balance-sheet${qs({ asOf })}`),
+  getAgedBalances: (side: 'CUSTOMER' | 'VENDOR', asOf?: string) =>
+    apiClient.get<AgedPartnerBalanceDto>(`/accounting/reports/aged-balances${qs({ side, asOf })}`),
+  getPartnerLedger: (params: { side?: 'CUSTOMER' | 'VENDOR' | 'ALL'; partnerId?: string; dateFrom?: string; dateTo?: string } = {}) =>
+    apiClient.get<PartnerLedgerDto>(`/accounting/reports/partner-ledger${qs({ ...params })}`),
 
   getPeriods: () => apiClient.get<AccountingPeriodDto[]>('/accounting/periods'),
   createPeriod: (payload: CreatePeriodPayload) => apiClient.post<AccountingPeriodDto[]>('/accounting/periods', payload),
@@ -102,6 +110,7 @@ export const accountingApi = {
   getStatementLines: (params: StatementQuery = {}) => apiClient.get<PageResult<StatementLineDto>>(`/accounting/bank/statement-lines${qs({ ...params })}`),
   getStatementLine: (id: string) => apiClient.get<StatementLineDto>(`/accounting/bank/statement-lines/${id}`),
   createStatementLines: (payload: CreateStatementLinesPayload) => apiClient.post<CreateStatementLinesResult>('/accounting/bank/statement-lines', payload),
+  importBankCsv: (payload: ImportBankCsvPayload) => apiClient.post<ImportBankCsvResult>('/accounting/bank/import-csv', payload),
   deleteStatementLine: (id: string) => apiClient.delete<{ deleted: boolean }>(`/accounting/bank/statement-lines/${id}`),
   getCandidates: (statementLineId: string) => apiClient.get<ReconciliationCandidateDto[]>(`/accounting/bank/statement-lines/${statementLineId}/candidates`),
   match: (payload: CreateMatchPayload) => apiClient.post<StatementLineDto>('/accounting/bank/matches', payload),

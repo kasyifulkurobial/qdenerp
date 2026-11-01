@@ -43,7 +43,8 @@ export class ApiClient {
       ...((options.headers as Record<string, string>) || {}),
     };
 
-    if (options.body && !(options.body instanceof FormData)) {
+    // JSON bodies are strings; binary uploads (Blob) carry their own Content-Type
+    if (typeof options.body === 'string' && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
     }
 
@@ -70,7 +71,7 @@ export class ApiClient {
           errorData?.error?.message ||
           errorData?.message ||
           response.statusText ||
-          'Terjadi kesalahan saat memproses permintaan';
+          'The request could not be processed';
 
         throw new ApiError(
           response.status,
@@ -93,7 +94,7 @@ export class ApiClient {
       throw new ApiError(
         0,
         'NETWORK_ERROR',
-        err.message || 'Tidak dapat terhubung ke server ERP. Periksa koneksi jaringan Anda.',
+        err.message || 'Cannot connect to the ERP server. Check your network connection.',
       );
     }
   }
@@ -128,6 +129,11 @@ export class ApiClient {
 
   delete<T>(endpoint: string, headers?: Record<string, string>): Promise<T> {
     return this.request<T>(endpoint, { method: 'DELETE', headers });
+  }
+
+  /** Raw binary upload, e.g. an image sent as the request body with its own type. */
+  putBinary<T>(endpoint: string, file: Blob, contentType: string): Promise<T> {
+    return this.request<T>(endpoint, { method: 'PUT', body: file, headers: { 'Content-Type': contentType } });
   }
 }
 

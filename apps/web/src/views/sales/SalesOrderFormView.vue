@@ -1,28 +1,56 @@
 <script setup lang="ts">
+import { useTabBack } from '@/composables/useTabNavigation';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useSalesStore } from '@/stores/sales';
 import { useContactsStore } from '@/stores/contacts';
+import { useAuthStore } from '@/stores/auth';
+import { contactsApiService } from '@/features/contacts/contacts.service';
 import { useCrmStore } from '@/stores/crm';
 import { useWorkspaceStore } from '@/stores/workspace';
 import SalesOrderLines, { type EditableOrderLine } from './SalesOrderLines.vue';
+import { useCompanyTaxes } from '@/features/taxes/useCompanyTaxes';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
-import type { CreateSalesOrderInput, UpdateSalesOrderInput } from '@nusa-erp/core-manifest';
+import { commercialApi } from '@/features/commercial/api';
+import { paymentTermsApi } from '@/features/invoicing/payment-terms.api';
+import { retailApi } from '@/features/retail/retail.service';
+import { inventoryApi } from '@/features/inventory/api/inventory.service';
+import { salesApiService } from '@/features/sales/api/sales.service';
+import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
+import type { ContactInvoicingSummaryDto } from '@nusa-erp/core-manifest';
+import type {
+  SalesTeamDto,
+  TagDto,
+  PaymentTermDto,
+  PriceListDto,
+  WarehouseDto,
+  UtmCampaignDto,
+  UtmMediumDto,
+  UtmSourceDto,
+  QuotationTemplateDto,
+  CreateSalesOrderInput,
+  UpdateSalesOrderInput,
+} from '@nusa-erp/core-manifest';
 
 const route = useRoute();
 const router = useRouter();
 const salesStore = useSalesStore();
 const contactsStore = useContactsStore();
+const authStore = useAuthStore();
 const crmStore = useCrmStore();
 const workspaceStore = useWorkspaceStore();
 
 const isEditMode = computed(() => !!route.params.id);
 const orderId = computed(() => route.params.id as string);
 
-// Form state
+// Active Tab
+const activeTab = ref<'lines' | 'other' | 'notes'>('lines');
+
+// Form state - Header
 const customerId = ref<string>('');
 const opportunityId = ref<string | null>(null);
 const quotationDate = ref<string>(new Date().toISOString().substring(0, 10));
@@ -30,11 +58,45 @@ const expirationDate = ref<string>(
   new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().substring(0, 10),
 );
 const currencyCode = ref<string>('IDR');
+const priceListId = ref<string | null>(null);
+const templateId = ref<string | null>(null);
+const quotationTemplates = ref<QuotationTemplateDto[]>([]);
+
+// Form state - Other Info
+const salespersonId = ref<string | null>(null);
+const teamId = ref<string | null>(null);
+const customerReference = ref<string>('');
+const tagIds = ref<string[]>([]);
+const paymentTermId = ref<string | null>(null);
+const warehouseId = ref<string | null>(null);
+const deliveryDate = ref<string>('');
+const invoiceAddressSnapshot = ref<string>('');
+const deliveryAddressSnapshot = ref<string>('');
+const sourceDocument = ref<string>('');
+const utmCampaignId = ref<string | null>(null);
+const utmMediumId = ref<string | null>(null);
+const utmSourceId = ref<string | null>(null);
+
+// Form state - Notes & Terms
 const notes = ref<string>('');
 const termsAndConditions = ref<string>(
-  'Pembayaran jatuh tempo dalam 30 hari sejak tanggal dokumen. Barang yang sudah dibeli dapat ditukar jika ada cacat produksi dalam waktu 7 hari.',
+  'Payment is due within 30 days of the document date. Purchased goods with a manufacturing defect can be exchanged within 7 days.',
 );
+
+// Form state - Lines
 const lines = ref<EditableOrderLine[]>([]);
+const companyTaxes = useCompanyTaxes();
+
+// Commercial & System metadata
+const companyUsers = ref<Array<{ id: string; fullName: string }>>([]);
+const salesTeams = ref<SalesTeamDto[]>([]);
+const availableTags = ref<TagDto[]>([]);
+const paymentTerms = ref<PaymentTermDto[]>([]);
+const priceLists = ref<PriceListDto[]>([]);
+const warehouses = ref<WarehouseDto[]>([]);
+const campaigns = ref<UtmCampaignDto[]>([]);
+const mediums = ref<UtmMediumDto[]>([]);
+const utmSources = ref<UtmSourceDto[]>([]);
 
 const formError = ref<string | null>(null);
 const isSubmitting = ref(false);
@@ -47,6 +109,8 @@ const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 
 onMounted(async () => {
   isLoadingOrder.value = isEditMode.value;
+  await companyTaxes.load('SALE');
+
   // 1. Fetch contacts
   if (contactsStore.contacts.length === 0) {
     await contactsStore.fetchContacts({ isActive: true, limit: 100 });
@@ -61,7 +125,38 @@ onMounted(async () => {
     // CRM might be inactive or restricted - that's optional
   }
 
-  // 3. If edit mode, load existing order
+  // 3. Load commercial dropdown metadata in parallel
+  const [usersRes, teamsRes, tagsRes, termsRes, pricesRes, whRes, campRes, medRes, srcRes] =
+    await Promise.allSettled([
+      commercialApi.getCompanyUsers(),
+      commercialApi.listSalesTeams(),
+      commercialApi.listTags(),
+      paymentTermsApi.list(),
+      retailApi.getPriceLists(),
+      inventoryApi.getWarehouses(),
+      commercialApi.listCampaigns(),
+      commercialApi.listMediums(),
+      commercialApi.listSources(),
+    ]);
+
+  if (usersRes.status === 'fulfilled') companyUsers.value = usersRes.value;
+  if (teamsRes.status === 'fulfilled') salesTeams.value = teamsRes.value;
+  if (tagsRes.status === 'fulfilled') availableTags.value = tagsRes.value;
+  if (termsRes.status === 'fulfilled') paymentTerms.value = termsRes.value;
+  if (pricesRes.status === 'fulfilled') priceLists.value = pricesRes.value;
+  if (whRes.status === 'fulfilled') warehouses.value = whRes.value;
+  if (campRes.status === 'fulfilled') campaigns.value = campRes.value;
+  if (medRes.status === 'fulfilled') mediums.value = medRes.value;
+  if (srcRes.status === 'fulfilled') utmSources.value = srcRes.value;
+
+  try {
+    const tpls = await salesApiService.getQuotationTemplates();
+    quotationTemplates.value = tpls.filter((t: any) => t.isActive);
+  } catch {
+    // Quotation templates optional
+  }
+
+  // 4. If edit mode, load existing order
   if (isEditMode.value) {
     try {
       const existing = await salesStore.fetchOrderById(orderId.value);
@@ -73,30 +168,62 @@ onMounted(async () => {
         quotationDate.value = existing.quotationDate ? existing.quotationDate.substring(0, 10) : '';
         expirationDate.value = existing.expirationDate ? existing.expirationDate.substring(0, 10) : '';
         currencyCode.value = existing.currencyCode || 'IDR';
+        priceListId.value = existing.priceListId || null;
+        templateId.value = (existing as any).templateId || null;
+
+        salespersonId.value = existing.salespersonId || null;
+        teamId.value = existing.teamId || null;
+        customerReference.value = existing.customerReference || '';
+        tagIds.value = existing.tags ? existing.tags.map((t) => t.id) : [];
+        paymentTermId.value = existing.paymentTermId || null;
+        warehouseId.value = existing.warehouseId || null;
+        deliveryDate.value = existing.deliveryDate ? existing.deliveryDate.substring(0, 10) : '';
+        invoiceAddressSnapshot.value = existing.invoiceAddressSnapshot || '';
+        deliveryAddressSnapshot.value = existing.deliveryAddressSnapshot || '';
+        sourceDocument.value = existing.sourceDocument || '';
+        utmCampaignId.value = existing.utmCampaignId || null;
+        utmMediumId.value = existing.utmMediumId || null;
+        utmSourceId.value = existing.utmSourceId || null;
+
         notes.value = existing.notes || '';
         termsAndConditions.value = existing.termsAndConditions || '';
         lines.value = existing.lines.map((l) => ({
           id: l.id,
+          lineType: l.lineType || 'PRODUCT',
+          isOptional: Boolean(l.isOptional),
           productId: l.productId,
           productNameSnapshot: l.productNameSnapshot,
           productSkuSnapshot: l.productSkuSnapshot,
-          description: l.description || l.productNameSnapshot,
+          description: l.description || l.productNameSnapshot || '',
           quantity: Number(l.quantity),
-          uomId: l.uomId,
+          uomId: l.uomId || '',
           uomNameSnapshot: l.uomNameSnapshot,
           unitPrice: Number(l.unitPrice),
           discountPercent: Number(l.discountPercent),
+          taxCodeId: l.taxCodeId,
         }));
       }
     } catch (err: any) {
-      formError.value = err.message || 'Gagal memuat rincian pesanan untuk diedit.';
+      formError.value = err.message || 'The order could not be loaded for editing.';
     } finally {
       isLoadingOrder.value = false;
     }
   } else {
+    // "New quotation" from a CRM opportunity: customer and opportunity come preset
+    const q = route.query;
+    if (typeof q.opportunityId === 'string') opportunityId.value = q.opportunityId;
+    if (typeof q.customerId === 'string') {
+      customerId.value = q.customerId;
+      if (typeof q.customerName === 'string') currentCustomer.value = { id: q.customerId, name: q.customerName };
+    } else if (typeof q.customerName === 'string' && q.customerName.trim()) {
+      // The opportunity names its customer without a linked contact: use the contact with that exact name
+      await matchCustomerByName(q.customerName.trim());
+    }
     // Seed one empty line for convenience
     lines.value = [
       {
+        lineType: 'PRODUCT',
+        isOptional: false,
         productId: null,
         description: '',
         quantity: 1,
@@ -109,7 +236,73 @@ onMounted(async () => {
   setTimeout(() => (isDirty.value = false));
 });
 
-watch([customerId, opportunityId, quotationDate, expirationDate, notes, termsAndConditions, lines], () => (isDirty.value = true), { deep: true });
+// Auto-fill addresses & check credit limit when customer is selected
+const customerCreditSummary = ref<ContactInvoicingSummaryDto | null>(null);
+watch(
+  customerId,
+  async (newId) => {
+    unmatchedCustomer.value = null;
+    customerCreditSummary.value = null;
+    if (!newId) return;
+    try {
+      customerCreditSummary.value = await invoicingApi.getContactSummary(newId);
+    } catch {
+      customerCreditSummary.value = null;
+    }
+    if (!invoiceAddressSnapshot.value && !deliveryAddressSnapshot.value) {
+      try {
+        const detail = await contactsApiService.getContactById(newId);
+        if (detail?.addresses && detail.addresses.length > 0) {
+          const primary = detail.addresses.find((a) => a.isPrimary) || detail.addresses[0];
+          if (primary) {
+            const parts = [
+              primary.street,
+              primary.street2,
+              [primary.city, primary.postalCode].filter(Boolean).join(' '),
+              primary.province,
+            ].filter(Boolean);
+            const formatted = parts.join('\n');
+            if (formatted) {
+              if (!invoiceAddressSnapshot.value) invoiceAddressSnapshot.value = formatted;
+              if (!deliveryAddressSnapshot.value) deliveryAddressSnapshot.value = formatted;
+            }
+          }
+        }
+      } catch {
+        // Non-blocking
+      }
+    }
+  },
+  { immediate: true },
+);
+
+watch(
+  [
+    customerId,
+    opportunityId,
+    quotationDate,
+    expirationDate,
+    priceListId,
+    salespersonId,
+    teamId,
+    customerReference,
+    tagIds,
+    paymentTermId,
+    warehouseId,
+    deliveryDate,
+    invoiceAddressSnapshot,
+    deliveryAddressSnapshot,
+    sourceDocument,
+    utmCampaignId,
+    utmMediumId,
+    utmSourceId,
+    notes,
+    termsAndConditions,
+    lines,
+  ],
+  () => (isDirty.value = true),
+  { deep: true },
+);
 
 // Dropdown item maps. The loaded contact page may not include the order's customer, so it is added from the order
 const currentCustomer = ref<{ id: string; name: string } | null>(null);
@@ -126,37 +319,69 @@ const customerOptions = computed(() => {
   return options;
 });
 
+/** Customer named on the CRM opportunity but not linked to a contact; offered as a new customer when no contact matches. */
+const unmatchedCustomer = ref<string | null>(null);
+const creatingCustomer = ref(false);
+
+async function matchCustomerByName(name: string) {
+  try {
+    const res = await contactsApiService.getContacts({ search: name, isActive: true, limit: 20 });
+    const exact = res.data.filter((c) => c.name.trim().toLowerCase() === name.toLowerCase());
+    if (exact.length === 1) {
+      customerId.value = exact[0]!.id;
+      currentCustomer.value = { id: exact[0]!.id, name: exact[0]!.name };
+    } else {
+      unmatchedCustomer.value = name;
+    }
+  } catch {
+    unmatchedCustomer.value = name;
+  }
+}
+
+async function createUnmatchedCustomer() {
+  const name = unmatchedCustomer.value;
+  if (!name) return;
+  creatingCustomer.value = true;
+  const res = await contactsStore.createContact({ type: 'COMPANY', name, isCustomer: true });
+  creatingCustomer.value = false;
+  if (res.success && res.contact) {
+    customerId.value = res.contact.id;
+    currentCustomer.value = { id: res.contact.id, name: res.contact.name };
+    unmatchedCustomer.value = null;
+  } else {
+    formError.value = res.message || 'The customer could not be created.';
+  }
+}
+const canCreateCustomer = computed(() => authStore.hasPermission('contacts.create'));
+
 const opportunityOptions = computed(() => {
   return [
-    { id: null, displayName: 'Tanpa peluang CRM' },
+    { id: null, displayName: 'No CRM opportunity' },
     ...crmStore.opportunities.map((opp) => ({
       id: opp.id,
-      displayName: `[${opp.status}] ${opp.title} — ${opp.contactName || 'Klien'}`,
+      displayName: `[${opp.status}] ${opp.title} — ${opp.contactName || 'Customer'}`,
     })),
   ];
 });
 
-// Live Financial Calculations
-const subtotalGross = computed(() => {
-  return lines.value.reduce((acc, l) => {
-    const qty = Number(l.quantity) || 0;
-    const price = Number(l.unitPrice) || 0;
-    return acc + qty * price;
-  }, 0);
-});
+// Live totals with the server's calculation (lines, DPP nilai lain, PPN)
+const totals = computed(() => companyTaxes.previewTotals(lines.value));
 
-const discountTotal = computed(() => {
-  return lines.value.reduce((acc, l) => {
-    const qty = Number(l.quantity) || 0;
-    const price = Number(l.unitPrice) || 0;
-    const gross = qty * price;
-    const disc = Math.min(100, Math.max(0, Number(l.discountPercent) || 0));
-    return acc + (gross * disc) / 100;
-  }, 0);
-});
-
-const totalAmount = computed(() => {
-  return subtotalGross.value - discountTotal.value;
+const creditLimitWarning = computed(() => {
+  const s = customerCreditSummary.value;
+  if (!s) return null;
+  const limit = Number(s.creditLimit ?? 0);
+  if (!Number.isFinite(limit) || limit <= 0) return null;
+  const due = Number(s.receivableDue ?? 0);
+  const currentTotal = Number(totals.value.totalAmount ?? 0);
+  const projected = due + currentTotal;
+  if (projected <= limit) return null;
+  return {
+    limit,
+    due,
+    currentTotal,
+    projected,
+  };
 });
 
 function formatIdr(amount: number): string {
@@ -167,30 +392,73 @@ function formatIdr(amount: number): string {
   }).format(amount);
 }
 
+async function handleTemplateSelected(val: string | null) {
+  if (!val) return;
+  const tpl = quotationTemplates.value.find((t) => t.id === val);
+  if (!tpl) return;
+
+  if (tpl.validityDays && tpl.validityDays > 0) {
+    const baseDate = quotationDate.value ? new Date(quotationDate.value) : new Date();
+    baseDate.setDate(baseDate.getDate() + tpl.validityDays);
+    expirationDate.value = baseDate.toISOString().substring(0, 10);
+  }
+
+  if (tpl.notes) notes.value = tpl.notes;
+  if (tpl.termsAndConditions) termsAndConditions.value = tpl.termsAndConditions;
+
+  try {
+    const fullTpl = await salesApiService.getQuotationTemplateById(val);
+    if (fullTpl?.lines && fullTpl.lines.length > 0) {
+      lines.value = fullTpl.lines.map((l: any) => ({
+        lineType: l.lineType || 'PRODUCT',
+        isOptional: Boolean(l.isOptional),
+        productId: l.productId,
+        productNameSnapshot: l.productName || l.name,
+        productSkuSnapshot: l.productSku,
+        description: l.name,
+        quantity: Number(l.quantity) || 1,
+        uomId: l.uomId || '',
+        uomNameSnapshot: l.uomName,
+        unitPrice: l.unitPrice ? Number(l.unitPrice) : 0,
+        discountPercent: Number(l.discountPercent) || 0,
+      }));
+    }
+  } catch (err) {
+    console.error('Failed to load full template details:', err);
+  }
+}
+
 function validateForm(): boolean {
   formError.value = null;
 
   if (!customerId.value) {
-    formError.value = 'Pelanggan wajib dipilih.';
+    formError.value = 'Select a customer.';
     return false;
   }
 
   if (lines.value.length === 0) {
-    formError.value = 'Dokumen penjualan harus memiliki minimal 1 baris produk.';
+    formError.value = 'Add at least one order line.';
     return false;
   }
 
   for (const [i, line] of lines.value.entries()) {
+    if (line.lineType === 'SECTION' || line.lineType === 'NOTE') {
+      if (!line.description?.trim()) {
+        formError.value = `Line ${i + 1}: ${line.lineType === 'SECTION' ? 'section title' : 'note'} cannot be empty.`;
+        return false;
+      }
+      continue;
+    }
     if (Number(line.quantity) <= 0) {
-      formError.value = `Baris #${i + 1}: Kuantitas harus lebih besar dari 0.`;
+      formError.value = `Line ${i + 1}: the quantity must be greater than 0.`;
       return false;
     }
     if (Number(line.unitPrice) < 0) {
-      formError.value = `Baris #${i + 1}: Harga satuan tidak boleh negatif.`;
+      formError.value = `Line ${i + 1}: the unit price cannot be negative.`;
       return false;
     }
     if (Number(line.discountPercent) < 0 || Number(line.discountPercent) > 100) {
-      formError.value = `Baris #${i + 1}: Persentase diskon harus di antara 0% dan 100%.`;
+      formError.value = `Line ${i + 1}: the discount must be between 0% and 100%.`;
       return false;
     }
   }
@@ -207,38 +475,52 @@ async function handleSave(sendAfterSave = false) {
   try {
     const lineInputs = lines.value.map((l, index) => ({
       sequence: index + 1,
+      lineType: l.lineType || 'PRODUCT',
+      isOptional: Boolean(l.isOptional),
       productId: l.productId || null,
-      description: l.description || l.productNameSnapshot || 'Item Penjualan',
+      description:
+        l.description ||
+        l.productNameSnapshot ||
+        (l.lineType === 'SECTION' ? 'Section' : l.lineType === 'NOTE' ? 'Note' : 'Sales item'),
       quantity: l.quantity,
-      uomId: l.uomId,
+      uomId: l.uomId || null,
       unitPrice: l.unitPrice,
       discountPercent: l.discountPercent,
+      taxCodeId: l.taxCodeId ?? null,
     }));
+
+    const commonPayload = {
+      customerId: customerId.value,
+      opportunityId: opportunityId.value || null,
+      salespersonId: salespersonId.value || null,
+      teamId: teamId.value || null,
+      customerReference: customerReference.value?.trim() || null,
+      tagIds: tagIds.value,
+      paymentTermId: paymentTermId.value || null,
+      priceListId: priceListId.value || null,
+      warehouseId: warehouseId.value || null,
+      deliveryDate: deliveryDate.value ? new Date(deliveryDate.value).toISOString() : null,
+      invoiceAddressSnapshot: invoiceAddressSnapshot.value?.trim() || null,
+      deliveryAddressSnapshot: deliveryAddressSnapshot.value?.trim() || null,
+      sourceDocument: sourceDocument.value?.trim() || null,
+      utmCampaignId: utmCampaignId.value || null,
+      utmMediumId: utmMediumId.value || null,
+      utmSourceId: utmSourceId.value || null,
+      quotationDate: quotationDate.value,
+      expirationDate: expirationDate.value || null,
+      currencyCode: currencyCode.value,
+      templateId: templateId.value || null,
+      notes: notes.value,
+      termsAndConditions: termsAndConditions.value,
+      lines: lineInputs,
+    };
 
     let result;
     if (isEditMode.value) {
-      const updatePayload: UpdateSalesOrderInput = {
-        customerId: customerId.value,
-        opportunityId: opportunityId.value || null,
-        quotationDate: quotationDate.value,
-        expirationDate: expirationDate.value || null,
-        currencyCode: currencyCode.value,
-        notes: notes.value,
-        termsAndConditions: termsAndConditions.value,
-        lines: lineInputs,
-      };
+      const updatePayload: UpdateSalesOrderInput = commonPayload;
       result = await salesStore.updateOrder(orderId.value, updatePayload);
     } else {
-      const createPayload: CreateSalesOrderInput = {
-        customerId: customerId.value,
-        opportunityId: opportunityId.value || null,
-        quotationDate: quotationDate.value,
-        expirationDate: expirationDate.value || null,
-        currencyCode: currencyCode.value,
-        notes: notes.value,
-        termsAndConditions: termsAndConditions.value,
-        lines: lineInputs,
-      };
+      const createPayload: CreateSalesOrderInput = commonPayload;
       result = await salesStore.createOrder(createPayload);
     }
 
@@ -259,7 +541,7 @@ async function handleSave(sendAfterSave = false) {
     });
     router.push(`/sales/orders/${result.id}`);
   } catch (err: any) {
-    formError.value = err.message || 'Gagal menyimpan dokumen penjualan.';
+    formError.value = err.message || 'The sales document could not be saved.';
   } finally {
     isSubmitting.value = false;
   }
@@ -277,28 +559,43 @@ function confirmDiscard() {
   navigateBack();
 }
 
+// Discard returns where the form was opened from (an opportunity, the list); otherwise to the record or the list
+const tabBack = useTabBack();
 function navigateBack() {
-  if (isEditMode.value) {
-    router.push(`/sales/orders/${orderId.value}`);
-  } else {
-    router.push('/sales/quotations');
-  }
+  tabBack(() => router.push(isEditMode.value ? `/sales/orders/${orderId.value}` : '/sales/quotations'));
+}
+
+function openCustomerContact(id: string | null) {
+  if (!id) return;
+  workspaceStore.openTab(
+    {
+      moduleId: 'contacts',
+      viewId: 'contact-detail',
+      recordId: id,
+      title: currentCustomer.value?.name || 'Contact',
+      icon: 'mdi-card-account-phone-outline',
+      path: `/contacts/${id}`,
+      closable: true,
+    },
+    { root: false },
+  );
+  router.push(`/contacts/${id}`);
 }
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
     <PageHeader
-      :title="isEditMode ? `Ubah ${documentNumber || 'Dokumen Penjualan'}` : 'Penawaran Baru'"
-      subtitle="Pelanggan, masa berlaku, dan baris produk penawaran. Draf dapat diubah sampai dikonfirmasi."
+      :title="isEditMode ? `Edit ${documentNumber || 'sales document'}` : 'New quotation'"
+      subtitle="Customer, validity and order lines of the quotation. A draft can be edited until it is confirmed."
     >
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="isSubmitting" @click="handleCancel">Batal</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="isSubmitting" @click="handleCancel">Discard</v-btn>
         <v-btn variant="outlined" class="text-none" prepend-icon="mdi-content-save-outline" :loading="isSubmitting" :disabled="isLoadingOrder" @click="handleSave(false)">
-          Simpan draf
+          Save draft
         </v-btn>
         <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-send-outline" :loading="isSubmitting" :disabled="isLoadingOrder" @click="handleSave(true)">
-          Simpan dan tandai terkirim
+          Save and mark as sent
         </v-btn>
       </template>
     </PageHeader>
@@ -307,64 +604,355 @@ function navigateBack() {
       {{ formError }}
     </v-alert>
 
+    <v-alert v-if="creditLimitWarning" type="warning" variant="tonal" density="compact" class="mb-4">
+      <strong>Credit limit warning:</strong> Customer credit limit is {{ formatIdr(creditLimitWarning.limit) }}. Current receivable due is {{ formatIdr(creditLimitWarning.due) }}; with this order ({{ formatIdr(creditLimitWarning.currentTotal) }}), total exposure will be {{ formatIdr(creditLimitWarning.projected) }}.
+    </v-alert>
+
     <LoadingState v-if="isLoadingOrder" :rows="4" :columns="3" />
 
     <div v-else class="wp-card">
+      <!-- Customer and Main Dates Section (Gambar 2 Equal Width Grid) -->
       <section class="wp-doc-section" aria-labelledby="so-partner">
-        <h2 id="so-partner" class="wp-doc-section-title">Pelanggan dan tanggal</h2>
-        <div class="wp-form-grid">
-          <v-autocomplete
-            v-model="customerId"
-            :items="customerOptions"
-            item-title="displayName"
-            item-value="id"
-            label="Pelanggan *"
-            variant="outlined"
-            density="comfortable"
-            hide-details="auto"
-          />
-          <v-autocomplete
-            v-model="opportunityId"
-            :items="opportunityOptions"
-            item-title="displayName"
-            item-value="id"
-            label="Peluang CRM"
-            variant="outlined"
-            density="comfortable"
-            hide-details="auto"
-            clearable
-          />
-          <v-text-field v-model="quotationDate" type="date" label="Tanggal penawaran *" variant="outlined" density="comfortable" hide-details="auto" />
-          <v-text-field v-model="expirationDate" type="date" label="Berlaku sampai" variant="outlined" density="comfortable" hide-details="auto" />
-          <v-text-field v-model="currencyCode" label="Mata uang" variant="outlined" density="comfortable" disabled hide-details="auto" />
+        <h2 id="so-partner" class="wp-doc-section-title">Customer and dates</h2>
+        <v-alert v-if="unmatchedCustomer && !customerId" type="info" variant="tonal" density="compact" class="mb-4">
+          The opportunity names "{{ unmatchedCustomer }}" as the customer, but no contact with that name exists.
+          <template v-if="canCreateCustomer" #append>
+            <v-btn variant="outlined" color="primary" size="small" class="text-none" :loading="creatingCustomer" @click="createUnmatchedCustomer">
+              Create customer
+            </v-btn>
+          </template>
+        </v-alert>
+
+        <div class="so-customer-dates-grid">
+          <!-- Left Column: Customer, Quotation template, Currency -->
+          <div class="so-grid-col">
+            <v-autocomplete
+              v-model="customerId"
+              :items="customerOptions"
+              item-title="displayName"
+              item-value="id"
+              label="Customer *"
+              variant="outlined"
+              density="comfortable"
+              hide-details="auto"
+              class="w-100"
+            >
+              <template v-if="customerId" #append-inner>
+                <v-tooltip text="Open master contact" location="top">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
+                      icon="mdi-arrow-top-right"
+                      variant="text"
+                      size="x-small"
+                      density="comfortable"
+                      color="primary"
+                      class="field-arrow-btn"
+                      aria-label="Open master contact"
+                      @click.stop="openCustomerContact(customerId)"
+                    />
+                  </template>
+                </v-tooltip>
+              </template>
+            </v-autocomplete>
+
+            <v-autocomplete
+              v-model="templateId"
+              :items="quotationTemplates"
+              item-title="name"
+              item-value="id"
+              label="Quotation template"
+              placeholder="Select a template..."
+              variant="outlined"
+              density="comfortable"
+              hide-details="auto"
+              clearable
+              @update:model-value="handleTemplateSelected"
+            />
+
+            <v-text-field
+              v-model="currencyCode"
+              label="Currency"
+              variant="outlined"
+              density="comfortable"
+              disabled
+              hide-details="auto"
+            />
+          </div>
+
+          <!-- Right Column: Quotation date, Expiration, Pricelist -->
+          <div class="so-grid-col">
+            <AppDatePicker
+              v-model="quotationDate"
+              label="Quotation date *"
+              density="comfortable"
+              hide-details="auto"
+              required
+            />
+            <AppDatePicker
+              v-model="expirationDate"
+              label="Expiration"
+              density="comfortable"
+              hide-details="auto"
+            />
+            <v-autocomplete
+              v-model="priceListId"
+              :items="priceLists"
+              item-title="name"
+              item-value="id"
+              label="Pricelist"
+              placeholder="Default catalog prices"
+              variant="outlined"
+              density="comfortable"
+              hide-details="auto"
+              clearable
+            />
+          </div>
         </div>
       </section>
 
-      <section class="wp-doc-section" aria-labelledby="so-lines">
-        <h2 id="so-lines" class="wp-doc-section-title">Baris</h2>
-        <SalesOrderLines v-model="lines" />
-        <dl class="doc-totals">
-          <div><dt>Subtotal</dt><dd>{{ formatIdr(subtotalGross) }}</dd></div>
-          <div><dt>Diskon</dt><dd>− {{ formatIdr(discountTotal) }}</dd></div>
-          <div class="grand"><dt>Total</dt><dd>{{ formatIdr(totalAmount) }}</dd></div>
-        </dl>
-      </section>
+      <!-- Tab Navigation -->
+      <div class="px-4 pt-2">
+        <v-tabs v-model="activeTab" density="compact" color="primary">
+          <v-tab value="lines" prepend-icon="mdi-format-list-bulleted">
+            Order Lines ({{ lines.length }})
+          </v-tab>
+          <v-tab value="other" prepend-icon="mdi-information-outline">
+            Other Info
+          </v-tab>
+          <v-tab value="notes" prepend-icon="mdi-text-box-outline">
+            Notes & Terms
+          </v-tab>
+        </v-tabs>
+      </div>
 
-      <section class="wp-doc-section" aria-labelledby="so-notes">
-        <h2 id="so-notes" class="wp-doc-section-title">Catatan dan syarat</h2>
-        <div class="wp-form-grid">
-          <v-textarea v-model="notes" label="Catatan" variant="outlined" density="comfortable" rows="3" auto-grow hide-details="auto" />
-          <v-textarea v-model="termsAndConditions" label="Syarat dan ketentuan" variant="outlined" density="comfortable" rows="3" auto-grow hide-details="auto" />
-        </div>
-      </section>
+      <v-divider />
+
+      <v-window v-model="activeTab">
+        <!-- Tab 1: Order Lines -->
+        <v-window-item value="lines">
+          <section class="wp-doc-section" aria-labelledby="so-lines">
+            <SalesOrderLines v-model="lines" :tax-codes="companyTaxes.codes.value" :price-list-id="priceListId" />
+            <dl class="doc-totals">
+              <div><dt>Subtotal</dt><dd>{{ formatIdr(Number(totals.subtotal)) }}</dd></div>
+              <div v-if="Number(totals.discountTotal)"><dt>Discount</dt><dd>− {{ formatIdr(Number(totals.discountTotal)) }}</dd></div>
+              <template v-if="Number(totals.taxTotal)">
+                <div><dt>Untaxed amount</dt><dd>{{ formatIdr(Number(totals.untaxedTotal)) }}</dd></div>
+                <div><dt>VAT</dt><dd>{{ formatIdr(Number(totals.taxTotal)) }}</dd></div>
+              </template>
+              <div class="grand"><dt>Total</dt><dd>{{ formatIdr(Number(totals.totalAmount)) }}</dd></div>
+            </dl>
+          </section>
+        </v-window-item>
+
+        <!-- Tab 2: Other Info -->
+        <v-window-item value="other">
+          <div class="pa-4">
+            <!-- Sales Information Section -->
+            <section class="wp-doc-section mb-6">
+              <h2 class="wp-doc-section-title">Sales Information</h2>
+              <div class="wp-form-grid mb-4">
+                <v-autocomplete
+                  v-model="salespersonId"
+                  :items="companyUsers"
+                  item-title="fullName"
+                  item-value="id"
+                  label="Salesperson"
+                  placeholder="Select salesperson"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                />
+                <v-autocomplete
+                  v-model="teamId"
+                  :items="salesTeams"
+                  item-title="name"
+                  item-value="id"
+                  label="Sales Team"
+                  placeholder="Select sales team"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                />
+                <v-autocomplete
+                  v-model="opportunityId"
+                  :items="opportunityOptions"
+                  item-title="displayName"
+                  item-value="id"
+                  label="CRM Opportunity"
+                  placeholder="Select linked opportunity"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                />
+                <v-text-field
+                  v-model="customerReference"
+                  label="Customer Reference"
+                  placeholder="e.g. PO/2026/089"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                />
+                <v-select
+                  v-model="tagIds"
+                  :items="availableTags"
+                  item-title="name"
+                  item-value="id"
+                  label="Tags"
+                  placeholder="Assign tags"
+                  multiple
+                  chips
+                  closable-chips
+                  clearable
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                >
+                  <template #chip="{ item, props: chipProps }">
+                    <v-chip
+                      v-bind="chipProps"
+                      size="small"
+                      :style="item.raw?.colorHex ? { backgroundColor: item.raw.colorHex + '22', color: item.raw.colorHex, borderColor: item.raw.colorHex } : undefined"
+                    >
+                      {{ item.raw.name }}
+                    </v-chip>
+                  </template>
+                </v-select>
+              </div>
+            </section>
+
+            <!-- Invoicing & Delivery Section -->
+            <section class="wp-doc-section mb-6">
+              <h2 class="wp-doc-section-title">Invoicing & Delivery</h2>
+              <div class="wp-form-grid mb-4">
+                <v-autocomplete
+                  v-model="paymentTermId"
+                  :items="paymentTerms"
+                  item-title="name"
+                  item-value="id"
+                  label="Payment Terms"
+                  placeholder="e.g. Net 30 Days"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                />
+                <v-autocomplete
+                  v-model="warehouseId"
+                  :items="warehouses"
+                  item-title="name"
+                  item-value="id"
+                  label="Warehouse"
+                  placeholder="Select shipping warehouse"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                />
+                <AppDatePicker
+                  v-model="deliveryDate"
+                  label="Expected Delivery Date"
+                />
+              </div>
+              <div class="wp-form-grid">
+                <v-textarea
+                  v-model="invoiceAddressSnapshot"
+                  label="Invoice Address"
+                  placeholder="Street, City, Postal Code"
+                  variant="outlined"
+                  density="comfortable"
+                  rows="3"
+                  auto-grow
+                  hide-details="auto"
+                />
+                <v-textarea
+                  v-model="deliveryAddressSnapshot"
+                  label="Delivery Address"
+                  placeholder="Street, City, Postal Code"
+                  variant="outlined"
+                  density="comfortable"
+                  rows="3"
+                  auto-grow
+                  hide-details="auto"
+                />
+              </div>
+            </section>
+
+            <!-- Tracking & UTM Section -->
+            <section class="wp-doc-section">
+              <h2 class="wp-doc-section-title">Tracking & UTM</h2>
+              <div class="wp-form-grid">
+                <v-text-field
+                  v-model="sourceDocument"
+                  label="Source Document"
+                  placeholder="e.g. CRM Lead, Website, S0001"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                />
+                <v-autocomplete
+                  v-model="utmCampaignId"
+                  :items="campaigns"
+                  item-title="name"
+                  item-value="id"
+                  label="Campaign"
+                  placeholder="Select campaign"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                />
+                <v-autocomplete
+                  v-model="utmMediumId"
+                  :items="mediums"
+                  item-title="name"
+                  item-value="id"
+                  label="Medium"
+                  placeholder="Select medium"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                />
+                <v-autocomplete
+                  v-model="utmSourceId"
+                  :items="utmSources"
+                  item-title="name"
+                  item-value="id"
+                  label="Source"
+                  placeholder="Select source"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                />
+              </div>
+            </section>
+          </div>
+        </v-window-item>
+
+        <!-- Tab 3: Notes & Terms -->
+        <v-window-item value="notes">
+          <section class="wp-doc-section" aria-labelledby="so-notes">
+            <h2 id="so-notes" class="wp-doc-section-title">Notes and terms</h2>
+            <div class="wp-form-grid">
+              <v-textarea v-model="notes" label="Notes" variant="outlined" density="comfortable" rows="4" auto-grow hide-details="auto" />
+              <v-textarea v-model="termsAndConditions" label="Terms and conditions" variant="outlined" density="comfortable" rows="4" auto-grow hide-details="auto" />
+            </div>
+          </section>
+        </v-window-item>
+      </v-window>
     </div>
 
     <ConfirmDialog
       v-model="isDiscardConfirmOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada dokumen penjualan ini belum disimpan dan akan hilang."
-      confirm-text="Buang perubahan"
-      cancel-text="Lanjutkan mengubah"
+      title="Discard changes?"
+      message="Changes to this sales document are not saved and will be lost."
+      confirm-text="Discard changes"
+      cancel-text="Keep editing"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"
@@ -373,6 +961,44 @@ function navigateBack() {
 </template>
 
 <style scoped>
+.so-customer-dates-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 32px;
+  width: 100%;
+  align-items: start;
+}
+
+.so-grid-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+
+.so-grid-col > * {
+  width: 100%;
+  flex: 0 0 auto !important;
+}
+
+.field-with-arrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.field-arrow-btn {
+  flex-shrink: 0;
+}
+
+@media (max-width: 840px) {
+  .so-customer-dates-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}
+
 .wp-form-grid {
   gap: 16px;
 }

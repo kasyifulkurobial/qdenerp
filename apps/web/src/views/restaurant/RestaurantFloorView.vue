@@ -23,7 +23,7 @@ async function load() {
     tables.value = await restaurantApi.getTables();
     error.value = null;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat meja';
+    error.value = err instanceof Error ? err.message : 'The tables could not be loaded';
   } finally {
     loading.value = false;
   }
@@ -51,7 +51,7 @@ async function seat(t: RestaurantTableDto) {
   if (t.activeOrder) return openOrder(t.activeOrder.id, t.activeOrder.orderNumber);
   if (!auth.hasPermission('restaurant.orders.manage')) return;
   if (!registerId.value) {
-    error.value = 'Pilih kasir untuk pesanan baru';
+    error.value = 'Choose a register for the new order';
     return;
   }
   busy.value = t.id;
@@ -60,7 +60,7 @@ async function seat(t: RestaurantTableDto) {
     const o = await restaurantApi.createOrder({ type: 'DINE_IN', registerId: registerId.value, tableId: t.id, guestCount: Math.min(2, t.capacity) });
     openOrder(o.id, o.orderNumber);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membuka meja';
+    error.value = err instanceof Error ? err.message : 'The table could not be opened';
     await load();
   } finally {
     busy.value = null;
@@ -73,7 +73,7 @@ async function takeaway() {
     const o = await restaurantApi.createOrder({ type: 'TAKEAWAY', registerId: registerId.value });
     openOrder(o.id, o.orderNumber);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membuat pesanan';
+    error.value = err instanceof Error ? err.message : 'The order could not be created';
   }
 }
 
@@ -83,16 +83,16 @@ const minutes = (iso: string) => Math.max(0, Math.round((Date.now() - new Date(i
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Meja" subtitle="Klik meja kosong untuk membuka pesanan, atau meja terisi untuk melanjutkannya. Diperbarui otomatis setiap 15 detik.">
+    <PageHeader title="Tables" subtitle="Click a free table to open an order, or an occupied table to continue it. Refreshed automatically every 15 seconds.">
       <template #actions>
-        <v-select v-model="registerId" :items="registers.map((r) => ({ value: r.id, title: r.name }))" label="Kasir" density="compact" variant="outlined" hide-details class="register-select" />
-        <v-btn v-if="auth.hasPermission('restaurant.orders.manage')" color="primary" elevation="0" class="text-none" prepend-icon="mdi-shopping-outline" :disabled="!registerId" @click="takeaway">Bawa pulang</v-btn>
+        <v-select v-model="registerId" :items="registers.map((r) => ({ value: r.id, title: r.name }))" label="Register" density="compact" variant="outlined" hide-details class="register-select" />
+        <v-btn v-if="auth.hasPermission('restaurant.orders.manage')" color="primary" elevation="0" class="text-none" prepend-icon="mdi-shopping-outline" :disabled="!registerId" @click="takeaway">Takeaway</v-btn>
       </template>
     </PageHeader>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
-    <v-alert v-if="!loading && registers.length === 0" type="info" variant="tonal" density="compact" class="mb-4">Pesanan restoran dibayar lewat kasir POS. Buat kasir di POS → Configuration.</v-alert>
+    <v-alert v-if="!loading && registers.length === 0" type="info" variant="tonal" density="compact" class="mb-4">Restaurant orders are paid through a POS register. Create a register in Point of Sale → Configuration.</v-alert>
     <LoadingState v-if="loading" :rows="3" :columns="4" />
-    <EmptyState v-else-if="areas.length === 0" icon="mdi-table-furniture" title="Belum ada meja" description="Tambahkan area dan meja di Restaurant → Configuration." />
+    <EmptyState v-else-if="areas.length === 0" icon="mdi-table-furniture" title="No tables yet" description="Add areas and tables in Restaurant → Configuration." />
     <section v-for="a in areas" :key="a.name" class="mb-6" :aria-label="a.name">
       <h2 class="wp-section-title">{{ a.name }}</h2>
       <div class="floor">
@@ -103,13 +103,13 @@ const minutes = (iso: string) => Math.max(0, Math.round((Date.now() - new Date(i
           class="table"
           :class="{ busy: t.activeOrder }"
           :disabled="busy === t.id || (!t.activeOrder && !auth.hasPermission('restaurant.orders.manage'))"
-          :aria-label="`Meja ${t.name}, ${t.activeOrder ? 'terisi' : 'kosong'}`"
+          :aria-label="`Table ${t.name}, ${t.activeOrder ? 'occupied' : 'free'}`"
           @click="seat(t)"
         >
           <span class="t-name">{{ t.name }}</span>
-          <span class="t-cap">{{ t.capacity }} kursi</span>
-          <span v-if="t.activeOrder" class="t-state">{{ t.activeOrder.orderNumber }}, {{ t.activeOrder.guestCount }} tamu, {{ minutes(t.activeOrder.openedAt) }} mnt</span>
-          <span v-else class="t-state free">Kosong</span>
+          <span class="t-cap">{{ t.capacity }} seats</span>
+          <span v-if="t.activeOrder" class="t-state">{{ t.activeOrder.orderNumber }}, {{ t.activeOrder.guestCount }} guests, {{ minutes(t.activeOrder.openedAt) }} min</span>
+          <span v-else class="t-state free">Free</span>
         </button>
       </div>
     </section>

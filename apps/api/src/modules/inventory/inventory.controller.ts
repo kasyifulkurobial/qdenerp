@@ -9,6 +9,7 @@ import { StockOperationsService } from './stock-operations.service';
 import { InventoryReportsService } from './inventory-reports.service';
 import {
   CancelStockOperationDto,
+  CreateReturnOperationDto,
   CreateStockLocationDto,
   CreateStockOperationDto,
   CreateWarehouseDto,
@@ -17,6 +18,8 @@ import {
   QueryMovementsDto,
   QueryOperationsDto,
   QueryStockDto,
+  QueryValuationDto,
+  QueryValuationLayersDto,
   UpdateStockLocationDto,
   UpdateStockOperationDto,
   UpdateWarehouseDto,
@@ -49,6 +52,20 @@ export class InventoryController {
   @RequirePermissions('inventory.reports.read')
   stock(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryStockDto) {
     return this.reports.stock(toActor(user).companyId, q);
+  }
+
+  @Get('valuation')
+  @RequirePermissions('inventory.reports.read')
+  valuation(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryValuationDto) {
+    const a = toActor(user);
+    return this.reports.valuationReport(a.tenantId, a.companyId, q);
+  }
+
+  @Get('valuation/layers')
+  @RequirePermissions('inventory.reports.read')
+  valuationLayers(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryValuationLayersDto) {
+    const a = toActor(user);
+    return this.reports.valuationLayers(a.tenantId, a.companyId, q);
   }
 
   @Get('movements')
@@ -187,6 +204,18 @@ export class InventoryController {
     assertOperationPermission(user, await this.operations.getOperationType(actor, id), 'cancel');
     return this.operations.cancel(actor, id, dto);
   }
+
+  @Post('operations/:id/return')
+  @RequirePermissions('inventory.read')
+  async createReturn(
+    @CurrentUser() user: AuthenticatedRequestUser,
+    @Param('id', uuid) id: string,
+    @Body() dto: CreateReturnOperationDto,
+  ) {
+    const actor = toActor(user);
+    return this.operations.createReturn(actor, id, dto);
+  }
+
 
   // -------------------------------------------------------------
   // SALES / PURCHASE INTEGRATION (Smart Buttons)

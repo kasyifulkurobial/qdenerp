@@ -11,11 +11,11 @@ const WARNING = { color: 'var(--erp-status-warning)', bg: 'var(--erp-status-warn
 const ERROR = { color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
 
 export const ACCOUNT_TYPE_LABELS: Record<FinancialAccountType, string> = {
-  ASSET: 'Aset',
-  LIABILITY: 'Liabilitas',
-  EQUITY: 'Ekuitas',
-  INCOME: 'Pendapatan',
-  EXPENSE: 'Beban',
+  ASSET: 'Asset',
+  LIABILITY: 'Liability',
+  EQUITY: 'Equity',
+  INCOME: 'Income',
+  EXPENSE: 'Expense',
 };
 
 /** Mirrors the server's allowed report groups per account type. */
@@ -28,58 +28,58 @@ export const REPORT_GROUPS: Record<FinancialAccountType, ReportGroup[]> = {
 };
 
 export const GROUP_LABELS: Record<ReportGroup, string> = {
-  CURRENT_ASSET: 'Aset Lancar',
-  FIXED_ASSET: 'Aset Tetap',
-  OTHER_ASSET: 'Aset Lainnya',
-  CURRENT_LIABILITY: 'Liabilitas Jangka Pendek',
-  LONG_TERM_LIABILITY: 'Liabilitas Jangka Panjang',
-  EQUITY: 'Ekuitas',
-  RETAINED_EARNINGS: 'Saldo Laba',
-  OPERATING_REVENUE: 'Pendapatan Usaha',
-  OTHER_INCOME: 'Pendapatan Lain-lain',
-  COST_OF_SALES: 'Beban Pokok / Pembelian',
-  OPERATING_EXPENSE: 'Beban Operasional',
-  OTHER_EXPENSE: 'Beban Lain-lain',
+  CURRENT_ASSET: 'Current assets',
+  FIXED_ASSET: 'Fixed assets',
+  OTHER_ASSET: 'Other assets',
+  CURRENT_LIABILITY: 'Current liabilities',
+  LONG_TERM_LIABILITY: 'Long-term liabilities',
+  EQUITY: 'Equity',
+  RETAINED_EARNINGS: 'Retained earnings',
+  OPERATING_REVENUE: 'Operating revenue',
+  OTHER_INCOME: 'Other income',
+  COST_OF_SALES: 'Cost of sales / purchases',
+  OPERATING_EXPENSE: 'Operating expenses',
+  OTHER_EXPENSE: 'Other expenses',
 };
 
 export const ROLE_LABELS: Record<string, string> = {
-  CASH: 'Kas',
+  CASH: 'Cash',
   BANK: 'Bank',
-  RECEIVABLE: 'Piutang usaha',
-  STOCK_PURCHASE_CLEARING: 'Penampung pembelian barang',
-  PAYABLE: 'Utang usaha',
-  CUSTOMER_DOWN_PAYMENT: 'Uang muka pelanggan',
-  SALES_REVENUE: 'Pendapatan penjualan',
-  PURCHASE_EXPENSE: 'Beban pembelian',
+  RECEIVABLE: 'Accounts receivable',
+  STOCK_PURCHASE_CLEARING: 'Stock purchase clearing',
+  PAYABLE: 'Accounts payable',
+  CUSTOMER_DOWN_PAYMENT: 'Customer down payments',
+  SALES_REVENUE: 'Sales revenue',
+  PURCHASE_EXPENSE: 'Purchase expense',
 };
 
 export const ENTRY_STATUS_META: Record<ManualEntryStatus, Tone> = {
-  DRAFT: { label: 'Draf', ...NEUTRAL },
-  POSTED: { label: 'Diposting', ...INFO },
-  REVERSED: { label: 'Dibalik', ...WARNING },
-  CANCELLED: { label: 'Dibatalkan', ...ERROR },
+  DRAFT: { label: 'Draft', ...NEUTRAL },
+  POSTED: { label: 'Posted', ...INFO },
+  REVERSED: { label: 'Reversed', ...WARNING },
+  CANCELLED: { label: 'Cancelled', ...ERROR },
 };
 
 export const STATEMENT_STATUS_META: Record<StatementLineStatus, Tone> = {
-  UNRECONCILED: { label: 'Belum cocok', ...WARNING },
-  PARTIAL: { label: 'Sebagian', ...INFO },
-  RECONCILED: { label: 'Cocok', ...SUCCESS },
+  UNRECONCILED: { label: 'Not reconciled', ...WARNING },
+  PARTIAL: { label: 'Partially reconciled', ...INFO },
+  RECONCILED: { label: 'Reconciled', ...SUCCESS },
 };
 
 export const MATCH_CLASS_META: Record<BillMatchClass, Tone> = {
-  MATCHED: { label: 'Sesuai', ...SUCCESS },
-  QUANTITY_MISMATCH: { label: 'Selisih kuantitas', ...ERROR },
-  PRICE_MISMATCH: { label: 'Selisih harga', ...ERROR },
-  MISSING_RECEIPT: { label: 'Belum diterima', ...WARNING },
-  MISSING_PURCHASE_ORDER: { label: 'Tanpa PO', ...WARNING },
-  REVIEW_REQUIRED: { label: 'Perlu ditinjau', ...WARNING },
+  MATCHED: { label: 'Matched', ...SUCCESS },
+  QUANTITY_MISMATCH: { label: 'Quantity mismatch', ...ERROR },
+  PRICE_MISMATCH: { label: 'Price mismatch', ...ERROR },
+  MISSING_RECEIPT: { label: 'Not received', ...WARNING },
+  MISSING_PURCHASE_ORDER: { label: 'No PO', ...WARNING },
+  REVIEW_REQUIRED: { label: 'Needs review', ...WARNING },
 };
 
 export const PO_MATCH_META: Record<'NOT_BILLED' | 'PARTIAL' | 'MATCHED' | 'NEEDS_REVIEW', Tone> = {
-  NOT_BILLED: { label: 'Belum ditagih', ...NEUTRAL },
-  PARTIAL: { label: 'Sebagian ditagih', ...INFO },
-  MATCHED: { label: 'Sesuai', ...SUCCESS },
-  NEEDS_REVIEW: { label: 'Perlu ditinjau', ...ERROR },
+  NOT_BILLED: { label: 'Not billed', ...NEUTRAL },
+  PARTIAL: { label: 'Partially billed', ...INFO },
+  MATCHED: { label: 'Matched', ...SUCCESS },
+  NEEDS_REVIEW: { label: 'Needs review', ...ERROR },
 };
 
 function localIso(d: Date): string {

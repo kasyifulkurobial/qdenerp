@@ -45,9 +45,9 @@ onMounted(() => {
 watch([filter, search], () => (page.value = 1));
 
 const filterOptions: FilterOption[] = [
-  { id: 'all', label: 'Semua' },
-  { id: 'active', label: 'Aktif' },
-  { id: 'inactive', label: 'Nonaktif' },
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'inactive', label: 'Inactive' },
 ];
 
 const filtered = computed(() => {
@@ -61,24 +61,24 @@ const filtered = computed(() => {
 const pageRows = computed(() => filtered.value.slice((page.value - 1) * limit.value, page.value * limit.value));
 
 const columns: DataTableColumn[] = [
-  { key: 'fullName', label: 'Pengguna' },
-  { key: 'memberships', label: 'Entitas dan peran' },
+  { key: 'fullName', label: 'User' },
+  { key: 'memberships', label: 'Companies and roles' },
   { key: 'isActive', label: 'Status', width: '110px' },
-  { key: 'lastLoginAt', label: 'Login terakhir', width: '180px' },
+  { key: 'lastLoginAt', label: 'Last sign-in', width: '180px' },
 ];
 
 const canManage = computed(() => authStore.hasPermission('users.manage'));
-const openNew = () => openTab('/admin/users/new', 'Pengguna Baru', 'mdi-account-plus-outline', 'user-new');
-const roleNames = (roles: Array<{ name: string }>) => roles.map((r) => r.name).join(', ') || 'Tanpa peran';
-const formatDate = (iso: string) => new Date(iso).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+const openNew = () => openTab('/admin/users/new', 'New user', 'mdi-account-plus-outline', 'user-new');
+const roleNames = (roles: Array<{ name: string }>) => roles.map((r) => r.name).join(', ') || 'No roles';
+const formatDate = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Pengguna" subtitle="Akun login, keanggotaan entitas, dan peran akses setiap pengguna.">
+    <PageHeader title="Users" subtitle="Sign-in accounts, company memberships and access roles of every user.">
       <template #actions>
-        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-refresh" :loading="list.loading.value" @click="list.run()">Segarkan</v-btn>
-        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openNew">Pengguna Baru</v-btn>
+        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-refresh" :loading="list.loading.value" @click="list.run()">Refresh</v-btn>
+        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openNew">New user</v-btn>
       </template>
     </PageHeader>
 
@@ -87,7 +87,7 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('id-ID', { date
 
     <FilterToolbar v-model="filter" :options="filterOptions" class="mb-4">
       <template #append>
-        <SearchField v-model="search" placeholder="Cari nama atau e-mail…" />
+        <SearchField v-model="search" placeholder="Search name or email…" />
       </template>
     </FilterToolbar>
 
@@ -100,9 +100,9 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('id-ID', { date
       :limit="limit"
       :clickable-rows="false"
       empty-icon="mdi-account-group-outline"
-      :empty-title="search || filter !== 'all' ? 'Tidak ada pengguna yang cocok' : 'Belum ada pengguna'"
-      :empty-description="search || filter !== 'all' ? 'Ubah kata kunci atau filter status.' : 'Tambahkan pengguna agar tim dapat masuk ke Nusa ERP.'"
-      :empty-action-label="canManage && !search && filter === 'all' ? 'Pengguna Baru' : undefined"
+      :empty-title="search || filter !== 'all' ? 'No matching users' : 'No users yet'"
+      :empty-description="search || filter !== 'all' ? 'Change the search term or status filter.' : 'Add users so the team can sign in to Nusa ERP.'"
+      :empty-action-label="canManage && !search && filter === 'all' ? 'New user' : undefined"
       @empty-action="openNew"
       @update:page="page = $event"
       @update:limit="limit = $event"
@@ -112,10 +112,10 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('id-ID', { date
         <div class="wp-muted">{{ item.email }}</div>
       </template>
       <template #cell:memberships="{ item }">
-        <div v-if="item.memberships.length === 0" class="wp-muted">Belum terdaftar di entitas mana pun</div>
+        <div v-if="item.memberships.length === 0" class="wp-muted">Not a member of any company</div>
         <div v-for="m in item.memberships" :key="m.id" class="membership">
           <span class="wp-code">{{ m.companyCode }}</span>
-          <span v-if="m.isDefault" class="wp-muted">(utama)</span>
+          <span v-if="m.isDefault" class="wp-muted">(default)</span>
           <span class="roles">{{ roleNames(m.roles) }}</span>
         </div>
       </template>
@@ -123,7 +123,7 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('id-ID', { date
         <ErpStatusChip :status="item.isActive ? 'active' : 'inactive'" />
       </template>
       <template #cell:lastLoginAt="{ item }">
-        <span class="wp-num">{{ item.lastLoginAt ? formatDate(item.lastLoginAt) : 'Belum pernah' }}</span>
+        <span class="wp-num">{{ item.lastLoginAt ? formatDate(item.lastLoginAt) : 'Never' }}</span>
       </template>
     </DataTable>
   </div>

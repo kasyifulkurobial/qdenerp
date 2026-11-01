@@ -72,7 +72,7 @@ export class PosSessionsService {
 
   async summary(actor: PosActor, id: string): Promise<PosSessionSummaryDto> {
     const s = await this.prisma.posSession.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, include: sessionInclude });
-    if (!s) throw new NotFoundException('Sesi kasir tidak ditemukan');
+    if (!s) throw new NotFoundException('Session not found');
     const [figures, orders, drafts, sales, refunds, byMethod, diffEntry] = await Promise.all([
       this.cashFigures(this.prisma, s.id),
       this.prisma.posOrder.count({ where: { sessionId: s.id, status: { in: [...SETTLED_STATUSES] } } }),
@@ -105,10 +105,10 @@ export class PosSessionsService {
       where: { id: dto.registerId, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { cashJournal: { select: { isActive: true, defaultAccountId: true } }, stockLocation: { select: { isActive: true } } },
     });
-    if (!register) throw new NotFoundException('Kasir tidak ditemukan');
-    if (!register.isActive) throw new BadRequestException('Kasir sedang nonaktif');
+    if (!register) throw new NotFoundException('Register not found');
+    if (!register.isActive) throw new BadRequestException('The register is inactive');
     if (!register.cashJournal.isActive || !register.cashJournal.defaultAccountId || !register.stockLocation.isActive) {
-      throw new BadRequestException('Konfigurasi kasir tidak lengkap: jurnal kas atau lokasi stok tidak aktif');
+      throw new BadRequestException('The register configuration is incomplete: the cash journal or stock location is not active');
     }
     let id: string;
     try {
@@ -131,7 +131,7 @@ export class PosSessionsService {
     } catch (err) {
       // The unique active key is the database-level guard against two open sessions on one register
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        throw new ConflictException(`Kasir ${register.name} sudah memiliki sesi aktif`);
+        throw new ConflictException(`Register ${register.name} already has an active session`);
       }
       throw err;
     }
@@ -144,7 +144,7 @@ export class PosSessionsService {
     const s = await this.load(actor, id);
     this.assertOwner(actor, s);
     const [from, to] = closing ? (['OPEN', 'CLOSING'] as const) : (['CLOSING', 'OPEN'] as const);
-    if (s.status !== from) throw new ConflictException(closing ? 'Hanya sesi berstatus OPEN yang dapat mulai ditutup' : 'Hanya sesi berstatus CLOSING yang dapat dibuka kembali');
+    if (s.status !== from) throw new ConflictException(closing ? 'Only an OPEN session can start closing' : 'Only a CLOSING session can be resumed');
     const res = await this.prisma.posSession.updateMany({
       where: { id, version, status: from },
       data: { status: to, closingStartedAt: closing ? new Date() : null, version: { increment: 1 } },
@@ -160,11 +160,11 @@ export class PosSessionsService {
     const result = await this.prisma.$transaction(async (tx) => {
       const s = await this.lock(tx, actor, id);
       this.assertOwner(actor, s);
-      if (s.status === 'CLOSED') throw new ConflictException('Sesi ini sudah ditutup');
+      if (s.status === 'CLOSED') throw new ConflictException('This session is already closed');
       if (s.version !== dto.version) throw new ConflictException(CONCURRENCY);
       const drafts = await tx.posOrder.count({ where: { sessionId: id, status: 'DRAFT' } });
       if (drafts > 0) {
-        throw new BadRequestException(`Masih ada ${drafts} transaksi menunggu verifikasi pembayaran. Selesaikan atau batalkan sebelum menutup sesi.`);
+        throw new BadRequestException(`${drafts} order(s) are still awaiting payment confirmation. Complete or cancel them before closing the session.`);
       }
       // Expected cash is recomputed from stored payments and refunds, never taken from the client
       const figures = await this.cashFigures(tx, id);
@@ -172,10 +172,10 @@ export class PosSessionsService {
       const difference = counted.sub(expected);
       let differenceEntryId: string | null = null;
       if (!difference.isZero()) {
-        if (!reason || reason.length < 5) throw new BadRequestException('Ada selisih kas. Isi alasan selisih (minimal 5 karakter).');
+        if (!reason || reason.length < 5) throw new BadRequestException('There is a cash difference. Enter the reason (at least 5 characters).');
         const register = await tx.posRegister.findUniqueOrThrow({ where: { id: s.registerId }, include: { cashJournal: true } });
         if (!register.differenceAccountId) {
-          throw new BadRequestException('Akun selisih kas belum diatur pada kasir ini. Atur di konfigurasi kasir sebelum menutup sesi dengan selisih.');
+          throw new BadRequestException('No cash difference account is set on this register. Set it in the register configuration before closing a session with a difference.');
         }
         const cashAccountId = register.cashJournal.defaultAccountId!;
         const abs = difference.abs();
@@ -224,14 +224,14 @@ export class PosSessionsService {
   async lock(tx: Prisma.TransactionClient, actor: PosActor, id: string) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM mod_pos_sessions WHERE id = ${id} AND "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-    if (rows.length === 0) throw new NotFoundException('Sesi kasir tidak ditemukan');
+    if (rows.length === 0) throw new NotFoundException('Session not found');
     return tx.posSession.findUniqueOrThrow({ where: { id } });
   }
 
   /** Only the cashier who opened a session, or a supervisor, may sell in it or close it. */
   assertOwner(actor: PosActor, s: { openedById: string | null }): void {
     if (s.openedById !== actor.userId && !actor.can('pos.sessions.manage')) {
-      throw new ForbiddenException('Sesi ini dibuka oleh kasir lain. Hanya kasir tersebut atau supervisor yang dapat memakainya.');
+      throw new ForbiddenException('This session was opened by another cashier. Only that cashier or a supervisor can use it.');
     }
   }
 
@@ -241,14 +241,15 @@ export class PosSessionsService {
         where: { methodType: 'CASH', verificationStatus: 'VERIFIED', order: { sessionId, status: { in: [...SETTLED_STATUSES] } } },
         _sum: { amount: true },
       }),
-      db.posRefund.aggregate({ where: { sessionId, methodType: 'CASH' }, _sum: { amount: true } }),
+      db.posRefund.aggregate({ where: { sessionId, methodType: 'CASH' }, _sum: { amount: true, roundingAmount: true } }),
     ]);
-    return { cashIn: cashIn._sum.amount ?? ZERO, cashRefunds: cashRefunds._sum.amount ?? ZERO };
+    // Cash refunds hand back the goods value plus their cash rounding
+    return { cashIn: cashIn._sum.amount ?? ZERO, cashRefunds: (cashRefunds._sum.amount ?? ZERO).add(cashRefunds._sum.roundingAmount ?? ZERO) };
   }
 
   private async load(actor: PosActor, id: string) {
     const s = await this.prisma.posSession.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
-    if (!s) throw new NotFoundException('Sesi kasir tidak ditemukan');
+    if (!s) throw new NotFoundException('Session not found');
     return s;
   }
 }

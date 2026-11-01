@@ -2,6 +2,10 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Prisma } from '@prisma/client';
 import type { PageResult, PosCatalogDto, PosCatalogItemDto, PosOrderDetailDto, PosOrderListItemDto, PosPaymentDto } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { companyAddress } from '../../core/companies/company-profile.service';
+import { documentTotals, lineUntaxed, taxedLine, taxedLineDto, taxedDocumentDto, taxRuleOfLine, taxSnapshotOf } from '../../core/taxes/tax-amounts';
+import { cashRoundingOf } from '@nusa-erp/core-manifest';
+import { TaxCode } from '@prisma/client';
 import { PriceResolverService, ResolvedPrice } from '../../core/events/price-resolver.service';
 import { LedgerService } from '../invoicing/ledger.service';
 import { ZERO, money, sum } from '../invoicing/invoicing.constants';
@@ -25,7 +29,9 @@ const listInclude = {
 
 const detailInclude = {
   ...listInclude,
-  company: { select: { name: true } },
+  company: {
+    select: { name: true, legalName: true, street: true, street2: true, city: true, province: true, postalCode: true, phone: true, npwp: true, isPkp: true, receiptHeader: true, receiptFooter: true },
+  },
   stockOperation: { select: { documentNumber: true } },
   lines: { orderBy: { sequence: 'asc' } },
   payments: { orderBy: { createdAt: 'asc' }, include: { verifiedBy: { select: { fullName: true } } } },
@@ -52,6 +58,7 @@ function toListItem(o: ListRow): PosOrderListItemDto {
     status: o.status,
     registerName: o.register.name,
     sessionNumber: o.session.sessionNumber,
+    customerId: o.customerId ?? null,
     customerName: o.customer?.name ?? null,
     cashierName: o.createdBy?.fullName ?? null,
     totalAmount: o.totalAmount.toFixed(2),
@@ -115,7 +122,7 @@ export class PosOrdersService {
           ? { OR: [{ name: { contains: term, mode: 'insensitive' } }, { internalReference: { contains: term, mode: 'insensitive' } }, { barcode: term }] }
           : {}),
       },
-      include: { baseUom: { select: { name: true } }, category: { select: { name: true } } },
+      include: { baseUom: { select: { name: true } }, category: { select: { name: true } }, saleTaxCode: true },
       orderBy: { name: 'asc' },
       take: 60,
     });
@@ -124,12 +131,13 @@ export class PosOrdersService {
       select: { id: true, name: true },
       orderBy: { name: 'asc' },
     });
-    const [available, prices] = await Promise.all([
+    const [available, prices, isPkp] = await Promise.all([
       this.availability(register.stockLocationId, actor.companyId, products.filter((p) => p.productType === 'GOODS').map((p) => p.id)),
       this.prices(actor, register.id, products.map((p) => p.id)),
+      this.isPkp(actor),
     ]);
     return {
-      items: products.map((p) => this.toCatalogItem(p, available, prices)),
+      items: products.map((p) => this.toCatalogItem(p, available, prices, isPkp)),
       categories,
     };
   }
@@ -140,16 +148,17 @@ export class PosOrdersService {
     const value = code.trim();
     const matches = await this.prisma.product.findMany({
       where: { tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, canBeSold: true, OR: [{ barcode: value }, { internalReference: value }] },
-      include: { baseUom: { select: { name: true } }, category: { select: { name: true } } },
+      include: { baseUom: { select: { name: true } }, category: { select: { name: true } }, saleTaxCode: true },
       take: 2,
     });
-    if (matches.length === 0) throw new NotFoundException(`Produk dengan barcode/SKU "${value}" tidak ditemukan`);
-    if (matches.length > 1) throw new ConflictException(`Kode "${value}" cocok dengan lebih dari satu produk. Pilih produk dari daftar.`);
-    const [available, prices] = await Promise.all([
+    if (matches.length === 0) throw new NotFoundException(`No product with barcode/SKU "${value}"`);
+    if (matches.length > 1) throw new ConflictException(`Code "${value}" matches more than one product. Choose the product from the list.`);
+    const [available, prices, isPkp] = await Promise.all([
       this.availability(register.stockLocationId, actor.companyId, matches[0]!.productType === 'GOODS' ? [matches[0]!.id] : []),
       this.prices(actor, register.id, [matches[0]!.id]),
+      this.isPkp(actor),
     ]);
-    return this.toCatalogItem(matches[0]!, available, prices);
+    return this.toCatalogItem(matches[0]!, available, prices, isPkp);
   }
 
   /** Authoritative per-base-unit prices from an installed pricing module (Retail); master price otherwise. */
@@ -169,11 +178,13 @@ export class PosOrdersService {
   }
 
   private toCatalogItem(
-    p: Prisma.ProductGetPayload<{ include: { baseUom: { select: { name: true } }; category: { select: { name: true } } } }>,
+    p: Prisma.ProductGetPayload<{ include: { baseUom: { select: { name: true } }; category: { select: { name: true } }; saleTaxCode: true } }>,
     available: Map<string, Prisma.Decimal>,
     prices: Map<string, ResolvedPrice>,
+    isPkp: boolean,
   ): PosCatalogItemDto {
     const resolved = prices.get(p.id);
+    const code = isPkp && p.saleTaxCode?.isActive && p.saleTaxCode.scope === 'SALE' ? p.saleTaxCode : null;
     return {
       id: p.id,
       name: p.name,
@@ -187,7 +198,26 @@ export class PosOrdersService {
       salePrice: (resolved?.price ?? p.salePrice).toFixed(2),
       priceListName: resolved?.priceListName ?? null,
       available: p.productType === 'GOODS' ? Prisma.Decimal.max(available.get(p.id) ?? ZERO, ZERO).toFixed(QTY_DP) : null,
+      tax: code ? { name: code.name, rule: taxRuleOfLine(taxSnapshotOf(code))! } : null,
     };
+  }
+
+  /** Only a PKP company charges PPN at the register. */
+  private async isPkp(actor: PosActor): Promise<boolean> {
+    const c = await this.prisma.company.findFirst({ where: { id: actor.companyId, tenantId: actor.tenantId }, select: { isPkp: true } });
+    return Boolean(c?.isPkp);
+  }
+
+  /**
+   * The product's default sale tax for a PKP company. An archived or wrong-scope default stops the sale with a clear
+   * message instead of silently selling without PPN.
+   */
+  private lineTaxCode(p: { name: string; saleTaxCode: TaxCode | null }, isPkp: boolean): TaxCode | null {
+    if (!isPkp || !p.saleTaxCode) return null;
+    if (!p.saleTaxCode.isActive || p.saleTaxCode.scope !== 'SALE') {
+      throw new BadRequestException(`The default tax of product "${p.name}" (${p.saleTaxCode.code}) is inactive or not a sales tax. Update the product's default tax.`);
+    }
+    return p.saleTaxCode;
   }
 
   // -------------------------------------------------------------
@@ -225,14 +255,14 @@ export class PosOrdersService {
 
   async get(actor: PosActor, id: string): Promise<PosOrderDetailDto> {
     const o = await this.prisma.posOrder.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, include: detailInclude });
-    if (!o) throw new NotFoundException('Transaksi POS tidak ditemukan');
+    if (!o) throw new NotFoundException('POS order not found');
     return this.toDetail(o);
   }
 
   /** Recovery after a lost response: the client asks what happened to its idempotency key. */
   async getByKey(actor: PosActor, key: string): Promise<PosOrderDetailDto> {
     const o = await this.prisma.posOrder.findUnique({ where: { companyId_idempotencyKey: { companyId: actor.companyId, idempotencyKey: key } }, select: { id: true, tenantId: true } });
-    if (!o || o.tenantId !== actor.tenantId) throw new NotFoundException('Belum ada transaksi dengan kunci ini');
+    if (!o || o.tenantId !== actor.tenantId) throw new NotFoundException('No order with this key yet');
     return this.get(actor, o.id);
   }
 
@@ -252,6 +282,8 @@ export class PosOrdersService {
       currencyCode: o.currencyCode,
       subtotal: o.subtotal.toFixed(2),
       discountTotal: o.discountTotal.toFixed(2),
+      ...taxedDocumentDto(o),
+      roundingAmount: o.roundingAmount.toFixed(2),
       paidAmount: o.paidAmount.toFixed(2),
       changeAmount: o.changeAmount.toFixed(2),
       cancelReason: o.cancelReason,
@@ -260,6 +292,14 @@ export class PosOrdersService {
       stockOperationId: o.stockOperationId,
       stockOperationNumber: o.stockOperation?.documentNumber ?? null,
       companyName: o.company.name,
+      receiptProfile: {
+        name: o.company.legalName || o.company.name,
+        address: companyAddress(o.company),
+        phone: o.company.phone,
+        npwp: o.company.isPkp ? o.company.npwp : null,
+        header: o.company.receiptHeader,
+        footer: o.company.receiptFooter,
+      },
       lines: o.lines.map((l) => ({
         id: l.id,
         sequence: l.sequence,
@@ -275,6 +315,7 @@ export class PosOrdersService {
         subtotal: l.subtotal.toFixed(2),
         discountAmount: l.discountAmount.toFixed(2),
         totalAmount: l.totalAmount.toFixed(2),
+        ...taxedLineDto(l),
         refundedQuantity: l.refundedQuantity.toFixed(QTY_DP),
       })),
       payments: o.payments.map((p) => toPaymentDto(p, o.orderNumber)),
@@ -286,6 +327,8 @@ export class PosOrdersService {
         methodName: r.paymentMethod.name,
         methodType: r.methodType,
         amount: r.amount.toFixed(2),
+        taxAmount: r.taxAmount.toFixed(2),
+        roundingAmount: r.roundingAmount.toFixed(2),
         reason: r.reason,
         reference: r.reference,
         sessionNumber: r.session?.sessionNumber ?? null,
@@ -293,7 +336,7 @@ export class PosOrdersService {
         createdAt: r.createdAt.toISOString(),
         stockOperationId: r.stockOperationId,
         stockOperationNumber: r.stockOperation?.documentNumber ?? null,
-        lines: r.lines.map((l) => ({ orderLineId: l.orderLineId, productName: l.orderLine.productNameSnapshot, quantity: l.quantity.toFixed(QTY_DP), amount: l.amount.toFixed(2), restock: l.restock })),
+        lines: r.lines.map((l) => ({ orderLineId: l.orderLineId, productName: l.orderLine.productNameSnapshot, quantity: l.quantity.toFixed(QTY_DP), amount: l.amount.toFixed(2), taxAmount: l.taxAmount.toFixed(2), restock: l.restock })),
         journalEntries: entries.filter((e) => e.id === r.journalEntryId || e.reversalOfId === r.journalEntryId).map((e) => entryDtos.get(e.id)!),
       })),
       journalEntries: entries.filter((e) => e.id === o.journalEntryId || (o.journalEntryId && e.reversalOfId === o.journalEntryId)).map((e) => entryDtos.get(e.id)!),
@@ -318,30 +361,32 @@ export class PosOrdersService {
       where: { id: dto.sessionId, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { register: true },
     });
-    if (!session) throw new NotFoundException('Sesi kasir tidak ditemukan');
+    if (!session) throw new NotFoundException('Session not found');
     this.sessions.assertOwner(actor, session);
-    if (session.status !== 'OPEN') throw new BadRequestException('Sesi kasir tidak sedang dibuka untuk penjualan');
-    if (!session.register.isActive) throw new BadRequestException('Kasir sedang nonaktif');
+    if (session.status !== 'OPEN') throw new BadRequestException('The session is not open for selling');
+    if (!session.register.isActive) throw new BadRequestException('The register is inactive');
 
     if (dto.customerId) {
       const customer = await this.prisma.contact.findFirst({ where: { id: dto.customerId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true }, select: { id: true } });
-      if (!customer) throw new BadRequestException('Pelanggan tidak ditemukan atau tidak aktif di perusahaan ini');
+      if (!customer) throw new BadRequestException('The customer was not found or is not active in this company');
     }
     const customerId = dto.customerId ?? session.register.defaultCustomerId ?? null;
 
+    await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
     const lines = await this.priceLines(actor, dto, session.register.maxDiscountPercent, session.registerId);
-    const subtotal = sum(lines.map((l) => l.subtotal));
-    const discountTotal = sum(lines.map((l) => l.discountAmount));
-    const total = sum(lines.map((l) => l.totalAmount));
-    if (!total.gt(0)) throw new BadRequestException('Total transaksi harus lebih dari 0');
-    const payments = await this.planPayments(actor, dto, total);
+    // totalAmount = untaxed + PPN (documentTotals, shared with every other document)
+    const { subtotal, discountTotal, taxTotal, totalAmount: total } = documentTotals(lines);
+    if (!total.gt(0)) throw new BadRequestException('The order total must be greater than 0');
+    const rounding = await this.cashRounding(actor, dto, total, session.register.cashRoundingStep);
+    const payable = total.add(rounding);
+    const payments = await this.planPayments(actor, dto, payable);
     const allVerified = payments.every((p) => p.verified);
 
     let orderId: string;
     try {
       orderId = await this.prisma.$transaction(async (tx) => {
         const locked = await this.sessions.lock(tx, actor, session.id);
-        if (locked.status !== 'OPEN') throw new BadRequestException('Sesi kasir tidak sedang dibuka untuk penjualan');
+        if (locked.status !== 'OPEN') throw new BadRequestException('The session is not open for selling');
         const now = new Date();
         const order = await tx.posOrder.create({
           data: {
@@ -355,8 +400,10 @@ export class PosOrdersService {
             status: 'DRAFT',
             subtotal,
             discountTotal,
+            taxTotal,
             totalAmount: total,
-            paidAmount: total,
+            roundingAmount: rounding,
+            paidAmount: payable,
             changeAmount: sum(payments.map((p) => p.change)),
             createdById: actor.userId,
             lines: { create: lines.map((l, i) => ({ ...l, tenantId: actor.tenantId, companyId: actor.companyId, sequence: i + 1 })) },
@@ -402,31 +449,43 @@ export class PosOrdersService {
   private async replay(actor: PosActor, key: string, hash: string): Promise<PosOrderDetailDto | null> {
     const existing = await this.prisma.posOrder.findUnique({ where: { companyId_idempotencyKey: { companyId: actor.companyId, idempotencyKey: key } }, select: { id: true, requestHash: true } });
     if (!existing) return null;
-    if (existing.requestHash !== hash) throw new ConflictException('Kunci transaksi ini sudah dipakai untuk keranjang yang berbeda. Muat ulang kasir lalu ulangi.');
+    if (existing.requestHash !== hash) throw new ConflictException('This order key was already used for a different cart. Reload the register and try again.');
     return this.get(actor, existing.id);
+  }
+
+  /**
+   * Cash rounding applies only when the whole sale is paid in cash (a card or transfer pays the exact amount).
+   * The difference goes to the CASH_ROUNDING account.
+   */
+  private async cashRounding(actor: PosActor, dto: CheckoutDto, total: Prisma.Decimal, step: number): Promise<Prisma.Decimal> {
+    if (!step) return ZERO;
+    const methods = await this.prisma.posPaymentMethod.findMany({ where: { id: { in: dto.payments.map((p) => p.paymentMethodId) }, tenantId: actor.tenantId, companyId: actor.companyId }, select: { type: true } });
+    if (!methods.length || methods.some((m) => m.type !== 'CASH')) return ZERO;
+    return new Prisma.Decimal(cashRoundingOf(total.toFixed(2), step));
   }
 
   private async priceLines(actor: PosActor, dto: CheckoutDto, maxDiscount: Prisma.Decimal, registerId: string) {
     const products = await this.prisma.product.findMany({
       where: { id: { in: dto.lines.map((l) => l.productId) }, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, canBeSold: true },
-      include: { baseUom: true },
+      include: { baseUom: true, saleTaxCode: true },
     });
+    const isPkp = await this.isPkp(actor);
     const uomIds = dto.lines.map((l) => l.uomId).filter((v): v is string => Boolean(v));
     const uoms = uomIds.length ? await this.prisma.uom.findMany({ where: { id: { in: uomIds }, tenantId: actor.tenantId, isActive: true } }) : [];
     const prices = await this.prices(actor, registerId, products.map((p) => p.id));
     return dto.lines.map((l) => {
       const p = products.find((x) => x.id === l.productId);
-      if (!p) throw new BadRequestException('Produk tidak ditemukan, tidak aktif, tidak dijual, atau milik perusahaan lain');
+      if (!p) throw new BadRequestException('The product was not found, is inactive, is not sold, or belongs to another company');
       const uom = l.uomId ? uoms.find((u) => u.id === l.uomId) : p.baseUom;
-      if (!uom || uom.categoryId !== p.baseUom.categoryId) throw new BadRequestException(`Satuan tidak sesuai dengan produk "${p.name}"`);
+      if (!uom || uom.categoryId !== p.baseUom.categoryId) throw new BadRequestException(`The unit does not match product "${p.name}"`);
       const pct = new Prisma.Decimal(l.discountPercent ?? 0);
-      if (pct.gt(maxDiscount)) throw new BadRequestException(`Diskon ${pct.toFixed(2)}% untuk "${p.name}" melebihi batas kasir ${maxDiscount.toFixed(2)}%`);
+      if (pct.gt(maxDiscount)) throw new BadRequestException(`The ${pct.toFixed(2)}% discount on "${p.name}" exceeds the register limit of ${maxDiscount.toFixed(2)}%`);
       const quantity = new Prisma.Decimal(l.quantity).toDecimalPlaces(QTY_DP, Prisma.Decimal.ROUND_HALF_UP);
       const resolved = prices.get(p.id);
       const unitPrice = unitPriceFor(resolved?.price ?? p.salePrice, uom.conversionFactor, p.baseUom.conversionFactor);
-      const subtotal = money(unitPrice.mul(quantity));
-      const discountAmount = money(subtotal.mul(pct).div(100));
       return {
+        // Amounts and PPN from the shared calculator (the product's sale tax; register prices usually include it)
+        ...taxedLine(quantity, unitPrice, pct, this.lineTaxCode(p, isPkp)),
         productId: p.id,
         productNameSnapshot: p.name,
         productSkuSnapshot: p.internalReference,
@@ -437,9 +496,6 @@ export class PosOrdersService {
         unitPrice,
         priceListName: resolved?.priceListName ?? null,
         discountPercent: pct,
-        subtotal,
-        discountAmount,
-        totalAmount: subtotal.sub(discountAmount),
       };
     });
   }
@@ -451,19 +507,19 @@ export class PosOrdersService {
     });
     const rows = dto.payments.map((p) => {
       const method = methods.find((m) => m.id === p.paymentMethodId);
-      if (!method) throw new BadRequestException('Metode pembayaran tidak ditemukan atau tidak aktif');
+      if (!method) throw new BadRequestException('The payment method was not found or is not active');
       return { method, input: p, amount: money(p.amount) };
     });
     const cash = rows.filter((r) => r.method.type === 'CASH');
-    if (cash.length > 1) throw new BadRequestException('Gunakan satu baris pembayaran tunai saja');
+    if (cash.length > 1) throw new BadRequestException('Use only one cash payment line');
     const nonCash = rows.filter((r) => r.method.type !== 'CASH');
     const nonCashTotal = sum(nonCash.map((r) => r.amount));
-    if (nonCashTotal.gt(total)) throw new BadRequestException('Pembayaran non-tunai melebihi total transaksi');
+    if (nonCashTotal.gt(total)) throw new BadRequestException('Non-cash payments exceed the order total');
     const cashDue = total.sub(nonCashTotal);
-    if (cash.length === 0 && !cashDue.isZero()) throw new BadRequestException('Total pembayaran belum sama dengan total transaksi');
+    if (cash.length === 0 && !cashDue.isZero()) throw new BadRequestException('The payments do not add up to the order total');
     if (cash.length === 1) {
-      if (cashDue.isZero()) throw new BadRequestException('Pembayaran non-tunai sudah menutup total; hapus baris tunai');
-      if (cash[0]!.amount.lt(cashDue)) throw new BadRequestException(`Uang tunai kurang: dibutuhkan ${cashDue.toFixed(2)}`);
+      if (cashDue.isZero()) throw new BadRequestException('Non-cash payments already cover the total; remove the cash line');
+      if (cash[0]!.amount.lt(cashDue)) throw new BadRequestException(`Not enough cash: ${cashDue.toFixed(2)} is needed`);
     }
     return rows.map((r) => {
       if (r.method.type === 'CASH') {
@@ -472,8 +528,8 @@ export class PosOrdersService {
       }
       const reference = r.input.reference?.trim() || null;
       const verified = r.input.verified === true;
-      if (verified && !actor.can('pos.payments.verify')) throw new ForbiddenException('Anda tidak berwenang mengonfirmasi pembayaran non-tunai');
-      if (verified && (!reference || reference.length < 3)) throw new BadRequestException(`Isi nomor referensi ${r.method.name} sebelum mengonfirmasi dana diterima`);
+      if (verified && !actor.can('pos.payments.verify')) throw new ForbiddenException('You are not allowed to confirm non-cash payments');
+      if (verified && (!reference || reference.length < 3)) throw new BadRequestException(`Enter the ${r.method.name} reference number before confirming the money was received`);
       return { method: r.method, amount: r.amount, tendered: null, change: ZERO, reference, verified };
     });
   }
@@ -485,13 +541,13 @@ export class PosOrdersService {
   async verifyPayment(actor: PosActor, orderId: string, paymentId: string, dto: VerifyPaymentDto): Promise<PosOrderDetailDto> {
     const completed = await this.prisma.$transaction(async (tx) => {
       const order = await this.lockOrder(tx, actor, orderId);
-      if (order.status !== 'DRAFT') throw new ConflictException('Transaksi ini tidak sedang menunggu verifikasi');
+      if (order.status !== 'DRAFT') throw new ConflictException('This order is not awaiting payment confirmation');
       if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
       const session = await this.sessions.lock(tx, actor, order.sessionId);
-      if (session.status === 'CLOSED') throw new BadRequestException('Sesi kasir sudah ditutup');
+      if (session.status === 'CLOSED') throw new BadRequestException('The session is already closed');
       const payment = await tx.posPayment.findFirst({ where: { id: paymentId, orderId } });
-      if (!payment) throw new NotFoundException('Pembayaran tidak ditemukan pada transaksi ini');
-      if (payment.verificationStatus === 'VERIFIED') throw new ConflictException('Pembayaran ini sudah dikonfirmasi');
+      if (!payment) throw new NotFoundException('Payment not found on this order');
+      if (payment.verificationStatus === 'VERIFIED') throw new ConflictException('This payment is already confirmed');
       await tx.posPayment.update({ where: { id: paymentId }, data: { verificationStatus: 'VERIFIED', reference: dto.reference.trim(), verifiedById: actor.userId, verifiedAt: new Date() } });
       const pending = await tx.posPayment.count({ where: { orderId, verificationStatus: 'PENDING' } });
       if (pending === 0) {
@@ -509,7 +565,7 @@ export class PosOrdersService {
   async cancel(actor: PosActor, orderId: string, dto: CancelOrderDto): Promise<PosOrderDetailDto> {
     await this.prisma.$transaction(async (tx) => {
       const order = await this.lockOrder(tx, actor, orderId);
-      if (order.status !== 'DRAFT') throw new ConflictException('Hanya transaksi yang belum selesai yang dapat dibatalkan. Gunakan retur untuk transaksi selesai.');
+      if (order.status !== 'DRAFT') throw new ConflictException('Only orders that are not completed can be cancelled. Use a refund for completed orders.');
       const session = await tx.posSession.findUniqueOrThrow({ where: { id: order.sessionId } });
       this.sessions.assertOwner(actor, session);
       const res = await tx.posOrder.updateMany({
@@ -525,7 +581,7 @@ export class PosOrdersService {
   async lockOrder(tx: Prisma.TransactionClient, actor: PosActor, id: string) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM mod_pos_orders WHERE id = ${id} AND "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-    if (rows.length === 0) throw new NotFoundException('Transaksi POS tidak ditemukan');
+    if (rows.length === 0) throw new NotFoundException('POS order not found');
     return tx.posOrder.findUniqueOrThrow({ where: { id } });
   }
 
@@ -565,10 +621,24 @@ export class PosOrdersService {
     const debits = new Map<string, Prisma.Decimal>();
     for (const p of order.payments) {
       const accountId = p.methodType === 'CASH' ? order.register.cashJournal.defaultAccountId : p.paymentMethod.journal?.defaultAccountId;
-      if (!accountId) throw new BadRequestException(`Metode ${p.methodName} belum memiliki akun kas/bank`);
+      if (!accountId) throw new BadRequestException(`Method ${p.methodName} has no cash/bank account yet`);
       debits.set(accountId, (debits.get(accountId) ?? ZERO).add(p.amount));
     }
     const revenue = await this.ledger.accountByRole(tx, actor.companyId, 'SALES_REVENUE');
+    // Revenue excludes PPN; PPN Keluaran and the cash rounding get their own lines (Phase 17.2)
+    const untaxed = sum(order.lines.map((l) => lineUntaxed(l)));
+    const credits: Array<{ accountId: string; partnerId?: string | null; label: string; debit?: Prisma.Decimal; credit?: Prisma.Decimal }> = [
+      { accountId: revenue.id, partnerId: order.customerId, label: `Penjualan POS ${orderNumber}`, credit: untaxed },
+    ];
+    if (!order.taxTotal.isZero()) {
+      const vat = await this.ledger.accountByRole(tx, actor.companyId, 'VAT_OUTPUT');
+      credits.push({ accountId: vat.id, label: `PPN Keluaran POS ${orderNumber}`, credit: order.taxTotal });
+    }
+    if (!order.roundingAmount.isZero()) {
+      const acc = await this.ledger.accountByRole(tx, actor.companyId, 'CASH_ROUNDING');
+      const up = order.roundingAmount.gt(0);
+      credits.push({ accountId: acc.id, label: `Pembulatan tunai ${orderNumber}`, ...(up ? { credit: order.roundingAmount } : { debit: order.roundingAmount.abs() }) });
+    }
     const journalEntryId = await this.ledger.post(tx, {
       tenantId: actor.tenantId,
       companyId: actor.companyId,
@@ -577,10 +647,7 @@ export class PosOrdersService {
       date: ledgerDate(),
       reference: `Penjualan POS ${orderNumber}`,
       createdById: actor.userId,
-      lines: [
-        ...Array.from(debits, ([accountId, amount]) => ({ accountId, label: `Penerimaan POS ${orderNumber}`, debit: amount })),
-        { accountId: revenue.id, partnerId: order.customerId, label: `Penjualan POS ${orderNumber}`, credit: order.totalAmount },
-      ],
+      lines: [...Array.from(debits, ([accountId, amount]) => ({ accountId, label: `Penerimaan POS ${orderNumber}`, debit: amount })), ...credits],
     });
 
     const res = await tx.posOrder.updateMany({
@@ -592,7 +659,7 @@ export class PosOrdersService {
 
   private async activeRegister(actor: PosActor, registerId: string) {
     const register = await this.prisma.posRegister.findFirst({ where: { id: registerId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true } });
-    if (!register) throw new NotFoundException('Kasir tidak ditemukan atau nonaktif');
+    if (!register) throw new NotFoundException('The register was not found or is inactive');
     return register;
   }
 }

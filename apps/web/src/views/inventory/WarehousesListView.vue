@@ -22,8 +22,8 @@ watch(filter, () => list.run(), { immediate: true });
 watch([filter, search], () => (page.value = 1));
 
 const options: FilterOption[] = [
-  { id: 'active', label: 'Aktif' },
-  { id: 'all', label: 'Termasuk arsip' },
+  { id: 'active', label: 'Active' },
+  { id: 'all', label: 'Including archived' },
 ];
 
 const filtered = computed(() => {
@@ -34,28 +34,28 @@ const filtered = computed(() => {
 const pageRows = computed(() => filtered.value.slice((page.value - 1) * limit.value, page.value * limit.value));
 
 const columns: DataTableColumn[] = [
-  { key: 'code', label: 'Kode', width: '120px' },
-  { key: 'name', label: 'Nama Gudang' },
-  { key: 'stockLocationCode', label: 'Lokasi Stok Utama', width: '200px' },
-  { key: 'locationCount', label: 'Lokasi', width: '100px' },
+  { key: 'code', label: 'Code', width: '120px' },
+  { key: 'name', label: 'Warehouse name' },
+  { key: 'stockLocationCode', label: 'Main stock location', width: '200px' },
+  { key: 'locationCount', label: 'Locations', width: '100px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 
 const canManage = computed(() => auth.hasPermission('inventory.warehouses.manage'));
-const openNew = () => nav.open('/inventory/warehouses/new', 'Gudang Baru', 'mdi-plus-box-outline', 'warehouse-new');
+const openNew = () => nav.open('/inventory/warehouses/new', 'New warehouse', 'mdi-plus-box-outline', 'warehouse-new');
 </script>
 
 <template>
   <div class="inv-page pa-4 pa-md-6">
-    <PageHeader title="Gudang" subtitle="Setiap gudang memiliki lokasi stok utama untuk penerimaan dan pengiriman otomatis.">
+    <PageHeader title="Warehouses" subtitle="Each warehouse has a main stock location for automatic receipts and deliveries.">
       <template #actions>
-        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openNew">Gudang Baru</v-btn>
+        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openNew">New warehouse</v-btn>
       </template>
     </PageHeader>
 
     <FilterToolbar v-model="filter" :options="options" class="mb-4">
       <template #append>
-        <SearchField v-model="search" placeholder="Cari kode atau nama gudang…" />
+        <SearchField v-model="search" placeholder="Search warehouse code or name…" />
       </template>
     </FilterToolbar>
 
@@ -69,9 +69,9 @@ const openNew = () => nav.open('/inventory/warehouses/new', 'Gudang Baru', 'mdi-
       :page="page"
       :limit="limit"
       empty-icon="mdi-warehouse"
-      empty-title="Belum ada gudang"
-      empty-description="Buat gudang pertama untuk mulai mencatat stok."
-      :empty-action-label="canManage && !search ? 'Buat Gudang' : undefined"
+      empty-title="No warehouses yet"
+      empty-description="Create the first warehouse to start recording stock."
+      :empty-action-label="canManage && !search ? 'New warehouse' : undefined"
       @empty-action="openNew"
       @update:page="page = $event"
       @update:limit="limit = $event"
@@ -80,7 +80,7 @@ const openNew = () => nav.open('/inventory/warehouses/new', 'Gudang Baru', 'mdi-
       <template #cell:code="{ item }"><span class="code">{{ item.code }}</span></template>
       <template #cell:stockLocationCode="{ item }"><span class="muted">{{ item.stockLocationCode || '—' }}</span></template>
       <template #cell:isActive="{ item }">
-        <span class="badge" :class="item.isActive ? 'badge-on' : 'badge-off'">{{ item.isActive ? 'Aktif' : 'Arsip' }}</span>
+        <span class="badge" :class="item.isActive ? 'badge-on' : 'badge-off'">{{ item.isActive ? 'Active' : 'Archived' }}</span>
       </template>
     </DataTable>
   </div>

@@ -20,8 +20,8 @@ onMounted(async () => {
 const metrics = computed(() => salesStore.dashboardMetrics);
 
 const columns: DataTableColumn[] = [
-  { key: 'documentNumber', label: 'Nomor', width: '160px' },
-  { key: 'customerName', label: 'Pelanggan' },
+  { key: 'documentNumber', label: 'Number', width: '160px' },
+  { key: 'customerName', label: 'Customer' },
   { key: 'status', label: 'Status', width: '130px' },
   { key: 'totalAmount', label: 'Total', width: '160px' },
 ];
@@ -66,46 +66,46 @@ function openOrderDetail(order: SalesOrderListItemDto) {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Laporan Penjualan" subtitle="Nilai pesanan dikonfirmasi, penawaran terbuka, serta rasio konversi dan pembatalan dari semua dokumen penjualan." />
+    <PageHeader title="Sales Reporting" subtitle="Confirmed order value, open quotations, and the conversion and cancellation rates across all sales documents." />
 
     <v-alert v-if="salesStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ salesStore.error }}</v-alert>
 
     <LoadingState v-if="salesStore.isLoading && !metrics" :rows="2" :columns="4" />
 
     <template v-else-if="metrics">
-      <section class="wp-card mb-6" aria-label="Ringkasan">
+      <section class="wp-card mb-6" aria-label="Overview">
         <dl class="wp-facts">
           <div>
-            <dt>Omzet pesanan dikonfirmasi</dt>
+            <dt>Confirmed order revenue</dt>
             <dd>{{ formatIdr(metrics.totalConfirmedAmount) }}</dd>
-            <dd class="wp-muted">{{ metrics.totalConfirmedOrders }} pesanan</dd>
+            <dd class="wp-muted">{{ metrics.totalConfirmedOrders }} orders</dd>
           </div>
           <div>
-            <dt>Nilai penawaran terkirim</dt>
+            <dt>Sent quotation value</dt>
             <dd>{{ formatIdr(metrics.totalSentQuotationsAmount) }}</dd>
-            <dd class="wp-muted">{{ metrics.totalSentQuotations }} penawaran menunggu konfirmasi</dd>
+            <dd class="wp-muted">{{ metrics.totalSentQuotations }} quotations awaiting confirmation</dd>
           </div>
           <div>
-            <dt>Tingkat konversi</dt>
+            <dt>Conversion rate</dt>
             <dd>{{ conversionRate }}%</dd>
-            <dd class="wp-muted">Pesanan dikonfirmasi dibanding semua draf, penawaran terkirim, dan pesanan</dd>
+            <dd class="wp-muted">Confirmed orders compared with all drafts, sent quotations and orders</dd>
           </div>
           <div>
-            <dt>Tingkat pembatalan</dt>
+            <dt>Cancellation rate</dt>
             <dd>{{ cancellationRate }}%</dd>
-            <dd class="wp-muted">{{ metrics.totalCancelledOrders }} dokumen dibatalkan</dd>
+            <dd class="wp-muted">{{ metrics.totalCancelledOrders }} documents cancelled</dd>
           </div>
         </dl>
       </section>
 
-      <h2 class="wp-section-title">Transaksi terbaru</h2>
+      <h2 class="wp-section-title">Recent transactions</h2>
       <DataTable
         :columns="columns"
         :rows="metrics.recentOrders"
         hide-pagination
         empty-icon="mdi-chart-box-outline"
-        empty-title="Belum ada transaksi"
-        empty-description="Transaksi penjualan muncul di sini setelah penawaran dibuat."
+        empty-title="No transactions yet"
+        empty-description="Sales transactions appear here once a quotation is created."
         @row-click="openOrderDetail"
       >
         <template #cell:documentNumber="{ value }"><span class="wp-code">{{ value }}</span></template>

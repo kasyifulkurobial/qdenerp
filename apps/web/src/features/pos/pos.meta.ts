@@ -11,28 +11,28 @@ const WARNING = { color: 'var(--erp-status-warning)', bg: 'var(--erp-status-warn
 const ERROR = { color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
 
 export const ORDER_STATUS_META: Record<PosOrderStatus, Tone> = {
-  DRAFT: { label: 'Menunggu verifikasi', ...WARNING },
-  COMPLETED: { label: 'Selesai', ...SUCCESS },
-  CANCELLED: { label: 'Dibatalkan', ...NEUTRAL },
-  PARTIALLY_REFUNDED: { label: 'Diretur sebagian', ...INFO },
-  REFUNDED: { label: 'Diretur penuh', ...ERROR },
+  DRAFT: { label: 'Awaiting confirmation', ...WARNING },
+  COMPLETED: { label: 'Completed', ...SUCCESS },
+  CANCELLED: { label: 'Cancelled', ...NEUTRAL },
+  PARTIALLY_REFUNDED: { label: 'Partially refunded', ...INFO },
+  REFUNDED: { label: 'Refunded', ...ERROR },
 };
 
 export const SESSION_STATUS_META: Record<PosSessionStatus, Tone> = {
-  OPEN: { label: 'Dibuka', ...SUCCESS },
-  CLOSING: { label: 'Sedang ditutup', ...WARNING },
-  CLOSED: { label: 'Ditutup', ...NEUTRAL },
+  OPEN: { label: 'Open', ...SUCCESS },
+  CLOSING: { label: 'Closing', ...WARNING },
+  CLOSED: { label: 'Closed', ...NEUTRAL },
 };
 
 export const VERIFICATION_META: Record<PosPaymentVerification, Tone> = {
-  PENDING: { label: 'Belum dikonfirmasi', ...WARNING },
-  VERIFIED: { label: 'Dikonfirmasi', ...SUCCESS },
+  PENDING: { label: 'Not confirmed', ...WARNING },
+  VERIFIED: { label: 'Confirmed', ...SUCCESS },
 };
 
 export const METHOD_TYPE_LABELS: Record<PosPaymentType, string> = {
-  CASH: 'Tunai',
-  BANK_TRANSFER: 'Transfer bank (konfirmasi manual)',
-  QRIS: 'QRIS (konfirmasi manual)',
+  CASH: 'Cash',
+  BANK_TRANSFER: 'Bank transfer (manual confirmation)',
+  QRIS: 'QRIS (manual confirmation)',
 };
 
 export const METHOD_ICONS: Record<PosPaymentType, string> = {
@@ -44,7 +44,7 @@ export const METHOD_ICONS: Record<PosPaymentType, string> = {
 /** Store-local date and time (WIB), matching the server's business day. */
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return '—';
-  return new Date(value).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return new Date(value).toLocaleString('en-GB', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 export function formatQty(value: string | number | null | undefined): string {

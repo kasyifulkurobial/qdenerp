@@ -96,6 +96,7 @@ export interface PriceListItemDto {
   productName: string | null;
   templateId: string | null;
   templateName: string | null;
+  minQuantity?: number | string | null;
   fixedPrice: string | null;
   discountPercent: string | null;
 }
@@ -123,7 +124,7 @@ export interface PriceListPayload {
   endDate?: string | null;
   isActive: boolean;
   version?: number;
-  items: Array<{ productId?: string | null; templateId?: string | null; fixedPrice?: number | null; discountPercent?: number | null }>;
+  items: Array<{ productId?: string | null; templateId?: string | null; minQuantity?: number | null; fixedPrice?: number | null; discountPercent?: number | null }>;
 }
 
 export interface ResolvedPriceDto {

@@ -8,11 +8,13 @@ import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useRequest } from '@/composables/useRequest';
 import { useInventoryLookups } from '@/features/inventory/composables/useInventoryLookups';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { OPERATION_TYPE_META, formatDate, formatQty } from '@/features/inventory/inventory.meta';
 
 const route = useRoute();
 const router = useRouter();
 const nav = useInventoryNavigation();
+const { openProduct } = useMasterDataNavigation();
 const lookups = useInventoryLookups();
 
 const q = (key: string) => (route.query[key] as string) || null;
@@ -42,13 +44,13 @@ onMounted(() => lookups.load());
 watch([productId, locationId, warehouseId, operationId, dateFrom, dateTo], () => (page.value = 1));
 watch([productId, locationId, warehouseId, operationId, dateFrom, dateTo, page, limit], () => list.run(), { immediate: true });
 
-const productItems = computed(() => [{ value: null, title: 'Semua produk' }, ...lookups.productOptions.value]);
+const productItems = computed(() => [{ value: null, title: 'All products' }, ...lookups.productOptions.value]);
 const locationItems = computed(() => [
-  { value: null, title: 'Semua lokasi' },
+  { value: null, title: 'All locations' },
   ...lookups.locations.value.map((l) => ({ value: l.id, title: `${l.code} — ${l.name}` })),
 ]);
 const warehouseItems = computed(() => [
-  { value: null, title: 'Semua gudang' },
+  { value: null, title: 'All warehouses' },
   ...lookups.warehouses.value.map((w) => ({ value: w.id, title: `${w.code} — ${w.name}` })),
 ]);
 
@@ -58,13 +60,13 @@ function clearOperation() {
 }
 
 const columns: DataTableColumn[] = [
-  { key: 'effectiveAt', label: 'Waktu', width: '160px' },
-  { key: 'operationNumber', label: 'Dokumen', width: '170px' },
-  { key: 'productName', label: 'Produk' },
-  { key: 'sourceLocationCode', label: 'Dari', width: '170px' },
-  { key: 'destinationLocationCode', label: 'Ke', width: '170px' },
-  { key: 'quantity', label: 'Kuantitas', width: '130px' },
-  { key: 'baseQuantity', label: 'Satuan dasar', width: '140px' },
+  { key: 'effectiveAt', label: 'Date', width: '160px' },
+  { key: 'operationNumber', label: 'Document', width: '170px' },
+  { key: 'productName', label: 'Product' },
+  { key: 'sourceLocationCode', label: 'From', width: '170px' },
+  { key: 'destinationLocationCode', label: 'To', width: '170px' },
+  { key: 'quantity', label: 'Quantity', width: '130px' },
+  { key: 'baseQuantity', label: 'Base unit', width: '140px' },
 ];
 
 const openOperation = (m: StockMovementDto) => nav.openOperation({ id: m.operationId, documentNumber: m.operationNumber, type: m.operationType });
@@ -72,19 +74,19 @@ const openOperation = (m: StockMovementDto) => nav.openOperation({ id: m.operati
 
 <template>
   <div class="inv-page pa-4 pa-md-6">
-    <PageHeader title="Mutasi Stok" subtitle="Buku besar stok yang tidak dapat diubah. Koreksi dilakukan melalui penyesuaian atau transfer baru." />
+    <PageHeader title="Stock Moves" subtitle="The stock ledger cannot be changed. Corrections are made with a new adjustment or transfer." />
 
-    <section class="filters mb-4" aria-label="Filter mutasi">
-      <v-autocomplete v-model="productId" :items="productItems" label="Produk" density="compact" variant="outlined" hide-details @update:search="lookups.searchProducts" />
-      <v-select v-model="warehouseId" :items="warehouseItems" label="Gudang" density="compact" variant="outlined" hide-details />
-      <v-autocomplete v-model="locationId" :items="locationItems" label="Lokasi" density="compact" variant="outlined" hide-details />
-      <v-text-field v-model="dateFrom" type="date" label="Dari tanggal" density="compact" variant="outlined" hide-details />
-      <v-text-field v-model="dateTo" type="date" label="Sampai tanggal" density="compact" variant="outlined" hide-details />
+    <section class="filters mb-4" aria-label="Stock move filters">
+      <v-autocomplete v-model="productId" :items="productItems" label="Product" density="compact" variant="outlined" hide-details @update:search="lookups.searchProducts" />
+      <v-select v-model="warehouseId" :items="warehouseItems" label="Warehouse" density="compact" variant="outlined" hide-details />
+      <v-autocomplete v-model="locationId" :items="locationItems" label="Location" density="compact" variant="outlined" hide-details />
+      <v-text-field v-model="dateFrom" type="date" label="From date" density="compact" variant="outlined" hide-details />
+      <v-text-field v-model="dateTo" type="date" label="To date" density="compact" variant="outlined" hide-details />
     </section>
     <div v-if="operationId" class="link-filter mb-3">
       <v-icon icon="mdi-link-variant" size="16" />
-      <span>Hanya mutasi dari satu dokumen operasi</span>
-      <button type="button" class="link-clear" @click="clearOperation">Hapus filter</button>
+      <span>Showing the moves of one stock operation only</span>
+      <button type="button" class="link-clear" @click="clearOperation">Clear filter</button>
     </div>
 
     <v-alert v-if="list.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ list.error.value }}</v-alert>
@@ -97,8 +99,8 @@ const openOperation = (m: StockMovementDto) => nav.openOperation({ id: m.operati
       :page="page"
       :limit="limit"
       empty-icon="mdi-history"
-      empty-title="Tidak ada mutasi stok"
-      empty-description="Ubah filter atau validasi operasi stok untuk mencatat mutasi."
+      empty-title="No stock moves"
+      empty-description="Change the filters, or validate a stock operation to record moves."
       @update:page="page = $event"
       @update:limit="limit = $event"
       @row-click="openOperation"
@@ -111,7 +113,16 @@ const openOperation = (m: StockMovementDto) => nav.openOperation({ id: m.operati
         </span>
       </template>
       <template #cell:productName="{ item }">
-        {{ item.productName }} <span v-if="item.productSku" class="muted">{{ item.productSku }}</span>
+        <button
+          v-if="item.productId"
+          type="button"
+          class="link-btn"
+          @click.stop="openProduct(item.productId, item.productName)"
+        >
+          {{ item.productName }}
+        </button>
+        <span v-else>{{ item.productName }}</span>
+        <span v-if="item.productSku" class="muted ml-1">{{ item.productSku }}</span>
       </template>
       <template #cell:sourceLocationCode="{ item }"><span class="loc">{{ item.sourceLocationCode }}</span></template>
       <template #cell:destinationLocationCode="{ item }"><span class="loc">{{ item.destinationLocationCode }}</span></template>

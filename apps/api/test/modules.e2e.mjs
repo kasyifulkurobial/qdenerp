@@ -82,7 +82,7 @@ test('Nusa ERP Core — Module Registry & Installation Engine E2E Suite', async 
 
     assert.equal(res.status, 403, 'Must return 403 Forbidden for un-entitled edition');
     const data = await res.json();
-    assert.match(data.message, /memerlukan edisi Enterprise/i);
+    assert.match(data.message, /requires the Enterprise edition/i);
   });
 
   await t.test('6. Admin installs Purchase module successfully', async () => {
@@ -94,7 +94,7 @@ test('Nusa ERP Core — Module Registry & Installation Engine E2E Suite', async 
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.success, true);
-    assert.match(data.message, /berhasil dipasang/i);
+    assert.match(data.message, /(was|were) installed/i);
   });
 
   await t.test('7. Installation is idempotent (re-installing does not error or duplicate)', async () => {
@@ -106,7 +106,7 @@ test('Nusa ERP Core — Module Registry & Installation Engine E2E Suite', async 
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.success, true);
-    assert.match(data.message, /sudah terpasang/i);
+    assert.match(data.message, /already installed/i);
   });
 
   await t.test('8. Reverse dependency protection: Reject disabling Contacts while Sales/Purchase active', async () => {
@@ -117,7 +117,7 @@ test('Nusa ERP Core — Module Registry & Installation Engine E2E Suite', async 
 
     assert.equal(res.status, 400, 'Must return 400 Bad Request when reverse dependencies exist');
     const data = await res.json();
-    assert.match(data.message, /digunakan oleh modul aktif/i);
+    assert.match(data.message, /active modules use it/i);
   });
 
   await t.test('9. Safely disable leaf module (Purchase)', async () => {
@@ -129,7 +129,7 @@ test('Nusa ERP Core — Module Registry & Installation Engine E2E Suite', async 
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.success, true);
-    assert.match(data.message, /berhasil dinonaktifkan/i);
+    assert.match(data.message, /was disabled/i);
 
     // Verify status in catalog
     const catRes = await fetch(`${BASE_URL}/modules`, {
@@ -149,7 +149,7 @@ test('Nusa ERP Core — Module Registry & Installation Engine E2E Suite', async 
     assert.equal(res.status, 200);
     const data = await res.json();
     assert.equal(data.success, true);
-    assert.match(data.message, /berhasil diaktifkan/i);
+    assert.match(data.message, /was enabled again/i);
 
     // Verify status in catalog
     const catRes = await fetch(`${BASE_URL}/modules`, {

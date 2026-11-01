@@ -4,7 +4,8 @@ import { useRoute, useRouter } from 'vue-router';
 import type { CompanyUserDto, ContactListItemDto, ProjectDetailDto, ProjectStatus } from '@nusa-erp/core-manifest';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
-import { useTabNavigation } from '@/composables/useTabNavigation';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
+import { useTabBack, useTabNavigation } from '@/composables/useTabNavigation';
 import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 import { contactsApiService } from '@/features/contacts/contacts.service';
 import { projectsApi } from '@/features/projects/projects.service';
@@ -15,6 +16,7 @@ const route = useRoute();
 const router = useRouter();
 const registry = useModuleRegistryStore();
 const open = useTabNavigation('service-projects');
+const tabBack = useTabBack();
 const id = computed(() => route.params.id as string | undefined);
 const existing = ref<ProjectDetailDto | null>(null);
 const customers = ref<ContactListItemDto[]>([]);
@@ -57,7 +59,7 @@ onMounted(async () => {
       if (p.salesOrderId && !salesOrders.value.some((s) => s.id === p.salesOrderId)) salesOrders.value.push({ id: p.salesOrderId, documentNumber: p.salesOrderNumber ?? '', customerId: p.customerId });
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat data formulir';
+    error.value = err instanceof Error ? err.message : 'The form data could not be loaded';
   } finally {
     loading.value = false;
   }
@@ -68,7 +70,7 @@ const soOptions = computed(() => salesOrders.value.filter((s) => s.customerId ==
 async function save() {
   error.value = null;
   if (!customerId.value || title.value.trim().length < 3) {
-    error.value = 'Pilih pelanggan dan isi judul (min. 3 karakter)';
+    error.value = 'Select a customer and enter a title (at least 3 characters)';
     return;
   }
   saving.value = true;
@@ -87,7 +89,7 @@ async function save() {
     const p = existing.value ? await projectsApi.updateProject(existing.value.id, payload) : await projectsApi.createProject(payload);
     open(`/projects/${p.id}`, p.title, 'mdi-briefcase-outline', 'project', p.id);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menyimpan proyek';
+    error.value = err instanceof Error ? err.message : 'The project could not be saved';
   } finally {
     saving.value = false;
   }
@@ -96,10 +98,10 @@ async function save() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader :title="existing ? `Edit ${existing.number}` : 'Proyek Baru'" subtitle="Penanggung jawab harus pengguna perusahaan ini. Pesanan penjualan yang ditautkan harus milik pelanggan yang sama.">
+    <PageHeader :title="existing ? `Edit ${existing.number}` : 'New project'" subtitle="The responsible person must be a user of this company. A linked sales order must belong to the same customer.">
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="existing ? open(`/projects/${existing.id}`, existing.title, 'mdi-briefcase-outline', 'project', existing.id) : router.push('/projects')">Batal</v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading" @click="save">Simpan</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="saving" @click="tabBack(() => (existing ? open(`/projects/${existing.id}`, existing.title, 'mdi-briefcase-outline', 'project', existing.id) : router.push('/projects')))">Discard</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading" @click="save">Save</v-btn>
       </template>
     </PageHeader>
     <LoadingState v-if="loading" :rows="3" :columns="3" />
@@ -107,15 +109,15 @@ async function save() {
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
       <section class="wp-card">
         <div class="wp-form-grid">
-          <v-autocomplete v-model="customerId" :items="customers.map((c) => ({ value: c.id, title: c.name }))" label="Pelanggan *" density="comfortable" variant="outlined" @update:model-value="salesOrderId = null" />
-          <v-text-field v-model="title" label="Judul *" density="comfortable" variant="outlined" maxlength="200" />
+          <v-autocomplete v-model="customerId" :items="customers.map((c) => ({ value: c.id, title: c.name }))" label="Customer *" density="comfortable" variant="outlined" @update:model-value="salesOrderId = null" />
+          <v-text-field v-model="title" label="Title *" density="comfortable" variant="outlined" maxlength="200" />
           <v-select v-model="status" :items="(Object.keys(PROJECT_STATUS) as ProjectStatus[]).map((s) => ({ value: s, title: PROJECT_STATUS[s].label }))" label="Status" density="comfortable" variant="outlined" />
-          <v-select v-model="ownerId" :items="users.map((u) => ({ value: u.id, title: u.fullName }))" label="Penanggung jawab" clearable density="comfortable" variant="outlined" />
-          <v-text-field v-model="startDate" type="date" label="Mulai" density="comfortable" variant="outlined" />
-          <v-text-field v-model="dueDate" type="date" label="Tenggat" density="comfortable" variant="outlined" />
-          <v-select v-if="registry.isModuleInstalled('sales')" v-model="salesOrderId" :items="soOptions" label="Pesanan penjualan terkait" clearable no-data-text="Tidak ada pesanan untuk pelanggan ini" density="comfortable" variant="outlined" />
+          <v-select v-model="ownerId" :items="users.map((u) => ({ value: u.id, title: u.fullName }))" label="Responsible" clearable density="comfortable" variant="outlined" />
+          <AppDatePicker v-model="startDate" label="Start date" />
+          <AppDatePicker v-model="dueDate" label="Due date" />
+          <v-select v-if="registry.isModuleInstalled('sales')" v-model="salesOrderId" :items="soOptions" label="Linked sales order" clearable no-data-text="No orders for this customer" density="comfortable" variant="outlined" />
         </div>
-        <v-textarea v-model="description" label="Deskripsi" rows="3" auto-grow density="comfortable" variant="outlined" maxlength="5000" />
+        <v-textarea v-model="description" label="Description" rows="3" auto-grow density="comfortable" variant="outlined" maxlength="5000" />
       </section>
     </template>
   </div>

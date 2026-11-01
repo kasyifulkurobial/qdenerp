@@ -1,17 +1,15 @@
 <script setup lang="ts">
 import { onMounted, computed } from 'vue';
-import { useRouter } from 'vue-router';
 import { usePurchaseStore } from '@/stores/purchase';
-import { useWorkspaceStore } from '@/stores/workspace';
 import { useAuthStore } from '@/stores/auth';
+import { useTabNavigation } from '@/composables/useTabNavigation';
 import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import type { PurchaseOrderListItemDto, PurchaseOrderStatus } from '@nusa-erp/core-manifest';
 
-const router = useRouter();
 const purchaseStore = usePurchaseStore();
-const workspaceStore = useWorkspaceStore();
+const open = useTabNavigation('purchase');
 
 onMounted(async () => {
   await purchaseStore.fetchKpis();
@@ -23,18 +21,18 @@ const canCreate = computed(() => authStore.hasPermission('purchase.create'));
 const canManagePrices = computed(() => authStore.hasPermission('purchase.pricelists.manage'));
 
 const columns: DataTableColumn[] = [
-  { key: 'documentNumber', label: 'Nomor', width: '160px' },
+  { key: 'documentNumber', label: 'Number', width: '160px' },
   { key: 'vendorName', label: 'Vendor' },
-  { key: 'orderDate', label: 'Tanggal', width: '130px' },
+  { key: 'orderDate', label: 'Date', width: '130px' },
   { key: 'status', label: 'Status', width: '150px' },
   { key: 'totalAmount', label: 'Total', width: '160px' },
 ];
 
 const STATUS_LABELS: Record<PurchaseOrderStatus, string> = {
-  DRAFT: 'Draf RFQ',
-  RFQ_SENT: 'RFQ terkirim',
-  CONFIRMED: 'Pesanan pembelian',
-  CANCELLED: 'Dibatalkan',
+  DRAFT: 'Draft RFQ',
+  RFQ_SENT: 'RFQ sent',
+  CONFIRMED: 'Purchase order',
+  CANCELLED: 'Cancelled',
 };
 
 function formatIdr(amount: string | number | undefined | null): string {
@@ -48,7 +46,7 @@ function formatIdr(amount: string | number | undefined | null): string {
 
 function formatDate(dateStr: string | undefined | null): string {
   if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleDateString('id-ID', {
+  return new Date(dateStr).toLocaleDateString('en-GB', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -56,74 +54,33 @@ function formatDate(dateStr: string | undefined | null): string {
 }
 
 function openOrderDetail(order: PurchaseOrderListItemDto) {
-  workspaceStore.openTab({
-    moduleId: 'purchase',
-    viewId: 'order-detail',
-    recordId: order.id,
-    title: order.documentNumber,
-    icon: 'mdi-file-document-outline',
-    path: `/purchase/orders/${order.id}`,
-    closable: true,
-  });
-  router.push(`/purchase/orders/${order.id}`);
+  open(`/purchase/orders/${order.id}`, order.documentNumber, 'mdi-file-document-outline', 'order-detail', order.id);
 }
 
 function navigateToRfqs() {
-  workspaceStore.openTab({
-    moduleId: 'purchase',
-    viewId: 'rfqs',
-    title: 'Permintaan Penawaran (RFQ)',
-    icon: 'mdi-file-document-edit-outline',
-    path: '/purchase/rfqs',
-    closable: true,
-  });
-  router.push('/purchase/rfqs');
+  open('/purchase/rfqs', 'Requests for Quotation', 'mdi-file-document-edit-outline', 'rfqs');
 }
 
 function navigateToOrders() {
-  workspaceStore.openTab({
-    moduleId: 'purchase',
-    viewId: 'orders',
-    title: 'Pesanan Pembelian (PO)',
-    icon: 'mdi-shopping-outline',
-    path: '/purchase/orders',
-    closable: true,
-  });
-  router.push('/purchase/orders');
+  open('/purchase/orders', 'Purchase Orders', 'mdi-shopping-outline', 'orders');
 }
 
 function navigateToPricelists() {
-  workspaceStore.openTab({
-    moduleId: 'purchase',
-    viewId: 'pricelists',
-    title: 'Daftar Harga Vendor',
-    icon: 'mdi-tag-multiple-outline',
-    path: '/purchase/pricelists',
-    closable: true,
-  });
-  router.push('/purchase/pricelists');
+  open('/purchase/pricelists', 'Vendor Pricelists', 'mdi-tag-multiple-outline', 'pricelists');
 }
 
 function createNewRfq() {
-  workspaceStore.openTab({
-    moduleId: 'purchase',
-    viewId: 'rfq-new',
-    title: 'RFQ Baru',
-    icon: 'mdi-plus-box',
-    path: '/purchase/orders/new',
-    closable: true,
-  });
-  router.push('/purchase/orders/new');
+  open('/purchase/orders/new', 'New RFQ', 'mdi-plus-box', 'order-new');
 }
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Ringkasan Pembelian" subtitle="Jumlah RFQ dan pesanan pembelian menurut status, serta dokumen yang terakhir diperbarui.">
+    <PageHeader title="Purchase overview" subtitle="RFQs and purchase orders by status, and the most recently updated documents.">
       <template #actions>
-        <v-btn v-if="canManagePrices" variant="text" color="primary" class="text-none" @click="navigateToPricelists">Daftar harga vendor</v-btn>
-        <v-btn variant="outlined" class="text-none" @click="navigateToOrders">Pesanan pembelian</v-btn>
-        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="createNewRfq">RFQ Baru</v-btn>
+        <v-btn v-if="canManagePrices" variant="text" color="primary" class="text-none" @click="navigateToPricelists">Vendor Pricelists</v-btn>
+        <v-btn variant="outlined" class="text-none" @click="navigateToOrders">Purchase Orders</v-btn>
+        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="createNewRfq">New RFQ</v-btn>
       </template>
     </PageHeader>
 
@@ -136,30 +93,30 @@ function createNewRfq() {
       <template v-else>
         <button type="button" class="wp-stat" @click="navigateToRfqs">
           <span class="wp-stat-value">{{ kpis.draftCount }}</span>
-          <span class="wp-stat-label">Draf RFQ</span>
-          <span class="wp-stat-hint">Belum dikirim ke vendor</span>
+          <span class="wp-stat-label">Draft RFQs</span>
+          <span class="wp-stat-hint">Not sent to the vendor yet</span>
         </button>
         <button type="button" class="wp-stat" @click="navigateToRfqs">
           <span class="wp-stat-value">{{ kpis.rfqSentCount }}</span>
-          <span class="wp-stat-label">RFQ terkirim</span>
-          <span class="wp-stat-hint">Menunggu penawaran vendor</span>
+          <span class="wp-stat-label">RFQs sent</span>
+          <span class="wp-stat-hint">Waiting for the vendor quotation</span>
         </button>
         <button type="button" class="wp-stat" @click="navigateToOrders">
           <span class="wp-stat-value">{{ kpis.confirmedCount }}</span>
-          <span class="wp-stat-label">Pesanan dikonfirmasi</span>
-          <span class="wp-stat-hint">Pesanan pembelian resmi</span>
+          <span class="wp-stat-label">Confirmed orders</span>
+          <span class="wp-stat-hint">Binding purchase orders</span>
         </button>
         <div class="wp-stat static">
           <span class="wp-stat-value">{{ formatIdr(kpis.totalConfirmedAmount) }}</span>
-          <span class="wp-stat-label">Nilai pesanan dikonfirmasi</span>
-          <span class="wp-stat-hint">Jumlah total pesanan pembelian</span>
+          <span class="wp-stat-label">Confirmed order value</span>
+          <span class="wp-stat-hint">Total of all purchase orders</span>
         </div>
       </template>
     </div>
 
     <div class="section-head">
-      <h2 class="wp-section-title mb-0">Dokumen terbaru</h2>
-      <v-btn variant="text" color="primary" size="small" class="text-none" @click="navigateToOrders">Semua pesanan</v-btn>
+      <h2 class="wp-section-title mb-0">Recent documents</h2>
+      <v-btn variant="text" color="primary" size="small" class="text-none" @click="navigateToOrders">All orders</v-btn>
     </div>
     <DataTable
       :columns="columns"
@@ -167,8 +124,8 @@ function createNewRfq() {
       :loading="purchaseStore.isLoading"
       hide-pagination
       empty-icon="mdi-cart-outline"
-      empty-title="Belum ada dokumen pembelian"
-      empty-description="RFQ dan pesanan pembelian yang dibuat akan muncul di sini."
+      empty-title="No purchase documents yet"
+      empty-description="RFQs and purchase orders you create appear here."
       @row-click="openOrderDetail"
     >
       <template #cell:documentNumber="{ value }"><span class="wp-code">{{ value }}</span></template>

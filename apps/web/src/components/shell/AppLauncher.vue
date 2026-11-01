@@ -6,9 +6,11 @@ import { useAuthStore } from '@/stores/auth';
 import { useLicenseStore } from '@/stores/license';
 import { useModuleRegistryStore, type LegacyModuleMetadata } from '@/stores/moduleRegistry';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useMenuSearch, type MenuEntry } from '@/composables/useMenuSearch';
 
 /**
- * App Launcher: every module in one compact, grouped list. Type to filter, arrow keys to move, Enter to open.
+ * App Launcher: every module in one compact, grouped list. Typing also searches the menus of every installed app
+ * ("warehouse" → Inventory / Warehouses); arrow keys move, Enter opens.
  * Modules that are not installed or not licensed are listed with their state and lead to the Apps Catalog.
  */
 const appStore = useAppStore();
@@ -17,6 +19,7 @@ const workspace = useWorkspaceStore();
 const auth = useAuthStore();
 const license = useLicenseStore();
 const router = useRouter();
+const menus = useMenuSearch();
 
 const query = ref('');
 const selected = ref(0);
@@ -24,12 +27,12 @@ const search = ref<{ focus: () => void } | null>(null);
 const listEl = ref<HTMLElement | null>(null);
 
 const GROUPS: Array<{ key: string; label: string }> = [
-  { key: 'core', label: 'Data utama' },
-  { key: 'sales', label: 'Penjualan & CRM' },
-  { key: 'supply_chain', label: 'Pengadaan & persediaan' },
-  { key: 'operations', label: 'Operasional & aplikasi usaha' },
-  { key: 'finance', label: 'Keuangan' },
-  { key: 'system', label: 'Sistem & analitik' },
+  { key: 'core', label: 'Master data' },
+  { key: 'sales', label: 'Sales & CRM' },
+  { key: 'supply_chain', label: 'Purchasing & inventory' },
+  { key: 'operations', label: 'Operations & business apps' },
+  { key: 'finance', label: 'Finance' },
+  { key: 'system', label: 'System & analytics' },
 ];
 
 watch(
@@ -51,7 +54,7 @@ function stateOf(mod: LegacyModuleMetadata): State {
   if (mod.isInstalled) return mod.edition === 'enterprise' && !license.hasModule(mod.id) ? 'locked' : 'installed';
   return mod.edition === 'enterprise' && !license.hasModule(mod.id) ? 'locked' : 'available';
 }
-const STATE_LABEL: Record<State, string> = { active: 'Sedang dibuka', installed: '', available: 'Belum dipasang', locked: 'Perlu lisensi Enterprise' };
+const STATE_LABEL: Record<State, string> = { active: 'Open now', installed: '', available: 'Not installed', locked: 'Requires an Enterprise license' };
 
 const filtered = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -63,11 +66,19 @@ const grouped = computed(() => {
   const order = (m: LegacyModuleMetadata) => (m.isInstalled ? 0 : 1);
   const groups = GROUPS.map((g) => ({ ...g, items: filtered.value.filter((m) => m.category === g.key) }));
   const rest = filtered.value.filter((m) => !GROUPS.some((g) => g.key === m.category));
-  if (rest.length) groups.push({ key: 'other', label: 'Lainnya', items: rest });
+  if (rest.length) groups.push({ key: 'other', label: 'Other', items: rest });
   return groups.filter((g) => g.items.length).map((g) => ({ ...g, items: [...g.items].sort((a, b) => order(a) - order(b)) }));
 });
+/** Menu matches come first while typing; selection runs over menus, then apps. */
+const menuMatches = computed<MenuEntry[]>(() => menus.search(query.value));
 const flat = computed(() => grouped.value.flatMap((g) => g.items));
+const total = computed(() => menuMatches.value.length + flat.value.length);
 watch(query, () => (selected.value = 0));
+
+function openMenu(entry: MenuEntry) {
+  appStore.closeAppLauncher();
+  menus.open(entry);
+}
 
 function launch(mod: LegacyModuleMetadata) {
   const state = stateOf(mod);
@@ -89,14 +100,15 @@ function launch(mod: LegacyModuleMetadata) {
     title: first?.label || mod.name,
     icon: first?.icon || mod.icon,
     path,
-  });
+  }, { root: true });
   router.push(path);
 }
 
 function onKey(e: KeyboardEvent) {
-  const n = flat.value.length;
+  const n = total.value;
   if (!n) return;
-  const columns = window.matchMedia('(min-width: 720px)').matches ? 2 : 1;
+  // Menu results are a single column; apps may be two
+  const columns = selected.value >= menuMatches.value.length && window.matchMedia('(min-width: 720px)').matches ? 2 : 1;
   const move = (d: number) => {
     e.preventDefault();
     selected.value = (selected.value + d + n) % n;
@@ -108,10 +120,12 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === 'ArrowLeft' && columns > 1) move(-1);
   else if (e.key === 'Enter') {
     e.preventDefault();
-    launch(flat.value[selected.value]!);
+    const m = menuMatches.value[selected.value];
+    if (m) openMenu(m);
+    else launch(flat.value[selected.value - menuMatches.value.length]!);
   }
 }
-const indexOf = (mod: LegacyModuleMetadata) => flat.value.indexOf(mod);
+const indexOf = (mod: LegacyModuleMetadata) => menuMatches.value.length + flat.value.indexOf(mod);
 </script>
 
 <template>
@@ -121,19 +135,40 @@ const indexOf = (mod: LegacyModuleMetadata) => flat.value.indexOf(mod);
         <v-text-field
           ref="search"
           v-model="query"
-          placeholder="Cari aplikasi"
+          placeholder="Search apps and menus"
           prepend-inner-icon="mdi-magnify"
           density="compact"
           hide-details
           autocomplete="off"
-          aria-label="Cari aplikasi"
+          aria-label="Search apps and menus"
           aria-controls="launcher-list"
         />
-        <v-btn icon="mdi-close" variant="text" size="small" aria-label="Tutup App Launcher" @click="appStore.closeAppLauncher()" />
+        <v-btn icon="mdi-close" variant="text" size="small" aria-label="Close the app launcher" @click="appStore.closeAppLauncher()" />
       </div>
 
-      <div id="launcher-list" ref="listEl" class="launcher-body" role="listbox" aria-label="Aplikasi">
-        <p v-if="!flat.length" class="empty">Tidak ada aplikasi yang cocok dengan "{{ query }}".</p>
+      <div id="launcher-list" ref="listEl" class="launcher-body" role="listbox" aria-label="Apps and menus">
+        <p v-if="!total" class="empty">Nothing matches "{{ query }}".</p>
+        <section v-if="menuMatches.length" class="group">
+          <h3 class="group-title">Menus</h3>
+          <button
+            v-for="(m, i) in menuMatches"
+            :key="m.key"
+            type="button"
+            role="option"
+            class="app menu"
+            :class="{ selected: i === selected }"
+            :data-selected="i === selected"
+            :aria-selected="i === selected"
+            @click="openMenu(m)"
+            @mousemove="selected = i"
+          >
+            <span class="app-icon"><v-icon :icon="m.isHome ? m.module.icon : m.item.icon || m.module.icon" size="20" /></span>
+            <span class="app-text">
+              <span class="app-name">{{ m.isHome ? m.module.name : m.item.label }}</span>
+              <span class="app-summary">{{ m.isHome ? `${m.item.label} · app home` : m.breadcrumb }}</span>
+            </span>
+          </button>
+        </section>
         <section v-for="group in grouped" :key="group.key" class="group">
           <h3 class="group-title">{{ group.label }}</h3>
           <div class="grid">
@@ -152,7 +187,7 @@ const indexOf = (mod: LegacyModuleMetadata) => flat.value.indexOf(mod);
               <span class="app-icon"><v-icon :icon="mod.icon" size="20" /></span>
               <span class="app-text">
                 <span class="app-name">
-                  {{ mod.id === 'workspace' ? 'Beranda' : mod.name }}
+                  {{ mod.id === 'workspace' ? 'Home' : mod.name }}
                   <v-icon v-if="stateOf(mod) === 'locked'" icon="mdi-lock-outline" size="14" class="ml-1" />
                 </span>
                 <span class="app-summary">{{ STATE_LABEL[stateOf(mod)] || mod.summary }}</span>
@@ -163,9 +198,9 @@ const indexOf = (mod: LegacyModuleMetadata) => flat.value.indexOf(mod);
       </div>
 
       <div class="launcher-foot">
-        <span class="hint"><kbd>↑</kbd><kbd>↓</kbd> pilih, <kbd>Enter</kbd> buka</span>
+        <span class="hint"><kbd>↑</kbd><kbd>↓</kbd> select, <kbd>Enter</kbd> open</span>
         <v-btn v-if="auth.hasPermission('modules.read')" variant="text" size="small" color="primary" prepend-icon="mdi-apps" @click="appStore.closeAppLauncher(); router.push('/admin/apps')">
-          Kelola di Apps Catalog
+          Manage in Apps Catalog
         </v-btn>
       </div>
     </div>

@@ -5,8 +5,8 @@ import type { AccountDto, GeneralLedgerDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
-import PageHeader from '@/components/common/PageHeader.vue';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
@@ -39,7 +39,7 @@ async function load() {
     recent.value = l;
     workspace.updateTabTitle(`accounting:account:${a.id}`, `${a.code} ${a.name}`);
   } catch (err) {
-    loadError.value = err instanceof Error ? err.message : 'Gagal memuat akun';
+    loadError.value = err instanceof Error ? err.message : 'The account could not be loaded';
   } finally {
     loading.value = false;
   }
@@ -54,7 +54,7 @@ async function toggleArchive() {
     account.value = await accountingApi.updateAccount(account.value.id, { isActive: !account.value.isActive });
     archiveOpen.value = false;
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : 'Gagal mengubah status akun';
+    actionError.value = err instanceof Error ? err.message : 'The account status could not be changed';
     archiveOpen.value = false;
   } finally {
     busy.value = false;
@@ -68,7 +68,7 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
     {
       id: `ledger-${a.id}`,
       icon: 'mdi-book-open-page-variant-outline',
-      label: 'Buku Besar tahun ini',
+      label: 'Ledger this year',
       count: recent.value?.lines.total ?? null,
       module: 'accounting',
       permission: 'accounting.read',
@@ -76,53 +76,59 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
     },
   ];
 });
+
+const actions = computed<RecordAction[]>(() => {
+  const a = account.value;
+  if (!a || !canManage.value) return [];
+  const list: RecordAction[] = [{ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: () => nav.editAccount(a) }];
+  if (!a.role) {
+    list.push(
+      a.isActive
+        ? { id: 'archive', label: 'Archive', icon: 'mdi-archive-outline', danger: true, disabled: busy.value, onClick: () => (archiveOpen.value = true) }
+        : { id: 'restore', label: 'Restore', icon: 'mdi-archive-arrow-up-outline', loading: busy.value, onClick: toggleArchive },
+    );
+  }
+  return list;
+});
+
+const ARCHIVED_TONE = { label: 'Archived', color: 'var(--erp-text-secondary)', bg: 'var(--erp-disabled-bg)' };
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
     <LoadingState v-if="loading && !account" :rows="4" :columns="3" />
-    <EmptyState v-else-if="loadError && !account" icon="mdi-alert-circle-outline" title="Akun tidak dapat dimuat" :description="loadError" />
+    <EmptyState v-else-if="loadError && !account" icon="mdi-alert-circle-outline" title="The account could not be loaded" :description="loadError" />
 
     <template v-else-if="account">
-      <PageHeader :title="`${account.code} ${account.name}`" :subtitle="`${ACCOUNT_TYPE_LABELS[account.type]}${account.reportGroup ? `, ${GROUP_LABELS[account.reportGroup]}` : ''}`">
-        <template #actions>
-          <v-btn v-if="canManage" variant="outlined" color="primary" class="text-none" prepend-icon="mdi-pencil-outline" @click="nav.editAccount(account)">Ubah</v-btn>
-          <v-btn
-            v-if="canManage && !account.role"
-            variant="text"
-            :color="account.isActive ? 'error' : 'primary'"
-            class="text-none"
-            :prepend-icon="account.isActive ? 'mdi-archive-outline' : 'mdi-archive-arrow-up-outline'"
-            :disabled="busy"
-            @click="account.isActive ? (archiveOpen = true) : toggleArchive()"
-          >
-            {{ account.isActive ? 'Arsipkan' : 'Aktifkan kembali' }}
-          </v-btn>
-        </template>
-      </PageHeader>
+      <RecordHeader
+        :title="`${account.code} ${account.name}`"
+        :subtitle="`${ACCOUNT_TYPE_LABELS[account.type]}${account.reportGroup ? `, ${GROUP_LABELS[account.reportGroup]}` : ''}`"
+        :status="account.isActive ? null : ARCHIVED_TONE"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+      />
 
       <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">{{ actionError }}</v-alert>
-      <v-alert v-if="!account.isActive" type="warning" variant="tonal" density="compact" class="mb-4">Akun diarsipkan: tidak dapat dipilih pada jurnal baru. Riwayat jurnal tetap tersimpan.</v-alert>
+      <v-alert v-if="!account.isActive" type="warning" variant="tonal" density="compact" class="mb-4">This account is archived: it cannot be selected on new journal entries. Its history is kept.</v-alert>
 
       <section class="wp-card mb-4">
-        <RecordSmartButtons :items="smartButtons" />
-        <dl class="wp-facts mt-4">
-          <div><dt>Saldo (debit − kredit)</dt><dd>{{ formatIdr(account.balance) }}</dd></div>
-          <div><dt>Peran sistem</dt><dd>{{ account.role ? ROLE_LABELS[account.role] ?? account.role : '—' }}</dd></div>
-          <div><dt>Akun induk</dt><dd>{{ account.parentCode ?? '—' }}</dd></div>
-          <div><dt>Rekonsiliasi bank</dt><dd>{{ account.reconcilable ? 'Ya' : 'Tidak' }}</dd></div>
-          <div><dt>Jurnal manual</dt><dd>{{ account.isControlAccount ? 'Tidak boleh (akun kontrol dokumen)' : 'Boleh' }}</dd></div>
-          <div><dt>Status</dt><dd>{{ account.isActive ? 'Aktif' : 'Diarsipkan' }}</dd></div>
+        <dl class="wp-facts">
+          <div><dt>Balance (debit − credit)</dt><dd>{{ formatIdr(account.balance) }}</dd></div>
+          <div><dt>System role</dt><dd>{{ account.role ? ROLE_LABELS[account.role] ?? account.role : '—' }}</dd></div>
+          <div><dt>Parent account</dt><dd>{{ account.parentCode ?? '—' }}</dd></div>
+          <div><dt>Bank reconciliation</dt><dd>{{ account.reconcilable ? 'Yes' : 'No' }}</dd></div>
+          <div><dt>Journal entries</dt><dd>{{ account.isControlAccount ? 'Not allowed (document control account)' : 'Allowed' }}</dd></div>
+          <div><dt>Status</dt><dd>{{ account.isActive ? 'Active' : 'Archived' }}</dd></div>
         </dl>
       </section>
 
       <section class="wp-card">
-        <h2 class="wp-section-title">Mutasi tahun berjalan</h2>
-        <p v-if="!recent || recent.lines.items.length === 0" class="wp-hint">Belum ada jurnal yang diposting ke akun ini pada tahun berjalan.</p>
+        <h2 class="wp-section-title">Movements this year</h2>
+        <p v-if="!recent || recent.lines.items.length === 0" class="wp-hint">No journal entries were posted to this account this year.</p>
         <div v-else class="wp-table-scroll">
           <table class="wp-table">
             <thead>
-              <tr><th>Tanggal</th><th>Nomor</th><th>Keterangan</th><th class="wp-num">Debit</th><th class="wp-num">Kredit</th><th class="wp-num">Saldo berjalan</th></tr>
+              <tr><th>Date</th><th>Number</th><th>Label</th><th class="wp-num">Debit</th><th class="wp-num">Credit</th><th class="wp-num">Running balance</th></tr>
             </thead>
             <tbody>
               <tr v-for="l in recent.lines.items" :key="l.entryLineId">
@@ -137,16 +143,16 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
           </table>
         </div>
         <p v-if="recent && recent.lines.total > recent.lines.items.length" class="wp-hint mt-2">
-          Menampilkan {{ recent.lines.items.length }} dari {{ recent.lines.total }} baris.
-          <a href="#" class="link" @click.prevent="nav.openLedger(account.id, account.code, range)">Buka buku besar lengkap</a>
+          Showing {{ recent.lines.items.length }} of {{ recent.lines.total }} lines.
+          <a href="#" class="link" @click.prevent="nav.openLedger(account.id, account.code, range)">Open the full General Ledger</a>
         </p>
       </section>
 
       <ConfirmDialog
         v-model="archiveOpen"
-        title="Arsipkan akun?"
-        message="Akun yang diarsipkan tidak dapat dipilih pada jurnal baru. Jurnal yang sudah diposting tidak berubah dan tetap muncul di laporan."
-        confirm-text="Arsipkan"
+        title="Archive this account?"
+        message="An archived account cannot be selected on new journal entries. Posted entries do not change and still appear in reports."
+        confirm-text="Archive"
         color="error"
         icon="mdi-archive-outline"
         :loading="busy"

@@ -34,12 +34,12 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
 
   // Fallback core workspace navigation
   const workspaceNavigation: ContextualMenuItem[] = [
-    { id: 'workspace-home', label: 'Beranda', path: '/', icon: 'mdi-home-outline', order: 10 },
+    { id: 'workspace-home', label: 'Home', path: '/', icon: 'mdi-home-outline', order: 10 },
     { id: 'workspace-apps', label: 'Apps Catalog', path: '/admin/apps', icon: 'mdi-apps', order: 15, permissions: ['modules.read'] },
-    { id: 'workspace-users', label: 'Pengguna', path: '/admin/users', icon: 'mdi-account-group-outline', order: 20, permissions: ['users.read'] },
-    { id: 'workspace-companies', label: 'Entitas Bisnis', path: '/admin/companies', icon: 'mdi-domain', order: 30, permissions: ['companies.read'] },
-    { id: 'workspace-license', label: 'Lisensi', path: '/admin/license', icon: 'mdi-license', order: 35, permissions: ['licensing.read'] },
-    { id: 'workspace-health', label: 'Status Sistem', path: '/system/health', icon: 'mdi-heart-pulse', order: 40 },
+    { id: 'workspace-users', label: 'Users', path: '/admin/users', icon: 'mdi-account-group-outline', order: 20, permissions: ['users.read'] },
+    { id: 'workspace-companies', label: 'Companies', path: '/admin/companies', icon: 'mdi-domain', order: 30, permissions: ['companies.read'] },
+    { id: 'workspace-license', label: 'License', path: '/admin/license', icon: 'mdi-license', order: 35, permissions: ['licensing.read'] },
+    { id: 'workspace-health', label: 'System Status', path: '/system/health', icon: 'mdi-heart-pulse', order: 40 },
   ];
 
   // Hardcoded fallback modules if API is temporarily unavailable
@@ -48,7 +48,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
       id: 'workspace',
       name: 'Workspace',
       category: 'core',
-      summary: 'Beranda operasional, ringkasan lintas modul, dan konfigurasi sistem',
+      summary: 'Operational home, cross-module overview and system configuration',
       icon: 'mdi-view-dashboard-outline',
       isInstalled: true,
       edition: 'community',
@@ -59,109 +59,211 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
       id: 'contacts',
       name: 'Contacts',
       category: 'core',
-      summary: 'Direktori terpusat kontak pelanggan, rekan bisnis, dan vendor',
+      summary: 'Central directory of customers, business partners and vendors',
       icon: 'mdi-card-account-phone-outline',
       isInstalled: true,
       edition: 'community',
       defaultPath: '/contacts',
       navigation: [
-        { id: 'contacts-all', label: 'Semua Kontak', path: '/contacts', icon: 'mdi-account-multiple-outline', order: 10, permissions: ['contacts.read'] },
-        { id: 'contacts-customers', label: 'Pelanggan', path: '/contacts?filter=customer', icon: 'mdi-account-cash-outline', order: 20, permissions: ['contacts.read'] },
-        { id: 'contacts-vendors', label: 'Vendor', path: '/contacts?filter=vendor', icon: 'mdi-truck-outline', order: 30, permissions: ['contacts.read'] },
+        { id: 'contacts-all', label: 'All Contacts', path: '/contacts', icon: 'mdi-account-multiple-outline', order: 10, permissions: ['contacts.read'] },
+        { id: 'contacts-customers', label: 'Customers', path: '/contacts?filter=customer', icon: 'mdi-account-cash-outline', order: 20, permissions: ['contacts.read'] },
+        { id: 'contacts-vendors', label: 'Vendors', path: '/contacts?filter=vendor', icon: 'mdi-truck-outline', order: 30, permissions: ['contacts.read'] },
       ],
     },
     {
       id: 'products',
       name: 'Products',
       category: 'operations',
-      summary: 'Katalog master produk, kategori hierarkis, dan konversi satuan ukuran (UoM)',
+      summary: 'Product master catalog, hierarchical categories and unit of measure conversion',
       icon: 'mdi-package-variant-closed',
       isInstalled: true,
       edition: 'community',
       defaultPath: '/products',
       navigation: [
-        { id: 'products-all', label: 'Semua Produk', path: '/products', icon: 'mdi-package-variant-closed', order: 10, permissions: ['products.read'] },
-        { id: 'products-categories', label: 'Kategori Produk', path: '/products/categories', icon: 'mdi-shape-outline', order: 20, permissions: ['products.categories.manage'] },
-        { id: 'products-uom', label: 'Satuan Ukuran (UoM)', path: '/products/uom', icon: 'mdi-scale-balance', order: 30, permissions: ['products.uom.manage'] },
+        { id: 'products-all', label: 'All Products', path: '/products', icon: 'mdi-package-variant-closed', order: 10, permissions: ['products.read'] },
+        { id: 'products-categories', label: 'Product Categories', path: '/products/categories', icon: 'mdi-shape-outline', order: 20, permissions: ['products.categories.manage'] },
+        { id: 'products-uom', label: 'Units of Measure', path: '/products/uom', icon: 'mdi-scale-balance', order: 30, permissions: ['products.uom.manage'] },
       ],
     },
     {
       id: 'sales',
       name: 'Sales',
       category: 'sales',
-      summary: 'Manajemen penawaran harga, pesanan penjualan, dan faktur pelanggan',
+      summary: 'Quotations, sales orders and customer invoices',
       icon: 'mdi-cart-outline',
       isInstalled: true,
       edition: 'community',
       defaultPath: '/sales/overview',
       navigation: [
-        { id: 'sales-overview', label: 'Ringkasan', path: '/sales/overview', icon: 'mdi-view-dashboard-outline', order: 10, permissions: ['sales.read'] },
-        { id: 'sales-quotations', label: 'Penawaran', path: '/sales/quotations', icon: 'mdi-file-document-outline', order: 20, permissions: ['sales.read'] },
-        { id: 'sales-orders', label: 'Pesanan', path: '/sales/orders', icon: 'mdi-clipboard-list-outline', order: 30, permissions: ['sales.read'] },
-        { id: 'sales-customers', label: 'Pelanggan', path: '/sales/customers', icon: 'mdi-account-group-outline', order: 40, permissions: ['contacts.read'] },
-        { id: 'sales-reports', label: 'Laporan', path: '/sales/reports', icon: 'mdi-chart-box-outline', order: 50, permissions: ['sales.reports.read'] },
+        { id: 'sales-overview', label: 'Overview', path: '/sales/overview', icon: 'mdi-view-dashboard-outline', order: 10, permissions: ['sales.read'] },
+        {
+          id: 'sales-orders-group',
+          label: 'Orders',
+          icon: 'mdi-cart-outline',
+          path: '/sales/quotations',
+          order: 20,
+          permissions: ['sales.read'],
+          children: [
+            { id: 'sales-quotations', label: 'Quotations', path: '/sales/quotations', icon: 'mdi-file-document-outline', order: 10, permissions: ['sales.read'] },
+            { id: 'sales-orders', label: 'Sales Orders', path: '/sales/orders', icon: 'mdi-clipboard-list-outline', order: 20, permissions: ['sales.read'] },
+            { id: 'sales-customers', label: 'Customers', path: '/contacts?filter=customer', icon: 'mdi-account-group-outline', order: 30, permissions: ['contacts.read'] },
+          ],
+        },
+        { id: 'sales-to-invoice', label: 'To Invoice', path: '/sales/to-invoice', icon: 'mdi-receipt-text-outline', order: 30, permissions: ['sales.read'] },
+        {
+          id: 'sales-configuration-group',
+          label: 'Configuration',
+          icon: 'mdi-cog-outline',
+          path: '/sales/teams',
+          order: 40,
+          permissions: ['sales.manage'],
+          children: [
+            { id: 'sales-teams', label: 'Sales Teams', path: '/sales/teams', icon: 'mdi-account-group-outline', order: 10, permissions: ['sales.manage'] },
+            { id: 'sales-tags', label: 'Tags', path: '/sales/tags', icon: 'mdi-tag-multiple-outline', order: 20, permissions: ['sales.manage'] },
+            { id: 'sales-quotation-templates', label: 'Quotation Templates', path: '/sales/quotation-templates', icon: 'mdi-file-document-edit-outline', order: 25, permissions: ['sales.manage'] },
+            { id: 'sales-payment-terms', label: 'Payment Terms', path: '/invoicing/payment-terms', icon: 'mdi-calendar-clock-outline', order: 30, permissions: ['sales.manage'] },
+            { id: 'sales-activity-types', label: 'Activity Types', path: '/sales/activity-types', icon: 'mdi-format-list-checks', order: 35, permissions: ['sales.manage'] },
+          ],
+        },
+        { id: 'sales-activities', label: 'My Activities', path: '/crm/activities', icon: 'mdi-clock-check-outline', order: 45, permissions: ['sales.read'] },
+        { id: 'sales-reports', label: 'Reporting', path: '/sales/reports', icon: 'mdi-chart-box-outline', order: 50, permissions: ['sales.reports.read'] },
       ],
     },
     {
       id: 'crm',
       name: 'CRM',
       category: 'sales',
-      summary: 'Pipeline prospek bisnis, funnel penjualan, dan log interaksi klien',
+      summary: 'Lead pipeline, sales funnel and customer interaction log',
       icon: 'mdi-account-multiple-outline',
-      isInstalled: false,
+      isInstalled: true,
       edition: 'community',
       defaultPath: '/crm/overview',
       navigation: [
-        { id: 'crm-overview', label: 'Ringkasan', path: '/crm/overview', icon: 'mdi-view-dashboard-outline', order: 10 },
-        { id: 'crm-leads', label: 'Prospek', path: '/crm/leads', icon: 'mdi-account-filter-outline', order: 20 },
-        { id: 'crm-pipeline', label: 'Pipeline', path: '/crm/pipeline', icon: 'mdi-view-column-outline', order: 30 },
+        { id: 'crm-overview', label: 'Overview', path: '/crm/overview', icon: 'mdi-view-dashboard-outline', order: 10 },
+        {
+          id: 'crm-sales-group',
+          label: 'Sales',
+          icon: 'mdi-briefcase-outline',
+          path: '/crm/pipeline',
+          order: 20,
+          children: [
+            { id: 'crm-pipeline', label: 'Pipeline', path: '/crm/pipeline', icon: 'mdi-view-column-outline', order: 10 },
+            { id: 'crm-leads', label: 'Leads', path: '/crm/leads', icon: 'mdi-account-filter-outline', order: 20 },
+            { id: 'crm-opportunities', label: 'Opportunities', path: '/crm/opportunities', icon: 'mdi-handshake-outline', order: 30 },
+          ],
+        },
+        { id: 'crm-activities', label: 'My Activities', path: '/crm/activities', icon: 'mdi-clock-check-outline', order: 30 },
+        {
+          id: 'crm-configuration-group',
+          label: 'Configuration',
+          icon: 'mdi-cog-outline',
+          path: '/crm/teams',
+          order: 40,
+          children: [
+            { id: 'crm-teams', label: 'Sales Teams', path: '/crm/teams', icon: 'mdi-account-group-outline', order: 10 },
+            { id: 'crm-stages', label: 'Pipeline Stages', path: '/crm/stages', icon: 'mdi-reorder-horizontal', order: 20 },
+            { id: 'crm-tags', label: 'Tags', path: '/crm/tags', icon: 'mdi-tag-multiple-outline', order: 30 },
+            { id: 'crm-lost-reasons', label: 'Lost Reasons', path: '/crm/lost-reasons', icon: 'mdi-close-octagon-outline', order: 40 },
+            { id: 'crm-utm', label: 'UTM Campaigns', path: '/crm/utm', icon: 'mdi-bullhorn-outline', order: 50 },
+            { id: 'crm-activity-types', label: 'Activity Types', path: '/crm/activity-types', icon: 'mdi-format-list-checks', order: 60 },
+          ],
+        },
       ],
     },
     {
       id: 'purchase',
       name: 'Purchase',
       category: 'operations',
-      summary: 'Pengadaan barang operasional, purchase order vendor, daftar harga acuan, dan penawaran RFQ',
+      summary: 'Procurement, vendor purchase orders, reference pricelists and RFQs',
       icon: 'mdi-truck-outline',
       isInstalled: true,
       edition: 'community',
       defaultPath: '/purchase/overview',
       navigation: [
-        { id: 'purchase-overview', label: 'Ringkasan', path: '/purchase/overview', icon: 'mdi-view-dashboard-outline', order: 10, permissions: ['purchase.read'] },
-        { id: 'purchase-rfqs', label: 'Permintaan Penawaran (RFQ)', path: '/purchase/rfqs', icon: 'mdi-file-document-edit-outline', order: 20, permissions: ['purchase.read'] },
-        { id: 'purchase-orders', label: 'Pesanan Pembelian (PO)', path: '/purchase/orders', icon: 'mdi-clipboard-check-outline', order: 30, permissions: ['purchase.read'] },
-        { id: 'purchase-vendors', label: 'Vendor', path: '/contacts?filter=vendor', icon: 'mdi-domain', order: 40, permissions: ['contacts.read'] },
-        { id: 'purchase-pricelists', label: 'Daftar Harga Vendor', path: '/purchase/pricelists', icon: 'mdi-tag-multiple-outline', order: 50, permissions: ['purchase.read'] },
-        { id: 'purchase-comparison', label: 'Perbandingan Harga', path: '/purchase/comparison', icon: 'mdi-scale-balance', order: 60, permissions: ['purchase.read'] },
+        { id: 'purchase-overview', label: 'Overview', path: '/purchase/overview', icon: 'mdi-view-dashboard-outline', order: 10, permissions: ['purchase.read'] },
+        { id: 'purchase-rfqs', label: 'Requests for Quotation', path: '/purchase/rfqs', icon: 'mdi-file-document-edit-outline', order: 20, permissions: ['purchase.read'] },
+        { id: 'purchase-orders', label: 'Purchase Orders', path: '/purchase/orders', icon: 'mdi-clipboard-check-outline', order: 30, permissions: ['purchase.read'] },
+        { id: 'purchase-vendors', label: 'Vendors', path: '/contacts?filter=vendor', icon: 'mdi-domain', order: 40, permissions: ['contacts.read'] },
+        { id: 'purchase-pricelists', label: 'Vendor Pricelists', path: '/purchase/pricelists', icon: 'mdi-tag-multiple-outline', order: 50, permissions: ['purchase.read'] },
+        { id: 'purchase-comparison', label: 'Price Comparison', path: '/purchase/comparison', icon: 'mdi-scale-balance', order: 60, permissions: ['purchase.read'] },
       ],
     },
     {
       id: 'inventory',
       name: 'Inventory',
       category: 'operations',
-      summary: 'Gudang, lokasi stok, penerimaan, pengiriman, transfer internal, dan penyesuaian stok',
+      summary: 'Warehouses, locations, receipts, deliveries, internal transfers and inventory adjustments',
       icon: 'mdi-warehouse',
-      isInstalled: false,
+      isInstalled: true,
       edition: 'community',
       defaultPath: '/inventory/overview',
       navigation: [
-        { id: 'inventory-overview', label: 'Ringkasan', path: '/inventory/overview', icon: 'mdi-view-dashboard-outline', order: 10 },
-        { id: 'inventory-operations', label: 'Operasi', path: '/inventory/operations', icon: 'mdi-swap-horizontal', order: 20 },
-        { id: 'inventory-warehouses', label: 'Gudang', path: '/inventory/warehouses', icon: 'mdi-warehouse', order: 100 },
+        { id: 'inventory-overview', label: 'Overview', path: '/inventory/overview', icon: 'mdi-view-dashboard-outline', order: 10 },
+        {
+          id: 'inventory-operations-group',
+          label: 'Operations',
+          icon: 'mdi-swap-horizontal',
+          path: '/inventory/operations',
+          order: 20,
+          children: [
+            { id: 'inventory-operations', label: 'All Operations', path: '/inventory/operations', icon: 'mdi-swap-horizontal', order: 10 },
+            { id: 'inventory-receipts', label: 'Receipts', path: '/inventory/receipts', icon: 'mdi-tray-arrow-down', order: 20 },
+            { id: 'inventory-deliveries', label: 'Deliveries', path: '/inventory/deliveries', icon: 'mdi-truck-delivery-outline', order: 30 },
+            { id: 'inventory-transfers', label: 'Internal Transfers', path: '/inventory/transfers', icon: 'mdi-transfer', order: 40 },
+            { id: 'inventory-adjustments', label: 'Adjustments', path: '/inventory/adjustments', icon: 'mdi-scale-balance', order: 50 },
+          ],
+        },
+        { id: 'inventory-products', label: 'Stock on Hand', path: '/inventory/products', icon: 'mdi-package-variant-closed', order: 30 },
+        { id: 'inventory-movements', label: 'Stock Moves', path: '/inventory/movements', icon: 'mdi-history', order: 40 },
+        { id: 'inventory-lots', label: 'Lots & Serials', path: '/inventory/lots', icon: 'mdi-barcode-scan', order: 42 },
+        { id: 'inventory-replenishment', label: 'Replenishment', path: '/inventory/replenishment', icon: 'mdi-cart-arrow-down', order: 44 },
+        { id: 'inventory-reordering-rules', label: 'Reordering Rules', path: '/inventory/reordering-rules', icon: 'mdi-repeat', order: 46 },
+        { id: 'inventory-scraps', label: 'Scrap Orders', path: '/inventory/scraps', icon: 'mdi-delete-alert', order: 48 },
+        {
+          id: 'inventory-configuration-group',
+          label: 'Configuration',
+          icon: 'mdi-cog-outline',
+          path: '/inventory/warehouses',
+          order: 50,
+          children: [
+            { id: 'inventory-warehouses', label: 'Warehouses', path: '/inventory/warehouses', icon: 'mdi-warehouse', order: 10 },
+            { id: 'inventory-locations', label: 'Locations', path: '/inventory/locations', icon: 'mdi-map-marker-radius-outline', order: 20 },
+          ],
+        },
       ],
     },
     {
-      id: 'analytics',
-      name: 'Advanced Analytics',
-      category: 'system',
-      summary: 'Dasbor eksekutif penjualan terkonfirmasi dan proyeksi tren pendapatan',
-      icon: 'mdi-chart-areaspline',
-      isInstalled: false,
-      edition: 'enterprise',
-      defaultPath: '/analytics/overview',
+      id: 'invoicing',
+      name: 'Invoicing',
+      category: 'finance',
+      summary: 'Customer invoices, payments, e-Faktur and commercial tax configuration',
+      icon: 'mdi-receipt-text-outline',
+      isInstalled: true,
+      edition: 'community',
+      defaultPath: '/invoicing/invoices',
       navigation: [
-        { id: 'analytics-overview', label: 'Ringkasan', path: '/analytics/overview', icon: 'mdi-view-dashboard-outline', order: 10 },
-        { id: 'analytics-forecasts', label: 'Proyeksi Pendapatan', path: '/analytics/forecasts', icon: 'mdi-trending-up', order: 20 },
+        { id: 'invoicing-invoices', label: 'Invoices', path: '/invoicing/invoices', icon: 'mdi-receipt-text-outline', order: 10 },
+        { id: 'invoicing-payments', label: 'Payments', path: '/invoicing/payments', icon: 'mdi-cash-check', order: 20 },
+        { id: 'invoicing-payment-terms', label: 'Payment Terms', path: '/invoicing/payment-terms', icon: 'mdi-calendar-clock-outline', order: 30 },
+        { id: 'invoicing-tax-codes', label: 'Taxes', path: '/invoicing/tax-codes', icon: 'mdi-percent-outline', order: 40 },
+        { id: 'invoicing-efaktur', label: 'E-Faktur', path: '/invoicing/efaktur', icon: 'mdi-file-certificate-outline', order: 50 },
+      ],
+    },
+    {
+      id: 'accounting',
+      name: 'Accounting',
+      category: 'finance',
+      summary: 'General ledger, journal entries, chart of accounts and financial statements',
+      icon: 'mdi-book-open-page-variant-outline',
+      isInstalled: true,
+      edition: 'community',
+      defaultPath: '/accounting/entries',
+      navigation: [
+        { id: 'accounting-entries', label: 'Journal Entries', path: '/accounting/entries', icon: 'mdi-book-plus-outline', order: 10 },
+        { id: 'accounting-accounts', label: 'Chart of Accounts', path: '/accounting/accounts', icon: 'mdi-format-list-bulleted-type', order: 20 },
+        { id: 'accounting-ledger', label: 'General Ledger', path: '/accounting/ledger', icon: 'mdi-ledger', order: 30 },
+        { id: 'accounting-balance-sheet', label: 'Balance Sheet', path: '/accounting/reports/balance-sheet', icon: 'mdi-scale-balance', order: 40 },
+        { id: 'accounting-profit-loss', label: 'Profit & Loss', path: '/accounting/reports/profit-loss', icon: 'mdi-finance', order: 50 },
       ],
     },
   ];
@@ -177,7 +279,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
         id: 'workspace',
         name: 'Workspace',
         category: 'core',
-        summary: 'Beranda operasional, ringkasan lintas modul, dan konfigurasi sistem',
+        summary: 'Operational home, cross-module overview and system configuration',
         icon: 'mdi-view-dashboard-outline',
         isInstalled: true,
         edition: 'community',
@@ -266,10 +368,10 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
         catalog.value = await res.json();
       } else {
         const body = await res.json().catch(() => null);
-        error.value = body?.message || 'Gagal memuat katalog modul.';
+        error.value = body?.message || 'Could not load the module catalog.';
       }
     } catch (err: any) {
-      error.value = err.message || 'Koneksi ke server gagal.';
+      error.value = err.message || 'Could not connect to the server.';
     } finally {
       isLoading.value = false;
     }
@@ -325,7 +427,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
         return await res.json();
       }
       const body = await res.json().catch(() => null);
-      throw new Error(body?.message || 'Gagal menghitung rencana instalasi.');
+      throw new Error(body?.message || 'Could not compute the installation plan.');
     } catch (err: any) {
       throw err;
     }
@@ -343,7 +445,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.message || 'Gagal memasang modul.');
+        throw new Error(data.message || 'Could not install the module.');
       }
 
       // Refresh all state after successful installation
@@ -351,7 +453,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
 
       return {
         success: true,
-        message: data.message || `Modul ${moduleId} berhasil dipasang.`,
+        message: data.message || `Module ${moduleId} installed.`,
         installedModules: data.installedModules,
       };
     } catch (err: any) {
@@ -371,7 +473,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.message || 'Gagal menonaktifkan modul.');
+        throw new Error(data.message || 'Could not disable the module.');
       }
 
       // Invalidate and close open tabs for this module
@@ -382,7 +484,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
 
       return {
         success: true,
-        message: data.message || `Modul ${moduleId} berhasil dinonaktifkan.`,
+        message: data.message || `Module ${moduleId} disabled.`,
       };
     } catch (err: any) {
       throw err;
@@ -401,7 +503,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.message || 'Gagal mengaktifkan modul.');
+        throw new Error(data.message || 'Could not enable the module.');
       }
 
       // Refresh state
@@ -409,7 +511,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
 
       return {
         success: true,
-        message: data.message || `Modul ${moduleId} berhasil diaktifkan.`,
+        message: data.message || `Module ${moduleId} enabled.`,
       };
     } catch (err: any) {
       throw err;

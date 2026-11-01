@@ -335,13 +335,13 @@ export class BootstrapService implements OnApplicationBootstrap {
       {
         code: 'system-admin',
         name: 'System Administrator',
-        description: 'Akses penuh ke seluruh sistem, konfigurasi, dan entitas tenant',
+        description: 'Full access to the whole system, configuration and companies of the tenant',
         permissions: Object.values(CORE_PERMISSIONS),
       },
       {
         code: 'company-admin',
         name: 'Company Administrator',
-        description: 'Administrator operasional perusahaan dan manajemen staf',
+        description: 'Runs company operations and manages staff',
         permissions: [
           CORE_PERMISSIONS.USERS_READ,
           CORE_PERMISSIONS.USERS_MANAGE,
@@ -438,7 +438,7 @@ export class BootstrapService implements OnApplicationBootstrap {
       {
         code: 'employee',
         name: 'Employee',
-        description: 'Staf standar dengan akses operasional harian',
+        description: 'Standard staff with day-to-day operational access',
         permissions: [
           CORE_PERMISSIONS.COMPANIES_READ,
           CORE_PERMISSIONS.MODULES_READ,
@@ -852,41 +852,41 @@ export class BootstrapService implements OnApplicationBootstrap {
       {
         name: 'Quantity',
         units: [
-          { name: 'Pieces', symbol: 'pcs', factor: 1.0, isBaseUnit: true, precision: 1.0 },
-          { name: 'Dozen', symbol: 'dozen', factor: 12.0, isBaseUnit: false, precision: 1.0 },
+          { name: 'Pieces', symbol: 'pcs', coretax: 'UM.0021', factor: 1.0, isBaseUnit: true, precision: 1.0 },
+          { name: 'Dozen', symbol: 'dozen', coretax: 'UM.0017', factor: 12.0, isBaseUnit: false, precision: 1.0 },
         ],
       },
       {
         name: 'Weight',
         units: [
-          { name: 'Kilogram', symbol: 'kg', factor: 1.0, isBaseUnit: true, precision: 0.001 },
-          { name: 'Gram', symbol: 'g', factor: 0.001, isBaseUnit: false, precision: 0.1 },
+          { name: 'Kilogram', symbol: 'kg', coretax: 'UM.0003', factor: 1.0, isBaseUnit: true, precision: 0.001 },
+          { name: 'Gram', symbol: 'g', coretax: 'UM.0004', factor: 0.001, isBaseUnit: false, precision: 0.1 },
         ],
       },
       {
         name: 'Length',
         units: [
-          { name: 'Meter', symbol: 'm', factor: 1.0, isBaseUnit: true, precision: 0.01 },
-          { name: 'Centimeter', symbol: 'cm', factor: 0.01, isBaseUnit: false, precision: 0.1 },
+          { name: 'Meter', symbol: 'm', coretax: 'UM.0013', factor: 1.0, isBaseUnit: true, precision: 0.01 },
+          { name: 'Centimeter', symbol: 'cm', coretax: 'UM.0015', factor: 0.01, isBaseUnit: false, precision: 0.1 },
         ],
       },
       {
         name: 'Volume',
         units: [
-          { name: 'Liter', symbol: 'L', factor: 1.0, isBaseUnit: true, precision: 0.001 },
-          { name: 'Milliliter', symbol: 'mL', factor: 0.001, isBaseUnit: false, precision: 0.1 },
+          { name: 'Liter', symbol: 'L', coretax: 'UM.0007', factor: 1.0, isBaseUnit: true, precision: 0.001 },
+          { name: 'Milliliter', symbol: 'mL', coretax: 'UM.0011', factor: 0.001, isBaseUnit: false, precision: 0.1 },
         ],
       },
       {
         name: 'Time',
         units: [
-          { name: 'Hour', symbol: 'hour', factor: 1.0, isBaseUnit: true, precision: 0.5 },
+          { name: 'Hour', symbol: 'hour', coretax: 'UM.0027', factor: 1.0, isBaseUnit: true, precision: 0.5 },
         ],
       },
       {
         name: 'Service',
         units: [
-          { name: 'Service', symbol: 'service', factor: 1.0, isBaseUnit: true, precision: 1.0 },
+          { name: 'Service', symbol: 'service', coretax: 'UM.0030', factor: 1.0, isBaseUnit: true, precision: 1.0 },
         ],
       },
     ];
@@ -928,8 +928,11 @@ export class BootstrapService implements OnApplicationBootstrap {
             roundingPrecision: u.precision,
             isBaseUnit: u.isBaseUnit,
             isActive: true,
+            coretaxUnitCode: u.coretax,
           },
         });
+        // e-Faktur unit code (Phase 17.3) for units seeded before it existed; a user's choice is kept
+        if (!createdUom.coretaxUnitCode) await this.prisma.uom.update({ where: { id: createdUom.id }, data: { coretaxUnitCode: u.coretax } });
         uomMap.set(u.symbol, createdUom.id);
       }
     }

@@ -53,11 +53,17 @@ export class LedgerService {
     for (const a of DEFAULT_ACCOUNTS) {
       const existing = roles.get(a.role);
       if (!existing) {
-        await this.createIgnoringRace(() =>
-          this.prisma.financialAccount.create({
-            data: { tenantId, companyId, code: a.code, name: a.name, type: a.type, role: a.role, reportGroup: a.reportGroup, reconcilable: a.reconcilable },
-          }),
-        );
+        const claimed = await this.prisma.financialAccount.updateMany({
+          where: { companyId, code: a.code, role: null },
+          data: { role: a.role, reportGroup: a.reportGroup, reconcilable: a.reconcilable },
+        });
+        if (claimed.count === 0) {
+          await this.createIgnoringRace(() =>
+            this.prisma.financialAccount.create({
+              data: { tenantId, companyId, code: a.code, name: a.name, type: a.type, role: a.role, reportGroup: a.reportGroup, reconcilable: a.reconcilable },
+            }),
+          );
+        }
       } else if (!existing.reportGroup) {
         // Phase 11 accounts predate classification: fill the new, still-empty fields only
         await this.prisma.financialAccount.updateMany({
@@ -83,21 +89,21 @@ export class LedgerService {
       select: { name: true },
     });
     if (locked) {
-      throw new BadRequestException(`Periode akuntansi "${locked.name}" sudah dikunci. Transaksi bertanggal ${day.toISOString().slice(0, 10)} tidak dapat diposting.`);
+      throw new BadRequestException(`Accounting period "${locked.name}" is locked. Transactions dated ${day.toISOString().slice(0, 10)} cannot be posted.`);
     }
   }
 
   async accountByRole(db: Db, companyId: string, role: AccountRole): Promise<FinancialAccount> {
     const account = await db.financialAccount.findUnique({ where: { companyId_role: { companyId, role } } });
     if (!account || !account.isActive) {
-      throw new BadRequestException(`Akun keuangan untuk peran ${role} tidak tersedia atau nonaktif`);
+      throw new BadRequestException(`The financial account for role ${role} is missing or inactive`);
     }
     return account;
   }
 
   async journalByCode(db: Db, companyId: string, code: string): Promise<FinancialJournal> {
     const journal = await db.financialJournal.findUnique({ where: { companyId_code: { companyId, code } } });
-    if (!journal || !journal.isActive) throw new BadRequestException(`Jurnal ${code} tidak tersedia atau nonaktif`);
+    if (!journal || !journal.isActive) throw new BadRequestException(`Journal ${code} is missing or inactive`);
     return journal;
   }
 
@@ -107,16 +113,16 @@ export class LedgerService {
       .map((l) => ({ ...l, debit: money(l.debit ?? ZERO), credit: money(l.credit ?? ZERO) }))
       .filter((l) => !(l.debit.isZero() && l.credit.isZero()));
 
-    if (lines.length < 2) throw new BadRequestException('Jurnal harus memiliki minimal dua baris');
+    if (lines.length < 2) throw new BadRequestException('A journal entry needs at least two lines');
     for (const l of lines) {
       if (l.debit.isNegative() || l.credit.isNegative() || (!l.debit.isZero() && !l.credit.isZero())) {
-        throw new BadRequestException('Setiap baris jurnal hanya boleh berisi debit atau kredit positif');
+        throw new BadRequestException('Each journal line may only hold a positive debit or credit');
       }
     }
     const totalDebit = sum(lines.map((l) => l.debit));
     const totalCredit = sum(lines.map((l) => l.credit));
     if (!totalDebit.equals(totalCredit)) {
-      throw new BadRequestException(`Jurnal tidak seimbang: debit ${totalDebit.toFixed(2)} ≠ kredit ${totalCredit.toFixed(2)}`);
+      throw new BadRequestException(`The journal entry is not balanced: debit ${totalDebit.toFixed(2)} ≠ credit ${totalCredit.toFixed(2)}`);
     }
 
     const [journal, accounts] = await Promise.all([
@@ -126,9 +132,9 @@ export class LedgerService {
         select: { id: true },
       }),
     ]);
-    if (!journal) throw new BadRequestException('Jurnal tidak ditemukan, nonaktif, atau milik perusahaan lain');
+    if (!journal) throw new BadRequestException('Journal not found, inactive, or belongs to another company');
     if (accounts.length !== new Set(lines.map((l) => l.accountId)).size) {
-      throw new BadRequestException('Akun jurnal tidak ditemukan, nonaktif, atau milik perusahaan lain');
+      throw new BadRequestException('Journal account not found, inactive, or belongs to another company');
     }
 
     await this.assertPeriodOpen(tx, req.companyId, req.date);
@@ -166,7 +172,7 @@ export class LedgerService {
       return entry.id;
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        throw new ConflictException('Transaksi ini sudah diposting ke jurnal');
+        throw new ConflictException('This transaction is already posted to the journal');
       }
       throw err;
     }

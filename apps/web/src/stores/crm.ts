@@ -56,7 +56,7 @@ export const useCrmStore = defineStore('crm', () => {
       leadsMeta.value = res.meta;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat daftar prospek.';
+      error.value = err.message || 'Could not load leads.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -71,7 +71,7 @@ export const useCrmStore = defineStore('crm', () => {
       currentRecord.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat detail prospek.';
+      error.value = err.message || 'Could not load the lead.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -85,7 +85,7 @@ export const useCrmStore = defineStore('crm', () => {
       const res = await crmApiService.createLead(payload);
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat prospek baru.';
+      error.value = err.message || 'Could not create the lead.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -102,7 +102,7 @@ export const useCrmStore = defineStore('crm', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui prospek.';
+      error.value = err.message || 'Could not update the lead.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -117,7 +117,7 @@ export const useCrmStore = defineStore('crm', () => {
       currentRecord.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal mengonversi prospek ke peluang.';
+      error.value = err.message || 'Could not convert the lead to an opportunity.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -131,7 +131,7 @@ export const useCrmStore = defineStore('crm', () => {
       const res = await crmApiService.archiveLead(id);
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal mengarsipkan prospek.';
+      error.value = err.message || 'Could not archive the lead.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -150,7 +150,7 @@ export const useCrmStore = defineStore('crm', () => {
       oppsMeta.value = res.meta;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat daftar peluang.';
+      error.value = err.message || 'Could not load opportunities.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -165,7 +165,7 @@ export const useCrmStore = defineStore('crm', () => {
       currentRecord.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat detail peluang.';
+      error.value = err.message || 'Could not load the opportunity.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -179,7 +179,7 @@ export const useCrmStore = defineStore('crm', () => {
       const res = await crmApiService.createOpportunity(payload);
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat peluang baru.';
+      error.value = err.message || 'Could not create the opportunity.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -196,7 +196,7 @@ export const useCrmStore = defineStore('crm', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui data peluang.';
+      error.value = err.message || 'Could not update the opportunity.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -243,7 +243,7 @@ export const useCrmStore = defineStore('crm', () => {
       if (boardSnapshot) {
         pipelineBoard.value = boardSnapshot;
       }
-      error.value = err.message || 'Gagal memindahkan tahapan peluang.';
+      error.value = err.message || 'Could not move the opportunity to that stage.';
       throw err;
     }
   }
@@ -258,24 +258,27 @@ export const useCrmStore = defineStore('crm', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal menandai peluang Menang.';
+      error.value = err.message || 'Could not mark the opportunity as won.';
       throw err;
     } finally {
       isLoading.value = false;
     }
   }
 
-  async function markOpportunityLost(id: string, lostReason: string) {
+  async function markOpportunityLost(
+    id: string,
+    payload: string | { lostReason?: string; lostReasonId?: string; lostReasonDetail?: string },
+  ) {
     isLoading.value = true;
     error.value = null;
     try {
-      const res = await crmApiService.markOpportunityLost(id, lostReason);
+      const res = await crmApiService.markOpportunityLost(id, payload);
       if (currentRecord.value?.id === id) {
         currentRecord.value = res;
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal menandai peluang Kalah.';
+      error.value = err.message || 'Could not mark the opportunity as lost.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -292,7 +295,7 @@ export const useCrmStore = defineStore('crm', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuka kembali peluang.';
+      error.value = err.message || 'Could not reopen the opportunity.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -306,7 +309,7 @@ export const useCrmStore = defineStore('crm', () => {
       const res = await crmApiService.archiveOpportunity(id);
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal mengarsipkan peluang.';
+      error.value = err.message || 'Could not archive the opportunity.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -316,15 +319,15 @@ export const useCrmStore = defineStore('crm', () => {
   // -------------------------------------------------------------
   // PIPELINE BOARD
   // -------------------------------------------------------------
-  async function fetchPipeline() {
+  async function fetchPipeline(params?: { teamId?: string; myOnly?: boolean }) {
     isLoading.value = true;
     error.value = null;
     try {
-      const res = await crmApiService.getPipeline();
+      const res = await crmApiService.getPipeline(params);
       pipelineBoard.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat Pipeline Kanban.';
+      error.value = err.message || 'Could not load the pipeline.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -343,7 +346,7 @@ export const useCrmStore = defineStore('crm', () => {
       activitiesMeta.value = res.meta;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat daftar aktivitas.';
+      error.value = err.message || 'Could not load activities.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -362,7 +365,7 @@ export const useCrmStore = defineStore('crm', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat aktivitas.';
+      error.value = err.message || 'Could not create the activity.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -384,7 +387,7 @@ export const useCrmStore = defineStore('crm', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui aktivitas.';
+      error.value = err.message || 'Could not update the activity.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -400,7 +403,7 @@ export const useCrmStore = defineStore('crm', () => {
       stages.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat tahapan pipeline.';
+      error.value = err.message || 'Could not load pipeline stages.';
       throw err;
     }
   }
@@ -411,7 +414,7 @@ export const useCrmStore = defineStore('crm', () => {
       await fetchStages();
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat tahapan pipeline.';
+      error.value = err.message || 'Could not create the stage.';
       throw err;
     }
   }
@@ -422,7 +425,7 @@ export const useCrmStore = defineStore('crm', () => {
       await fetchStages();
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui tahapan pipeline.';
+      error.value = err.message || 'Could not update the stage.';
       throw err;
     }
   }
@@ -433,7 +436,7 @@ export const useCrmStore = defineStore('crm', () => {
       await fetchStages();
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal menghapus tahapan pipeline.';
+      error.value = err.message || 'Could not delete the stage.';
       throw err;
     }
   }
@@ -449,7 +452,7 @@ export const useCrmStore = defineStore('crm', () => {
       dashboardMetrics.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat data dashboard CRM.';
+      error.value = err.message || 'Could not load the CRM overview.';
       throw err;
     } finally {
       isLoading.value = false;

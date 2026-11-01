@@ -34,14 +34,14 @@ watch(filter, () => (page.value = 1));
 watch([filter, page, limit], () => list.run(), { immediate: true });
 
 const filters = computed<FilterOption[]>(() => [
-  { id: 'mine', label: 'Milik saya' },
-  ...(canApprove.value ? [{ id: 'SUBMITTED', label: 'Perlu persetujuan' }, { id: 'APPROVED', label: 'Disetujui' }, { id: 'REJECTED', label: 'Ditolak' }, { id: 'all', label: 'Semua' }] : []),
+  { id: 'mine', label: 'Mine' },
+  ...(canApprove.value ? [{ id: 'SUBMITTED', label: 'To approve' }, { id: 'APPROVED', label: 'Approved' }, { id: 'REJECTED', label: 'Rejected' }, { id: 'all', label: 'All' }] : []),
 ]);
 const columns: DataTableColumn[] = [
-  { key: 'date', label: 'Tanggal', width: '120px' },
-  { key: 'userName', label: 'Pengguna', width: '170px' },
-  { key: 'description', label: 'Pekerjaan' },
-  { key: 'minutes', label: 'Durasi', width: '100px' },
+  { key: 'date', label: 'Date', width: '120px' },
+  { key: 'userName', label: 'User', width: '170px' },
+  { key: 'description', label: 'Work' },
+  { key: 'minutes', label: 'Duration', width: '100px' },
   { key: 'status', label: 'Status', width: '230px' },
 ];
 const total = computed(() => (list.data.value?.items ?? []).reduce((s, e) => s + e.minutes, 0));
@@ -52,14 +52,14 @@ async function decide(e: TimeEntryDto, status: 'APPROVED' | 'REJECTED') {
     const updated = await projectsApi.setTimeStatus(e.id, e.version, status);
     if (list.data.value) list.data.value = { ...list.data.value, items: list.data.value.items.map((x) => (x.id === e.id ? updated : x)) };
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memproses persetujuan';
+    error.value = err instanceof Error ? err.message : 'The approval could not be processed';
   }
 }
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Timesheet" subtitle="Catatan waktu per proyek. Disetujui oleh pengguna lain yang berwenang; tidak ada faktur yang dibuat otomatis dari timesheet." />
+    <PageHeader title="Timesheets" subtitle="Time entries per project. Approved by another authorised user; no invoice is created automatically from timesheets." />
     <FilterToolbar v-model="filter" :options="filters" class="mb-4" />
     <v-alert v-if="error || list.error.value" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error || list.error.value }}</v-alert>
     <DataTable
@@ -71,24 +71,24 @@ async function decide(e: TimeEntryDto, status: 'APPROVED' | 'REJECTED') {
       :limit="limit"
       :clickable-rows="false"
       empty-icon="mdi-timer-outline"
-      empty-title="Tidak ada catatan waktu"
-      empty-description="Catat waktu dari halaman proyek."
+      empty-title="No time entries"
+      empty-description="Log time from a project page."
       @update:page="page = $event"
       @update:limit="limit = $event"
     >
       <template #cell:date="{ item }">{{ formatDate(item.date) }}</template>
       <template #cell:userName="{ item }"><span class="wp-muted">{{ item.userName }}</span></template>
-      <template #cell:description="{ item }">{{ item.description }}<div class="wp-muted">{{ item.taskTitle ?? 'Tanpa tugas' }}{{ item.billable ? ', ditagihkan' : ', tidak ditagihkan' }}</div></template>
+      <template #cell:description="{ item }">{{ item.description }}<div class="wp-muted">{{ item.taskTitle ?? 'No task' }}{{ item.billable ? ', billable' : ', not billable' }}</div></template>
       <template #cell:minutes="{ item }"><span class="wp-num">{{ formatMinutes(item.minutes) }}</span></template>
       <template #cell:status="{ item }">
         <ToneChip :tone="TIME_STATUS[item.status as TimeEntryStatus]" />
         <template v-if="canApprove && item.status === 'SUBMITTED' && item.userId !== auth.user?.id">
-          <v-btn size="x-small" variant="text" color="primary" class="text-none ml-1" @click="decide(item, 'APPROVED')">Setujui</v-btn>
-          <v-btn size="x-small" variant="text" color="error" class="text-none" @click="decide(item, 'REJECTED')">Tolak</v-btn>
+          <v-btn size="x-small" variant="text" color="primary" class="text-none ml-1" @click="decide(item, 'APPROVED')">Approve</v-btn>
+          <v-btn size="x-small" variant="text" color="error" class="text-none" @click="decide(item, 'REJECTED')">Reject</v-btn>
         </template>
         <span v-else-if="item.approvedByName" class="wp-muted"> {{ item.approvedByName }}</span>
       </template>
     </DataTable>
-    <p class="wp-hint mt-2">Total di halaman ini: {{ formatMinutes(total) }}</p>
+    <p class="wp-hint mt-2">Total on this page: {{ formatMinutes(total) }}</p>
   </div>
 </template>

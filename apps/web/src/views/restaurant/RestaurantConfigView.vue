@@ -24,43 +24,43 @@ async function addArea() {
     areas.data.value = await restaurantApi.createArea(areaName.value.trim());
     areaName.value = '';
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menambah area';
+    error.value = err instanceof Error ? err.message : 'The area could not be added';
   }
 }
 
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Meja', width: '160px' },
+  { key: 'name', label: 'Table', width: '160px' },
   { key: 'areaName', label: 'Area' },
-  { key: 'capacity', label: 'Kursi', width: '100px' },
-  { key: 'activeOrder', label: 'Terisi', width: '200px' },
+  { key: 'capacity', label: 'Seats', width: '100px' },
+  { key: 'activeOrder', label: 'Occupied by', width: '200px' },
   { key: 'isActive', label: 'Status', width: '100px' },
 ];
 const openTable = (t?: RestaurantTableDto) =>
-  t ? open(`/restaurant/tables/${t.id}`, `Meja ${t.name}`, 'mdi-table-furniture', 'table', t.id) : open('/restaurant/tables/new', 'Meja Baru', 'mdi-plus-box-outline', 'table-new');
+  t ? open(`/restaurant/tables/${t.id}`, `Table ${t.name}`, 'mdi-table-furniture', 'table', t.id) : open('/restaurant/tables/new', 'New table', 'mdi-plus-box-outline', 'table-new');
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Konfigurasi Restoran" subtitle="Area makan dan meja. Menu adalah produk biasa: jasa untuk makanan yang dimasak, barang bila stoknya dihitung (dikurangi oleh POS saat dibayar).">
-      <template #actions><v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" :disabled="!areas.data.value?.length" @click="openTable()">Meja Baru</v-btn></template>
+    <PageHeader title="Configuration" subtitle="Dining areas and tables. Menu items are ordinary products: services for cooked food, goods when their stock is counted (reduced by Point of Sale when paid).">
+      <template #actions><v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" :disabled="!areas.data.value?.length" @click="openTable()">New table</v-btn></template>
     </PageHeader>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
     <section class="wp-card mb-4" aria-label="Area">
       <h2 class="wp-section-title">Area</h2>
       <div class="chips">
         <span v-for="a in areas.data.value ?? []" :key="a.id" class="chip">{{ a.name }}</span>
-        <span v-if="!areas.data.value?.length" class="wp-muted">Belum ada area.</span>
+        <span v-if="!areas.data.value?.length" class="wp-muted">No areas yet.</span>
       </div>
       <div v-if="canManage" class="wp-toolbar mt-3">
-        <v-text-field v-model="areaName" label="Area baru" placeholder="Indoor, Teras, Lantai 2" density="compact" variant="outlined" hide-details maxlength="60" @keydown.enter="addArea" />
-        <v-btn variant="outlined" color="primary" class="text-none" @click="addArea">Tambah area</v-btn>
+        <v-text-field v-model="areaName" label="New area" placeholder="Indoor, Terrace, 2nd floor" density="compact" variant="outlined" hide-details maxlength="60" @keydown.enter="addArea" />
+        <v-btn variant="outlined" color="primary" class="text-none" @click="addArea">Add area</v-btn>
       </div>
     </section>
-    <DataTable :columns="columns" :rows="tables.data.value ?? []" :loading="tables.loading.value" hide-pagination :clickable-rows="canManage" empty-icon="mdi-table-furniture" empty-title="Belum ada meja" empty-description="Tambahkan area lalu meja." @row-click="openTable">
+    <DataTable :columns="columns" :rows="tables.data.value ?? []" :loading="tables.loading.value" hide-pagination :clickable-rows="canManage" empty-icon="mdi-table-furniture" empty-title="No tables yet" empty-description="Add an area, then tables." @row-click="openTable">
       <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
       <template #cell:capacity="{ item }"><span class="wp-num">{{ item.capacity }}</span></template>
       <template #cell:activeOrder="{ item }"><span class="wp-muted">{{ item.activeOrder?.orderNumber ?? '—' }}</span></template>
-      <template #cell:isActive="{ item }"><span :class="item.isActive ? 'wp-ok' : 'wp-muted'">{{ item.isActive ? 'Aktif' : 'Nonaktif' }}</span></template>
+      <template #cell:isActive="{ item }"><span :class="item.isActive ? 'wp-ok' : 'wp-muted'">{{ item.isActive ? 'Active' : 'Inactive' }}</span></template>
     </DataTable>
   </div>
 </template>

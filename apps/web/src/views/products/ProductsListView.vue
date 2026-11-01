@@ -6,6 +6,9 @@ import { useAuthStore } from '@/stores/auth';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
+import ViewSwitcher, { type ViewMode } from '@/components/common/ViewSwitcher.vue';
+import PaginationControl from '@/components/fragments/PaginationControl.vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
@@ -15,16 +18,18 @@ const productsStore = useProductsStore();
 const authStore = useAuthStore();
 const open = useTabNavigation('products');
 
+const currentViewMode = ref<ViewMode>('list');
+
 // Filter presets
 type FilterPreset = 'all' | 'goods' | 'service' | 'can_sell' | 'can_purchase' | 'archived';
 const activePreset = ref<FilterPreset>('all');
 const filterOptions: FilterOption[] = [
-  { id: 'all', label: 'Semua' },
-  { id: 'goods', label: 'Barang' },
-  { id: 'service', label: 'Jasa' },
-  { id: 'can_sell', label: 'Dapat dijual' },
-  { id: 'can_purchase', label: 'Dapat dibeli' },
-  { id: 'archived', label: 'Arsip' },
+  { id: 'all', label: 'All' },
+  { id: 'goods', label: 'Goods' },
+  { id: 'service', label: 'Services' },
+  { id: 'can_sell', label: 'Can be sold' },
+  { id: 'can_purchase', label: 'Can be purchased' },
+  { id: 'archived', label: 'Archived' },
 ];
 
 const searchQuery = ref('');
@@ -46,12 +51,12 @@ const canArchive = computed(() => authStore.hasPermission('products.archive'));
 
 // Columns definition
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Produk', sortable: true },
+  { key: 'name', label: 'Product', sortable: true },
   { key: 'internalReference', label: 'SKU', width: '150px', sortable: true },
-  { key: 'productType', label: 'Tipe', width: '100px' },
-  { key: 'categoryName', label: 'Kategori', width: '180px' },
-  { key: 'salePrice', label: 'Harga jual', width: '150px', sortable: true },
-  { key: 'baseUomSymbol', label: 'Satuan', width: '90px' },
+  { key: 'productType', label: 'Type', width: '100px' },
+  { key: 'categoryName', label: 'Category', width: '180px' },
+  { key: 'salePrice', label: 'Sales price', width: '150px', sortable: true },
+  { key: 'baseUomSymbol', label: 'Unit', width: '90px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 
@@ -121,11 +126,11 @@ function onSort(columnKey: string) {
 }
 
 function openCreate() {
-  open('/products/new', 'Produk Baru', 'mdi-plus-box-outline', 'product-new');
+  open('/products/new', 'New Product', 'mdi-plus-box-outline', 'product-new');
 }
 
 function openEdit(product: ProductListItemDto) {
-  open(`/products/${product.id}/edit`, `Ubah ${product.name}`, 'mdi-pencil-box-outline', 'product-edit', product.id);
+  open(`/products/${product.id}/edit`, `Edit ${product.name}`, 'mdi-pencil-box-outline', 'product-edit', product.id);
 }
 
 function openArchiveModal(product: ProductListItemDto, action: 'archive' | 'restore') {
@@ -143,7 +148,7 @@ async function handleConfirmArchive() {
 
   isArchiveModalOpen.value = false;
   productToArchiveOrRestore.value = null;
-  if (!ok) actionError.value = productsStore.error || 'Perubahan status produk gagal';
+  if (!ok) actionError.value = productsStore.error || 'Could not change the product status';
   loadData();
 }
 
@@ -153,7 +158,7 @@ function openProductDetail(product: ProductListItemDto) {
 }
 
 const categoryItems = computed(() => [
-  { id: '', title: 'Semua kategori' },
+  { id: '', title: 'All categories' },
   ...productsStore.categories.map((c) => ({ id: c.id, title: c.name })),
 ]);
 
@@ -168,9 +173,9 @@ onMounted(() => {
 
 <template>
   <div class="wp-page products-list">
-    <PageHeader title="Produk" subtitle="Barang dan jasa beserta SKU, kategori, satuan, dan harga standar.">
+    <PageHeader title="Products" subtitle="Goods and services with their SKU, category, unit and standard prices.">
       <template #actions>
-        <v-btn v-if="canCreate" color="primary" variant="flat" class="text-none" prepend-icon="mdi-plus" @click="openCreate">Produk Baru</v-btn>
+        <v-btn v-if="canCreate" color="primary" variant="flat" class="text-none" prepend-icon="mdi-plus" @click="openCreate">New product</v-btn>
       </template>
     </PageHeader>
 
@@ -183,10 +188,11 @@ onMounted(() => {
           item-value="id"
           density="compact"
           hide-details
-          aria-label="Filter kategori"
+          aria-label="Category filter"
           class="category-filter"
         />
-        <SearchField v-model="searchQuery" placeholder="Cari nama, SKU, atau barcode…" :loading="productsStore.isLoading" @search="onSearch" />
+        <SearchField v-model="searchQuery" placeholder="Search name, SKU or barcode…" :loading="productsStore.isLoading" @search="onSearch" />
+        <ViewSwitcher v-model="currentViewMode" :available-views="['list', 'grid']" />
       </template>
     </FilterToolbar>
 
@@ -196,11 +202,12 @@ onMounted(() => {
     <v-alert v-if="productsStore.error && !actionError" type="error" variant="tonal" density="compact" class="mb-4">
       {{ productsStore.error }}
       <template #append>
-        <v-btn variant="text" size="small" class="text-none" @click="loadData">Coba lagi</v-btn>
+        <v-btn variant="text" size="small" class="text-none" @click="loadData">Try again</v-btn>
       </template>
     </v-alert>
 
     <DataTable
+      v-if="currentViewMode === 'list'"
       :columns="columns"
       :rows="productsStore.products"
       :loading="productsStore.isLoading"
@@ -210,9 +217,9 @@ onMounted(() => {
       :sort-by="sortBy"
       :sort-order="sortOrder"
       empty-icon="mdi-package-variant-closed"
-      empty-title="Tidak ada produk"
-      empty-description="Tidak ada produk atau jasa yang sesuai dengan filter atau kata kunci."
-      :empty-action-label="canCreate ? 'Buat Produk' : undefined"
+      empty-title="No products"
+      empty-description="No goods or services match the filter or search."
+      :empty-action-label="canCreate ? 'New product' : undefined"
       @sort="onSort"
       @update:page="currentPage = $event; loadData()"
       @update:limit="pageSize = $event; currentPage = 1; loadData()"
@@ -226,7 +233,7 @@ onMounted(() => {
       <template #cell:internalReference="{ item }">
         <span :class="item.internalReference ? 'wp-code' : 'wp-muted'">{{ item.internalReference || '—' }}</span>
       </template>
-      <template #cell:productType="{ item }">{{ item.productType === 'SERVICE' ? 'Jasa' : 'Barang' }}</template>
+      <template #cell:productType="{ item }">{{ item.productType === 'SERVICE' ? 'Service' : 'Goods' }}</template>
       <template #cell:categoryName="{ item }">
         <span v-if="item.categoryName">{{ item.categoryName }}</span>
         <span v-else class="wp-muted">—</span>
@@ -236,19 +243,19 @@ onMounted(() => {
       <template #cell:isActive="{ item }"><ErpStatusChip :status="item.isActive ? 'active' : 'archived'" /></template>
 
       <template v-if="canUpdate || canArchive" #actions="{ item }">
-        <v-tooltip v-if="canUpdate" text="Ubah produk" location="top">
+        <v-tooltip v-if="canUpdate" text="Edit product" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Ubah produk" @click="openEdit(item)" />
+            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Edit product" @click="openEdit(item)" />
           </template>
         </v-tooltip>
-        <v-tooltip v-if="canArchive" :text="item.isActive ? 'Arsipkan produk' : 'Pulihkan produk'" location="top">
+        <v-tooltip v-if="canArchive" :text="item.isActive ? 'Archive product' : 'Restore product'" location="top">
           <template #activator="{ props: tip }">
             <v-btn
               v-bind="tip"
               :icon="item.isActive ? 'mdi-archive-outline' : 'mdi-restore'"
               size="small"
               variant="text"
-              :aria-label="item.isActive ? 'Arsipkan produk' : 'Pulihkan produk'"
+              :aria-label="item.isActive ? 'Archive product' : 'Restore product'"
               @click="openArchiveModal(item, item.isActive ? 'archive' : 'restore')"
             />
           </template>
@@ -256,13 +263,63 @@ onMounted(() => {
       </template>
     </DataTable>
 
+    <template v-else>
+      <EmptyState
+        v-if="!productsStore.isLoading && productsStore.products.length === 0"
+        icon="mdi-package-variant-closed"
+        title="No products"
+        description="No goods or services match the filter or search."
+        :action-label="canCreate ? 'New product' : undefined"
+        @action="openCreate"
+      />
+      <div v-else class="product-grid">
+        <div
+          v-for="item in productsStore.products"
+          :key="item.id"
+          class="product-card"
+          @click="openProductDetail(item)"
+        >
+          <div class="product-card-top">
+            <v-icon
+              :icon="item.productType === 'SERVICE' ? 'mdi-briefcase-outline' : 'mdi-cube-outline'"
+              size="24"
+              class="product-type-icon"
+            />
+            <span :class="item.internalReference ? 'wp-code' : 'wp-muted text-caption'">
+              {{ item.internalReference || 'No SKU' }}
+            </span>
+            <v-spacer />
+            <ErpStatusChip :status="item.isActive ? 'active' : 'archived'" />
+          </div>
+          <div class="product-name" :title="item.name">{{ item.name }}</div>
+          <div class="product-cat wp-muted text-caption">
+            {{ item.categoryName || 'Uncategorized' }}
+          </div>
+          <div class="product-card-bottom mt-auto">
+            <span class="product-price wp-num wp-strong">{{ productsStore.formatIDR(item.salePrice) }}</span>
+            <span class="product-uom wp-muted text-caption">/ {{ item.baseUomSymbol }}</span>
+          </div>
+        </div>
+      </div>
+      <PaginationControl
+        v-if="productsStore.total > 0"
+        class="mt-4"
+        :total="productsStore.total"
+        :page="productsStore.page"
+        :limit="productsStore.limit"
+        :disabled="productsStore.isLoading"
+        @update:page="currentPage = $event; loadData()"
+        @update:limit="pageSize = $event; currentPage = 1; loadData()"
+      />
+    </template>
+
     <ConfirmDialog
       v-model="isArchiveModalOpen"
-      :title="archiveActionType === 'archive' ? 'Arsipkan produk?' : 'Pulihkan produk?'"
+      :title="archiveActionType === 'archive' ? 'Archive product?' : 'Restore product?'"
       :message="archiveActionType === 'archive'
-        ? `Produk '${archiveName}' tidak dapat dipilih lagi pada transaksi baru. Riwayat datanya tetap tersimpan.`
-        : `Produk '${archiveName}' akan aktif kembali dan dapat dipilih pada transaksi.`"
-      :confirm-text="archiveActionType === 'archive' ? 'Arsipkan' : 'Pulihkan'"
+        ? `'${archiveName}' can no longer be selected in new documents. Its history is kept.`
+        : `'${archiveName}' becomes active again and can be selected in documents.`"
+      :confirm-text="archiveActionType === 'archive' ? 'Archive' : 'Restore'"
       :color="archiveActionType === 'archive' ? 'error' : 'primary'"
       :icon="archiveActionType === 'archive' ? 'mdi-archive-outline' : 'mdi-restore'"
       :loading="productsStore.isSaving"
@@ -279,5 +336,70 @@ onMounted(() => {
 .category-filter {
   flex: 0 1 200px;
   min-width: 160px;
+}
+
+.product-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.product-card {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  min-height: 140px;
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-md);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.product-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--erp-primary);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.product-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.product-type-icon {
+  color: var(--erp-primary);
+  opacity: 0.85;
+}
+
+.product-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--erp-text-primary);
+  line-height: 1.3;
+  margin-bottom: 4px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.product-cat {
+  margin-bottom: 12px;
+}
+
+.product-card-bottom {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--erp-border);
+}
+
+.product-price {
+  font-size: 15px;
+  color: var(--erp-primary-active);
 }
 </style>

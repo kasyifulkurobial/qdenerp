@@ -22,10 +22,10 @@ async function refreshHealth() {
     if (res.ok) {
       health.value = await res.json();
     } else {
-      errorMsg.value = `Server mengembalikan status ${res.status}: ${res.statusText}`;
+      errorMsg.value = `The server returned status ${res.status}: ${res.statusText}`;
     }
   } catch (err) {
-    errorMsg.value = (err as Error).message || 'Gagal menghubungi server aplikasi';
+    errorMsg.value = (err as Error).message || 'Could not reach the application server';
   } finally {
     loading.value = false;
   }
@@ -43,61 +43,61 @@ const tone = (label: string, kind: 'success' | 'warning' | 'error' | 'neutral'):
 });
 
 const serviceTone = computed<Tone>(() => {
-  if (!health.value) return tone(errorMsg.value ? 'Tidak terhubung' : 'Memeriksa…', errorMsg.value ? 'error' : 'neutral');
+  if (!health.value) return tone(errorMsg.value ? 'Not connected' : 'Checking…', errorMsg.value ? 'error' : 'neutral');
   if (health.value.status === 'ok') return tone('Normal', 'success');
-  if (health.value.status === 'degraded') return tone('Terganggu', 'warning');
-  return tone('Tidak tersedia', 'error');
+  if (health.value.status === 'degraded') return tone('Degraded', 'warning');
+  return tone('Unavailable', 'error');
 });
 
 const databaseTone = computed<Tone | null>(() => {
   const status = health.value?.database?.status;
   if (!status) return null;
-  if (status === 'connected') return tone('Terhubung', 'success');
-  if (status === 'disconnected') return tone('Terputus', 'error');
-  return tone('Galat', 'error');
+  if (status === 'connected') return tone('Connected', 'success');
+  if (status === 'disconnected') return tone('Disconnected', 'error');
+  return tone('Error', 'error');
 });
 
-const ENVIRONMENTS: Record<string, string> = { development: 'Pengembangan', production: 'Produksi', test: 'Pengujian', staging: 'Uji coba' };
-const CATEGORIES: Record<string, string> = { core: 'Inti', sales: 'Penjualan', operations: 'Operasional', system: 'Sistem' };
+const ENVIRONMENTS: Record<string, string> = { development: 'Development', production: 'Production', test: 'Test', staging: 'Staging' };
+const CATEGORIES: Record<string, string> = { core: 'Core', sales: 'Sales', supply_chain: 'Supply chain', operations: 'Operations', finance: 'Finance', system: 'System' };
 
 function formatUptime(seconds: number) {
   const s = Math.floor(seconds);
   const days = Math.floor(s / 86400);
   const hours = Math.floor((s % 86400) / 3600);
   const minutes = Math.floor((s % 3600) / 60);
-  if (days) return `${days} hari ${hours} jam`;
-  if (hours) return `${hours} jam ${minutes} menit`;
-  if (minutes) return `${minutes} menit`;
-  return `${s} detik`;
+  if (days) return `${days} d ${hours} h`;
+  if (hours) return `${hours} h ${minutes} min`;
+  if (minutes) return `${minutes} min`;
+  return `${s} s`;
 }
 
 const installedCount = computed(() => registryStore.modules.filter((m) => m.isInstalled).length);
 
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Modul' },
-  { key: 'category', label: 'Kategori', width: '140px' },
-  { key: 'edition', label: 'Edisi', width: '130px' },
+  { key: 'name', label: 'Module' },
+  { key: 'category', label: 'Category', width: '140px' },
+  { key: 'edition', label: 'Edition', width: '130px' },
   { key: 'isInstalled', label: 'Status', width: '150px' },
-  { key: 'defaultPath', label: 'Halaman awal', width: '200px' },
+  { key: 'defaultPath', label: 'Start page', width: '200px' },
 ];
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Status sistem" subtitle="Koneksi ke server aplikasi dan database, serta modul yang tersedia di workspace ini.">
+    <PageHeader title="System status" subtitle="Connection to the application server and database, and the modules available in this workspace.">
       <template #actions>
-        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-refresh" :loading="loading" @click="refreshHealth">Periksa ulang</v-btn>
+        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-refresh" :loading="loading" @click="refreshHealth">Check again</v-btn>
       </template>
     </PageHeader>
 
     <v-alert v-if="errorMsg" type="error" variant="tonal" density="compact" class="mb-4">
-      {{ errorMsg }}. Pastikan server aplikasi di {{ appStore.apiBaseUrl }} sedang berjalan.
+      {{ errorMsg }}. Make sure the application server at {{ appStore.apiBaseUrl }} is running.
     </v-alert>
 
     <section class="wp-card mb-6">
       <dl class="wp-facts">
         <div>
-          <dt>Server aplikasi</dt>
+          <dt>Application server</dt>
           <dd><ToneChip :tone="serviceTone" /></dd>
         </div>
         <div>
@@ -109,44 +109,44 @@ const columns: DataTableColumn[] = [
           </dd>
         </div>
         <div>
-          <dt>Waktu respons database</dt>
+          <dt>Database response time</dt>
           <dd>{{ health?.database?.latencyMs != null ? `${health.database.latencyMs} ms` : '—' }}</dd>
         </div>
         <div>
-          <dt>Aktif sejak dijalankan</dt>
+          <dt>Uptime</dt>
           <dd>{{ health ? formatUptime(health.uptime) : '—' }}</dd>
         </div>
         <div>
-          <dt>Versi</dt>
+          <dt>Version</dt>
           <dd>{{ health?.version || '—' }}</dd>
         </div>
         <div>
-          <dt>Lingkungan</dt>
+          <dt>Environment</dt>
           <dd>{{ health ? ENVIRONMENTS[health.environment] ?? health.environment : '—' }}</dd>
         </div>
         <div>
-          <dt>Diperiksa pada</dt>
-          <dd>{{ health ? new Date(health.timestamp).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'medium' }) : '—' }}</dd>
+          <dt>Checked at</dt>
+          <dd>{{ health ? new Date(health.timestamp).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'medium' }) : '—' }}</dd>
         </div>
       </dl>
     </section>
 
-    <h2 class="wp-section-title">Modul</h2>
-    <p class="wp-hint mb-3">{{ installedCount }} dari {{ registryStore.modules.length }} modul terpasang.</p>
+    <h2 class="wp-section-title">Modules</h2>
+    <p class="wp-hint mb-3">{{ installedCount }} of {{ registryStore.modules.length }} modules installed.</p>
     <DataTable
       :columns="columns"
       :rows="registryStore.modules"
       hide-pagination
       :clickable-rows="false"
       empty-icon="mdi-puzzle-outline"
-      empty-title="Belum ada modul"
-      empty-description="Daftar modul belum dimuat."
+      empty-title="No modules yet"
+      empty-description="The module list has not loaded yet."
     >
       <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
       <template #cell:category="{ item }">{{ CATEGORIES[item.category] ?? item.category }}</template>
       <template #cell:edition="{ item }">{{ item.edition === 'enterprise' ? 'Enterprise' : 'Community' }}</template>
       <template #cell:isInstalled="{ item }">
-        <ToneChip :tone="item.isInstalled ? tone('Terpasang', 'success') : tone('Belum dipasang', 'neutral')" />
+        <ToneChip :tone="item.isInstalled ? tone('Installed', 'success') : tone('Not installed', 'neutral')" />
       </template>
       <template #cell:defaultPath="{ item }"><span class="wp-muted">{{ item.defaultPath }}</span></template>
     </DataTable>

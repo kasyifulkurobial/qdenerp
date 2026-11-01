@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 import type { CrmActivityDto, CrmRecordListItemDto } from '@nusa-erp/core-manifest';
 import PageHeader from '@/components/common/PageHeader.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useCrmStore } from '@/stores/crm';
@@ -24,15 +25,15 @@ const isEditing = computed(() => Boolean(activityId.value));
 type ActivityType = 'CALL' | 'EMAIL' | 'MEETING' | 'TODO';
 type ActivityStatus = 'PENDING' | 'COMPLETED' | 'CANCELLED';
 const TYPES: Array<{ value: ActivityType; title: string; icon: string }> = [
-  { value: 'CALL', title: 'Panggilan telepon', icon: 'mdi-phone-outline' },
+  { value: 'CALL', title: 'Phone call', icon: 'mdi-phone-outline' },
   { value: 'EMAIL', title: 'Email', icon: 'mdi-email-outline' },
-  { value: 'MEETING', title: 'Pertemuan', icon: 'mdi-account-group-outline' },
-  { value: 'TODO', title: 'Tugas', icon: 'mdi-checkbox-marked-circle-outline' },
+  { value: 'MEETING', title: 'Meeting', icon: 'mdi-account-group-outline' },
+  { value: 'TODO', title: 'To-do', icon: 'mdi-checkbox-marked-circle-outline' },
 ];
 const STATUSES: Array<{ value: ActivityStatus; title: string }> = [
-  { value: 'PENDING', title: 'Terjadwal' },
-  { value: 'COMPLETED', title: 'Selesai' },
-  { value: 'CANCELLED', title: 'Dibatalkan' },
+  { value: 'PENDING', title: 'Scheduled' },
+  { value: 'COMPLETED', title: 'Done' },
+  { value: 'CANCELLED', title: 'Cancelled' },
 ];
 
 const recordId = ref(presetRecordId);
@@ -56,7 +57,7 @@ const leaveGuard = useLeaveGuard(isDirty, discardOpen);
 const records = ref<CrmRecordListItemDto[]>([]);
 const recordSearch = ref('');
 const recordItems = computed(() =>
-  records.value.map((r) => ({ id: r.id, title: `${r.recordType === 'LEAD' ? 'Prospek' : 'Peluang'}: ${r.title}${r.contactName ? `, ${r.contactName}` : ''}` })),
+  records.value.map((r) => ({ id: r.id, title: `${r.recordType === 'LEAD' ? 'Lead' : 'Opportunity'}: ${r.title}${r.contactName ? `, ${r.contactName}` : ''}` })),
 );
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 async function loadRecords(search = '') {
@@ -80,7 +81,7 @@ onMounted(async () => {
       const a: CrmActivityDto = await crmApiService.getActivityById(activityId.value);
       const due = new Date(a.dueAt);
       recordId.value = a.crmRecordId;
-      recordLabel.value = `${a.crmRecordType === 'LEAD' ? 'Prospek' : 'Peluang'}: ${a.crmRecordTitle ?? ''}`;
+      recordLabel.value = `${a.crmRecordType === 'LEAD' ? 'Lead' : 'Opportunity'}: ${a.crmRecordTitle ?? ''}`;
       type.value = a.type;
       title.value = a.title;
       description.value = a.description ?? '';
@@ -109,14 +110,14 @@ watch([recordId, type, title, description, dueDate, dueTime, status], () => (isD
 function back() {
   const from = typeof route.query.from === 'string' && route.query.from.startsWith('/') ? route.query.from : null;
   if (from) open(from, 'CRM', 'mdi-handshake-outline', 'record-from');
-  else open('/crm/activities', 'Aktivitas', 'mdi-calendar-check-outline', 'activities');
+  else open('/crm/activities', 'Activities', 'mdi-calendar-check-outline', 'activities');
 }
 
 async function save() {
   error.value = null;
-  if (!recordId.value) return void (error.value = 'Pilih prospek atau peluang yang terkait.');
-  if (!title.value.trim()) return void (error.value = 'Judul aktivitas wajib diisi.');
-  if (!dueDate.value) return void (error.value = 'Tanggal tenggat wajib diisi.');
+  if (!recordId.value) return void (error.value = 'Choose the related lead or opportunity.');
+  if (!title.value.trim()) return void (error.value = 'Enter a title for the activity.');
+  if (!dueDate.value) return void (error.value = 'Enter a due date.');
   saving.value = true;
   try {
     const dueAt = new Date(`${dueDate.value}T${dueTime.value || '10:00'}:00`).toISOString();
@@ -126,7 +127,7 @@ async function save() {
     isDirty.value = false;
     back();
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Aktivitas gagal disimpan.';
+    error.value = e instanceof Error ? e.message : 'Could not save the activity.';
   } finally {
     saving.value = false;
   }
@@ -147,62 +148,62 @@ function confirmDiscard() {
 
 <template>
   <div class="wp-page activity-form">
-    <PageHeader :title="isEditing ? 'Ubah aktivitas' : 'Aktivitas baru'" subtitle="Panggilan, email, pertemuan, atau tugas untuk prospek dan peluang.">
+    <PageHeader :title="isEditing ? 'Edit activity' : 'New activity'" subtitle="A call, email, meeting or to-do for a lead or opportunity.">
       <template #actions>
-        <v-btn variant="outlined" :disabled="saving" @click="discard">Batal</v-btn>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading || notFound" @click="save">Simpan</v-btn>
+        <v-btn variant="outlined" :disabled="saving" @click="discard">Discard</v-btn>
+        <v-btn color="primary" variant="flat" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading || notFound" @click="save">Save</v-btn>
       </template>
     </PageHeader>
 
-    <v-alert v-if="notFound" type="error" variant="tonal" density="compact" class="mb-4">Aktivitas ini tidak ditemukan atau sudah dihapus.</v-alert>
+    <v-alert v-if="notFound" type="error" variant="tonal" density="compact" class="mb-4">This activity was not found or has been deleted.</v-alert>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
     <v-skeleton-loader v-if="loading" type="article" />
 
     <form v-else-if="!notFound" class="wp-card" @submit.prevent="save">
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Aktivitas</h2>
+        <h2 class="wp-doc-section-title">Activity</h2>
         <div class="wp-form-grid">
-          <v-text-field v-if="isEditing || presetRecordId" :model-value="recordLabel || 'Catatan CRM terkait'" label="Terkait dengan" readonly />
+          <v-text-field v-if="isEditing || presetRecordId" :model-value="recordLabel || 'Related CRM record'" label="Related to" readonly />
           <v-autocomplete
             v-else
             v-model="recordId"
             v-model:search="recordSearch"
             :items="recordItems"
             item-value="id"
-            label="Prospek atau peluang *"
+            label="Lead or opportunity *"
             no-filter
-            no-data-text="Ketik untuk mencari prospek atau peluang"
+            no-data-text="Type to search leads and opportunities"
           />
-          <v-select v-model="type" :items="TYPES" item-value="value" label="Jenis *">
+          <v-select v-model="type" :items="TYPES" item-value="value" label="Type *">
             <template #item="{ props: p, item }">
               <v-list-item v-bind="p" :prepend-icon="item.raw.icon" />
             </template>
           </v-select>
         </div>
-        <v-text-field v-model="title" label="Judul *" class="mt-1" />
+        <v-text-field v-model="title" label="Title *" class="mt-1" />
       </section>
 
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Jadwal</h2>
+        <h2 class="wp-doc-section-title">Schedule</h2>
         <div class="wp-form-grid">
-          <v-text-field v-model="dueDate" type="date" label="Tanggal tenggat *" />
-          <v-text-field v-model="dueTime" type="time" label="Jam" />
+          <AppDatePicker v-model="dueDate" label="Due date *" required />
+          <v-text-field v-model="dueTime" type="time" label="Time" />
           <v-select v-if="isEditing" v-model="status" :items="STATUSES" item-value="value" label="Status" />
         </div>
       </section>
 
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Catatan</h2>
-        <v-textarea v-model="description" label="Agenda atau hasil pembahasan" rows="4" auto-grow />
+        <h2 class="wp-doc-section-title">Notes</h2>
+        <v-textarea v-model="description" label="Agenda or outcome" rows="4" auto-grow />
       </section>
     </form>
 
     <ConfirmDialog
       v-model="discardOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada aktivitas ini belum disimpan."
-      confirm-text="Buang perubahan"
-      cancel-text="Lanjutkan mengubah"
+      title="Discard changes?"
+      message="Your changes to this activity have not been saved."
+      confirm-text="Discard changes"
+      cancel-text="Keep editing"
       color="error"
       @confirm="confirmDiscard"
     />
@@ -215,6 +216,6 @@ function confirmDiscard() {
 }
 
 .activity-form > * {
-  max-width: 960px;
+  width: 100%;
 }
 </style>

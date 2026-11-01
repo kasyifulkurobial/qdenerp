@@ -26,6 +26,7 @@ import {
   QueryActivityDto,
   CreateStageDto,
   UpdateStageDto,
+  CheckDuplicatesDto,
 } from './dto/crm.dto';
 import { AuthGuard } from '../../core/auth/guards/auth.guard';
 import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
@@ -40,9 +41,23 @@ export class CrmController {
   private getActiveCompanyId(user: any): string {
     const companyId = user?.activeCompanyId || user?.companyId;
     if (!companyId) {
-      throw new BadRequestException('Konteks perusahaan aktif tidak ditemukan dalam sesi login Anda.');
+      throw new BadRequestException('No active company found in your session');
     }
     return companyId;
+  }
+
+  // -------------------------------------------------------------
+  // DUPLICATE DETECTION
+  // -------------------------------------------------------------
+
+  @Get('check-duplicate')
+  @RequirePermissions('crm.read')
+  async checkDuplicates(
+    @CurrentUser() user: TenantContext,
+    @Query() dto: CheckDuplicatesDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.crmService.checkDuplicates(user.tenantId, companyId, dto);
   }
 
   // -------------------------------------------------------------
@@ -56,6 +71,9 @@ export class CrmController {
     @Query() query: QueryCrmRecordDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
+    if (query.myOnly) {
+      query.ownerId = user.userId;
+    }
     return this.crmService.findLeads(user.tenantId, companyId, query);
   }
 
@@ -122,6 +140,9 @@ export class CrmController {
     @Query() query: QueryCrmRecordDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
+    if (query.myOnly) {
+      query.ownerId = user.userId;
+    }
     return this.crmService.findOpportunities(user.tenantId, companyId, query);
   }
 
@@ -214,9 +235,17 @@ export class CrmController {
 
   @Get('pipeline')
   @RequirePermissions('crm.read')
-  async getPipeline(@CurrentUser() user: TenantContext) {
+  async getPipeline(
+    @CurrentUser() user: TenantContext,
+    @Query('teamId') teamId?: string,
+    @Query('myOnly') myOnly?: string,
+  ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.crmService.getPipeline(user.tenantId, companyId);
+    const isMyOnly = myOnly === 'true' || myOnly === '1';
+    return this.crmService.getPipeline(user.tenantId, companyId, {
+      teamId: teamId || undefined,
+      ownerId: isMyOnly ? user.userId : undefined,
+    });
   }
 
   // -------------------------------------------------------------

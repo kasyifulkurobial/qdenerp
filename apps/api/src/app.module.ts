@@ -7,6 +7,10 @@ import { AuditModule } from './core/audit/audit.module';
 import { AuthModule } from './core/auth/auth.module';
 import { UsersModule } from './core/users/users.module';
 import { CompaniesModule } from './core/companies/companies.module';
+import { TaxesModule } from './core/taxes/taxes.module';
+import { CommercialModule } from './core/commercial/commercial.module';
+import { PaymentTermsModule } from './core/payment-terms/payment-terms.module';
+import { CollaborationModule } from './core/collaboration/collaboration.module';
 import { RolesModule } from './core/roles/roles.module';
 import { BootstrapModule } from './core/bootstrap/bootstrap.module';
 import { ModulesModule } from './core/modules/modules.module';
@@ -49,6 +53,10 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
     AuthModule,
     UsersModule,
     CompaniesModule,
+    TaxesModule,
+    CommercialModule,
+    PaymentTermsModule,
+    CollaborationModule,
     RolesModule,
     BootstrapModule,
     ModulesModule,

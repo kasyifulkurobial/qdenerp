@@ -96,6 +96,11 @@ export interface StockOperationLineDto {
   baseUomSymbol: string;
   purchaseOrderLineId: string | null;
   salesOrderLineId: string | null;
+  returnOfLineId?: string | null;
+  lotId?: string | null;
+  lotNumberSnapshot?: string | null;
+  unitCost?: string | null;
+  totalValue?: string | null;
 }
 
 export interface StockOperationListItemDto {
@@ -107,8 +112,11 @@ export interface StockOperationListItemDto {
   sourceLocationCode: string;
   destinationLocationId: string;
   destinationLocationCode: string;
+  partnerId?: string | null;
   partnerName: string | null;
   originDocumentNumber: string | null;
+  origin?: string | null;
+  returnOfId?: string | null;
   scheduledDate: string;
   validatedAt: string | null;
   lineCount: number;
@@ -129,6 +137,8 @@ export interface StockOperationDetailDto extends StockOperationListItemDto {
   salesOrderId: string | null;
   backorderOf: LinkedOperationRef | null;
   backorders: LinkedOperationRef[];
+  returnOf?: LinkedOperationRef | null;
+  returns?: LinkedOperationRef[];
   adjustmentReason: StockAdjustmentReason | null;
   notes: string | null;
   cancelReason: string | null;
@@ -137,6 +147,9 @@ export interface StockOperationDetailDto extends StockOperationListItemDto {
   createdByName: string | null;
   validatedByName: string | null;
   isReserved: boolean;
+  journalEntryId?: string | null;
+  journalEntryNumber?: string | null;
+  totalValuation?: string | null;
   lines: StockOperationLineDto[];
 }
 
@@ -146,6 +159,9 @@ export interface StockOperationLinePayload {
   plannedQuantity: number;
   doneQuantity?: number;
   countedQuantity?: number;
+  lotId?: string | null;
+  lotNumber?: string | null;
+  expirationDate?: string | null;
 }
 
 export interface CreateStockOperationPayload {
@@ -173,7 +189,13 @@ export interface UpdateStockOperationPayload {
 export interface ValidateStockOperationPayload {
   version: number;
   /** Done quantities to post, keyed by line id. Omitted lines keep their stored done quantity. */
-  lines?: Array<{ lineId: string; doneQuantity: number }>;
+  lines?: Array<{
+    lineId: string;
+    doneQuantity: number;
+    lotId?: string | null;
+    lotNumber?: string | null;
+    expirationDate?: string | null;
+  }>;
   createBackorder?: boolean;
 }
 
@@ -206,6 +228,10 @@ export interface StockMovementDto {
   operationId: string;
   operationNumber: string;
   operationType: StockOperationType;
+  lotId?: string | null;
+  lotNumberSnapshot?: string | null;
+  unitCost?: string;
+  totalValue?: string;
 }
 
 export interface StockBalanceRowDto {
@@ -242,6 +268,40 @@ export interface LinkedOperationsSummaryDto {
   operations: LinkedOperationRef[];
 }
 
+/**
+ * Scheduled-date buckets used by the operation dashboard graph
+ * (Odoo 19 parity: stock.picking calculate_date_category).
+ */
+export type OperationScheduleBucket = 'before' | 'yesterday' | 'today' | 'day_1' | 'day_2' | 'after';
+export const OPERATION_SCHEDULE_BUCKETS: readonly OperationScheduleBucket[] = ['before', 'yesterday', 'today', 'day_1', 'day_2', 'after'];
+
+export interface OperationGraphPointDto {
+  bucket: OperationScheduleBucket;
+  label: string;
+  /** Past buckets are overdue, present is today, future is upcoming. */
+  kind: 'past' | 'present' | 'future';
+  count: number;
+}
+
+export interface OperationTypeCardDto {
+  id: string;
+  operationTypeId?: string | null;
+  warehouseId: string | null;
+  warehouseName: string;
+  warehouseCode: string;
+  type: StockOperationType;
+  title: string;
+  code: string;
+  actionLabel: string;
+  toProcessCount: number;
+  readyCount: number;
+  waitingCount: number;
+  lateCount: number;
+  backordersCount: number;
+  /** Open operations per scheduled-date bucket, always 6 points in bucket order. */
+  graph: OperationGraphPointDto[];
+}
+
 export interface InventoryOverviewDto {
   warehouseCount: number;
   stockedProductCount: number;
@@ -250,4 +310,349 @@ export interface InventoryOverviewDto {
   pendingTransfers: number;
   pendingAdjustments: number;
   recentMovements: StockMovementDto[];
+  operationCards: OperationTypeCardDto[];
+}
+
+export interface StockValuationRowDto {
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  costingMethod: 'AVCO' | 'FIFO' | 'STANDARD';
+  valuationMode: 'AUTOMATED' | 'MANUAL';
+  baseUomSymbol: string;
+  onHand: string;
+  unitCost: string;
+  totalValue: string;
+}
+
+export interface StockValuationResponseDto {
+  items: StockValuationRowDto[];
+  totalInventoryValue: string;
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+export interface StockValuationLayerDto {
+  id: string;
+  createdAt: string;
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  baseUomSymbol: string;
+  operationId: string;
+  operationNumber: string;
+  operationType: StockOperationType;
+  quantity: string;
+  remainingQty: string;
+  unitCost: string;
+  totalValue: string;
+  journalEntryId: string | null;
+  journalEntryNumber: string | null;
+  description: string | null;
+}
+
+// -------------------------------------------------------------
+// Lots and Serial Numbers (Phase 18.5a)
+// -------------------------------------------------------------
+export type LotExpirationStatus = 'GOOD' | 'EXPIRING_SOON' | 'EXPIRED' | 'NO_EXPIRY';
+
+export interface LotLocationBreakdownDto {
+  locationId: string;
+  locationCode: string;
+  locationName: string;
+  quantity: string;
+  uomSymbol: string;
+}
+
+export interface LotSerialDto {
+  id: string;
+  companyId: string;
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  baseUomSymbol: string;
+  lotNumber: string;
+  expirationDate: string | null;
+  useDate: string | null;
+  removalDate: string | null;
+  alertDate: string | null;
+  notes: string | null;
+  onHandQuantity: string;
+  expirationStatus: LotExpirationStatus;
+  locations?: LotLocationBreakdownDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateLotSerialPayload {
+  productId: string;
+  lotNumber: string;
+  expirationDate?: string | null;
+  useDate?: string | null;
+  removalDate?: string | null;
+  alertDate?: string | null;
+  notes?: string | null;
+}
+
+export interface UpdateLotSerialPayload {
+  expirationDate?: string | null;
+  useDate?: string | null;
+  removalDate?: string | null;
+  alertDate?: string | null;
+  notes?: string | null;
+}
+
+export interface LotTraceabilityRowDto {
+  movementId: string;
+  effectiveAt: string;
+  operationId: string;
+  operationNumber: string;
+  operationType: StockOperationType;
+  sourceLocationCode: string;
+  destinationLocationCode: string;
+  quantity: string;
+  uomSymbol: string;
+  originDocumentNumber: string | null;
+  partnerName: string | null;
+}
+
+export interface LotTraceabilityReportDto {
+  lot: LotSerialDto;
+  movements: LotTraceabilityRowDto[];
+}
+
+// -------------------------------------------------------------
+// Reordering Rules & Automated Replenishment (Phase 18.5b)
+// -------------------------------------------------------------
+export interface ReorderingRuleDto {
+  id: string;
+  companyId: string;
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  baseUomSymbol: string;
+  locationId: string;
+  locationCode: string;
+  locationName: string;
+  warehouseId: string | null;
+  warehouseCode: string | null;
+  warehouseName: string | null;
+  vendorId: string | null;
+  vendorName: string | null;
+  minQuantity: string;
+  maxQuantity: string;
+  multipleQuantity: string;
+  leadTimeDays: number;
+  currentOnHand: string;
+  currentForecasted: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateReorderingRulePayload {
+  productId: string;
+  locationId: string;
+  warehouseId?: string | null;
+  vendorId?: string | null;
+  minQuantity: number | string;
+  maxQuantity: number | string;
+  multipleQuantity?: number | string;
+  leadTimeDays?: number;
+}
+
+export interface UpdateReorderingRulePayload {
+  vendorId?: string | null;
+  minQuantity?: number | string;
+  maxQuantity?: number | string;
+  multipleQuantity?: number | string;
+  leadTimeDays?: number;
+  isActive?: boolean;
+}
+
+export interface ReplenishmentSuggestionDto {
+  ruleId: string;
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  baseUomSymbol: string;
+  locationId: string;
+  locationCode: string;
+  warehouseId: string | null;
+  warehouseCode: string | null;
+  vendorId: string | null;
+  vendorName: string | null;
+  minQuantity: string;
+  maxQuantity: string;
+  multipleQuantity: string;
+  leadTimeDays: number;
+  onHandQuantity: string;
+  reservedQuantity: string;
+  incomingQuantity: string;
+  forecastedQuantity: string;
+  toOrderQuantity: string;
+}
+
+export interface RunReplenishmentItemPayload {
+  ruleId: string;
+  quantity?: number | string;
+  vendorId?: string | null;
+}
+
+export interface RunReplenishmentPayload {
+  items: RunReplenishmentItemPayload[];
+}
+
+export interface GeneratedRfqRef {
+  purchaseOrderId: string;
+  documentNumber: string;
+  vendorName: string;
+  itemCount: number;
+}
+
+export interface RunReplenishmentResultDto {
+  generatedRfqs: GeneratedRfqRef[];
+}
+
+// -------------------------------------------------------------
+// SCRAP ORDERS (Phase 18.5c)
+// -------------------------------------------------------------
+
+export type ScrapStatus = 'DRAFT' | 'VALIDATED' | 'CANCELLED';
+
+export interface ScrapOrderDto {
+  id: string;
+  companyId: string;
+  scrapNumber: string;
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  lotId: string | null;
+  lotNumber: string | null;
+  sourceLocationId: string;
+  sourceLocationCode: string;
+  sourceLocationName: string;
+  scrapLocationId: string;
+  scrapLocationCode: string;
+  scrapLocationName: string;
+  quantity: string;
+  uomId: string;
+  uomSymbol: string;
+  unitCost: string;
+  totalCost: string;
+  reason: string | null;
+  status: ScrapStatus;
+  origin: string | null;
+  stockOperationId: string | null;
+  stockMovementId: string | null;
+  createdById: string | null;
+  validatedById: string | null;
+  validatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateScrapOrderPayload {
+  productId: string;
+  lotId?: string | null;
+  sourceLocationId?: string | null;
+  scrapLocationId?: string | null;
+  quantity: number | string;
+  uomId?: string | null;
+  reason?: string | null;
+  origin?: string | null;
+  autoValidate?: boolean;
+}
+
+export interface ValidateScrapOrderPayload {
+  reason?: string | null;
+}
+
+export interface QueryScrapOrdersPayload {
+  search?: string;
+  status?: ScrapStatus;
+  productId?: string;
+  locationId?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface CreateReturnLinePayload {
+  lineId: string;
+  quantity: number;
+  lotNumber?: string | null;
+}
+
+export interface CreateReturnOperationPayload {
+  lines: CreateReturnLinePayload[];
+  notes?: string | null;
+}
+
+// -------------------------------------------------------------
+// OPERATION TYPES CONFIGURATION (Odoo 19 stock.picking.type parity)
+// -------------------------------------------------------------
+
+export type BackorderPolicy = 'ASK' | 'ALWAYS' | 'NEVER';
+export type ReservationMethod = 'AT_CONFIRM' | 'MANUAL' | 'BY_DATE';
+
+export interface OperationTypeConfigDto {
+  id: string;
+  warehouseId: string | null;
+  warehouseName: string | null;
+  warehouseCode: string | null;
+  type: StockOperationType;
+  name: string;
+  sequencePrefix: string;
+  defaultSourceLocationId: string | null;
+  defaultSourceLocationCode: string | null;
+  defaultSourceLocationName: string | null;
+  defaultDestinationLocationId: string | null;
+  defaultDestinationLocationCode: string | null;
+  defaultDestinationLocationName: string | null;
+  createBackorder: BackorderPolicy;
+  reservationMethod: ReservationMethod;
+  reservationDaysBefore: number;
+  useCreateLots: boolean;
+  useExistingLots: boolean;
+  showOnDashboard: boolean;
+  isActive: boolean;
+  sequence: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateOperationTypeConfigPayload {
+  warehouseId?: string | null;
+  type: StockOperationType;
+  name: string;
+  sequencePrefix: string;
+  defaultSourceLocationId?: string | null;
+  defaultDestinationLocationId?: string | null;
+  createBackorder?: BackorderPolicy;
+  reservationMethod?: ReservationMethod;
+  reservationDaysBefore?: number;
+  useCreateLots?: boolean;
+  useExistingLots?: boolean;
+  showOnDashboard?: boolean;
+  isActive?: boolean;
+  sequence?: number;
+}
+
+export interface UpdateOperationTypeConfigPayload {
+  name?: string;
+  sequencePrefix?: string;
+  defaultSourceLocationId?: string | null;
+  defaultDestinationLocationId?: string | null;
+  createBackorder?: BackorderPolicy;
+  reservationMethod?: ReservationMethod;
+  reservationDaysBefore?: number;
+  useCreateLots?: boolean;
+  useExistingLots?: boolean;
+  showOnDashboard?: boolean;
+  isActive?: boolean;
+  sequence?: number;
 }

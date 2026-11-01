@@ -12,7 +12,7 @@ export interface PosActor {
 }
 
 export function posActor(user: AuthenticatedRequestUser): PosActor {
-  if (!user?.activeCompanyId) throw new BadRequestException('Konteks perusahaan aktif tidak ditemukan dalam sesi login Anda.');
+  if (!user?.activeCompanyId) throw new BadRequestException('No active company was found in your login session.');
   const permissions = new Set(user.permissions ?? []);
   return { tenantId: user.tenantId, companyId: user.activeCompanyId, userId: user.id ?? null, can: (p) => permissions.has(p) };
 }
@@ -24,12 +24,12 @@ export class PosActiveGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const user = context.switchToHttp().getRequest().user as AuthenticatedRequestUser | undefined;
-    if (!user) throw new ForbiddenException('Akses ditolak: Autentikasi diperlukan');
+    if (!user) throw new ForbiddenException('Access denied: authentication required');
     const inst = await this.prisma.moduleInstallation.findUnique({
       where: { tenantId_moduleId: { tenantId: user.tenantId, moduleId: POS_MODULE_ID } },
       select: { status: true },
     });
-    if (inst?.status !== 'INSTALLED') throw new ForbiddenException('Modul Point of Sale belum dipasang atau sedang dinonaktifkan pada tenant ini.');
+    if (inst?.status !== 'INSTALLED') throw new ForbiddenException('The Point of Sale module is not installed or is disabled for this tenant.');
     return true;
   }
 }

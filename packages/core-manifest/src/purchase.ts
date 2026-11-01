@@ -1,6 +1,8 @@
+import type { TaxedDocumentFields, TaxedLineFields } from './tax-calc.js';
 export type PurchaseOrderStatus = 'DRAFT' | 'RFQ_SENT' | 'CONFIRMED' | 'CANCELLED';
 
-export interface PurchaseOrderLineDto {
+/** Tax fields (Phase 17.2) via TaxedLineFields. */
+export interface PurchaseOrderLineDto extends TaxedLineFields {
   id: string;
   purchaseOrderId: string;
   sequence: number;
@@ -17,6 +19,9 @@ export interface PurchaseOrderLineDto {
   discountAmount: number | string;
   totalAmount: number | string;
   leadTimeDays: number | null;
+  receivedQuantity?: string;
+  billedQuantity?: string;
+  purchasePolicy?: 'ORDERED' | 'RECEIVED';
   createdAt?: string;
   updatedAt?: string;
 }
@@ -37,7 +42,7 @@ export interface PurchaseOrderListItemDto {
   createdAt: string;
 }
 
-export interface PurchaseOrderDetailDto {
+export interface PurchaseOrderDetailDto extends TaxedDocumentFields {
   id: string;
   companyId: string;
   documentNumber: string;
@@ -77,6 +82,10 @@ export interface CreatePurchaseOrderLinePayload {
   unitPrice: number;
   discountPercent?: number;
   leadTimeDays?: number;
+  /** PPN code (Phase 17.2); null = no tax */
+  taxCodeId?: string | null;
+  /** PPh Withholding code (Phase 18.4a); null = no withholding */
+  withholdingTaxCodeId?: string | null;
 }
 
 export interface CreatePurchaseOrderPayload {
@@ -180,6 +189,9 @@ export interface PriceComparisonItemDto {
   discountPercent: number | string;
   totalAmount: number | string;
   leadTimeDays: number | null;
+  receivedQuantity?: string;
+  billedQuantity?: string;
+  purchasePolicy?: 'ORDERED' | 'RECEIVED';
   isLowestPrice: boolean;
 }
 

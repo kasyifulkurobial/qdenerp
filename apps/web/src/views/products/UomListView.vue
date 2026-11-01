@@ -23,7 +23,7 @@ const page = ref(1);
 const limit = ref(20);
 
 const filterOptions = computed<FilterOption[]>(() => [
-  { id: 'all', label: 'Semua', badge: productsStore.uoms.length },
+  { id: 'all', label: 'All', badge: productsStore.uoms.length },
   ...productsStore.uomCategories.map((c) => ({
     id: c.id,
     label: c.name,
@@ -32,12 +32,12 @@ const filterOptions = computed<FilterOption[]>(() => [
 ]);
 
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Nama satuan' },
-  { key: 'symbol', label: 'Simbol', width: '100px' },
-  { key: 'categoryName', label: 'Kategori', width: '150px' },
-  { key: 'isBaseUnit', label: 'Peran', width: '140px' },
-  { key: 'conversionFactor', label: 'Faktor terhadap satuan dasar' },
-  { key: 'roundingPrecision', label: 'Presisi', width: '110px' },
+  { key: 'name', label: 'Unit name' },
+  { key: 'symbol', label: 'Symbol', width: '100px' },
+  { key: 'categoryName', label: 'Category', width: '150px' },
+  { key: 'isBaseUnit', label: 'Role', width: '140px' },
+  { key: 'conversionFactor', label: 'Factor to the base unit' },
+  { key: 'roundingPrecision', label: 'Precision', width: '110px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 
@@ -59,11 +59,11 @@ const pageRows = computed(() => filtered.value.slice((page.value - 1) * limit.va
 watch([categoryFilter, search], () => (page.value = 1));
 
 function openNew() {
-  open('/products/uom/new', 'Satuan Baru', 'mdi-ruler-square', 'uom-new');
+  open('/products/uom/new', 'New Unit', 'mdi-ruler-square', 'uom-new');
 }
 
 function openEdit(u: UomDto) {
-  open(`/products/uom/${u.id}/edit`, `Ubah ${u.name}`, 'mdi-pencil-outline', 'uom-edit', u.id);
+  open(`/products/uom/${u.id}/edit`, `Edit ${u.name}`, 'mdi-pencil-outline', 'uom-edit', u.id);
 }
 
 // Conversion check (uses the same decimal engine as the API)
@@ -98,7 +98,7 @@ async function runConversion() {
   calcError.value = null;
   const res = await productsStore.convertUom(calcFromUomId.value, calcToUomId.value, calcQuantity.value);
   if (res) calcResult.value = res;
-  else calcError.value = productsStore.error || 'Konversi satuan gagal';
+  else calcError.value = productsStore.error || 'The unit conversion failed';
   isConverting.value = false;
 }
 
@@ -117,15 +117,15 @@ onMounted(async () => {
 
 <template>
   <div class="wp-page uom-page">
-    <PageHeader title="Satuan ukuran" subtitle="Satuan dasar dan turunan per kategori, beserta faktor konversinya untuk transaksi.">
+    <PageHeader title="Units of Measure" subtitle="Base and derived units per category, with the conversion factors used in documents.">
       <template #actions>
-        <v-btn v-if="canManage" color="primary" variant="flat" class="text-none" prepend-icon="mdi-plus" @click="openNew">Satuan Baru</v-btn>
+        <v-btn v-if="canManage" color="primary" variant="flat" class="text-none" prepend-icon="mdi-plus" @click="openNew">New unit</v-btn>
       </template>
     </PageHeader>
 
     <FilterToolbar v-model="categoryFilter" :options="filterOptions" class="mb-4">
       <template #append>
-        <SearchField v-model="search" placeholder="Cari nama atau simbol…" />
+        <SearchField v-model="search" placeholder="Search name or symbol…" />
       </template>
     </FilterToolbar>
 
@@ -138,9 +138,9 @@ onMounted(async () => {
       :limit="limit"
       :clickable-rows="canManage"
       empty-icon="mdi-scale-balance"
-      :empty-title="search || categoryFilter !== 'all' ? 'Tidak ada satuan yang cocok' : 'Belum ada satuan ukuran'"
-      :empty-description="search || categoryFilter !== 'all' ? 'Ubah filter atau kata kunci pencarian.' : 'Tambahkan satuan dasar untuk setiap kategori satuan.'"
-      :empty-action-label="canManage && !search && categoryFilter === 'all' ? 'Buat Satuan' : undefined"
+      :empty-title="search || categoryFilter !== 'all' ? 'No matching units' : 'No units of measure yet'"
+      :empty-description="search || categoryFilter !== 'all' ? 'Change the filter or search.' : 'Add a base unit for each unit category.'"
+      :empty-action-label="canManage && !search && categoryFilter === 'all' ? 'New unit' : undefined"
       @empty-action="openNew"
       @update:page="page = $event"
       @update:limit="limit = $event; page = 1"
@@ -149,34 +149,34 @@ onMounted(async () => {
       <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
       <template #cell:symbol="{ item }"><span class="wp-code">{{ item.symbol }}</span></template>
       <template #cell:isBaseUnit="{ item }">
-        <span :class="item.isBaseUnit ? 'wp-strong' : 'wp-muted'">{{ item.isBaseUnit ? 'Satuan dasar' : 'Satuan turunan' }}</span>
+        <span :class="item.isBaseUnit ? 'wp-strong' : 'wp-muted'">{{ item.isBaseUnit ? 'Base unit' : 'Derived unit' }}</span>
       </template>
       <template #cell:conversionFactor="{ item }">
         <span class="wp-num">{{ item.conversionFactor }}</span>
-        <span class="wp-muted ml-2">1 {{ item.symbol }} = {{ item.conversionFactor }} {{ baseSymbolByCategory[item.categoryId] || 'satuan dasar' }}</span>
+        <span class="wp-muted ml-2">1 {{ item.symbol }} = {{ item.conversionFactor }} {{ baseSymbolByCategory[item.categoryId] || 'base unit' }}</span>
       </template>
       <template #cell:roundingPrecision="{ item }"><span class="wp-num">{{ item.roundingPrecision }}</span></template>
       <template #cell:isActive="{ item }"><ErpStatusChip :status="item.isActive ? 'active' : 'inactive'" /></template>
 
       <template v-if="canManage" #actions="{ item }">
-        <v-tooltip text="Ubah satuan" location="top">
+        <v-tooltip text="Edit unit" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Ubah satuan" @click="openEdit(item)" />
+            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Edit unit" @click="openEdit(item)" />
           </template>
         </v-tooltip>
       </template>
     </DataTable>
 
     <section class="wp-card calc-card mt-6" aria-labelledby="uom-calc-title">
-      <h2 id="uom-calc-title" class="wp-section-title">Uji konversi</h2>
-      <p class="wp-hint mb-4">Menghitung dengan mesin desimal yang sama seperti transaksi di server.</p>
+      <h2 id="uom-calc-title" class="wp-section-title">Test a conversion</h2>
+      <p class="wp-hint mb-4">Calculated with the same decimal engine the server uses for documents.</p>
       <div class="wp-form-grid">
         <v-select
           v-model="calcCategoryId"
           :items="calcCategories"
           item-title="title"
           item-value="id"
-          label="Kategori satuan"
+          label="Unit category"
           @update:model-value="onCalcCategoryChange"
         />
         <v-text-field
@@ -184,11 +184,11 @@ onMounted(async () => {
           type="number"
           min="0.0001"
           step="any"
-          label="Kuantitas"
+          label="Quantity"
           @keydown="onPositiveNumberKeydown"
         />
-        <v-select v-model="calcFromUomId" :items="calculatorUoms" item-title="title" item-value="id" label="Dari satuan" />
-        <v-select v-model="calcToUomId" :items="calculatorUoms" item-title="title" item-value="id" label="Ke satuan" />
+        <v-select v-model="calcFromUomId" :items="calculatorUoms" item-title="title" item-value="id" label="From unit" />
+        <v-select v-model="calcToUomId" :items="calculatorUoms" item-title="title" item-value="id" label="To unit" />
       </div>
       <div class="calc-actions">
         <v-btn
@@ -200,12 +200,12 @@ onMounted(async () => {
           :disabled="!calcFromUomId || !calcToUomId"
           @click="runConversion"
         >
-          Hitung
+          Convert
         </v-btn>
         <p v-if="calcResult" class="calc-result" role="status">
           <span class="wp-num wp-strong">{{ calcResult.originalQuantity }} {{ calcResult.fromSymbol }} = {{ calcResult.convertedQuantity }} {{ calcResult.toSymbol }}</span>
           <span class="wp-muted">
-            1 {{ calcResult.fromSymbol }} = {{ calcResult.conversionFactor }} {{ calcResult.toSymbol }}, kategori {{ calcResult.categoryName }}
+            1 {{ calcResult.fromSymbol }} = {{ calcResult.conversionFactor }} {{ calcResult.toSymbol }}, category {{ calcResult.categoryName }}
           </span>
         </p>
         <p v-else-if="calcError" class="calc-result wp-negative" role="alert">{{ calcError }}</p>

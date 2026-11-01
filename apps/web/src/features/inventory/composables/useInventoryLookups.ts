@@ -27,7 +27,7 @@ export function useInventoryLookups() {
       uoms.value = u;
       if (p) products.value = p.data;
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal memuat data referensi inventori';
+      error.value = err instanceof Error ? err.message : 'Could not load the inventory reference data';
     } finally {
       loading.value = false;
     }

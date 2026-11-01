@@ -7,11 +7,11 @@ const TASK_STATUSES = ['TODO', 'IN_PROGRESS', 'REVIEW', 'DONE'] as const;
 const PRIORITIES = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] as const;
 
 export class ProjectDto {
-  @IsUUID('all', { message: 'Pelanggan wajib dipilih' })
+  @IsUUID('all', { message: 'Select a customer' })
   customerId: string;
 
   @IsString()
-  @MinLength(3, { message: 'Judul proyek minimal 3 karakter' })
+  @MinLength(3, { message: 'The project title must be at least 3 characters' })
   @MaxLength(200)
   title: string;
 
@@ -91,7 +91,7 @@ export class MilestoneDto {
 
 export class TaskDto {
   @IsString()
-  @MinLength(2, { message: 'Judul tugas minimal 2 karakter' })
+  @MinLength(2, { message: 'The task title must be at least 2 characters' })
   @MaxLength(200)
   title: string;
 
@@ -158,17 +158,17 @@ export class TimeEntryDto {
   @IsUUID('all')
   taskId?: string | null;
 
-  @IsDateString({}, { message: 'Tanggal tidak valid' })
+  @IsDateString({}, { message: 'Invalid date' })
   date: string;
 
   @Type(() => Number)
-  @IsInt({ message: 'Durasi dalam menit (bilangan bulat)' })
-  @Min(1, { message: 'Durasi minimal 1 menit' })
-  @Max(1440, { message: 'Durasi maksimal 24 jam' })
+  @IsInt({ message: 'Duration in minutes (whole number)' })
+  @Min(1, { message: 'Duration must be at least 1 minute' })
+  @Max(1440, { message: 'Duration must be at most 24 hours' })
   minutes: number;
 
   @IsString()
-  @MinLength(3, { message: 'Keterangan minimal 3 karakter' })
+  @MinLength(3, { message: 'The description must be at least 3 characters' })
   @MaxLength(500)
   description: string;
 

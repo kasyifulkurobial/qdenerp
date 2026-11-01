@@ -41,7 +41,7 @@ export class AuthService {
       if (record.blockedUntil && record.blockedUntil > now) {
         const remainingSec = Math.ceil((record.blockedUntil - now) / 1000);
         throw new BadRequestException(
-          `Terlalu banyak percobaan gagal. Silakan coba lagi dalam ${remainingSec} detik.`,
+          `Too many failed attempts. Try again in ${remainingSec} seconds.`,
         );
       }
 
@@ -120,19 +120,19 @@ export class AuthService {
         });
       }
 
-      throw new UnauthorizedException('Email atau password salah');
+      throw new UnauthorizedException('Incorrect email or password');
     }
 
     if (!user.isActive) {
-      throw new UnauthorizedException('Akun Anda telah dinonaktifkan. Hubungi administrator.');
+      throw new UnauthorizedException('Your account has been deactivated. Contact your administrator.');
     }
 
     if (!user.tenant.isActive) {
-      throw new UnauthorizedException('Tenant sistem sedang dinonaktifkan');
+      throw new UnauthorizedException('This tenant is currently deactivated');
     }
 
     if (user.memberships.length === 0) {
-      throw new UnauthorizedException('Pengguna tidak memiliki akses ke entitas perusahaan manapun');
+      throw new UnauthorizedException('The user has no access to any company');
     }
 
     this.clearRateLimit(rateLimitKey);
@@ -243,11 +243,11 @@ export class AuthService {
     });
 
     if (!user || !user.isActive) {
-      throw new UnauthorizedException('Pengguna tidak ditemukan atau tidak aktif');
+      throw new UnauthorizedException('User not found or inactive');
     }
 
     if (user.memberships.length === 0) {
-      throw new ForbiddenException('Pengguna tidak memiliki keanggotaan perusahaan aktif');
+      throw new ForbiddenException('The user has no active company membership');
     }
 
     // Resolve active company
@@ -345,7 +345,7 @@ export class AuthService {
     });
 
     if (!membership) {
-      throw new ForbiddenException('Anda tidak memiliki izin atau keanggotaan di perusahaan ini');
+      throw new ForbiddenException('You have no permission or membership in this company');
     }
 
     // Update active company in session

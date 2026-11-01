@@ -1,4 +1,15 @@
+import type { TaxIdType } from './tax-identity.js';
+
 export type ContactType = 'PERSON' | 'COMPANY';
+
+export interface ContactBankAccountDto {
+  id?: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  branch?: string | null;
+  isPrimary?: boolean;
+}
 
 export interface ContactAddressDto {
   id?: string;
@@ -28,6 +39,13 @@ export interface ContactListItemDto {
   notes?: string | null;
   isActive: boolean;
   primaryCity?: string | null;
+  /** Tax identity (Phase 17.1); numbers are stored as digits only */
+  taxIdType: TaxIdType | null;
+  taxIdNumber: string | null;
+  nitku: string | null;
+  isPkp: boolean;
+  creditLimit?: string;
+  bankAccounts?: ContactBankAccountDto[];
   createdAt: string;
   updatedAt: string;
 }

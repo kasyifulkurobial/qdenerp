@@ -11,6 +11,7 @@ import type {
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { OPERATION_SEQUENCE, fromBaseQuantity } from './inventory.constants';
 import { QueryMovementsDto, QueryOperationsDto } from './dto/inventory.dto';
+import { scheduleBucketRange, startOfDay } from './operation-dashboard';
 
 type Db = Prisma.TransactionClient | PrismaService;
 
@@ -29,15 +30,19 @@ const detailInclude = {
   ...listInclude,
   backorderOf: { select: refSelect },
   backorders: { select: refSelect, orderBy: { createdAt: 'asc' } },
+  returnOf: { select: refSelect },
+  returns: { select: refSelect, orderBy: { createdAt: 'asc' } },
   createdBy: { select: { fullName: true } },
   validatedBy: { select: { fullName: true } },
+  journalEntry: { select: { entryNumber: true } },
   lines: {
     orderBy: { sequence: 'asc' },
     include: {
-      product: { select: { name: true, internalReference: true, baseUom: { select: { symbol: true, conversionFactor: true } } } },
+      product: { select: { name: true, internalReference: true, trackingMethod: true, baseUom: { select: { symbol: true, conversionFactor: true } } } },
       uom: { select: { symbol: true, conversionFactor: true } },
       reservation: { select: { status: true, baseQuantity: true } },
-      movement: { select: { baseQuantity: true, sourceLocationId: true } },
+      movement: { select: { baseQuantity: true, sourceLocationId: true, unitCost: true, totalValue: true } },
+      lot: { select: { id: true, lotNumber: true } },
     },
   },
 } satisfies Prisma.StockOperationInclude;
@@ -51,18 +56,29 @@ const movementInclude = {
   sourceLocation: { select: { code: true } },
   destinationLocation: { select: { code: true } },
   operation: { select: { documentNumber: true, type: true } },
+  lot: { select: { id: true, lotNumber: true } },
 } satisfies Prisma.StockMovementInclude;
 
 @Injectable()
 export class StockOperationsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async generateDocumentNumber(tx: Prisma.TransactionClient, tenantId: string, companyId: string, type: StockOperationType): Promise<string> {
-    const { sequenceType, prefix } = OPERATION_SEQUENCE[type];
+  async generateDocumentNumber(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    companyId: string,
+    type: StockOperationType,
+    customPrefix?: string | null,
+  ): Promise<string> {
+    const { sequenceType, prefix: defaultPrefix } = OPERATION_SEQUENCE[type];
+    const prefix = customPrefix?.trim() || defaultPrefix;
+    const effectiveSeqType = customPrefix
+      ? `OP_${customPrefix.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 45).toUpperCase()}`
+      : sequenceType;
     const year = new Date().getFullYear();
     const seq = await tx.companyDocumentSequence.upsert({
-      where: { companyId_type_year: { companyId, type: sequenceType, year } },
-      create: { tenantId, companyId, type: sequenceType, year, lastNumber: 1 },
+      where: { companyId_type_year: { companyId, type: effectiveSeqType, year } },
+      create: { tenantId, companyId, type: effectiveSeqType, year, lastNumber: 1 },
       update: { lastNumber: { increment: 1 } },
     });
     return `${prefix}/${year}/${String(seq.lastNumber).padStart(6, '0')}`;
@@ -76,11 +92,19 @@ export class StockOperationsRepository {
   async findMany(tenantId: string, companyId: string, q: QueryOperationsDto): Promise<PaginatedResult<StockOperationListItemDto>> {
     const page = q.page ?? 1;
     const limit = q.limit ?? 20;
+
+    const startOfToday = startOfDay();
+    const bucketRange = q.scheduleBucket ? scheduleBucketRange(q.scheduleBucket, startOfToday) : null;
+
     const where: Prisma.StockOperationWhereInput = {
       tenantId,
       companyId,
       ...(q.type ? { type: q.type } : {}),
       ...(q.status ? { status: q.status } : {}),
+      ...(q.warehouseId ? { warehouseId: q.warehouseId } : {}),
+      ...(q.late ? { scheduledDate: { lt: startOfToday }, status: { in: ['DRAFT', 'READY'] } } : {}),
+      ...(q.backorders ? { backorderOfId: { not: null }, status: { in: ['DRAFT', 'READY'] } } : {}),
+      ...(bucketRange ? { scheduledDate: bucketRange, status: { in: ['DRAFT', 'READY'] } } : {}),
       ...(q.salesOrderId ? { salesOrderId: q.salesOrderId } : {}),
       ...(q.purchaseOrderId ? { purchaseOrderId: q.purchaseOrderId } : {}),
       ...(q.productId ? { lines: { some: { productId: q.productId } } } : {}),
@@ -178,8 +202,11 @@ export class StockOperationsRepository {
       sourceLocationCode: op.sourceLocation.code,
       destinationLocationId: op.destinationLocationId,
       destinationLocationCode: op.destinationLocation.code,
+      partnerId: op.partnerId ?? null,
       partnerName: op.partner?.name ?? null,
-      originDocumentNumber: op.salesOrder?.documentNumber ?? op.purchaseOrder?.documentNumber ?? null,
+      originDocumentNumber: op.salesOrder?.documentNumber ?? op.purchaseOrder?.documentNumber ?? op.origin ?? null,
+      origin: op.origin ?? null,
+      returnOfId: op.returnOfId ?? null,
       scheduledDate: op.scheduledDate.toISOString(),
       validatedAt: op.validatedAt?.toISOString() ?? null,
       lineCount: op._count.lines,
@@ -194,6 +221,10 @@ export class StockOperationsRepository {
       partnerId: op.partnerId,
       purchaseOrderId: op.purchaseOrderId,
       salesOrderId: op.salesOrderId,
+      origin: op.origin ?? null,
+      returnOfId: op.returnOfId ?? null,
+      returnOf: (op.returnOf as LinkedOperationRef | null) ?? null,
+      returns: (op.returns as LinkedOperationRef[]) ?? [],
       backorderOf: (op.backorderOf as LinkedOperationRef | null) ?? null,
       backorders: op.backorders as LinkedOperationRef[],
       adjustmentReason: op.adjustmentReason,
@@ -204,6 +235,11 @@ export class StockOperationsRepository {
       createdByName: op.createdBy?.fullName ?? null,
       validatedByName: op.validatedBy?.fullName ?? null,
       isReserved: op.lines.some((l) => l.reservation?.status === 'ACTIVE'),
+      journalEntryId: op.journalEntryId ?? null,
+      journalEntryNumber: op.journalEntry?.entryNumber ?? null,
+      totalValuation: op.lines
+        .reduce((acc, l) => acc.add(l.movement?.totalValue ?? 0), new Prisma.Decimal(0))
+        .toFixed(2),
       lines: op.lines.map((l) => {
         const reserved =
           l.reservation?.status === 'ACTIVE'
@@ -231,6 +267,11 @@ export class StockOperationsRepository {
           baseUomSymbol: l.product.baseUom.symbol,
           purchaseOrderLineId: l.purchaseOrderLineId,
           salesOrderLineId: l.salesOrderLineId,
+          returnOfLineId: l.returnOfLineId,
+          lotId: l.lotId,
+          lotNumberSnapshot: l.lotNumberSnapshot,
+          unitCost: l.movement ? l.movement.unitCost.toFixed(2) : null,
+          totalValue: l.movement ? l.movement.totalValue.toFixed(2) : null,
         };
       }),
     };
@@ -259,5 +300,9 @@ function toMovementDto(m: Prisma.StockMovementGetPayload<{ include: typeof movem
     operationId: m.operationId,
     operationNumber: m.operation.documentNumber,
     operationType: m.operation.type,
+    lotId: m.lotId,
+    lotNumberSnapshot: m.lotNumberSnapshot,
+    unitCost: m.unitCost.toFixed(2),
+    totalValue: m.totalValue.toFixed(2),
   };
 }

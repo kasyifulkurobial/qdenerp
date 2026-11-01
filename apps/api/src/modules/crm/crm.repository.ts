@@ -107,6 +107,26 @@ export class CrmRepository {
         contact: {
           select: { id: true, name: true, email: true, phone: true, type: true },
         },
+        team: {
+          select: { id: true, name: true },
+        },
+        lostReasonRef: {
+          select: { id: true, name: true },
+        },
+        utmCampaign: {
+          select: { id: true, name: true },
+        },
+        utmMedium: {
+          select: { id: true, name: true },
+        },
+        utmSource: {
+          select: { id: true, name: true },
+        },
+        tags: {
+          select: {
+            tag: { select: { id: true, name: true, colorHex: true } },
+          },
+        },
         _count: {
           select: {
             activities: {
@@ -131,6 +151,26 @@ export class CrmRepository {
         contact: {
           select: { id: true, name: true, email: true, phone: true, type: true },
         },
+        team: {
+          select: { id: true, name: true },
+        },
+        lostReasonRef: {
+          select: { id: true, name: true },
+        },
+        utmCampaign: {
+          select: { id: true, name: true },
+        },
+        utmMedium: {
+          select: { id: true, name: true },
+        },
+        utmSource: {
+          select: { id: true, name: true },
+        },
+        tags: {
+          select: {
+            tag: { select: { id: true, name: true, colorHex: true } },
+          },
+        },
         activities: {
           orderBy: { dueAt: 'asc' },
           include: {
@@ -150,6 +190,13 @@ export class CrmRepository {
         stage: { select: { id: true, name: true } },
         owner: { select: { id: true, fullName: true, email: true } },
         contact: { select: { id: true, name: true, email: true, phone: true } },
+        team: { select: { id: true, name: true } },
+        lostReasonRef: { select: { id: true, name: true } },
+        tags: {
+          select: {
+            tag: { select: { id: true, name: true, colorHex: true } },
+          },
+        },
       },
     });
   }
@@ -162,6 +209,13 @@ export class CrmRepository {
         stage: { select: { id: true, name: true } },
         owner: { select: { id: true, fullName: true, email: true } },
         contact: { select: { id: true, name: true, email: true, phone: true } },
+        team: { select: { id: true, name: true } },
+        lostReasonRef: { select: { id: true, name: true } },
+        tags: {
+          select: {
+            tag: { select: { id: true, name: true, colorHex: true } },
+          },
+        },
       },
     });
   }
@@ -230,7 +284,12 @@ export class CrmRepository {
   // PIPELINE KANBAN BOARD
   // -------------------------------------------------------------
 
-  async getPipelineBoard(tenantId: string, companyId: string, perStageLimit = 20) {
+  async getPipelineBoard(
+    tenantId: string,
+    companyId: string,
+    options?: { perStageLimit?: number; teamId?: string; ownerId?: string },
+  ) {
+    const perStageLimit = options?.perStageLimit || 20;
     const stages = await this.prisma.crmStage.findMany({
       where: { tenantId, companyId, isActive: true },
       orderBy: { sequence: 'asc' },
@@ -240,41 +299,43 @@ export class CrmRepository {
     let totalPipelineRevenue = new Prisma.Decimal(0);
     let totalActiveOpportunities = 0;
 
+    const extraWhere: Prisma.CrmRecordWhereInput = {};
+    if (options?.teamId) extraWhere.teamId = options.teamId;
+    if (options?.ownerId) extraWhere.ownerId = options.ownerId;
+
     for (const stage of stages) {
+      const stageWhere: Prisma.CrmRecordWhereInput = {
+        tenantId,
+        companyId,
+        recordType: 'OPPORTUNITY',
+        status: 'ACTIVE',
+        stageId: stage.id,
+        ...extraWhere,
+      };
+
       const [opportunities, count, revenueAggregate] = await Promise.all([
         this.prisma.crmRecord.findMany({
-          where: {
-            tenantId,
-            companyId,
-            recordType: 'OPPORTUNITY',
-            status: 'ACTIVE',
-            stageId: stage.id,
-          },
+          where: stageWhere,
           take: perStageLimit,
-          orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
+          orderBy: [{ priorityStars: 'desc' }, { priority: 'desc' }, { createdAt: 'desc' }],
           include: {
             stage: { select: { id: true, name: true, sequence: true } },
             owner: { select: { id: true, fullName: true, email: true } },
             contact: { select: { id: true, name: true } },
+            team: { select: { id: true, name: true } },
+            lostReasonRef: { select: { id: true, name: true } },
+            tags: {
+              select: {
+                tag: { select: { id: true, name: true, colorHex: true } },
+              },
+            },
           },
         }),
         this.prisma.crmRecord.count({
-          where: {
-            tenantId,
-            companyId,
-            recordType: 'OPPORTUNITY',
-            status: 'ACTIVE',
-            stageId: stage.id,
-          },
+          where: stageWhere,
         }),
         this.prisma.crmRecord.aggregate({
-          where: {
-            tenantId,
-            companyId,
-            recordType: 'OPPORTUNITY',
-            status: 'ACTIVE',
-            stageId: stage.id,
-          },
+          where: stageWhere,
           _sum: { expectedRevenue: true },
         }),
       ]);
@@ -291,6 +352,9 @@ export class CrmRepository {
           sequence: stage.sequence,
           isActive: stage.isActive,
           isDefault: stage.isDefault,
+          isWonStage: stage.isWonStage,
+          isFolded: stage.isFolded,
+          requirements: stage.requirements,
           opportunityCount: count,
           totalExpectedRevenue: stageRevenue.toFixed(2),
           createdAt: stage.createdAt.toISOString(),
@@ -303,21 +367,37 @@ export class CrmRepository {
           title: opp.title,
           contactId: opp.contactId,
           contactName: opp.contactName || opp.contact?.name || null,
+          contactTitle: opp.contactTitle || null,
           email: opp.email,
           phone: opp.phone,
+          website: opp.website || null,
+          street: opp.street || null,
+          street2: opp.street2 || null,
+          city: opp.city || null,
+          province: opp.province || null,
+          postalCode: opp.postalCode || null,
           source: opp.source,
           stageId: opp.stageId,
           stageName: opp.stage?.name || stage.name,
           ownerId: opp.ownerId,
           ownerName: opp.owner?.fullName || null,
+          teamId: opp.teamId || null,
+          teamName: opp.team?.name || null,
           expectedRevenue: opp.expectedRevenue.toFixed(2),
           currencyCode: opp.currencyCode,
           probability: opp.probability,
           expectedClosingDate: opp.expectedClosingDate ? opp.expectedClosingDate.toISOString() : null,
           priority: opp.priority,
+          priorityStars: opp.priorityStars ?? 0,
           status: opp.status,
           lostReason: opp.lostReason,
+          lostReasonId: opp.lostReasonId || null,
+          lostReasonName: opp.lostReasonRef?.name || null,
+          lostReasonDetail: opp.lostReasonDetail || null,
           convertedAt: opp.convertedAt ? opp.convertedAt.toISOString() : null,
+          dateClosed: opp.dateClosed ? opp.dateClosed.toISOString() : null,
+          dateStageChange: opp.dateStageChange ? opp.dateStageChange.toISOString() : null,
+          tags: (opp.tags || []).map((t: any) => t.tag),
           version: opp.version,
           createdAt: opp.createdAt.toISOString(),
           updatedAt: opp.updatedAt.toISOString(),
@@ -333,6 +413,54 @@ export class CrmRepository {
       totalPipelineRevenue: totalPipelineRevenue.toFixed(2),
       totalActiveOpportunities,
     };
+  }
+
+  async findDuplicates(
+    tenantId: string,
+    companyId: string,
+    criteria: { email?: string; phone?: string; name?: string; excludeRecordId?: string },
+  ) {
+    const conditions: Prisma.CrmRecordWhereInput[] = [];
+
+    if (criteria.email && criteria.email.trim()) {
+      conditions.push({ email: { equals: criteria.email.trim(), mode: 'insensitive' } });
+    }
+
+    if (criteria.phone && criteria.phone.trim()) {
+      conditions.push({ phone: { contains: criteria.phone.trim() } });
+    }
+
+    if (criteria.name && criteria.name.trim().length >= 3) {
+      const term = criteria.name.trim();
+      conditions.push({ title: { contains: term, mode: 'insensitive' } });
+      conditions.push({ contactName: { contains: term, mode: 'insensitive' } });
+    }
+
+    if (conditions.length === 0) {
+      return [];
+    }
+
+    return this.prisma.crmRecord.findMany({
+      where: {
+        tenantId,
+        companyId,
+        status: { not: 'ARCHIVED' },
+        ...(criteria.excludeRecordId ? { NOT: { id: criteria.excludeRecordId } } : {}),
+        OR: conditions,
+      },
+      take: 10,
+      select: {
+        id: true,
+        title: true,
+        contactName: true,
+        email: true,
+        phone: true,
+        recordType: true,
+        status: true,
+        expectedRevenue: true,
+        createdAt: true,
+      },
+    });
   }
 
   // -------------------------------------------------------------

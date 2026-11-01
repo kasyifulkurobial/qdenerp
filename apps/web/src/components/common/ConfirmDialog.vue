@@ -13,9 +13,9 @@ const props = withDefaults(
     loading?: boolean;
   }>(),
   {
-    confirmText: 'Konfirmasi',
-    cancelText: 'Batal',
-    color: '#50785F',
+    confirmText: 'Confirm',
+    cancelText: 'Cancel',
+    color: 'primary',
     icon: 'mdi-alert-circle-outline',
     loading: false,
   },

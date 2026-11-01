@@ -22,14 +22,14 @@ import {
 
 export class CreateLeadDto {
   @IsString()
-  @IsNotEmpty({ message: 'Judul prospek wajib diisi' })
+  @IsNotEmpty({ message: 'Lead title is required' })
   title: string;
 
   @IsString()
   @IsOptional()
   contactName?: string;
 
-  @IsEmail({}, { message: 'Format email tidak valid' })
+  @IsEmail({}, { message: 'Invalid email format' })
   @IsOptional()
   email?: string;
 
@@ -49,22 +49,77 @@ export class CreateLeadDto {
   @IsOptional()
   ownerId?: string;
 
-  @IsNumber({}, { message: 'Estimasi nilai pendapatan harus berupa angka' })
-  @Min(0, { message: 'Estimasi nilai pendapatan tidak boleh negatif' })
+  @IsNumber({}, { message: 'Expected revenue must be a number' })
+  @Min(0, { message: 'Expected revenue cannot be negative' })
   @IsOptional()
   @Type(() => Number)
   expectedRevenue?: number;
 
-  @IsInt({ message: 'Probabilitas harus berupa bilangan bulat' })
-  @Min(0, { message: 'Probabilitas minimal 0%' })
-  @Max(100, { message: 'Probabilitas maksimal 100%' })
+  @IsInt({ message: 'Probability must be a whole number' })
+  @Min(0, { message: 'Probability must be at least 0%' })
+  @Max(100, { message: 'Probability must be at most 100%' })
   @IsOptional()
   @Type(() => Number)
   probability?: number;
 
-  @IsEnum(CrmPriority, { message: 'Prioritas tidak valid' })
+  @IsEnum(CrmPriority, { message: 'Invalid priority' })
   @IsOptional()
   priority?: CrmPriority;
+
+  @IsInt({ message: 'Priority stars must be between 0 and 3' })
+  @Min(0)
+  @Max(3)
+  @IsOptional()
+  @Type(() => Number)
+  priorityStars?: number;
+
+  @IsString()
+  @IsOptional()
+  contactTitle?: string;
+
+  @IsString()
+  @IsOptional()
+  website?: string;
+
+  @IsString()
+  @IsOptional()
+  street?: string;
+
+  @IsString()
+  @IsOptional()
+  street2?: string;
+
+  @IsString()
+  @IsOptional()
+  city?: string;
+
+  @IsString()
+  @IsOptional()
+  province?: string;
+
+  @IsString()
+  @IsOptional()
+  postalCode?: string;
+
+  @IsString()
+  @IsOptional()
+  teamId?: string;
+
+  @IsString({ each: true })
+  @IsOptional()
+  tagIds?: string[];
+
+  @IsString()
+  @IsOptional()
+  utmCampaignId?: string;
+
+  @IsString()
+  @IsOptional()
+  utmMediumId?: string;
+
+  @IsString()
+  @IsOptional()
+  utmSourceId?: string;
 }
 
 export class UpdateLeadDto {
@@ -76,7 +131,7 @@ export class UpdateLeadDto {
   @IsOptional()
   contactName?: string;
 
-  @IsEmail({}, { message: 'Format email tidak valid' })
+  @IsEmail({}, { message: 'Invalid email format' })
   @IsOptional()
   email?: string;
 
@@ -96,7 +151,7 @@ export class UpdateLeadDto {
   @IsOptional()
   ownerId?: string;
 
-  @IsNumber({}, { message: 'Estimasi nilai pendapatan harus berupa angka' })
+  @IsNumber({}, { message: 'Expected revenue must be a number' })
   @Min(0)
   @IsOptional()
   @Type(() => Number)
@@ -112,6 +167,61 @@ export class UpdateLeadDto {
   @IsEnum(CrmPriority)
   @IsOptional()
   priority?: CrmPriority;
+
+  @IsInt()
+  @Min(0)
+  @Max(3)
+  @IsOptional()
+  @Type(() => Number)
+  priorityStars?: number;
+
+  @IsString()
+  @IsOptional()
+  contactTitle?: string;
+
+  @IsString()
+  @IsOptional()
+  website?: string;
+
+  @IsString()
+  @IsOptional()
+  street?: string;
+
+  @IsString()
+  @IsOptional()
+  street2?: string;
+
+  @IsString()
+  @IsOptional()
+  city?: string;
+
+  @IsString()
+  @IsOptional()
+  province?: string;
+
+  @IsString()
+  @IsOptional()
+  postalCode?: string;
+
+  @IsString()
+  @IsOptional()
+  teamId?: string;
+
+  @IsString({ each: true })
+  @IsOptional()
+  tagIds?: string[];
+
+  @IsString()
+  @IsOptional()
+  utmCampaignId?: string;
+
+  @IsString()
+  @IsOptional()
+  utmMediumId?: string;
+
+  @IsString()
+  @IsOptional()
+  utmSourceId?: string;
 
   @IsEnum(CrmRecordStatus)
   @IsOptional()
@@ -160,7 +270,7 @@ export class ConvertLeadDto {
 
 export class CreateOpportunityDto {
   @IsString()
-  @IsNotEmpty({ message: 'Judul peluang (opportunity) wajib diisi' })
+  @IsNotEmpty({ message: 'Opportunity title is required' })
   title: string;
 
   @IsString()
@@ -171,7 +281,7 @@ export class CreateOpportunityDto {
   @IsOptional()
   contactName?: string;
 
-  @IsEmail({}, { message: 'Format email tidak valid' })
+  @IsEmail({}, { message: 'Invalid email format' })
   @IsOptional()
   email?: string;
 
@@ -195,13 +305,13 @@ export class CreateOpportunityDto {
   @IsOptional()
   ownerId?: string;
 
-  @IsNumber({}, { message: 'Estimasi nilai pendapatan harus berupa angka' })
-  @Min(0, { message: 'Estimasi nilai pendapatan tidak boleh negatif' })
+  @IsNumber({}, { message: 'Expected revenue must be a number' })
+  @Min(0, { message: 'Expected revenue cannot be negative' })
   @IsOptional()
   @Type(() => Number)
   expectedRevenue?: number;
 
-  @IsInt({ message: 'Probabilitas harus berupa bilangan bulat' })
+  @IsInt({ message: 'Probability must be a whole number' })
   @Min(0)
   @Max(100)
   @IsOptional()
@@ -215,6 +325,61 @@ export class CreateOpportunityDto {
   @IsEnum(CrmPriority)
   @IsOptional()
   priority?: CrmPriority;
+
+  @IsInt({ message: 'Priority stars must be between 0 and 3' })
+  @Min(0)
+  @Max(3)
+  @IsOptional()
+  @Type(() => Number)
+  priorityStars?: number;
+
+  @IsString()
+  @IsOptional()
+  contactTitle?: string;
+
+  @IsString()
+  @IsOptional()
+  website?: string;
+
+  @IsString()
+  @IsOptional()
+  street?: string;
+
+  @IsString()
+  @IsOptional()
+  street2?: string;
+
+  @IsString()
+  @IsOptional()
+  city?: string;
+
+  @IsString()
+  @IsOptional()
+  province?: string;
+
+  @IsString()
+  @IsOptional()
+  postalCode?: string;
+
+  @IsString()
+  @IsOptional()
+  teamId?: string;
+
+  @IsString({ each: true })
+  @IsOptional()
+  tagIds?: string[];
+
+  @IsString()
+  @IsOptional()
+  utmCampaignId?: string;
+
+  @IsString()
+  @IsOptional()
+  utmMediumId?: string;
+
+  @IsString()
+  @IsOptional()
+  utmSourceId?: string;
 }
 
 export class UpdateOpportunityDto {
@@ -230,7 +395,7 @@ export class UpdateOpportunityDto {
   @IsOptional()
   contactName?: string;
 
-  @IsEmail({}, { message: 'Format email tidak valid' })
+  @IsEmail({}, { message: 'Invalid email format' })
   @IsOptional()
   email?: string;
 
@@ -275,6 +440,61 @@ export class UpdateOpportunityDto {
   @IsOptional()
   priority?: CrmPriority;
 
+  @IsInt()
+  @Min(0)
+  @Max(3)
+  @IsOptional()
+  @Type(() => Number)
+  priorityStars?: number;
+
+  @IsString()
+  @IsOptional()
+  contactTitle?: string;
+
+  @IsString()
+  @IsOptional()
+  website?: string;
+
+  @IsString()
+  @IsOptional()
+  street?: string;
+
+  @IsString()
+  @IsOptional()
+  street2?: string;
+
+  @IsString()
+  @IsOptional()
+  city?: string;
+
+  @IsString()
+  @IsOptional()
+  province?: string;
+
+  @IsString()
+  @IsOptional()
+  postalCode?: string;
+
+  @IsString()
+  @IsOptional()
+  teamId?: string;
+
+  @IsString({ each: true })
+  @IsOptional()
+  tagIds?: string[];
+
+  @IsString()
+  @IsOptional()
+  utmCampaignId?: string;
+
+  @IsString()
+  @IsOptional()
+  utmMediumId?: string;
+
+  @IsString()
+  @IsOptional()
+  utmSourceId?: string;
+
   @IsEnum(CrmRecordStatus)
   @IsOptional()
   status?: CrmRecordStatus;
@@ -282,6 +502,14 @@ export class UpdateOpportunityDto {
   @IsString()
   @IsOptional()
   lostReason?: string;
+
+  @IsString()
+  @IsOptional()
+  lostReasonId?: string;
+
+  @IsString()
+  @IsOptional()
+  lostReasonDetail?: string;
 
   @IsInt()
   @IsOptional()
@@ -291,14 +519,22 @@ export class UpdateOpportunityDto {
 
 export class ChangeOpportunityStageDto {
   @IsString()
-  @IsNotEmpty({ message: 'ID tahapan pipeline (stageId) wajib disertakan' })
+  @IsNotEmpty({ message: 'Stage ID (stageId) is required' })
   stageId: string;
 }
 
 export class OpportunityLostDto {
   @IsString()
-  @IsNotEmpty({ message: 'Alasan kekalahan (lostReason) wajib diisi' })
-  lostReason: string;
+  @IsOptional()
+  lostReason?: string;
+
+  @IsString()
+  @IsOptional()
+  lostReasonId?: string;
+
+  @IsString()
+  @IsOptional()
+  lostReasonDetail?: string;
 }
 
 export class QueryCrmRecordDto {
@@ -314,6 +550,13 @@ export class QueryCrmRecordDto {
   @IsOptional()
   priority?: CrmPriority;
 
+  @IsInt()
+  @Min(0)
+  @Max(3)
+  @IsOptional()
+  @Type(() => Number)
+  priorityStars?: number;
+
   @IsString()
   @IsOptional()
   stageId?: string;
@@ -321,6 +564,19 @@ export class QueryCrmRecordDto {
   @IsString()
   @IsOptional()
   ownerId?: string;
+
+  @IsString()
+  @IsOptional()
+  teamId?: string;
+
+  @IsString()
+  @IsOptional()
+  tagId?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  @Type(() => Boolean)
+  myOnly?: boolean;
 
   @IsString()
   @IsOptional()
@@ -350,15 +606,15 @@ export class QueryCrmRecordDto {
 
 export class CreateActivityDto {
   @IsString()
-  @IsNotEmpty({ message: 'ID Record CRM terkait wajib disertakan' })
+  @IsNotEmpty({ message: 'Related CRM record ID is required' })
   crmRecordId: string;
 
-  @IsEnum(CrmActivityType, { message: 'Tipe aktivitas tidak valid (CALL | EMAIL | MEETING | TODO)' })
+  @IsEnum(CrmActivityType, { message: 'Invalid activity type (CALL | EMAIL | MEETING | TODO)' })
   @IsNotEmpty()
   type: CrmActivityType;
 
   @IsString()
-  @IsNotEmpty({ message: 'Judul aktivitas wajib diisi' })
+  @IsNotEmpty({ message: 'Activity title is required' })
   title: string;
 
   @IsString()
@@ -369,8 +625,8 @@ export class CreateActivityDto {
   @IsOptional()
   assignedToId?: string;
 
-  @IsDateString({}, { message: 'Format tenggat waktu (dueAt) tidak valid' })
-  @IsNotEmpty({ message: 'Tenggat waktu aktivitas (dueAt) wajib diisi' })
+  @IsDateString({}, { message: 'Invalid due date (dueAt) format' })
+  @IsNotEmpty({ message: 'Activity due date (dueAt) is required' })
   dueAt: string;
 }
 
@@ -442,7 +698,7 @@ export class QueryActivityDto {
 
 export class CreateStageDto {
   @IsString()
-  @IsNotEmpty({ message: 'Nama tahapan pipeline wajib diisi' })
+  @IsNotEmpty({ message: 'Stage name is required' })
   name: string;
 
   @IsInt()
@@ -454,6 +710,18 @@ export class CreateStageDto {
   @IsBoolean()
   @IsOptional()
   isDefault?: boolean = false;
+
+  @IsBoolean()
+  @IsOptional()
+  isWonStage?: boolean = false;
+
+  @IsBoolean()
+  @IsOptional()
+  isFolded?: boolean = false;
+
+  @IsString()
+  @IsOptional()
+  requirements?: string;
 }
 
 export class UpdateStageDto {
@@ -474,4 +742,35 @@ export class UpdateStageDto {
   @IsBoolean()
   @IsOptional()
   isDefault?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  isWonStage?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  isFolded?: boolean;
+
+  @IsString()
+  @IsOptional()
+  requirements?: string;
 }
+
+export class CheckDuplicatesDto {
+  @IsString()
+  @IsOptional()
+  email?: string;
+
+  @IsString()
+  @IsOptional()
+  phone?: string;
+
+  @IsString()
+  @IsOptional()
+  name?: string;
+
+  @IsString()
+  @IsOptional()
+  excludeRecordId?: string;
+}
+

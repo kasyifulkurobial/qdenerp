@@ -2,18 +2,18 @@
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { usePurchaseStore } from '@/stores/purchase';
-import { useWorkspaceStore } from '@/stores/workspace';
+import { useTabNavigation } from '@/composables/useTabNavigation';
 import LoadingState from '@/components/common/LoadingState.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import ToneChip from '@/components/common/ToneChip.vue';
 
-const LOWEST = { label: 'Harga terendah', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' };
+const LOWEST = { label: 'Lowest price', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' };
 
 const route = useRoute();
 const router = useRouter();
 const purchaseStore = usePurchaseStore();
-const workspaceStore = useWorkspaceStore();
+const open = useTabNavigation('purchase');
 
 const routeGroupId = computed(() => (route.params.groupId as string) || '');
 const selectedGroupId = ref<string>('');
@@ -50,7 +50,7 @@ async function loadData() {
       const mainDoc = ords[0]?.documentNumber || 'RFQ';
       groups.push({
         groupId: gId,
-        label: `${mainDoc} — ${vendorNames} (${ords.length} Penawaran)`,
+        label: `${mainDoc} — ${vendorNames} (${ords.length} quotations)`,
         count: ords.length,
       });
     }
@@ -106,7 +106,7 @@ function formatIdr(amount: string | number): string {
 
 function formatDate(dateStr: string | null | undefined): string {
   if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleDateString('id-ID', {
+  return new Date(dateStr).toLocaleDateString('en-GB', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -114,16 +114,7 @@ function formatDate(dateStr: string | null | undefined): string {
 }
 
 function openRfq(rfqId: string, docNumber: string) {
-  workspaceStore.openTab({
-    moduleId: 'purchase',
-    viewId: 'order-detail',
-    recordId: rfqId,
-    title: docNumber,
-    icon: 'mdi-file-document-outline',
-    path: `/purchase/orders/${rfqId}`,
-    closable: true,
-  });
-  router.push(`/purchase/orders/${rfqId}`);
+  open(`/purchase/orders/${rfqId}`, docNumber, 'mdi-file-document-outline', 'order-detail', rfqId);
 }
 
 function navigateBack() {
@@ -133,9 +124,9 @@ function navigateBack() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Perbandingan Harga RFQ" subtitle="Harga, diskon, total, dan waktu kirim dari RFQ alternatif untuk kebutuhan barang yang sama.">
+    <PageHeader title="Compare Vendor Prices" subtitle="Prices, discounts, totals and lead times of alternative RFQs for the same goods.">
       <template #actions>
-        <v-btn variant="text" color="primary" class="text-none" prepend-icon="mdi-arrow-left" @click="navigateBack">Daftar RFQ</v-btn>
+        <v-btn variant="text" color="primary" class="text-none" prepend-icon="mdi-arrow-left" @click="navigateBack">Requests for Quotation</v-btn>
         <v-btn
           variant="outlined"
           class="text-none"
@@ -143,7 +134,7 @@ function navigateBack() {
           :loading="purchaseStore.isLoading || isInitializing"
           @click="selectedGroupId ? purchaseStore.fetchPriceComparison(selectedGroupId) : loadData()"
         >
-          Segarkan
+          Refresh
         </v-btn>
       </template>
     </PageHeader>
@@ -154,7 +145,7 @@ function navigateBack() {
         :items="availableGroups"
         item-title="label"
         item-value="groupId"
-        label="Grup alternatif"
+        label="Alternative group"
         density="compact"
         variant="outlined"
         hide-details
@@ -169,22 +160,22 @@ function navigateBack() {
 
     <template v-else-if="comparison && comparison.items.length > 0">
       <p class="wp-hint mb-3">
-        {{ comparison.totalRfqs }} RFQ dibandingkan. Label harga terendah dihitung dari total nilai baris; waktu kirim dan spesifikasi tetap perlu dipertimbangkan.
+        {{ comparison.totalRfqs }} RFQs compared. The lowest price label is based on the line total; lead time and specifications still need to be weighed.
       </p>
 
       <div class="wp-table-scroll">
         <table class="wp-table cmp-table">
           <thead>
             <tr>
-              <th>Vendor dan dokumen</th>
-              <th>Produk</th>
-              <th>Kuantitas</th>
-              <th>Harga satuan</th>
-              <th>Diskon</th>
+              <th>Vendor and document</th>
+              <th>Product</th>
+              <th>Quantity</th>
+              <th>Unit price</th>
+              <th>Discount</th>
               <th>Total</th>
-              <th>Waktu kirim</th>
-              <th>Hasil</th>
-              <th><span class="sr-only">Aksi</span></th>
+              <th>Lead time</th>
+              <th>Result</th>
+              <th><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
@@ -201,13 +192,13 @@ function navigateBack() {
               <td class="wp-num">{{ formatIdr(item.unitPrice) }}</td>
               <td class="wp-num">{{ Number(item.discountPercent) > 0 ? `${item.discountPercent}%` : '—' }}</td>
               <td class="wp-num wp-strong">{{ formatIdr(item.totalAmount) }}</td>
-              <td class="wp-num">{{ item.leadTimeDays ? `${item.leadTimeDays} hari` : '—' }}</td>
+              <td class="wp-num">{{ item.leadTimeDays ? `${item.leadTimeDays} days` : '—' }}</td>
               <td>
                 <ToneChip v-if="item.isLowestPrice" :tone="LOWEST" />
-                <span v-else class="wp-muted">Alternatif</span>
+                <span v-else class="wp-muted">Alternative</span>
               </td>
               <td>
-                <v-btn size="small" variant="text" color="primary" class="text-none" @click="openRfq(item.rfqId, item.documentNumber)">Buka RFQ</v-btn>
+                <v-btn size="small" variant="text" color="primary" class="text-none" @click="openRfq(item.rfqId, item.documentNumber)">Open RFQ</v-btn>
               </td>
             </tr>
           </tbody>
@@ -218,16 +209,16 @@ function navigateBack() {
     <section v-else class="wp-card">
       <EmptyState
         icon="mdi-scale-balance"
-        title="Belum ada RFQ alternatif"
-        description="Perbandingan tersedia setelah satu RFQ memiliki alternatif untuk vendor lain."
-        action-label="Buka daftar RFQ"
+        title="No alternative RFQs yet"
+        description="A comparison is available once an RFQ has an alternative for another vendor."
+        action-label="Open Requests for Quotation"
         action-icon="mdi-file-document-edit-outline"
         @action="router.push('/purchase/rfqs')"
       />
       <ol class="steps">
-        <li>Buka RFQ yang ingin dibandingkan dari daftar permintaan penawaran.</li>
-        <li>Pilih <strong>Buat alternatif</strong> dan tentukan vendor pembanding; baris barang disalin ke draf baru.</li>
-        <li>Pilih <strong>Bandingkan penawaran</strong> pada RFQ tersebut untuk membuka halaman ini.</li>
+        <li>Open the RFQ you want to compare from the Requests for Quotation list.</li>
+        <li>Choose <strong>Create alternative</strong> and pick another vendor; the lines are copied to a new draft.</li>
+        <li>Choose <strong>Compare alternatives</strong> on that RFQ to open this page.</li>
       </ol>
     </section>
   </div>

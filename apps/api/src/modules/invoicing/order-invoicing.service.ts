@@ -1,12 +1,14 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { ContactInvoicingSummaryDto, GeneratedInvoiceResult, OrderInvoicingSummaryDto } from '@nusa-erp/core-manifest';
+import { computePaymentSchedule } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { InvoicingRepository, invoiceRefSelect, toRef } from './invoicing.repository';
 import { LedgerService } from './ledger.service';
-import { InvoicesService, InvoicingActor, LineCreate, TX_OPTIONS, totalsOf } from './invoices.service';
+import { InvoicePartner, InvoicesService, InvoicingActor, LineCreate, TX_OPTIONS, partnerSnapshot, totalsOf } from './invoices.service';
 import { OrderKind, OrderQuantitiesService } from './order-quantities.service';
-import { ZERO, computeLineAmounts, formatIdr, money } from './invoicing.constants';
+import { ZERO, formatIdr, money } from './invoicing.constants';
+import { TaxSnapshot, snapshotOfLine, taxRuleOfLine, taxedLineAmounts, withholdingRuleOfLine } from '../../core/taxes/tax-amounts';
 import { CreateFromPurchaseOrderDto, CreateFromSalesOrderDto } from './dto/invoicing.dto';
 
 const ACTIVE = ['DRAFT', 'POSTED'] as const;
@@ -36,7 +38,10 @@ export class OrderInvoicingService {
     try {
       const result = await this.prisma.$transaction(async (tx) => {
         await this.lockConfirmed(tx, actor, 'sales', salesOrderId);
-        const so = await tx.salesOrder.findUniqueOrThrow({ where: { id: salesOrderId }, select: { customerId: true, documentNumber: true, totalAmount: true } });
+        const so = await tx.salesOrder.findUniqueOrThrow({
+          where: { id: salesOrderId },
+          select: { customerId: true, documentNumber: true, totalAmount: true, paymentTermId: true },
+        });
         const partner = await this.invoices.resolvePartner(actor, so.customerId, 'CUSTOMER');
 
         if (dto.kind === 'REGULAR') {
@@ -53,6 +58,7 @@ export class OrderInvoicingService {
             documentType: 'CUSTOMER_INVOICE',
             partner,
             salesOrderId,
+            paymentTermId: so.paymentTermId,
             basis: dto.basis ?? 'ORDERED',
             requestKey: dto.requestKey,
             notes: `Ditagih dari ${so.documentNumber}`,
@@ -62,16 +68,17 @@ export class OrderInvoicingService {
 
         // Down payment: a liability until the final invoice deducts it, never revenue on its own
         const amount = dto.kind === 'DOWN_PAYMENT_PERCENT'
-          ? money(so.totalAmount.mul(this.required(dto.percent, 'Persentase uang muka wajib diisi')).div(100))
-          : money(this.required(dto.amount, 'Nominal uang muka wajib diisi'));
-        if (!amount.gt(0)) throw new BadRequestException('Nominal uang muka harus lebih besar dari 0');
+          ? money(so.totalAmount.mul(this.required(dto.percent, 'The down payment percentage is required')).div(100))
+          : money(this.required(dto.amount, 'The down payment amount is required'));
+        if (!amount.gt(0)) throw new BadRequestException('The down payment amount must be greater than 0');
         const committed = (await this.quantities.undeductedDownPayments(tx, salesOrderId, ACTIVE)).add(await this.quantities.regularInvoicedAmount(tx, salesOrderId, ACTIVE));
         const remaining = so.totalAmount.sub(committed);
         if (amount.gt(remaining)) {
-          throw new BadRequestException(`Uang muka ${formatIdr(amount)} melebihi sisa nilai pesanan yang belum ditagih ${formatIdr(Prisma.Decimal.max(remaining, ZERO))}`);
+          throw new BadRequestException(`The down payment ${formatIdr(amount)} exceeds the order amount not yet invoiced ${formatIdr(Prisma.Decimal.max(remaining, ZERO))}`);
         }
         const label = dto.kind === 'DOWN_PAYMENT_PERCENT' ? `Uang muka ${new Prisma.Decimal(dto.percent!).toString()}% untuk ${so.documentNumber}` : `Uang muka untuk ${so.documentNumber}`;
         const one = new Prisma.Decimal(1);
+        const dpTax = await this.downPaymentTax(tx, salesOrderId);
         return this.createDraft(tx, actor, {
           documentType: 'CUSTOMER_INVOICE',
           isDownPayment: true,
@@ -89,7 +96,8 @@ export class OrderInvoicingService {
               quantity: one,
               unitPrice: amount,
               discountPercent: ZERO,
-              ...computeLineAmounts(one, amount, ZERO),
+              ...dpTax,
+              ...taxedLineAmounts(one, amount, ZERO, taxRuleOfLine(dpTax)),
             },
           ],
         });
@@ -142,7 +150,7 @@ export class OrderInvoicingService {
     const order = kind === 'sales'
       ? await this.prisma.salesOrder.findFirst({ where: { id: orderId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { totalAmount: true } })
       : await this.prisma.purchaseOrder.findFirst({ where: { id: orderId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { totalAmount: true } });
-    if (!order) throw new NotFoundException('Pesanan tidak ditemukan');
+    if (!order) throw new NotFoundException('Order not found');
     const docs = await this.prisma.invoice.findMany({ where: { tenantId: actor.tenantId, companyId: actor.companyId, ...link }, select: invoiceRefSelect, orderBy: { createdAt: 'asc' } });
     const refs = docs.map(toRef);
     const isCredit = (t: string) => t.endsWith('CREDIT_NOTE');
@@ -171,16 +179,37 @@ export class OrderInvoicingService {
     const base = { tenantId: actor.tenantId, companyId: actor.companyId, partnerId: contactId };
     const due = async (documentType: 'CUSTOMER_INVOICE' | 'VENDOR_BILL') => {
       const agg = await this.prisma.invoice.aggregate({ where: { ...base, documentType, status: 'POSTED' }, _sum: { totalAmount: true, amountPaid: true } });
-      return (agg._sum.totalAmount ?? ZERO).sub(agg._sum.amountPaid ?? ZERO).toFixed(2);
+      return (agg._sum.totalAmount ?? ZERO).sub(agg._sum.amountPaid ?? ZERO);
     };
-    const [customerInvoices, vendorBills, payments, receivableDue, payableDue] = await Promise.all([
+    const [customerInvoices, vendorBills, payments, receivableDueDec, payableDueDec, contact] = await Promise.all([
       this.prisma.invoice.count({ where: { ...base, documentType: 'CUSTOMER_INVOICE' } }),
       this.prisma.invoice.count({ where: { ...base, documentType: 'VENDOR_BILL' } }),
       this.prisma.payment.count({ where: base }),
       due('CUSTOMER_INVOICE'),
       due('VENDOR_BILL'),
+      this.prisma.contact.findFirst({
+        where: { id: contactId, tenantId: actor.tenantId, companyId: actor.companyId },
+        select: { creditLimit: true },
+      }),
     ]);
-    return { customerInvoices, vendorBills, payments, receivableDue, payableDue };
+
+    const creditLimitDec = contact?.creditLimit ?? ZERO;
+    const creditLimit = creditLimitDec.toFixed(2);
+    const availableCredit = creditLimitDec.gt(0)
+      ? Prisma.Decimal.max(ZERO, creditLimitDec.sub(receivableDueDec)).toFixed(2)
+      : '0.00';
+    const creditExceeded = creditLimitDec.gt(0) && receivableDueDec.gt(creditLimitDec);
+
+    return {
+      customerInvoices,
+      vendorBills,
+      payments,
+      receivableDue: receivableDueDec.toFixed(2),
+      payableDue: payableDueDec.toFixed(2),
+      creditLimit,
+      availableCredit,
+      creditExceeded,
+    };
   }
 
   // -------------------------------------------------------------
@@ -190,10 +219,19 @@ export class OrderInvoicingService {
   private async invoiceableLines(tx: Prisma.TransactionClient, actor: InvoicingActor, kind: OrderKind, orderId: string, basis: string): Promise<LineCreate[]> {
     const orderLines = await this.quantities.orderLines(tx, kind, orderId);
     const invoiced = await this.quantities.invoicedQuantities(tx, kind, orderLines.map((l) => l.id), ACTIVE);
-    const shipped = basis === 'ORDERED' ? null : await this.quantities.shippedQuantities(tx, kind, orderLines);
+    const invInstalled = await this.quantities.inventoryInstalled(tx, actor.tenantId);
+    const hasReceivedPolicyLine =
+      kind === 'purchase' &&
+      invInstalled &&
+      orderLines.some((l) => l.productType === 'GOODS' && l.purchasePolicy === 'RECEIVED');
+    const needsShipped = basis !== 'ORDERED' || hasReceivedPolicyLine;
+    const shipped = needsShipped ? await this.quantities.shippedQuantities(tx, kind, orderLines) : null;
     const lines: LineCreate[] = [];
     for (const l of orderLines) {
-      const cap = shipped && l.productType === 'GOODS' ? Prisma.Decimal.min(l.quantity, shipped.get(l.id) ?? ZERO) : l.quantity;
+      const useShippedForLine =
+        l.productType === 'GOODS' &&
+        (basis !== 'ORDERED' || (kind === 'purchase' && invInstalled && l.purchasePolicy === 'RECEIVED'));
+      const cap = shipped && useShippedForLine ? Prisma.Decimal.min(l.quantity, shipped.get(l.id) ?? ZERO) : l.quantity;
       const quantity = cap.sub(invoiced.get(l.id) ?? ZERO);
       if (quantity.lte(0)) continue;
       lines.push({
@@ -211,18 +249,36 @@ export class OrderInvoicingService {
         uomNameSnapshot: l.uomName,
         unitPrice: l.unitPrice,
         discountPercent: l.discountPercent,
-        ...computeLineAmounts(quantity, l.unitPrice, l.discountPercent),
+        ...l.tax,
+        ...taxedLineAmounts(quantity, l.unitPrice, l.discountPercent, taxRuleOfLine(l.tax), withholdingRuleOfLine(l.tax)),
         ...(kind === 'sales' ? { salesOrderLineId: l.id } : { purchaseOrderLineId: l.id }),
       });
     }
     if (lines.length === 0) {
+      const usingShipped = basis !== 'ORDERED' || hasReceivedPolicyLine;
       throw new BadRequestException(
-        basis === 'ORDERED'
-          ? 'Tidak ada kuantitas yang dapat ditagih: seluruh baris pesanan sudah ditagih'
-          : `Tidak ada kuantitas yang dapat ditagih: belum ada barang yang ${kind === 'sales' ? 'dikirim' : 'diterima'} melebihi kuantitas yang sudah ditagih`,
+        !usingShipped
+          ? 'Nothing to invoice: all order lines are already invoiced'
+          : `Nothing to invoice: no ${kind === 'sales' ? 'delivered' : 'received'} quantity exceeds the quantity already invoiced`,
       );
     }
     return lines;
+  }
+
+  /**
+   * PPN of a down payment (Faktur Pajak uang muka): the order's tax applied to the paid amount, which includes the tax.
+   * Orders whose lines carry different taxes (or a mix of taxed and untaxed lines) cannot be split fairly here.
+   */
+  private async downPaymentTax(tx: Prisma.TransactionClient, salesOrderId: string): Promise<TaxSnapshot> {
+    const lines = await tx.salesOrderLine.findMany({ where: { salesOrderId } });
+    const key = (l: TaxSnapshot) => (l.taxCodeId ? `${l.taxCodeId}|${l.taxRate.toFixed(2)}|${l.taxDppNumerator}/${l.taxDppDenominator}` : 'none');
+    const kinds = new Set(lines.map(key));
+    if (kinds.size > 1) {
+      throw new BadRequestException('A down payment cannot be created for an order with different taxes on its lines. Use the same tax on all lines or invoice without a down payment.');
+    }
+    const first = lines[0];
+    if (!first || !first.taxCodeId) return emptySnapshot;
+    return { ...snapshotOfLine(first), taxPriceIncluded: true };
   }
 
   /** Negative lines deducting posted down payments, capped so the final invoice never goes below zero. */
@@ -230,6 +286,7 @@ export class OrderInvoicingService {
     const dps = await tx.invoice.findMany({
       where: { salesOrderId, documentType: 'CUSTOMER_INVOICE', isDownPayment: true, status: 'POSTED' },
       orderBy: { postedAt: 'asc' },
+      include: { lines: { where: { lineKind: 'DOWN_PAYMENT' }, take: 1 } },
     });
     const result: LineCreate[] = [];
     let room = productTotal;
@@ -249,7 +306,9 @@ export class OrderInvoicingService {
         quantity: one,
         unitPrice: amount.neg(),
         discountPercent: ZERO,
-        ...computeLineAmounts(one, amount.neg(), ZERO),
+        // Deducting the down payment also reverses the PPN it carried (same snapshot, tax-inclusive amount)
+        ...(dp.lines[0] ? snapshotOfLine(dp.lines[0]) : {}),
+        ...taxedLineAmounts(one, amount.neg(), ZERO, dp.lines[0] ? taxRuleOfLine(dp.lines[0]) : null),
         downPaymentInvoiceId: dp.id,
       });
     }
@@ -262,26 +321,46 @@ export class OrderInvoicingService {
     d: {
       documentType: 'CUSTOMER_INVOICE' | 'VENDOR_BILL';
       isDownPayment?: boolean;
-      partner: { id: string; name: string; address: string | null };
+      partner: InvoicePartner;
       salesOrderId?: string;
       purchaseOrderId?: string;
+      paymentTermId?: string | null;
       basis?: string;
       requestKey: string;
       notes: string;
       lines: LineCreate[];
     },
   ): Promise<GeneratedInvoiceResult> {
+    let dueDate: Date | null = null;
+    if (d.paymentTermId) {
+      const term = await tx.paymentTerm.findUnique({
+        where: { id: d.paymentTermId },
+        include: { lines: { orderBy: { sequence: 'asc' } } },
+      });
+      if (term && term.lines.length > 0) {
+        const docTotals = totalsOf(d.lines);
+        const schedule = computePaymentSchedule(
+          term as any,
+          Number(docTotals.totalAmount),
+          new Date(),
+        );
+        if (schedule.length > 0) {
+          dueDate = new Date(schedule[schedule.length - 1].dueDate);
+        }
+      }
+    }
+
     const created = await tx.invoice.create({
       data: {
         tenantId: actor.tenantId,
         companyId: actor.companyId,
         documentType: d.documentType,
         isDownPayment: d.isDownPayment ?? false,
-        partnerId: d.partner.id,
-        partnerNameSnapshot: d.partner.name,
-        partnerAddressSnapshot: d.partner.address,
+        ...partnerSnapshot(d.partner),
         salesOrderId: d.salesOrderId,
         purchaseOrderId: d.purchaseOrderId,
+        paymentTermId: d.paymentTermId ?? null,
+        dueDate,
         invoicingBasis: d.basis ?? null,
         requestKey: d.requestKey,
         notes: d.notes,
@@ -291,13 +370,33 @@ export class OrderInvoicingService {
       },
       select: invoiceRefSelect,
     });
+
+    if (d.salesOrderId && !d.isDownPayment) {
+      const so = await tx.salesOrder.findUnique({
+        where: { id: d.salesOrderId },
+        select: { totalAmount: true },
+      });
+      if (so) {
+        const invoicedAmount = await this.quantities.regularInvoicedAmount(
+          tx,
+          d.salesOrderId,
+          ['DRAFT', 'POSTED'],
+        );
+        const nextStatus = invoicedAmount.gte(so.totalAmount) ? 'INVOICED' : 'TO_INVOICE';
+        await tx.salesOrder.update({
+          where: { id: d.salesOrderId },
+          data: { invoiceStatus: nextStatus },
+        });
+      }
+    }
+
     return { invoice: toRef(created), created: true };
   }
 
   private async lockConfirmed(tx: Prisma.TransactionClient, actor: InvoicingActor, kind: OrderKind, orderId: string) {
     const order = await this.repo.lockOrder(tx, kind, actor.tenantId, actor.companyId, orderId);
-    if (!order) throw new NotFoundException(kind === 'sales' ? 'Pesanan penjualan tidak ditemukan' : 'Pesanan pembelian tidak ditemukan');
-    if (order.status !== 'CONFIRMED') throw new BadRequestException('Faktur hanya dapat dibuat dari pesanan berstatus CONFIRMED');
+    if (!order) throw new NotFoundException(kind === 'sales' ? 'Sales order not found' : 'Purchase order not found');
+    if (order.status !== 'CONFIRMED') throw new BadRequestException('An invoice can only be created from a CONFIRMED order');
     return order;
   }
 
@@ -324,3 +423,17 @@ export class OrderInvoicingService {
     return new Prisma.Decimal(value);
   }
 }
+
+const emptySnapshot: TaxSnapshot = {
+  taxCodeId: null,
+  taxNameSnapshot: null,
+  taxRate: new Prisma.Decimal(0),
+  taxDppNumerator: 1,
+  taxDppDenominator: 1,
+  taxPriceIncluded: false,
+  withholdingTaxCodeId: null,
+  withholdingTaxNameSnapshot: null,
+  withholdingTaxType: null,
+  withholdingTaxObjectCode: null,
+  withholdingTaxRate: new Prisma.Decimal(0),
+};

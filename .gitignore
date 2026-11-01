@@ -2,50 +2,46 @@
 # Nusa ERP — Monorepo Git Ignore Rules
 # ==============================================================================
 
-# ------------------------------------------------------------------------------
 # 1. Dependencies & Package Managers
-# ------------------------------------------------------------------------------
 node_modules/
+**/node_modules/
 .pnpm-store/
 .npm/
 .yarn/
 *.lockb
 
-# ------------------------------------------------------------------------------
 # 2. Build Outputs & Compilation Artifacts
-# ------------------------------------------------------------------------------
 dist/
+**/dist/
 build/
+**/build/
 .output/
 out/
+.next/
+**/.next/
 *.tsbuildinfo
 .turbo/
 .rollup.cache/
 .vite/
-apps/web/dist/
-apps/api/dist/
-packages/core-manifest/dist/
+.parcel-cache/
+.swc/
+.eslintcache
+.stylelintcache
 
-# ------------------------------------------------------------------------------
 # 3. Environment Variables & Credentials / Secrets
-# ------------------------------------------------------------------------------
 .env
-.env.local
-.env.*.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
 !.env.example
+!.env.*.example
 *.pem
 *.key
 *.cert
 *.crt
 credentials.json
 service-account*.json
+*.p12
 
-# ------------------------------------------------------------------------------
 # 4. Logs & Runtime Files
-# ------------------------------------------------------------------------------
 logs/
 *.log
 npm-debug.log*
@@ -56,9 +52,7 @@ pnpm-debug.log*
 *.seed
 *.pid.lock
 
-# ------------------------------------------------------------------------------
 # 5. Testing & Code Coverage
-# ------------------------------------------------------------------------------
 coverage/
 .nyc_output/
 .playwright/
@@ -68,9 +62,7 @@ blob-report/
 cypress/videos/
 cypress/screenshots/
 
-# ------------------------------------------------------------------------------
-# 6. Database, Dumps & Storage Volumes
-# ------------------------------------------------------------------------------
+# 6. Database, Local Dumps & Storage Volumes
 *.sqlite
 *.sqlite3
 *.db
@@ -80,11 +72,11 @@ apps/api/prisma/*.db-journal
 pgdata/
 docker-data/
 *.dump
+*.sql
 *.sql.gz
+*.tar.gz
 
-# ------------------------------------------------------------------------------
 # 7. IDE & Editor Configurations
-# ------------------------------------------------------------------------------
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
@@ -99,9 +91,7 @@ docker-data/
 *.bak
 *.code-workspace
 
-# ------------------------------------------------------------------------------
 # 8. Operating System Specific
-# ------------------------------------------------------------------------------
 # macOS
 .DS_Store
 .AppleDouble
@@ -123,10 +113,10 @@ $RECYCLE.BIN/
 .fuse_hidden*
 .directory
 
-# ------------------------------------------------------------------------------
-# 9. Antigravity AI IDE, Agent Caches & Temporary Artifacts
-# ------------------------------------------------------------------------------
+# 9. AI IDEs, Agents, Scratch & Local Experimentation
 scratch/
+.claude/
+.agents/
 .system_generated/
 .tempmediaStorage/
 temp/

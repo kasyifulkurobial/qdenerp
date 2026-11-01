@@ -22,27 +22,27 @@ const tiles = computed(() => {
   const d = overview.data.value;
   if (!d) return [];
   return [
-    { label: 'Penjualan bersih hari ini', value: formatIdr(d.todayNetSales), hint: 'Transaksi selesai, sebelum retur', path: auth.hasPermission('pos.reports.read') ? '/pos/reporting' : '/pos/orders' },
-    { label: 'Transaksi hari ini', value: String(d.todayOrders), hint: 'Selesai atau diretur', path: '/pos/orders' },
-    { label: 'Sesi kasir aktif', value: String(d.openSessions), hint: 'Dibuka atau sedang ditutup', path: '/pos/sessions' },
-    { label: 'Menunggu verifikasi', value: String(d.pendingVerifications), hint: 'Transfer/QRIS belum dikonfirmasi', path: '/pos/orders?status=DRAFT', alert: d.pendingVerifications > 0 },
+    { label: 'Net sales today', value: formatIdr(d.todayNetSales), hint: 'Completed orders, before refunds', path: auth.hasPermission('pos.reports.read') ? '/pos/reporting' : '/pos/orders' },
+    { label: 'Orders today', value: String(d.todayOrders), hint: 'Completed or refunded', path: '/pos/orders' },
+    { label: 'Active sessions', value: String(d.openSessions), hint: 'Open or closing', path: '/pos/sessions' },
+    { label: 'Awaiting confirmation', value: String(d.pendingVerifications), hint: 'Bank transfer/QRIS not confirmed yet', path: '/pos/orders?status=DRAFT', alert: d.pendingVerifications > 0 },
   ];
 });
 
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Kasir' },
-  { key: 'warehouseName', label: 'Gudang / lokasi', width: '240px' },
-  { key: 'cashJournalCode', label: 'Jurnal kas', width: '110px' },
-  { key: 'session', label: 'Sesi', width: '260px' },
+  { key: 'name', label: 'Register' },
+  { key: 'warehouseName', label: 'Warehouse / location', width: '240px' },
+  { key: 'cashJournalCode', label: 'Cash journal', width: '110px' },
+  { key: 'session', label: 'Session', width: '260px' },
   { key: 'action', label: '', width: '150px' },
 ];
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Ringkasan POS" subtitle="Penjualan kasir hari ini (WIB). Angka penjualan bukan dana yang sudah mengendap di bank.">
+    <PageHeader title="Overview" subtitle="Register sales today (WIB). Sales figures are not money that has settled in the bank.">
       <template #actions>
-        <v-btn v-if="auth.hasPermission('pos.sell')" color="primary" elevation="0" class="text-none" prepend-icon="mdi-cash-register" @click="router.push('/pos/register')">Buka Kasir</v-btn>
+        <v-btn v-if="auth.hasPermission('pos.sell')" color="primary" elevation="0" class="text-none" prepend-icon="mdi-cash-register" @click="router.push('/pos/register')">Open register</v-btn>
       </template>
     </PageHeader>
     <v-alert v-if="overview.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ overview.error.value }}</v-alert>
@@ -58,7 +58,7 @@ const columns: DataTableColumn[] = [
       </button>
     </div>
 
-    <h2 class="wp-section-title">Kasir aktif</h2>
+    <h2 class="wp-section-title">Registers</h2>
     <DataTable
       :columns="columns"
       :rows="overview.data.value?.registers ?? []"
@@ -66,8 +66,8 @@ const columns: DataTableColumn[] = [
       hide-pagination
       :clickable-rows="auth.hasPermission('pos.sell')"
       empty-icon="mdi-cash-register"
-      empty-title="Belum ada kasir"
-      empty-description="Buat kasir di Konfigurasi POS: pilih gudang, lokasi stok, dan jurnal kas laci."
+      empty-title="No registers yet"
+      empty-description="Create a register in POS Configuration: choose the warehouse, stock location and drawer cash journal."
       @row-click="(r: PosRegisterDto) => nav.enterRegister(r.id)"
     >
       <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span> <span class="wp-muted">{{ item.code }}</span></template>
@@ -77,11 +77,11 @@ const columns: DataTableColumn[] = [
           <ToneChip :tone="SESSION_STATUS_META[item.activeSession.status as 'OPEN' | 'CLOSING']" />
           <span class="wp-muted"> {{ item.activeSession.openedByName }}</span>
         </template>
-        <span v-else class="wp-muted">Belum dibuka</span>
+        <span v-else class="wp-muted">Not opened</span>
       </template>
       <template #cell:action="{ item }">
         <v-btn v-if="auth.hasPermission('pos.sell')" size="small" variant="outlined" color="primary" class="text-none" @click.stop="nav.enterRegister(item.id)">
-          {{ item.activeSession ? 'Lanjutkan' : 'Buka sesi' }}
+          {{ item.activeSession ? 'Continue' : 'Open session' }}
         </v-btn>
       </template>
     </DataTable>

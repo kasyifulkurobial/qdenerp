@@ -26,8 +26,8 @@ const feature = computed(() => LICENSED_FEATURE_CATALOG.find((f) => f.key === fe
 const moduleName = computed(() => registry.getModuleById(moduleId.value || feature.value?.moduleId || '')?.name ?? moduleId.value);
 const requirement = computed(() =>
   feature.value
-    ? { what: `Fitur ${feature.value.name}`, kind: 'hak fitur', code: feature.value.key }
-    : { what: `Modul ${moduleName.value}`, kind: 'hak modul', code: moduleId.value },
+    ? { what: `The ${feature.value.name} feature`, kind: 'the feature entitlement', code: feature.value.key }
+    : { what: `The ${moduleName.value} module`, kind: 'the module entitlement', code: moduleId.value },
 );
 const canSeeLicense = computed(() => auth.hasPermission('licensing.read'));
 </script>
@@ -36,25 +36,25 @@ const canSeeLicense = computed(() => auth.hasPermission('licensing.read'));
   <div class="wp-page pa-4 pa-md-6">
     <section class="wp-card required" aria-labelledby="required-title">
       <v-icon icon="mdi-lock-outline" size="28" color="var(--erp-text-secondary)" class="mb-3" />
-      <h1 id="required-title" class="required-title">{{ requirement.what }} memerlukan lisensi Enterprise</h1>
+      <h1 id="required-title" class="required-title">{{ requirement.what }} requires an Enterprise license</h1>
       <p class="wp-hint mb-4">
-        Akses memerlukan {{ requirement.kind }} <span class="mono">{{ requirement.code }}</span> pada lisensi Enterprise yang aktif.
-        Data yang sudah ada tetap tersimpan dan dapat digunakan kembali setelah lisensi mencakup hak ini.
+        Access requires {{ requirement.kind }} <span class="mono">{{ requirement.code }}</span> on an active Enterprise license.
+        Existing data is kept and can be used again once the license includes this entitlement.
       </p>
       <dl class="wp-facts mb-4">
         <div>
-          <dt>Edisi saat ini</dt>
+          <dt>Current edition</dt>
           <dd class="d-flex align-center ga-2">{{ license.edition === 'ENTERPRISE' ? 'Enterprise' : 'Community' }} <ToneChip :tone="LICENSE_STATE[license.state]" /></dd>
         </div>
-        <div><dt>Halaman yang dibuka</dt><dd class="mono wrap">{{ from }}</dd></div>
+        <div><dt>Requested page</dt><dd class="mono wrap">{{ from }}</dd></div>
       </dl>
-      <p v-if="!canSeeLicense" class="wp-hint mb-4">Hubungi administrator sistem untuk memasang atau memperpanjang lisensi.</p>
+      <p v-if="!canSeeLicense" class="wp-hint mb-4">Contact your system administrator to install or renew the license.</p>
       <div class="d-flex flex-wrap ga-2">
-        <v-btn v-if="canSeeLicense" color="primary" elevation="0" class="text-none" prepend-icon="mdi-license" @click="open('/admin/license', 'Lisensi', 'mdi-license', 'license')">
-          Pengaturan Lisensi
+        <v-btn v-if="canSeeLicense" color="primary" elevation="0" class="text-none" prepend-icon="mdi-license" @click="open('/admin/license', 'License', 'mdi-license', 'license')">
+          License settings
         </v-btn>
-        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-refresh" @click="router.push(from)">Coba Lagi</v-btn>
-        <v-btn variant="text" class="text-none" @click="router.push('/')">Ke Beranda</v-btn>
+        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-refresh" @click="router.push(from)">Try again</v-btn>
+        <v-btn variant="text" class="text-none" @click="router.push('/')">Go to Home</v-btn>
       </div>
     </section>
   </div>

@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import type { TaxIdentity } from '@nusa-erp/core-manifest';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { CreateContactDto } from './dto/create-contact.dto';
+import { CreateContactBankAccountDto, CreateContactDto } from './dto/create-contact.dto';
 import { UpdateContactDto } from './dto/update-contact.dto';
 
 export interface FindContactsOptions {
@@ -11,6 +12,26 @@ export interface FindContactsOptions {
   take: number;
   where: Prisma.ContactWhereInput;
   orderBy: Prisma.ContactOrderByWithRelationInput;
+}
+
+function normalizeBankAccounts(items: CreateContactBankAccountDto[]) {
+  const valid = items
+    .map((b) => ({
+      bankName: b.bankName.trim(),
+      accountNumber: b.accountNumber.trim(),
+      accountHolder: b.accountHolder.trim(),
+      branch: b.branch?.trim() || null,
+      isPrimary: Boolean(b.isPrimary),
+    }))
+    .filter((b) => b.bankName && b.accountNumber && b.accountHolder);
+
+  if (valid.length === 0) return [];
+  const primaryIdx = valid.findIndex((b) => b.isPrimary);
+  const effectivePrimaryIdx = primaryIdx >= 0 ? primaryIdx : 0;
+  return valid.map((b, i) => ({
+    ...b,
+    isPrimary: i === effectivePrimaryIdx,
+  }));
 }
 
 @Injectable()
@@ -36,6 +57,9 @@ export class ContactsRepository {
           take: 1,
           select: { city: true, province: true, street: true },
         },
+        bankAccounts: {
+          orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+        },
       },
     });
   }
@@ -50,6 +74,9 @@ export class ContactsRepository {
       include: {
         addresses: {
           orderBy: { isPrimary: 'desc' },
+        },
+        bankAccounts: {
+          orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
         },
         parentContact: {
           select: { id: true, name: true, type: true, email: true, phone: true },
@@ -96,6 +123,7 @@ export class ContactsRepository {
     companyId: string,
     userId: string,
     dto: CreateContactDto,
+    tax: TaxIdentity,
   ) {
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.contact.create({
@@ -112,6 +140,8 @@ export class ContactsRepository {
           isCustomer: dto.isCustomer ?? false,
           isVendor: dto.isVendor ?? false,
           notes: dto.notes?.trim() || null,
+          creditLimit: new Prisma.Decimal(dto.creditLimit ?? 0),
+          ...tax,
           isActive: true,
           createdById: userId,
         },
@@ -134,6 +164,24 @@ export class ContactsRepository {
         });
       }
 
+      if (dto.bankAccounts && dto.bankAccounts.length > 0) {
+        const normalized = normalizeBankAccounts(dto.bankAccounts);
+        if (normalized.length > 0) {
+          await tx.contactBankAccount.createMany({
+            data: normalized.map((b) => ({
+              tenantId,
+              companyId,
+              contactId: created.id,
+              bankName: b.bankName,
+              accountNumber: b.accountNumber,
+              accountHolder: b.accountHolder,
+              branch: b.branch,
+              isPrimary: b.isPrimary,
+            })),
+          });
+        }
+      }
+
       return created;
     });
   }
@@ -144,6 +192,7 @@ export class ContactsRepository {
     id: string,
     userId: string,
     dto: UpdateContactDto,
+    tax?: TaxIdentity,
   ) {
     return this.prisma.$transaction(async (tx) => {
       const updateData: Prisma.ContactUpdateInput = {
@@ -160,6 +209,8 @@ export class ContactsRepository {
       if (dto.isCustomer !== undefined) updateData.isCustomer = dto.isCustomer;
       if (dto.isVendor !== undefined) updateData.isVendor = dto.isVendor;
       if (dto.notes !== undefined) updateData.notes = dto.notes ? dto.notes.trim() : null;
+      if (dto.creditLimit !== undefined) updateData.creditLimit = new Prisma.Decimal(dto.creditLimit);
+      if (tax) Object.assign(updateData, tax);
 
       const updated = await tx.contact.update({
         where: { id },
@@ -198,6 +249,27 @@ export class ContactsRepository {
               countryCode: dto.address.countryCode || 'ID',
               isPrimary: true,
             },
+          });
+        }
+      }
+
+      if (dto.bankAccounts !== undefined) {
+        await tx.contactBankAccount.deleteMany({
+          where: { tenantId, companyId, contactId: id },
+        });
+        const normalized = normalizeBankAccounts(dto.bankAccounts);
+        if (normalized.length > 0) {
+          await tx.contactBankAccount.createMany({
+            data: normalized.map((b) => ({
+              tenantId,
+              companyId,
+              contactId: id,
+              bankName: b.bankName,
+              accountNumber: b.accountNumber,
+              accountHolder: b.accountHolder,
+              branch: b.branch,
+              isPrimary: b.isPrimary,
+            })),
           });
         }
       }

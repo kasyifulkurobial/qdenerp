@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { InvoiceLineKind } from '@nusa-erp/core-manifest';
+import {
+  computeTaxedLine,
+  sumLineAmounts,
+  type InvoiceLineKind,
+  type LineAmounts,
+  type TaxCodeDto,
+  type WithholdingTaxCodeDto,
+} from '@nusa-erp/core-manifest';
 import { formatIdr } from '../invoicing.meta';
 
 export interface EditableInvoiceLine {
@@ -13,6 +20,10 @@ export interface EditableInvoiceLine {
   uomId: string | null;
   unitPrice: number | null;
   discountPercent: number | null;
+  /** PPN code (Phase 17.2); null = no tax */
+  taxCodeId: string | null;
+  /** PPh Withholding code (Phase 18.4a); null = no withholding */
+  withholdingTaxCodeId: string | null;
 }
 
 interface Option {
@@ -27,6 +38,10 @@ const props = defineProps<{
   productOptions: Option[];
   uomOptionsFor: (productId: string | null) => Option[];
   errors?: Record<number, string>;
+  /** Tax codes the document may use (empty for a non-PKP company: no tax column) */
+  taxCodes?: TaxCodeDto[];
+  /** Withholding tax codes (PPh 23/4(2)/21/22) available for all companies */
+  withholdingTaxCodes?: WithholdingTaxCodeDto[];
 }>();
 
 const emit = defineEmits<{
@@ -47,18 +62,57 @@ function num(raw: string): number | null {
   return Number.isNaN(v) ? null : v;
 }
 
-/** Preview only; the server recomputes and rounds every amount (IDR, 2 decimals, half-up). */
-function lineTotal(l: EditableInvoiceLine): number {
-  const gross = Math.round((l.quantity ?? 0) * (l.unitPrice ?? 0) * 100) / 100;
-  return gross - Math.round(gross * (l.discountPercent ?? 0)) / 100;
+const codeById = computed(() => new Map((props.taxCodes ?? []).map((c) => [c.id, c])));
+const whtById = computed(() => new Map((props.withholdingTaxCodes ?? []).map((c) => [c.id, c])));
+const showTax = computed(() => (props.taxCodes?.length ?? 0) > 0 || props.modelValue.some((l) => l.taxCodeId));
+const showWithholding = computed(
+  () => (props.withholdingTaxCodes?.length ?? 0) > 0 || props.modelValue.some((l) => l.withholdingTaxCodeId),
+);
+const totalLabelColspan = computed(() => 6 + (showTax.value ? 1 : 0) + (showWithholding.value ? 1 : 0));
+
+/** Same calculation as the server (core-manifest tax-calc); the server result is what gets stored. */
+function amountsOf(l: EditableInvoiceLine): LineAmounts {
+  const code = l.taxCodeId ? codeById.value.get(l.taxCodeId) : undefined;
+  const wht = l.withholdingTaxCodeId ? whtById.value.get(l.withholdingTaxCodeId) : undefined;
+  return computeTaxedLine({
+    quantity: l.quantity ?? 0,
+    unitPrice: l.unitPrice ?? 0,
+    discountPercent: l.discountPercent ?? 0,
+    tax: code ?? null,
+    withholdingTax: wht ?? null,
+  });
+}
+const totals = computed(() => sumLineAmounts(props.modelValue.map(amountsOf)));
+
+/** Codes offered on a line: active ones, plus the line's own code if it was archived since. */
+function taxItemsFor(l: EditableInvoiceLine) {
+  return (props.taxCodes ?? [])
+    .filter((c) => c.isActive || c.id === l.taxCodeId)
+    .map((c) => ({ value: c.id, title: c.name }));
 }
 
-const total = computed(() => props.modelValue.reduce((acc, l) => acc + lineTotal(l), 0));
+function whtItemsFor(l: EditableInvoiceLine) {
+  return (props.withholdingTaxCodes ?? [])
+    .filter((c) => c.isActive || c.id === l.withholdingTaxCodeId)
+    .map((c) => ({ value: c.id, title: `${c.code} (${Number(c.rate)}%)` }));
+}
 
 function addLine() {
   emit('update:modelValue', [
     ...props.modelValue,
-    { key: nextKey++, lineKind: 'PRODUCT', productId: null, productName: null, description: '', quantity: 1, uomId: null, unitPrice: null, discountPercent: 0 },
+    {
+      key: nextKey++,
+      lineKind: 'PRODUCT',
+      productId: null,
+      productName: null,
+      description: '',
+      quantity: 1,
+      uomId: null,
+      unitPrice: null,
+      discountPercent: 0,
+      taxCodeId: null,
+      withholdingTaxCodeId: null,
+    },
   ]);
 }
 
@@ -79,13 +133,15 @@ function onProduct(key: number, productId: string | null) {
         <thead>
           <tr>
             <th class="seq">#</th>
-            <th>Produk / Deskripsi *</th>
-            <th class="uom">Satuan</th>
-            <th class="num">Kuantitas *</th>
-            <th class="num">Harga Satuan *</th>
-            <th class="disc">Diskon %</th>
-            <th class="num">Jumlah</th>
-            <th v-if="!linked" class="act"><span class="sr-only">Aksi</span></th>
+            <th>Product / description *</th>
+            <th class="uom">Unit</th>
+            <th class="num">Quantity *</th>
+            <th class="num">Unit price *</th>
+            <th class="disc">Discount %</th>
+            <th v-if="showTax" class="tax">Tax (PPN)</th>
+            <th v-if="showWithholding" class="tax">Withholding (PPh)</th>
+            <th class="num">Amount</th>
+            <th v-if="!linked" class="act"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
@@ -97,12 +153,12 @@ function onProduct(key: number, productId: string | null) {
                 <v-text-field
                   v-if="line.lineKind !== 'DOWN_PAYMENT_DEDUCTION'"
                   :model-value="line.description"
-                  placeholder="Keterangan tambahan"
+                  placeholder="Additional description"
                   density="compact"
                   variant="outlined"
                   hide-details
                   class="mt-1"
-                  aria-label="Keterangan"
+                  aria-label="Description"
                   @update:model-value="(v: string) => update(line.key, { description: v })"
                 />
               </template>
@@ -110,24 +166,24 @@ function onProduct(key: number, productId: string | null) {
                 <v-autocomplete
                   :model-value="line.productId"
                   :items="productOptions"
-                  placeholder="Pilih produk (opsional)"
+                  placeholder="Select a product (optional)"
                   density="compact"
                   variant="outlined"
                   hide-details="auto"
                   clearable
                   :error-messages="errors?.[line.key]"
-                  aria-label="Produk"
+                  aria-label="Product"
                   @update:search="(v: string) => emit('search-products', v)"
                   @update:model-value="(v: string | null) => onProduct(line.key, v)"
                 />
                 <v-text-field
                   :model-value="line.description"
-                  :placeholder="line.productId ? 'Keterangan tambahan' : 'Deskripsi wajib untuk baris tanpa produk'"
+                  :placeholder="line.productId ? 'Additional description' : 'Description required for a line without a product'"
                   density="compact"
                   variant="outlined"
                   hide-details
                   class="mt-1"
-                  aria-label="Deskripsi"
+                  aria-label="Description"
                   @update:model-value="(v: string) => update(line.key, { description: v })"
                 />
               </template>
@@ -140,7 +196,7 @@ function onProduct(key: number, productId: string | null) {
                 density="compact"
                 variant="outlined"
                 hide-details
-                aria-label="Satuan"
+                aria-label="Unit"
                 @update:model-value="(v: string) => update(line.key, { uomId: v })"
               />
               <span v-else class="muted">—</span>
@@ -152,32 +208,84 @@ function onProduct(key: number, productId: string | null) {
             </template>
             <template v-else>
               <td class="num">
-                <v-text-field :model-value="line.quantity ?? ''" type="number" min="0" step="any" density="compact" variant="outlined" hide-details class="right" aria-label="Kuantitas" @update:model-value="(v: string) => update(line.key, { quantity: num(v) })" />
+                <v-text-field :model-value="line.quantity ?? ''" type="number" min="0" step="any" density="compact" variant="outlined" hide-details class="right" aria-label="Quantity" @update:model-value="(v: string) => update(line.key, { quantity: num(v) })" />
               </td>
               <td class="num">
-                <v-text-field :model-value="line.unitPrice ?? ''" type="number" min="0" step="any" density="compact" variant="outlined" hide-details class="right" aria-label="Harga satuan" @update:model-value="(v: string) => update(line.key, { unitPrice: num(v) })" />
+                <v-text-field :model-value="line.unitPrice ?? ''" type="number" min="0" step="any" density="compact" variant="outlined" hide-details class="right" aria-label="Unit price" @update:model-value="(v: string) => update(line.key, { unitPrice: num(v) })" />
               </td>
               <td class="disc">
-                <v-text-field :model-value="line.discountPercent ?? ''" type="number" min="0" max="100" step="any" density="compact" variant="outlined" hide-details class="right" aria-label="Diskon persen" @update:model-value="(v: string) => update(line.key, { discountPercent: num(v) })" />
+                <v-text-field :model-value="line.discountPercent ?? ''" type="number" min="0" max="100" step="any" density="compact" variant="outlined" hide-details class="right" aria-label="Discount percent" @update:model-value="(v: string) => update(line.key, { discountPercent: num(v) })" />
               </td>
             </template>
-            <td class="num amount">{{ formatIdr(lineTotal(line)) }}</td>
+            <td v-if="showTax" class="tax">
+              <v-select
+                v-if="line.lineKind === 'PRODUCT'"
+                :model-value="line.taxCodeId"
+                :items="taxItemsFor(line)"
+                placeholder="No VAT"
+                clearable
+                density="compact"
+                variant="outlined"
+                hide-details
+                aria-label="Tax code"
+                @update:model-value="(v: string | null) => update(line.key, { taxCodeId: v ?? null })"
+              />
+              <span v-else class="muted">—</span>
+              <div v-if="line.taxCodeId && Number(amountsOf(line).taxAmount)" class="tax-amount">PPN {{ formatIdr(amountsOf(line).taxAmount) }}</div>
+            </td>
+            <td v-if="showWithholding" class="tax">
+              <v-select
+                v-if="line.lineKind === 'PRODUCT'"
+                :model-value="line.withholdingTaxCodeId"
+                :items="whtItemsFor(line)"
+                placeholder="No PPh"
+                clearable
+                density="compact"
+                variant="outlined"
+                hide-details
+                aria-label="Withholding tax code"
+                @update:model-value="(v: string | null) => update(line.key, { withholdingTaxCodeId: v ?? null })"
+              />
+              <span v-else class="muted">—</span>
+              <div v-if="line.withholdingTaxCodeId && Number(amountsOf(line).withholdingTaxAmount)" class="tax-amount">
+                − PPh {{ formatIdr(amountsOf(line).withholdingTaxAmount) }}
+              </div>
+            </td>
+            <td class="num amount">{{ formatIdr(amountsOf(line).totalAmount) }}</td>
             <td v-if="!linked" class="act">
-              <v-btn icon="mdi-delete-outline" variant="text" size="small" color="error" :disabled="modelValue.length <= 1" aria-label="Hapus baris" @click="removeLine(line.key)" />
+              <v-btn icon="mdi-delete-outline" variant="text" size="small" color="error" :disabled="modelValue.length <= 1" aria-label="Delete line" @click="removeLine(line.key)" />
             </td>
           </tr>
         </tbody>
         <tfoot>
+          <tr v-if="Number(totals.taxTotal) || Number(totals.withholdingTaxTotal)">
+            <td :colspan="totalLabelColspan" class="total-label">Untaxed amount</td>
+            <td class="num">{{ formatIdr(totals.untaxedTotal) }}</td>
+            <td v-if="!linked" />
+          </tr>
+          <tr v-if="Number(totals.taxTotal)">
+            <td :colspan="totalLabelColspan" class="total-label">VAT (PPN)</td>
+            <td class="num">{{ formatIdr(totals.taxTotal) }}</td>
+            <td v-if="!linked" />
+          </tr>
+          <tr v-if="Number(totals.withholdingTaxTotal)">
+            <td :colspan="totalLabelColspan" class="total-label">Withholding Tax (PPh)</td>
+            <td class="num">− {{ formatIdr(totals.withholdingTaxTotal) }}</td>
+            <td v-if="!linked" />
+          </tr>
           <tr>
-            <td :colspan="6" class="total-label">Perkiraan total</td>
-            <td class="num amount">{{ formatIdr(total) }}</td>
+            <td :colspan="totalLabelColspan" class="total-label">Estimated total</td>
+            <td class="num amount">{{ formatIdr(totals.totalAmount) }}</td>
             <td v-if="!linked" />
           </tr>
         </tfoot>
       </table>
     </div>
-    <v-btn v-if="!linked" variant="text" color="primary" prepend-icon="mdi-plus" class="text-none mt-2" @click="addLine">Tambah baris</v-btn>
-    <p class="hint">Total final dihitung ulang oleh server (pembulatan 2 desimal per baris). Tidak ada perhitungan pajak.</p>
+    <v-btn v-if="!linked" variant="text" color="primary" prepend-icon="mdi-plus" class="text-none mt-2" @click="addLine">Add line</v-btn>
+    <p class="hint">
+      The server recalculates the final total: line amounts to 2 decimals; PPN and PPh per line are rounded to whole rupiah.
+      <template v-if="!showTax">VAT (PPN) is only available for PKP companies.</template>
+    </p>
   </div>
 </template>
 
@@ -235,6 +343,17 @@ function onProduct(key: number, productId: string | null) {
 
 .act {
   width: 52px;
+}
+
+.tax {
+  width: 210px;
+}
+
+.tax-amount {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--erp-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .amount {

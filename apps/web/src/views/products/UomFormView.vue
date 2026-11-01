@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { CORETAX_UNIT_CODES } from '@nusa-erp/core-manifest';
 import { useProductsStore } from '@/stores/products';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
-import { useTabNavigation } from '@/composables/useTabNavigation';
+import { useTabBack, useTabNavigation } from '@/composables/useTabNavigation';
 import PageHeader from '@/components/common/PageHeader.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
@@ -23,6 +24,9 @@ const symbol = ref('');
 const factor = ref('1.0');
 const precision = ref('0.001');
 const isBaseUnit = ref(false);
+/** DJP unit code for e-Faktur (Phase 17.3) */
+const coretaxUnitCode = ref<string | null>(null);
+const coretaxOptions = CORETAX_UNIT_CODES.map((u) => ({ code: u.code, title: `${u.code} — ${u.name}` }));
 const loadedName = ref('');
 const loading = ref(false);
 const notFound = ref(false);
@@ -47,8 +51,9 @@ onMounted(async () => {
       factor.value = u.conversionFactor;
       precision.value = u.roundingPrecision;
       isBaseUnit.value = u.isBaseUnit;
+      coretaxUnitCode.value = u.coretaxUnitCode;
       loadedName.value = u.name;
-      workspace.updateTabTitle(`products:uom-edit:${u.id}`, `Ubah ${u.name}`);
+      workspace.updateTabTitle(`products:uom-edit:${u.id}`, `Edit ${u.name}`);
     } else {
       notFound.value = true;
     }
@@ -59,7 +64,7 @@ onMounted(async () => {
   setTimeout(() => (isDirty.value = false));
 });
 
-watch([categoryId, name, symbol, factor, precision, isBaseUnit], () => (isDirty.value = true));
+watch([categoryId, name, symbol, factor, precision, isBaseUnit, coretaxUnitCode], () => (isDirty.value = true));
 
 // A base unit always has factor 1.0
 watch(isBaseUnit, (base) => {
@@ -75,17 +80,23 @@ function onPositiveDecimalKeydown(e: KeyboardEvent) {
 const decimalOnly = (v: string) => (v ?? '').replace(/[^0-9.]/g, '');
 
 function back() {
-  open('/products/uom', 'Satuan Ukuran (UoM)', 'mdi-scale-balance', 'uom');
+  open('/products/uom', 'Units of Measure', 'mdi-scale-balance', 'uom');
+}
+
+// Discard returns where the form was opened from; otherwise to the unit list
+const tabBack = useTabBack();
+function leave() {
+  tabBack(back);
 }
 
 async function save() {
   errors.value = {};
   error.value = null;
-  if (!categoryId.value) errors.value.categoryId = 'Kategori satuan wajib dipilih';
-  if (!name.value.trim()) errors.value.name = 'Nama satuan wajib diisi';
-  if (!symbol.value.trim()) errors.value.symbol = 'Simbol satuan wajib diisi';
+  if (!categoryId.value) errors.value.categoryId = 'Select the unit category';
+  if (!name.value.trim()) errors.value.name = 'Enter the unit name';
+  if (!symbol.value.trim()) errors.value.symbol = 'Enter the unit symbol';
   const factorNum = parseFloat(factor.value);
-  if (isNaN(factorNum) || factorNum <= 0) errors.value.factor = 'Faktor konversi harus berupa angka positif lebih dari nol';
+  if (isNaN(factorNum) || factorNum <= 0) errors.value.factor = 'The conversion factor must be a number greater than zero';
   if (Object.keys(errors.value).length) return;
 
   const saved = isEdit.value
@@ -94,6 +105,7 @@ async function save() {
         symbol: symbol.value.trim(),
         conversionFactor: factor.value,
         roundingPrecision: precision.value,
+        coretaxUnitCode: coretaxUnitCode.value,
       })
     : await productsStore.createUom({
         categoryId: categoryId.value,
@@ -102,10 +114,11 @@ async function save() {
         conversionFactor: factor.value,
         roundingPrecision: precision.value,
         isBaseUnit: isBaseUnit.value,
+        coretaxUnitCode: coretaxUnitCode.value,
       });
 
   if (!saved) {
-    error.value = productsStore.error || 'Gagal menyimpan satuan';
+    error.value = productsStore.error || 'Could not save the unit';
     return;
   }
   isDirty.value = false;
@@ -114,22 +127,22 @@ async function save() {
 
 function discard() {
   if (isDirty.value) discardOpen.value = true;
-  else back();
+  else leave();
 }
 
 function confirmDiscard() {
   if (leaveGuard.leave()) return;
   isDirty.value = false;
   discardOpen.value = false;
-  back();
+  leave();
 }
 </script>
 
 <template>
   <div class="wp-page uom-form">
-    <PageHeader :title="isEdit ? `Ubah satuan ${loadedName}`.trim() : 'Satuan baru'" subtitle="Faktor konversi menyatakan berapa satuan dasar dalam satu satuan ini.">
+    <PageHeader :title="isEdit ? `Edit unit ${loadedName}`.trim() : 'New unit'" subtitle="The conversion factor says how many base units one of this unit holds.">
       <template #actions>
-        <v-btn variant="outlined" class="text-none" :disabled="productsStore.isSaving" @click="discard">Batal</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="productsStore.isSaving" @click="discard">Discard</v-btn>
         <v-btn
           color="primary"
           variant="flat"
@@ -139,43 +152,43 @@ function confirmDiscard() {
           :disabled="loading || notFound"
           @click="save"
         >
-          Simpan
+          Save
         </v-btn>
       </template>
     </PageHeader>
 
-    <v-alert v-if="notFound" type="error" variant="tonal" density="compact" class="mb-4">Satuan ini tidak ditemukan.</v-alert>
+    <v-alert v-if="notFound" type="error" variant="tonal" density="compact" class="mb-4">This unit was not found.</v-alert>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
 
     <LoadingState v-if="loading" :rows="4" :columns="2" />
     <form v-else-if="!notFound" class="wp-card" @submit.prevent="save">
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Satuan</h2>
+        <h2 class="wp-doc-section-title">Unit</h2>
         <div class="wp-form-grid">
           <v-select
             v-model="categoryId"
             :items="categoryOptions"
             item-title="title"
             item-value="id"
-            label="Kategori satuan *"
+            label="Unit category *"
             :disabled="isEdit"
-            :hint="isEdit ? 'Kategori tidak dapat diubah setelah satuan dibuat' : undefined"
+            :hint="isEdit ? 'The category cannot be changed after the unit is created' : undefined"
             :persistent-hint="isEdit"
             :error-messages="errors.categoryId"
           />
-          <v-text-field v-model="name" label="Nama satuan *" :error-messages="errors.name" />
-          <v-text-field v-model="symbol" label="Simbol *" hint="Contoh: dozen, rim" persistent-hint :error-messages="errors.symbol" />
+          <v-text-field v-model="name" label="Unit name *" :error-messages="errors.name" />
+          <v-text-field v-model="symbol" label="Symbol *" hint="For example: dozen, ream" persistent-hint :error-messages="errors.symbol" />
         </div>
       </section>
 
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Konversi</h2>
+        <h2 class="wp-doc-section-title">Conversion</h2>
         <div class="wp-form-grid">
           <v-text-field
             :model-value="factor"
-            label="Faktor terhadap satuan dasar *"
+            label="Factor to the base unit *"
             inputmode="decimal"
-            :hint="`1 ${symbol || 'satuan'} = ${factor || 'X'} satuan dasar`"
+            :hint="`1 ${symbol || 'unit'} = ${factor || 'X'} base units`"
             persistent-hint
             :error-messages="errors.factor"
             @keydown="onPositiveDecimalKeydown"
@@ -183,7 +196,7 @@ function confirmDiscard() {
           />
           <v-text-field
             :model-value="precision"
-            label="Presisi pembulatan"
+            label="Rounding precision"
             inputmode="decimal"
             @keydown="onPositiveDecimalKeydown"
             @update:model-value="(v: string) => (precision = decimalOnly(v))"
@@ -192,21 +205,37 @@ function confirmDiscard() {
         <v-checkbox
           v-if="!isEdit"
           v-model="isBaseUnit"
-          label="Jadikan satuan dasar untuk kategori ini"
-          hint="Setiap kategori hanya memiliki satu satuan dasar, dengan faktor tepat 1.0."
+          label="Make this the base unit of the category"
+          hint="Each category has exactly one base unit, with a factor of 1.0."
           persistent-hint
           color="primary"
           class="mt-2"
         />
       </section>
+
+      <section class="wp-doc-section">
+        <h2 class="wp-doc-section-title">e-Faktur</h2>
+        <div class="wp-form-grid">
+          <v-autocomplete
+            v-model="coretaxUnitCode"
+            :items="coretaxOptions"
+            item-title="title"
+            item-value="code"
+            label="Coretax unit code"
+            clearable
+            hint="Unit on the e-Faktur; without a code the invoice uses UM.0033 (Lainnya)"
+            persistent-hint
+          />
+        </div>
+      </section>
     </form>
 
     <ConfirmDialog
       v-model="discardOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada satuan ini belum disimpan."
-      confirm-text="Buang perubahan"
-      cancel-text="Lanjutkan mengubah"
+      title="Discard changes?"
+      message="Changes to this unit are not saved and will be lost."
+      confirm-text="Discard changes"
+      cancel-text="Keep editing"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"

@@ -6,7 +6,7 @@ const toInt = ({ value }: { value: unknown }) => (value === undefined || value =
 
 export class GarmentModelDto {
   @IsString()
-  @Matches(/^[A-Za-z0-9-]{2,30}$/, { message: 'Kode model 2–30 huruf/angka/tanda hubung' })
+  @Matches(/^[A-Za-z0-9-]{2,30}$/, { message: 'Model code must be 2–30 letters, digits or hyphens' })
   code: string;
 
   @IsString()
@@ -14,10 +14,10 @@ export class GarmentModelDto {
   @MaxLength(200)
   name: string;
 
-  @IsUUID('all', { message: 'Template produk wajib dipilih' })
+  @IsUUID('all', { message: 'Select a product template' })
   templateId: string;
 
-  @IsUUID('all', { message: 'Atribut ukuran wajib dipilih' })
+  @IsUUID('all', { message: 'Select a size attribute' })
   sizeAttributeId: string;
 
   @IsOptional()
@@ -35,8 +35,8 @@ export class MatrixCellDto {
   productId: string;
 
   @Type(() => Number)
-  @IsInt({ message: 'Kuantitas per ukuran harus bilangan bulat' })
-  @Min(0, { message: 'Kuantitas tidak boleh negatif' })
+  @IsInt({ message: 'The quantity per size must be a whole number' })
+  @Min(0, { message: 'The quantity cannot be negative' })
   @Max(100000)
   quantity: number;
 }
@@ -47,7 +47,7 @@ export class SizePriceDto {
 
   @Type(() => Number)
   @IsNumber(MONEY)
-  @Min(0, { message: 'Harga per ukuran tidak boleh negatif' })
+  @Min(0, { message: 'A size price cannot be negative' })
   unitPrice: number;
 }
 
@@ -55,7 +55,7 @@ export class MatrixOrderDto {
   @IsUUID('all')
   requestKey: string;
 
-  @IsUUID('all', { message: 'Pelanggan wajib dipilih' })
+  @IsUUID('all', { message: 'Select a customer' })
   customerId: string;
 
   @IsOptional()
@@ -83,14 +83,14 @@ export class WorkOrderLineDto {
   productId: string;
 
   @Type(() => Number)
-  @IsInt({ message: 'Kuantitas rencana harus bilangan bulat' })
-  @Min(1, { message: 'Kuantitas rencana minimal 1' })
+  @IsInt({ message: 'The planned quantity must be a whole number' })
+  @Min(1, { message: 'The planned quantity must be at least 1' })
   @Max(1000000)
   plannedQuantity: number;
 }
 
 export class WorkOrderDto {
-  @IsUUID('all', { message: 'Model wajib dipilih' })
+  @IsUUID('all', { message: 'Select a model' })
   modelId: string;
 
   @IsOptional()
@@ -111,7 +111,7 @@ export class WorkOrderDto {
   notes?: string | null;
 
   @IsArray()
-  @ArrayMinSize(1, { message: 'Isi minimal satu varian' })
+  @ArrayMinSize(1, { message: 'Enter at least one variant' })
   @ArrayMaxSize(500)
   @ValidateNested({ each: true })
   @Type(() => WorkOrderLineDto)
@@ -132,7 +132,7 @@ export class ProgressLineDto {
   lineId: string;
 
   @Type(() => Number)
-  @IsInt({ message: 'Kuantitas selesai harus bilangan bulat' })
+  @IsInt({ message: 'The completed quantity must be a whole number' })
   @Min(1)
   quantity: number;
 }
@@ -143,7 +143,7 @@ export class WorkOrderProgressDto {
   version: number;
 
   @IsString()
-  @MinLength(3, { message: 'Catatan progres minimal 3 karakter' })
+  @MinLength(3, { message: 'The progress note must be at least 3 characters' })
   @MaxLength(500)
   note: string;
 

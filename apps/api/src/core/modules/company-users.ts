@@ -12,8 +12,8 @@ export async function companyUsers(prisma: PrismaService, tenantId: string, comp
   return rows.map((r) => ({ id: r.user.id, fullName: r.user.fullName }));
 }
 
-export async function assertCompanyUser(prisma: PrismaService, tenantId: string, companyId: string, userId: string | null | undefined, label = 'Pengguna'): Promise<void> {
+export async function assertCompanyUser(prisma: PrismaService, tenantId: string, companyId: string, userId: string | null | undefined, label = 'User'): Promise<void> {
   if (!userId) return;
   const found = await prisma.membership.findFirst({ where: { tenantId, companyId, userId, isActive: true, user: { isActive: true } }, select: { id: true } });
-  if (!found) throw new BadRequestException(`${label} harus pengguna aktif di perusahaan ini`);
+  if (!found) throw new BadRequestException(`${label} must be an active user of this company`);
 }

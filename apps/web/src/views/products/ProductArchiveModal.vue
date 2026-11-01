@@ -55,17 +55,17 @@ async function handleConfirm() {
         </div>
 
         <h3 class="modal-title mb-2">
-          {{ isArchive ? 'Arsipkan Produk Ini?' : 'Pulihkan Produk Ini?' }}
+          {{ isArchive ? 'Archive this product?' : 'Restore this product?' }}
         </h3>
 
         <p class="modal-desc mb-4">
           <span v-if="isArchive">
-            Produk <strong>{{ product?.name }}</strong> ({{ product?.internalReference || 'Tanpa SKU' }})
-            akan dinonaktifkan dari katalog operasional aktif, namun riwayat data tetap tersimpan aman.
+            <strong>{{ product?.name }}</strong> ({{ product?.internalReference || 'no SKU' }})
+            is removed from the active catalog. Its history is kept.
           </span>
           <span v-else>
-            Produk <strong>{{ product?.name }}</strong> ({{ product?.internalReference || 'Tanpa SKU' }})
-            akan diaktifkan kembali dan dapat dipilih dalam transaksi penjualan serta pembelian.
+            <strong>{{ product?.name }}</strong> ({{ product?.internalReference || 'no SKU' }})
+            becomes active again and can be selected in sales and purchase documents.
           </span>
         </p>
 
@@ -76,7 +76,7 @@ async function handleConfirm() {
             :disabled="productsStore.isSaving"
             @click="$emit('update:modelValue', false)"
           >
-            Batal
+            Cancel
           </button>
           <button
             type="button"
@@ -92,7 +92,7 @@ async function handleConfirm() {
               width="2"
               class="mr-1"
             />
-            <span>{{ isArchive ? 'Ya, Arsipkan' : 'Ya, Pulihkan' }}</span>
+            <span>{{ isArchive ? 'Archive' : 'Restore' }}</span>
           </button>
         </div>
       </div>
@@ -105,7 +105,7 @@ async function handleConfirm() {
   background-color: var(--erp-surface);
   border-radius: 8px;
   border: 1px solid var(--erp-border);
-  box-shadow: 0 10px 25px rgba(52, 76, 64, 0.08);
+  box-shadow: 0 10px 25px rgba(31, 41, 38, 0.08);
   color: var(--erp-text-primary);
 }
 
@@ -124,7 +124,7 @@ async function handleConfirm() {
 
 .icon-badge.is-archive {
   background-color: var(--erp-status-warning-bg);
-  color: #D97706;
+  color: var(--erp-status-warning);
 }
 
 .icon-badge.is-restore {
@@ -176,7 +176,7 @@ async function handleConfirm() {
 }
 
 .btn-confirm.is-archive-btn {
-  background-color: #D97706;
+  background-color: var(--erp-status-warning);
 }
 
 .btn-confirm.is-restore-btn {

@@ -2,11 +2,16 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
+  Delete,
   Body,
   Param,
+  Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { CompaniesService } from './companies.service';
 import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
@@ -15,6 +20,12 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
 import { CurrentUser, AuthenticatedRequestUser } from '../auth/decorators/current-user.decorator';
 
+/** System admins and holders of companies.read/manage see every company of the tenant; others only their own. */
+const canReadAll = (user: AuthenticatedRequestUser) =>
+  user.roles.includes('system-admin') ||
+  user.permissions.includes('companies.manage') ||
+  user.permissions.includes('companies.read');
+
 @Controller('companies')
 @UseGuards(AuthGuard, PermissionsGuard)
 export class CompaniesController {
@@ -22,12 +33,7 @@ export class CompaniesController {
 
   @Get()
   async findAll(@CurrentUser() user: AuthenticatedRequestUser) {
-    const hasManage =
-      user.roles.includes('system-admin') ||
-      user.permissions.includes('companies.manage') ||
-      user.permissions.includes('companies.read');
-
-    return this.companiesService.findAll(user.tenantId, user.id, hasManage);
+    return this.companiesService.findAll(user.tenantId, user.id, canReadAll(user));
   }
 
   @Post()
@@ -44,7 +50,7 @@ export class CompaniesController {
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
-    return this.companiesService.findById(user.tenantId, id);
+    return this.companiesService.findById(user.tenantId, id, user.id, canReadAll(user));
   }
 
   @Patch(':id')
@@ -55,5 +61,31 @@ export class CompaniesController {
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
     return this.companiesService.update(user.tenantId, id, dto, user.id);
+  }
+
+  // Logo: binary PNG/JPEG body (Content-Type image/png or image/jpeg), see main.ts body parsers
+  @Get(':id/logo')
+  async getLogo(@Param('id') id: string, @CurrentUser() user: AuthenticatedRequestUser, @Res() res: Response) {
+    const logo = await this.companiesService.getLogo(user.tenantId, id, user.id, canReadAll(user));
+    res.set({
+      'Content-Type': logo.mimeType,
+      'Cache-Control': 'private, max-age=300',
+      'Content-Length': String(logo.data.length),
+      // The web app (other port or subdomain of the same site) shows it in <img>; Helmet's default is same-origin
+      'Cross-Origin-Resource-Policy': 'same-site',
+    });
+    res.end(Buffer.from(logo.data));
+  }
+
+  @Put(':id/logo')
+  @RequirePermissions('companies.manage')
+  async setLogo(@Param('id') id: string, @Req() req: Request, @CurrentUser() user: AuthenticatedRequestUser) {
+    return this.companiesService.setLogo(user.tenantId, id, req.body, user.id);
+  }
+
+  @Delete(':id/logo')
+  @RequirePermissions('companies.manage')
+  async removeLogo(@Param('id') id: string, @CurrentUser() user: AuthenticatedRequestUser) {
+    return this.companiesService.removeLogo(user.tenantId, id, user.id);
   }
 }

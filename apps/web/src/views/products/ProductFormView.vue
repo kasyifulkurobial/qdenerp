@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { ProductType } from '@nusa-erp/core-manifest';
+import type { ProductType, PurchaseBillingPolicy, TrackingMethod } from '@nusa-erp/core-manifest';
 import { useProductsStore, type CreateProductPayload, type UpdateProductPayload } from '@/stores/products';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
-import { useTabNavigation } from '@/composables/useTabNavigation';
+import { useTabBack, useTabNavigation } from '@/composables/useTabNavigation';
+import { useCompanyTaxes } from '@/features/taxes/useCompanyTaxes';
 import PageHeader from '@/components/common/PageHeader.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
@@ -24,6 +25,13 @@ const internalReference = ref('');
 const barcode = ref('');
 const description = ref('');
 const productType = ref<ProductType>('GOODS');
+const purchasePolicy = ref<PurchaseBillingPolicy>('ORDERED');
+const trackingMethod = ref<TrackingMethod>('NONE');
+const useExpirationDate = ref(false);
+const expirationTimeDays = ref<number | null>(null);
+const useTimeDays = ref<number | null>(null);
+const removalTimeDays = ref<number | null>(null);
+const alertTimeDays = ref<number | null>(null);
 const categoryId = ref<string | null>(null);
 const baseUomId = ref('');
 const purchaseUomId = ref<string | null>(null);
@@ -31,6 +39,13 @@ const salePrice = ref<number>(0);
 const purchasePrice = ref<number>(0);
 const canBeSold = ref(true);
 const canBePurchased = ref(true);
+// Default taxes for new quotation/order lines; only PKP companies have tax codes
+const saleTaxCodeId = ref<string | null>(null);
+const purchaseTaxCodeId = ref<string | null>(null);
+const saleTaxes = useCompanyTaxes();
+const purchaseTaxes = useCompanyTaxes();
+const taxItems = (codes: typeof saleTaxes.codes.value, keep: string | null) =>
+  codes.filter((c) => c.isActive || c.id === keep).map((c) => ({ value: c.id, title: c.name }));
 
 // UI States
 const loadedName = ref('');
@@ -44,6 +59,7 @@ const isDiscardConfirmOpen = ref(false);
 const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 
 onMounted(async () => {
+  await Promise.all([saleTaxes.load('SALE'), purchaseTaxes.load('PURCHASE')]);
   isLoading.value = true;
   if (productsStore.categories.length === 0) {
     await productsStore.fetchCategories();
@@ -67,20 +83,29 @@ onMounted(async () => {
         barcode.value = prod.barcode || '';
         description.value = prod.description || '';
         productType.value = prod.productType;
+        purchasePolicy.value = prod.purchasePolicy || 'ORDERED';
+        trackingMethod.value = prod.trackingMethod || 'NONE';
+        useExpirationDate.value = prod.useExpirationDate ?? false;
+        expirationTimeDays.value = prod.expirationTimeDays ?? null;
+        useTimeDays.value = prod.useTimeDays ?? null;
+        removalTimeDays.value = prod.removalTimeDays ?? null;
+        alertTimeDays.value = prod.alertTimeDays ?? null;
         categoryId.value = prod.categoryId || null;
         baseUomId.value = prod.baseUomId;
         purchaseUomId.value = prod.purchaseUomId || null;
         salePrice.value = parseFloat(prod.salePrice) || 0;
         purchasePrice.value = parseFloat(prod.purchasePrice) || 0;
+        saleTaxCodeId.value = prod.saleTaxCodeId;
+        purchaseTaxCodeId.value = prod.purchaseTaxCodeId;
         canBeSold.value = prod.canBeSold;
         canBePurchased.value = prod.canBePurchased;
         loadedName.value = prod.name;
-        workspaceStore.updateTabTitle(`products:product-edit:${prod.id}`, `Ubah ${prod.name}`);
+        workspaceStore.updateTabTitle(`products:product-edit:${prod.id}`, `Edit ${prod.name}`);
       } else {
-        submitError.value = productsStore.error || 'Gagal memuat produk untuk diubah.';
+        submitError.value = productsStore.error || 'Could not load the product for editing.';
       }
     } catch (err: any) {
-      submitError.value = err.message || 'Gagal memuat produk untuk diubah.';
+      submitError.value = err.message || 'Could not load the product for editing.';
     }
   }
   isLoading.value = false;
@@ -88,7 +113,11 @@ onMounted(async () => {
 });
 
 watch(
-  [name, internalReference, barcode, description, productType, categoryId, baseUomId, purchaseUomId, salePrice, purchasePrice, canBeSold, canBePurchased],
+  [
+    name, internalReference, barcode, description, productType, purchasePolicy,
+    trackingMethod, useExpirationDate, expirationTimeDays, useTimeDays, removalTimeDays, alertTimeDays,
+    categoryId, baseUomId, purchaseUomId, salePrice, purchasePrice, canBeSold, canBePurchased, saleTaxCodeId, purchaseTaxCodeId
+  ],
   () => (isDirty.value = true),
 );
 
@@ -120,12 +149,16 @@ function openDetail(id: string, title: string) {
   open(`/products/${id}`, title, 'mdi-package-variant-closed', 'product-detail', id);
 }
 
+// Discard returns where the form was opened from; otherwise to the product or the list
+const tabBack = useTabBack();
 function navigateBack() {
-  if (isEditMode.value) {
-    openDetail(productId.value, loadedName.value || 'Detail Produk');
-  } else {
-    open('/products', 'Semua Produk', 'mdi-package-variant-closed', 'all');
-  }
+  tabBack(() => {
+    if (isEditMode.value) {
+      openDetail(productId.value, loadedName.value || 'Product');
+    } else {
+      open('/products', 'Products', 'mdi-package-variant-closed', 'all');
+    }
+  });
 }
 
 async function handleSave() {
@@ -133,19 +166,19 @@ async function handleSave() {
   submitError.value = null;
 
   if (!name.value.trim()) {
-    formErrors.value.name = 'Nama produk wajib diisi';
+    formErrors.value.name = 'Enter the product name';
   }
   if (!baseUomId.value) {
-    formErrors.value.baseUomId = 'Satuan dasar wajib dipilih';
+    formErrors.value.baseUomId = 'Select the base unit';
   }
   if (salePrice.value < 0) {
-    formErrors.value.salePrice = 'Harga jual tidak boleh bernilai negatif';
+    formErrors.value.salePrice = 'The sales price cannot be negative';
   }
   if (purchasePrice.value < 0) {
-    formErrors.value.purchasePrice = 'Harga beli tidak boleh bernilai negatif';
+    formErrors.value.purchasePrice = 'The purchase price cannot be negative';
   }
   if (!canBeSold.value && !canBePurchased.value) {
-    submitError.value = 'Pilih minimal satu penggunaan: dapat dijual atau dapat dibeli';
+    submitError.value = 'Select at least one use: can be sold or can be purchased';
     return;
   }
   if (Object.keys(formErrors.value).length > 0) return;
@@ -157,6 +190,13 @@ async function handleSave() {
       const payload: UpdateProductPayload = {
         name: name.value.trim(),
         productType: productType.value,
+        purchasePolicy: purchasePolicy.value,
+        trackingMethod: trackingMethod.value,
+        useExpirationDate: useExpirationDate.value,
+        expirationTimeDays: expirationTimeDays.value,
+        useTimeDays: useTimeDays.value,
+        removalTimeDays: removalTimeDays.value,
+        alertTimeDays: alertTimeDays.value,
         internalReference: internalReference.value.trim() || null,
         barcode: barcode.value.trim() || null,
         description: description.value.trim() || null,
@@ -165,13 +205,15 @@ async function handleSave() {
         purchaseUomId: purchaseUomId.value || null,
         salePrice: salePrice.value,
         purchasePrice: purchasePrice.value,
+        saleTaxCodeId: saleTaxCodeId.value,
+        purchaseTaxCodeId: purchaseTaxCodeId.value,
         canBeSold: canBeSold.value,
         canBePurchased: canBePurchased.value,
       };
 
       const updated = await productsStore.updateProduct(productId.value, payload);
       if (!updated) {
-        throw new Error(productsStore.error || 'Gagal memperbarui produk');
+        throw new Error(productsStore.error || 'Could not update the product');
       }
       isDirty.value = false;
       openDetail(updated.id, updated.name);
@@ -179,6 +221,13 @@ async function handleSave() {
       const payload: CreateProductPayload = {
         name: name.value.trim(),
         productType: productType.value,
+        purchasePolicy: purchasePolicy.value,
+        trackingMethod: trackingMethod.value,
+        useExpirationDate: useExpirationDate.value,
+        expirationTimeDays: expirationTimeDays.value,
+        useTimeDays: useTimeDays.value,
+        removalTimeDays: removalTimeDays.value,
+        alertTimeDays: alertTimeDays.value,
         internalReference: internalReference.value.trim() || undefined,
         barcode: barcode.value.trim() || undefined,
         description: description.value.trim() || undefined,
@@ -187,19 +236,21 @@ async function handleSave() {
         purchaseUomId: purchaseUomId.value || undefined,
         salePrice: salePrice.value,
         purchasePrice: purchasePrice.value,
+        saleTaxCodeId: saleTaxCodeId.value,
+        purchaseTaxCodeId: purchaseTaxCodeId.value,
         canBeSold: canBeSold.value,
         canBePurchased: canBePurchased.value,
       };
 
       const created = await productsStore.createProduct(payload);
       if (!created) {
-        throw new Error(productsStore.error || 'Gagal membuat produk');
+        throw new Error(productsStore.error || 'Could not create the product');
       }
       isDirty.value = false;
       openDetail(created.id, created.name);
     }
   } catch (err: any) {
-    submitError.value = err.message || 'Gagal menyimpan produk';
+    submitError.value = err.message || 'Could not save the product';
   } finally {
     isSubmitting.value = false;
   }
@@ -209,11 +260,11 @@ async function handleSave() {
 <template>
   <div class="wp-page product-form">
     <PageHeader
-      :title="isEditMode ? `Ubah produk ${loadedName}`.trim() : 'Produk baru'"
-      subtitle="Identitas, satuan, dan harga standar barang atau jasa."
+      :title="isEditMode ? `Edit product ${loadedName}`.trim() : 'New product'"
+      subtitle="Identity, units and standard prices of goods or services."
     >
       <template #actions>
-        <v-btn variant="outlined" class="text-none" :disabled="isSubmitting" @click="handleDiscard">Batal</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="isSubmitting" @click="handleDiscard">Discard</v-btn>
         <v-btn
           color="primary"
           variant="flat"
@@ -223,7 +274,7 @@ async function handleSave() {
           :disabled="isLoading"
           @click="handleSave"
         >
-          Simpan
+          Save
         </v-btn>
       </template>
     </PageHeader>
@@ -236,40 +287,40 @@ async function handleSave() {
 
     <form v-else class="wp-card" @submit.prevent="handleSave">
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Informasi umum</h2>
-        <v-radio-group v-model="productType" inline hide-details class="mb-3" aria-label="Tipe produk">
-          <v-radio label="Barang (dengan stok)" value="GOODS" color="primary" />
-          <v-radio label="Jasa" value="SERVICE" color="primary" />
+        <h2 class="wp-doc-section-title">General information</h2>
+        <v-radio-group v-model="productType" inline hide-details class="mb-3" aria-label="Product type">
+          <v-radio label="Goods (stocked)" value="GOODS" color="primary" />
+          <v-radio label="Service" value="SERVICE" color="primary" />
         </v-radio-group>
         <div class="wp-form-grid">
-          <v-text-field v-model="name" label="Nama produk *" :error-messages="formErrors.name" />
+          <v-text-field v-model="name" label="Product name *" :error-messages="formErrors.name" />
           <v-select
             v-model="categoryId"
             :items="productsStore.categories"
             item-title="name"
             item-value="id"
-            label="Kategori"
+            label="Category"
             clearable
           />
-          <v-text-field v-model="internalReference" label="SKU / referensi internal" />
+          <v-text-field v-model="internalReference" label="SKU / internal reference" />
           <v-text-field v-model="barcode" label="Barcode / EAN" />
         </div>
-        <v-textarea v-model="description" label="Deskripsi dan spesifikasi" rows="3" auto-grow class="mt-1" />
+        <v-textarea v-model="description" label="Description and specification" rows="3" auto-grow class="mt-1" />
         <div class="usage-row">
-          <v-checkbox v-model="canBeSold" label="Dapat dijual" color="primary" hide-details density="compact" />
-          <v-checkbox v-model="canBePurchased" label="Dapat dibeli" color="primary" hide-details density="compact" />
+          <v-checkbox v-model="canBeSold" label="Can be sold" color="primary" hide-details density="compact" />
+          <v-checkbox v-model="canBePurchased" label="Can be purchased" color="primary" hide-details density="compact" />
         </div>
       </section>
 
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Satuan</h2>
+        <h2 class="wp-doc-section-title">Units</h2>
         <div class="wp-form-grid">
           <v-select
             v-model="baseUomId"
             :items="productsStore.uoms"
             item-title="name"
             item-value="id"
-            label="Satuan dasar *"
+            label="Base unit *"
             :error-messages="formErrors.baseUomId"
           />
           <v-select
@@ -277,22 +328,83 @@ async function handleSave() {
             :items="compatiblePurchaseUoms"
             item-title="name"
             item-value="id"
-            label="Satuan pembelian"
-            hint="Kosongkan untuk memakai satuan dasar"
+            label="Purchase unit"
+            hint="Leave empty to use the base unit"
             persistent-hint
             clearable
           />
         </div>
       </section>
 
+
+      <section v-if="productType === 'GOODS'" class="wp-doc-section">
+        <h2 class="wp-doc-section-title">Inventory Tracking & Expiry</h2>
+        <div class="wp-form-grid">
+          <v-select
+            v-model="trackingMethod"
+            :items="[
+              { value: 'NONE', title: 'No tracking' },
+              { value: 'LOT', title: 'By unique lots' },
+              { value: 'SERIAL', title: 'By unique serial number' },
+            ]"
+            label="Tracking method"
+            hint="Enables traceability for each batch or single unit"
+            persistent-hint
+          />
+        </div>
+        <div v-if="trackingMethod !== 'NONE'" class="mt-4">
+          <v-checkbox
+            v-model="useExpirationDate"
+            label="Track expiration & shelf-life dates"
+            color="primary"
+            density="compact"
+            hide-details
+            class="mb-3"
+          />
+          <div v-if="useExpirationDate" class="wp-form-grid">
+            <v-text-field
+              v-model.number="expirationTimeDays"
+              type="number"
+              min="0"
+              label="Expiration time (days)"
+              hint="Number of days before the product expires"
+              persistent-hint
+            />
+            <v-text-field
+              v-model.number="useTimeDays"
+              type="number"
+              min="0"
+              label="Best before time (days)"
+              hint="Number of days before product quality degrades"
+              persistent-hint
+            />
+            <v-text-field
+              v-model.number="removalTimeDays"
+              type="number"
+              min="0"
+              label="Removal time (days)"
+              hint="Number of days before product should be removed from stock"
+              persistent-hint
+            />
+            <v-text-field
+              v-model.number="alertTimeDays"
+              type="number"
+              min="0"
+              label="Alert time (days)"
+              hint="Number of days before an alert should be raised"
+              persistent-hint
+            />
+          </div>
+        </div>
+      </section>
       <section class="wp-doc-section">
-        <h2 class="wp-doc-section-title">Harga (IDR)</h2>
+        <h2 class="wp-doc-section-title">Prices (IDR)</h2>
         <div class="wp-form-grid">
           <v-text-field
             v-model="salePrice"
             type="number"
             min="0"
-            label="Harga jual standar"
+            label="Standard sales price"
             prefix="Rp"
             :error-messages="formErrors.salePrice"
           />
@@ -300,9 +412,44 @@ async function handleSave() {
             v-model="purchasePrice"
             type="number"
             min="0"
-            label="Harga beli acuan"
+            label="Reference purchase price"
             prefix="Rp"
             :error-messages="formErrors.purchasePrice"
+          />
+          <v-select
+            v-if="canBePurchased && productType === 'GOODS'"
+            v-model="purchasePolicy"
+            :items="[
+              { value: 'ORDERED', title: 'Ordered quantities' },
+              { value: 'RECEIVED', title: 'Received quantities' },
+            ]"
+            label="Purchase billing control policy"
+            hint="Controls whether vendor bills can be created on ordered or received quantities"
+            persistent-hint
+          />
+        </div>
+      </section>
+
+      <section v-if="saleTaxes.isPkp.value" class="wp-doc-section" aria-labelledby="product-tax">
+        <h2 id="product-tax" class="wp-doc-section-title">Default taxes</h2>
+        <div class="wp-form-grid">
+          <v-select
+            v-model="saleTaxCodeId"
+            :items="taxItems(saleTaxes.codes.value, saleTaxCodeId)"
+            label="Sales tax"
+            placeholder="No tax"
+            clearable
+            hint="Filled in automatically on quotation and invoice lines"
+            persistent-hint
+          />
+          <v-select
+            v-model="purchaseTaxCodeId"
+            :items="taxItems(purchaseTaxes.codes.value, purchaseTaxCodeId)"
+            label="Purchase tax"
+            placeholder="No tax"
+            clearable
+            hint="Filled in automatically on RFQ and vendor bill lines"
+            persistent-hint
           />
         </div>
       </section>
@@ -310,10 +457,10 @@ async function handleSave() {
 
     <ConfirmDialog
       v-model="isDiscardConfirmOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada produk ini belum disimpan."
-      confirm-text="Buang perubahan"
-      cancel-text="Lanjutkan mengubah"
+      title="Discard changes?"
+      message="Changes to this product are not saved and will be lost."
+      confirm-text="Discard changes"
+      cancel-text="Keep editing"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"
@@ -327,7 +474,7 @@ async function handleSave() {
 }
 
 .product-form > * {
-  max-width: 960px;
+  width: 100%;
 }
 
 .usage-row {

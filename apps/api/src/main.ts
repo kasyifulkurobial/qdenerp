@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import * as cookieParser from 'cookie-parser';
 import helmet from 'helmet';
@@ -10,7 +11,7 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 
 async function bootstrap() {
   const logger = new Logger('NusaERP-Bootstrap');
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   // Trust reverse proxy (e.g. Nginx, Cloudflare, Traefik)
   const expressApp = app.getHttpAdapter().getInstance();
@@ -33,6 +34,9 @@ async function bootstrap() {
 
   // Cookie parser for secure HttpOnly session cookies
   app.use(cookieParser());
+
+  // Image bodies (company logo upload) arrive as a Buffer; size and file signature are checked in CompaniesService
+  app.useBodyParser('raw', { type: ['image/png', 'image/jpeg'], limit: '1mb' });
 
   // Strict CORS configuration with environment-based allowed origins
   const allowedOriginsEnv = process.env.ALLOWED_ORIGINS;

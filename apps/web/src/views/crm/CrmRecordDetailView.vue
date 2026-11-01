@@ -6,13 +6,17 @@ import { useCrmStore } from '@/stores/crm';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useAuthStore } from '@/stores/auth';
 import { useTabNavigation } from '@/composables/useTabNavigation';
-import PageHeader from '@/components/common/PageHeader.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import ToneChip from '@/components/common/ToneChip.vue';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
+import PriorityStars from '@/components/erp/PriorityStars.vue';
+import { useModuleRegistryStore } from '@/stores/moduleRegistry';
+import { useOpportunitySalesButtons } from '@/features/sales/composables/useSalesSmartButtons';
 import ConvertLeadModal from './ConvertLeadModal.vue';
 import OpportunityLostModal from './OpportunityLostModal.vue';
+import RecordChatter from '@/components/common/RecordChatter.vue';
 
 const route = useRoute();
 const crmStore = useCrmStore();
@@ -32,41 +36,96 @@ const activitiesEl = ref<HTMLElement | null>(null);
 
 const canUpdate = computed(() => authStore.hasPermission('crm.update'));
 
+// Quotations / Orders of this opportunity (Sales); each button appears only once such a document exists
+const salesButtons = useOpportunitySalesButtons(
+  computed(() => (isOpportunity.value ? record.value?.id : undefined)),
+  computed(() => record.value?.version),
+);
+
 const smartButtons = computed<SmartButtonItem[]>(() => {
   if (!record.value) return [];
-  const items: SmartButtonItem[] = [];
+  const items: SmartButtonItem[] = [...salesButtons.value];
+  items.push({
+    id: 'activities',
+    label: 'Activities',
+    icon: 'mdi-calendar-check-outline',
+    count: record.value.activities?.length ?? 0,
+    onClick: () => activitiesEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+  });
   if (record.value.contactId) {
     items.push({
       id: 'contact',
-      label: record.value.contactName || 'Kontak',
+      label: 'Contact',
       icon: 'mdi-account-outline',
       module: 'contacts',
       onClick: () => openContactDetail(record.value!.contactId!),
     });
   }
-  if (isOpportunity.value) {
-    items.push({ id: 'sales-quotes', label: 'Penawaran penjualan', icon: 'mdi-file-document-outline', module: 'sales', targetPath: '/sales/quotations' });
-  }
-  items.push({
-    id: 'activities',
-    label: 'Aktivitas',
-    icon: 'mdi-calendar-check-outline',
-    count: record.value.activities?.length ?? 0,
-    onClick: () => activitiesEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-  });
   return items;
 });
+
+const registry = useModuleRegistryStore();
+const canQuote = computed(
+  () => isOpportunity.value && record.value?.status !== 'LOST' && registry.isModuleInstalled('sales') && authStore.hasPermission('sales.create'),
+);
+
+/** Header actions: the next workflow step is the filled button; destructive ones sit in "More". */
+const actions = computed<RecordAction[]>(() => {
+  const r = record.value;
+  if (!r) return [];
+  const list: RecordAction[] = [];
+  if (isLead.value && r.status === 'ACTIVE' && canUpdate.value) {
+    list.push({ id: 'convert', label: 'Convert to opportunity', icon: 'mdi-transit-connection-variant', primary: true, onClick: () => (isConvertModalOpen.value = true) });
+  }
+  if (canQuote.value) list.push({ id: 'quote', label: 'New quotation', icon: 'mdi-file-document-plus-outline', primary: true, onClick: newQuotation });
+  if (isOpportunity.value && canUpdate.value) {
+    if (r.status === 'ACTIVE') {
+      list.push({ id: 'won', label: 'Mark as won', icon: 'mdi-trophy-outline', onClick: handleMarkWon });
+      list.push({ id: 'lost', label: 'Mark as lost', icon: 'mdi-close-circle-outline', danger: true, onClick: () => (isLostModalOpen.value = true) });
+    } else {
+      list.push({ id: 'reopen', label: 'Reopen', icon: 'mdi-refresh', onClick: handleReopen });
+    }
+  }
+  if (canUpdate.value) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: handleEditRecord });
+  return list;
+});
+
+const RECORD_TONES: Record<string, { label: string; color: string; bg: string }> = {
+  ACTIVE: { label: 'Active', color: 'var(--erp-status-info)', bg: 'var(--erp-status-info-bg)' },
+  WON: { label: 'Won', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' },
+  LOST: { label: 'Lost', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' },
+  CONVERTED: { label: 'Converted', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' },
+  ARCHIVED: { label: 'Archived', color: 'var(--erp-text-secondary)', bg: 'var(--erp-disabled-bg)' },
+};
+const statusTone = computed(() => {
+  const st = record.value?.status;
+  if (!st) return null;
+  return RECORD_TONES[st] ?? { label: st, color: 'var(--erp-text-secondary)', bg: 'var(--erp-disabled-bg)' };
+});
+const stageSteps = computed(() => (isOpportunity.value ? crmStore.stages.map((st) => ({ key: st.id, label: st.name })) : []));
 
 const subtitle = computed(() => {
   if (!record.value) return '';
   const who = record.value.contactName || record.value.contact?.name;
-  return [isLead.value ? 'Prospek' : 'Peluang', who].filter(Boolean).join(' · ');
+  return [isLead.value ? 'Lead' : 'Opportunity', who].filter(Boolean).join(' · ');
 });
+
+/** New quotation for this opportunity: opens the form in this tab, customer and opportunity preset. */
+const openSalesTab = useTabNavigation('sales');
+function newQuotation() {
+  const r = record.value!;
+  const q = new URLSearchParams({ opportunityId: r.id });
+  const name = r.contactName || r.contact?.name || '';
+  if (r.contactId) q.set('customerId', r.contactId);
+  // Without a linked contact the form looks the customer up by this name (or offers to create it)
+  if (name) q.set('customerName', name);
+  openSalesTab(`/sales/quotations/new?${q}`, 'New quotation', 'mdi-file-document-plus-outline', 'quotation-new');
+}
 
 function handleEditRecord() {
   if (!record.value) return;
   const path = isLead.value ? `/crm/leads/${record.value.id}/edit` : `/crm/opportunities/${record.value.id}/edit`;
-  openTab(path, `Ubah: ${record.value.title}`, isLead.value ? 'mdi-account-edit-outline' : 'mdi-pencil-outline', isLead.value ? 'lead-edit' : 'opportunity-edit', record.value.id);
+  openTab(path, `Edit ${record.value.title}`, isLead.value ? 'mdi-account-edit-outline' : 'mdi-pencil-outline', isLead.value ? 'lead-edit' : 'opportunity-edit', record.value.id);
 }
 
 async function loadRecord() {
@@ -80,7 +139,7 @@ async function loadRecord() {
     const isLd = record.value.recordType === 'LEAD';
     workspaceStore.updateTabTitle(
       `crm:${isLd ? 'lead-detail' : 'opportunity-detail'}:${record.value.id}`,
-      `${isLd ? 'Prospek' : 'Peluang'}: ${record.value.title}`,
+      record.value.title,
     );
   }
 }
@@ -93,7 +152,7 @@ function formatIdr(amount: string | number | undefined | null): string {
   return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(num || 0);
 }
 
-const formatDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const formatDateTime = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const canMoveStage = computed(() => canUpdate.value && isOpportunity.value && record.value?.status === 'ACTIVE');
 
@@ -125,7 +184,7 @@ async function toggleActivityComplete(act: CrmActivityDto) {
 function openAddActivity() {
   if (!record.value) return;
   const q = new URLSearchParams({ recordId: record.value.id, recordTitle: record.value.title, from: route.fullPath });
-  openTab(`/crm/activities/new?${q}`, 'Aktivitas baru', 'mdi-plus-box-outline', 'activity-new');
+  openTab(`/crm/activities/new?${q}`, 'New activity', 'mdi-plus-box-outline', 'activity-new');
 }
 
 function openEditActivity(act: CrmActivityDto) {
@@ -134,10 +193,10 @@ function openEditActivity(act: CrmActivityDto) {
 
 const openContactsTab = useTabNavigation('contacts');
 function openContactDetail(contactId: string) {
-  openContactsTab(`/contacts/${contactId}`, record.value?.contactName || 'Detail kontak', 'mdi-account-outline', 'contact-detail', contactId);
+  openContactsTab(`/contacts/${contactId}`, record.value?.contactName || 'Contact', 'mdi-account-outline', 'contact-detail', contactId);
 }
 
-const OVERDUE_TONE = { label: 'Terlewat', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
+const OVERDUE_TONE = { label: 'Overdue', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
 </script>
 
 <template>
@@ -145,85 +204,96 @@ const OVERDUE_TONE = { label: 'Terlewat', color: 'var(--erp-status-error)', bg: 
     <LoadingState v-if="crmStore.isLoading && !record" :rows="4" :columns="3" />
 
     <div v-else-if="record">
-      <PageHeader :title="record.title" :subtitle="subtitle">
-        <template #actions>
-          <v-btn
-            v-if="isLead && record.status === 'ACTIVE' && canUpdate"
-            color="primary"
-            variant="flat"
-            prepend-icon="mdi-transit-connection-variant"
-            @click="isConvertModalOpen = true"
-          >
-            Konversi ke peluang
-          </v-btn>
-          <template v-if="isOpportunity && canUpdate">
-            <v-btn v-if="record.status === 'ACTIVE'" color="primary" variant="flat" prepend-icon="mdi-trophy-outline" @click="handleMarkWon">
-              Tandai menang
-            </v-btn>
-            <v-btn v-if="record.status === 'ACTIVE'" color="error" variant="text" prepend-icon="mdi-close-circle-outline" @click="isLostModalOpen = true">
-              Tandai kalah
-            </v-btn>
-            <v-btn v-if="record.status === 'WON' || record.status === 'LOST'" variant="outlined" prepend-icon="mdi-refresh" @click="handleReopen">
-              Buka kembali
-            </v-btn>
-          </template>
-          <v-btn v-if="canUpdate" variant="outlined" prepend-icon="mdi-pencil-outline" @click="handleEditRecord">Ubah</v-btn>
-        </template>
-      </PageHeader>
+      <RecordHeader
+        :title="record.title"
+        :subtitle="subtitle"
+        :status="statusTone"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+        :steps="stageSteps"
+        :current-step="record.stageId"
+        :steps-clickable="canMoveStage"
+        @step="handleStageClick"
+      />
 
-      <!-- Status, and for opportunities the pipeline stages (click a stage to move an active opportunity) -->
-      <div class="record-status">
-        <ErpStatusChip :status="record.status" />
-        <ol v-if="isOpportunity" class="stage-steps" aria-label="Tahapan pipeline">
-          <li v-for="st in crmStore.stages" :key="st.id">
-            <button
-              type="button"
-              class="stage-step"
-              :class="{ current: st.id === record.stageId }"
-              :disabled="!canMoveStage && st.id !== record.stageId"
-              :aria-current="st.id === record.stageId ? 'step' : undefined"
-              :title="canMoveStage && st.id !== record.stageId ? `Pindahkan ke ${st.name}` : undefined"
-              @click="handleStageClick(st.id)"
-            >
-              <v-icon :icon="st.id === record.stageId ? 'mdi-check-circle' : 'mdi-circle-outline'" size="15" />
-              <span>{{ st.name }}</span>
-            </button>
-          </li>
-        </ol>
-      </div>
-
-      <v-alert v-if="record.status === 'LOST' && record.lostReason" type="error" variant="tonal" density="compact" class="mb-4">
-        Alasan kalah: {{ record.lostReason }}
+      <v-alert v-if="crmStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ crmStore.error }}</v-alert>
+      <!-- Won Alert Banner -->
+      <v-alert v-if="record.status === 'WON'" type="success" variant="tonal" density="comfortable" class="mb-4">
+        <div class="d-flex align-center">
+          <v-icon icon="mdi-trophy" class="mr-2" />
+          <div>
+            <strong>Deal Won!</strong>
+            <span v-if="record.dateClosed" class="ml-2 text-caption">Closed on {{ formatDateTime(record.dateClosed) }}</span>
+          </div>
+        </div>
       </v-alert>
 
-      <RecordSmartButtons :items="smartButtons" />
+      <!-- Lost Reason Alert Banner -->
+      <v-alert v-if="record.status === 'LOST'" type="error" variant="tonal" density="comfortable" class="mb-4">
+        <div class="d-flex flex-column">
+          <div class="d-flex align-center">
+            <v-icon icon="mdi-close-circle" class="mr-2" />
+            <strong>Lost Opportunity: {{ record.lostReason || record.lostReasonName || 'Reason unspecified' }}</strong>
+          </div>
+          <div v-if="record.lostReasonDetail" class="mt-1 text-caption font-italic pl-6">
+            "{{ record.lostReasonDetail }}"
+          </div>
+        </div>
+      </v-alert>
 
-      <div class="record-grid">
-        <article class="wp-card">
-          <section class="wp-doc-section">
-            <h2 class="wp-doc-section-title">Nilai dan prioritas</h2>
+      <article class="wp-card record-main-card">
+        <section class="wp-doc-section">
+            <h2 class="wp-doc-section-title">Value and priority</h2>
             <dl class="wp-facts">
               <div>
-                <dt>Estimasi nilai</dt>
+                <dt>Expected revenue</dt>
                 <dd>{{ formatIdr(record.expectedRevenue) }}</dd>
               </div>
               <div>
-                <dt>Probabilitas</dt>
+                <dt>Probability</dt>
                 <dd>
                   {{ record.probability }}%
                   <v-progress-linear :model-value="record.probability" color="primary" height="4" rounded class="mt-1 prob-bar" aria-hidden="true" />
                 </dd>
               </div>
               <div v-if="isOpportunity">
-                <dt>Target penutupan</dt>
-                <dd>{{ record.expectedClosingDate ? new Date(record.expectedClosingDate).toLocaleDateString('id-ID', { dateStyle: 'long' }) : 'Belum ditentukan' }}</dd>
+                <dt>Expected closing</dt>
+                <dd>{{ record.expectedClosingDate ? new Date(record.expectedClosingDate).toLocaleDateString('en-GB', { dateStyle: 'long' }) : 'Not set' }}</dd>
               </div>
               <div>
-                <dt>Prioritas</dt>
-                <dd><ErpStatusChip :status="record.priority" /></dd>
+                <dt>Priority</dt>
+                <dd class="d-flex align-center gap-2">
+                  <PriorityStars
+                    :model-value="record.priorityStars ?? (record.priority === 'HIGH' || record.priority === 'URGENT' ? 3 : record.priority === 'MEDIUM' ? 2 : 1)"
+                    readonly
+                    size="small"
+                  />
+                  <ErpStatusChip :status="record.priority" />
+                </dd>
               </div>
               <div>
-                <dt>Sumber</dt>
+                <dt>Sales Team</dt>
+                <dd>{{ (record as any).team?.name || record.teamName || '—' }}</dd>
+              </div>
+              <div>
+                <dt>Tags</dt>
+                <dd>
+                  <div v-if="record.tags && record.tags.length > 0" class="d-flex flex-wrap gap-1">
+                    <v-chip
+                      v-for="tag in record.tags"
+                      :key="tag.id"
+                      size="x-small"
+                      variant="flat"
+                      :style="tag.colorHex ? { backgroundColor: tag.colorHex + '22', color: tag.colorHex, border: `1px solid ${tag.colorHex}` } : undefined"
+                    >
+                      {{ tag.name }}
+                    </v-chip>
+                  </div>
+                  <span v-else>—</span>
+                </dd>
+              </div>
+              <div>
+                <dt>Source</dt>
                 <dd>{{ record.source || '—' }}</dd>
               </div>
             </dl>
@@ -231,90 +301,89 @@ const OVERDUE_TONE = { label: 'Terlewat', color: 'var(--erp-status-error)', bg: 
 
           <section class="wp-doc-section">
             <div class="section-head">
-              <h2 class="wp-doc-section-title">Kontak</h2>
+              <h2 class="wp-doc-section-title">Contact</h2>
               <v-btn v-if="record.contactId" variant="text" size="small" prepend-icon="mdi-open-in-new" @click="openContactDetail(record.contactId)">
-                Buka kontak
+                Open contact
               </v-btn>
             </div>
             <dl class="wp-facts">
               <div>
-                <dt>Nama kontak</dt>
-                <dd>{{ record.contactName || record.contact?.name || 'Belum ditautkan' }}</dd>
+                <dt>Contact name</dt>
+                <dd>{{ record.contactName || record.contact?.name || 'Not linked' }}</dd>
+              </div>
+              <div v-if="record.contactTitle">
+                <dt>Job position</dt>
+                <dd>{{ record.contactTitle }}</dd>
               </div>
               <div>
-                <dt>Penanggung jawab</dt>
-                <dd>{{ record.owner?.fullName || 'Belum ditugaskan' }}</dd>
+                <dt>Salesperson</dt>
+                <dd>{{ record.owner?.fullName || 'Unassigned' }}</dd>
               </div>
               <div>
                 <dt>Email</dt>
                 <dd>{{ record.email || '—' }}</dd>
               </div>
               <div>
-                <dt>Telepon</dt>
+                <dt>Phone</dt>
                 <dd>{{ record.phone || '—' }}</dd>
+              </div>
+              <div v-if="record.website">
+                <dt>Website</dt>
+                <dd>
+                  <a
+                    :href="record.website.startsWith('http') ? record.website : `https://${record.website}`"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="d-inline-flex align-center gap-1 text-decoration-underline"
+                  >
+                    {{ record.website }}
+                    <v-icon icon="mdi-open-in-new" size="13" />
+                  </a>
+                </dd>
+              </div>
+              <div v-if="record.street || record.city || record.province || record.postalCode">
+                <dt>Address</dt>
+                <dd>
+                  <div>{{ [record.street, record.street2].filter(Boolean).join(', ') }}</div>
+                  <div>{{ [record.city, record.province, record.postalCode].filter(Boolean).join(', ') }}</div>
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <section v-if="record.utmCampaignName || record.utmMediumName || record.utmSourceName || record.utmCampaignId || record.utmMediumId || record.utmSourceId" class="wp-doc-section">
+            <h2 class="wp-doc-section-title">Marketing & Tracking</h2>
+            <dl class="wp-facts">
+              <div>
+                <dt>Campaign</dt>
+                <dd>{{ record.utmCampaignName || (record as any).utmCampaign?.name || '—' }}</dd>
+              </div>
+              <div>
+                <dt>Medium</dt>
+                <dd>{{ record.utmMediumName || (record as any).utmMedium?.name || '—' }}</dd>
+              </div>
+              <div>
+                <dt>Source</dt>
+                <dd>{{ record.utmSourceName || (record as any).utmSource?.name || '—' }}</dd>
               </div>
             </dl>
           </section>
 
           <section v-if="record.description" class="wp-doc-section">
-            <h2 class="wp-doc-section-title">Catatan</h2>
+            <h2 class="wp-doc-section-title">Notes</h2>
             <p class="record-notes">{{ record.description }}</p>
           </section>
 
-          <section class="wp-doc-section">
-            <h2 class="wp-doc-section-title">Informasi sistem</h2>
-            <dl class="wp-facts meta-facts">
-              <div>
-                <dt>Dibuat</dt>
-                <dd>{{ formatDateTime(record.createdAt) }}</dd>
-              </div>
-              <div v-if="record.convertedAt">
-                <dt>Dikonversi</dt>
-                <dd>{{ formatDateTime(record.convertedAt) }}</dd>
-              </div>
-              <div>
-                <dt>Versi</dt>
-                <dd>{{ record.version }}</dd>
-              </div>
-              <div>
-                <dt>ID</dt>
-                <dd class="record-id">{{ record.id }}</dd>
-              </div>
-            </dl>
-          </section>
-        </article>
+      </article>
 
-        <section ref="activitiesEl" class="wp-card" aria-labelledby="crm-activities-title">
-          <div class="section-head">
-            <h2 id="crm-activities-title" class="wp-doc-section-title">Aktivitas</h2>
-            <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="openAddActivity">Aktivitas baru</v-btn>
-          </div>
-
-          <ul v-if="record.activities && record.activities.length > 0" class="activity-list">
-            <li v-for="act in record.activities" :key="act.id" class="activity-item">
-              <v-checkbox-btn
-                :model-value="act.status === 'COMPLETED'"
-                density="compact"
-                :aria-label="act.status === 'COMPLETED' ? `Tandai belum selesai: ${act.title}` : `Tandai selesai: ${act.title}`"
-                @update:model-value="toggleActivityComplete(act)"
-              />
-              <div class="activity-body">
-                <div class="wp-strong" :class="{ 'is-done': act.status === 'COMPLETED' }">{{ act.title }}</div>
-                <div class="wp-muted wp-num">
-                  {{ formatDateTime(act.dueAt) }}
-                  <ToneChip v-if="act.isOverdue" :tone="OVERDUE_TONE" class="ml-1" />
-                </div>
-                <div v-if="act.description" class="wp-muted mt-1">{{ act.description }}</div>
-              </div>
-              <v-tooltip text="Ubah aktivitas" location="top">
-                <template #activator="{ props: tip }">
-                  <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Ubah aktivitas" @click="openEditActivity(act)" />
-                </template>
-              </v-tooltip>
-            </li>
-          </ul>
-          <p v-else class="wp-hint">Belum ada aktivitas. Jadwalkan panggilan, pertemuan, atau email tindak lanjut.</p>
-        </section>
+      <!-- Universal Collaboration: Activities & Chatter -->
+      <div ref="activitiesEl">
+        <RecordChatter
+          document-type="CRM_RECORD"
+          :document-id="record.id"
+          :document-number="record.title"
+          class="mt-4"
+        />
       </div>
     </div>
 
@@ -380,17 +449,8 @@ const OVERDUE_TONE = { label: 'Terlewat', color: 'var(--erp-status-error)', bg: 
   cursor: default;
 }
 
-.record-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-  gap: 16px;
-  align-items: start;
-}
-
-@media (max-width: 959px) {
-  .record-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.record-main-card {
+  width: 100%;
 }
 
 .section-head {
@@ -423,34 +483,5 @@ const OVERDUE_TONE = { label: 'Terlewat', color: 'var(--erp-status-error)', bg: 
 
 .record-id {
   overflow-wrap: anywhere;
-}
-
-.activity-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.activity-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 0;
-  border-top: 1px solid var(--erp-divider);
-}
-
-.activity-item:first-child {
-  border-top: none;
-  padding-top: 0;
-}
-
-.activity-body {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.is-done {
-  color: var(--erp-text-secondary);
-  text-decoration: line-through;
 }
 </style>

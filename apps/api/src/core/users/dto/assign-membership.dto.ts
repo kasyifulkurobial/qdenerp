@@ -1,11 +1,11 @@
 import { IsArray, IsNotEmpty, IsString, IsUUID } from 'class-validator';
 
 export class AssignMembershipDto {
-  @IsUUID('4', { message: 'ID perusahaan tidak valid' })
-  @IsNotEmpty({ message: 'Company ID wajib diisi' })
+  @IsUUID('4', { message: 'Invalid company ID' })
+  @IsNotEmpty({ message: 'Company ID is required' })
   companyId!: string;
 
-  @IsArray({ message: 'Daftar kode role harus berupa array' })
-  @IsString({ each: true, message: 'Kode role harus berupa teks' })
+  @IsArray({ message: 'Role codes must be an array' })
+  @IsString({ each: true, message: 'Role code must be text' })
   roleCodes!: string[];
 }

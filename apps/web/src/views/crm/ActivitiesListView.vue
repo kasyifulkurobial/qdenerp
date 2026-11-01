@@ -18,17 +18,17 @@ const open = useTabNavigation('crm');
 type ActivityFilterPreset = 'all_pending' | 'overdue' | 'completed' | 'all';
 const activePreset = ref<ActivityFilterPreset>('all_pending');
 const filterOptions: FilterOption[] = [
-  { id: 'all_pending', label: 'Perlu ditindaklanjuti' },
-  { id: 'overdue', label: 'Terlewat' },
-  { id: 'completed', label: 'Selesai' },
-  { id: 'all', label: 'Semua' },
+  { id: 'all_pending', label: 'To do' },
+  { id: 'overdue', label: 'Overdue' },
+  { id: 'completed', label: 'Done' },
+  { id: 'all', label: 'All' },
 ];
 
 const TYPES: Record<string, { title: string; icon: string }> = {
-  CALL: { title: 'Panggilan telepon', icon: 'mdi-phone-outline' },
+  CALL: { title: 'Phone call', icon: 'mdi-phone-outline' },
   EMAIL: { title: 'Email', icon: 'mdi-email-outline' },
-  MEETING: { title: 'Pertemuan', icon: 'mdi-account-group-outline' },
-  TODO: { title: 'Tugas', icon: 'mdi-checkbox-marked-circle-outline' },
+  MEETING: { title: 'Meeting', icon: 'mdi-account-group-outline' },
+  TODO: { title: 'To-do', icon: 'mdi-checkbox-marked-circle-outline' },
 };
 const TYPE_ITEMS = Object.entries(TYPES).map(([value, t]) => ({ value, title: t.title }));
 
@@ -39,11 +39,11 @@ const pageSize = ref(20);
 const canManage = computed(() => authStore.hasPermission('crm.activities.manage') || authStore.hasPermission('crm.create'));
 
 const columns: DataTableColumn[] = [
-  { key: 'done', label: 'Selesai', width: '72px' },
-  { key: 'title', label: 'Aktivitas' },
-  { key: 'type', label: 'Jenis', width: '170px' },
-  { key: 'crmRecordTitle', label: 'Terkait dengan', width: '220px' },
-  { key: 'dueAt', label: 'Tenggat', width: '170px' },
+  { key: 'done', label: 'Done', width: '72px' },
+  { key: 'title', label: 'Activity' },
+  { key: 'type', label: 'Type', width: '170px' },
+  { key: 'crmRecordTitle', label: 'Related to', width: '220px' },
+  { key: 'dueAt', label: 'Due', width: '170px' },
   { key: 'status', label: 'Status', width: '110px' },
 ];
 
@@ -83,7 +83,7 @@ function handleLimitChange(limit: number) {
 
 // Activities are created and edited on a full page (the related lead/opportunity is chosen there)
 function openNew() {
-  open('/crm/activities/new', 'Aktivitas baru', 'mdi-plus-box-outline', 'activity-new');
+  open('/crm/activities/new', 'New activity', 'mdi-plus-box-outline', 'activity-new');
 }
 
 function openEdit(act: CrmActivityDto) {
@@ -99,7 +99,7 @@ async function toggleComplete(act: CrmActivityDto) {
 function openRecord(act: CrmActivityDto) {
   const isLead = act.crmRecordType === 'LEAD';
   const path = isLead ? `/crm/leads/${act.crmRecordId}` : `/crm/opportunities/${act.crmRecordId}`;
-  const title = `${isLead ? 'Prospek' : 'Peluang'}: ${act.crmRecordTitle || 'Detail'}`;
+  const title = act.crmRecordTitle || 'Details';
   open(path, title, isLead ? 'mdi-account-filter-outline' : 'mdi-handshake-outline', isLead ? 'lead-detail' : 'opportunity-detail', act.crmRecordId);
 }
 
@@ -108,24 +108,24 @@ function onRowClick(act: CrmActivityDto) {
   else openRecord(act);
 }
 
-const OVERDUE_TONE = { label: 'Terlewat', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
+const OVERDUE_TONE = { label: 'Overdue', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
 
 const formatDue = (iso: string) =>
-  new Date(iso).toLocaleString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 </script>
 
 <template>
   <div class="wp-page crm-page">
-    <PageHeader title="Aktivitas" subtitle="Panggilan, email, pertemuan, dan tugas tindak lanjut untuk prospek dan peluang.">
+    <PageHeader title="Activities" subtitle="Calls, emails, meetings and follow-up to-dos for leads and opportunities.">
       <template #actions>
-        <v-btn v-if="canManage" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">Aktivitas baru</v-btn>
+        <v-btn v-if="canManage" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">New activity</v-btn>
       </template>
     </PageHeader>
 
     <FilterToolbar v-model="activePreset" :options="filterOptions" class="mb-4">
       <template #append>
         <div class="wp-toolbar">
-          <v-select v-model="selectedType" :items="TYPE_ITEMS" label="Jenis" density="compact" hide-details clearable />
+          <v-select v-model="selectedType" :items="TYPE_ITEMS" label="Type" density="compact" hide-details clearable />
         </div>
       </template>
     </FilterToolbar>
@@ -138,9 +138,9 @@ const formatDue = (iso: string) =>
       :limit="crmStore.activitiesMeta.limit"
       :loading="crmStore.isLoading"
       empty-icon="mdi-calendar-check-outline"
-      :empty-title="activePreset === 'all_pending' ? 'Tidak ada tindak lanjut tertunda' : 'Tidak ada aktivitas'"
-      empty-description="Aktivitas yang sesuai filter akan tampil di sini."
-      :empty-action-label="canManage && activePreset !== 'completed' ? 'Aktivitas baru' : undefined"
+      :empty-title="activePreset === 'all_pending' ? 'No pending follow-ups' : 'No activities'"
+      empty-description="Activities that match the filter appear here."
+      :empty-action-label="canManage && activePreset !== 'completed' ? 'New activity' : undefined"
       @empty-action="openNew"
       @update:page="handlePageChange"
       @update:limit="handleLimitChange"
@@ -151,7 +151,7 @@ const formatDue = (iso: string) =>
           <v-checkbox-btn
             :model-value="item.status === 'COMPLETED'"
             density="compact"
-            :aria-label="item.status === 'COMPLETED' ? `Tandai belum selesai: ${item.title}` : `Tandai selesai: ${item.title}`"
+            :aria-label="item.status === 'COMPLETED' ? `Mark as not done: ${item.title}` : `Mark as done: ${item.title}`"
             @update:model-value="toggleComplete(item)"
           />
         </span>
@@ -159,7 +159,7 @@ const formatDue = (iso: string) =>
       <template #cell:title="{ item }">
         <div class="wp-strong" :class="{ 'is-done': item.status === 'COMPLETED' }">{{ item.title }}</div>
         <div v-if="item.description" class="wp-muted act-desc">{{ item.description }}</div>
-        <div v-if="item.assignedToName" class="wp-muted">Ditugaskan ke {{ item.assignedToName }}</div>
+        <div v-if="item.assignedToName" class="wp-muted">Assigned to {{ item.assignedToName }}</div>
       </template>
       <template #cell:type="{ item }">
         <span class="act-type">
@@ -169,22 +169,22 @@ const formatDue = (iso: string) =>
       </template>
       <template #cell:crmRecordTitle="{ item }">
         <button type="button" class="act-link" @click.stop="openRecord(item)" @keydown.stop>
-          {{ item.crmRecordType === 'LEAD' ? 'Prospek' : 'Peluang' }}: {{ item.crmRecordTitle || 'Buka catatan' }}
+          {{ item.crmRecordType === 'LEAD' ? 'Lead' : 'Opportunity' }}: {{ item.crmRecordTitle || 'Open record' }}
         </button>
       </template>
       <template #cell:dueAt="{ item }">
         <span class="wp-num" :class="{ 'wp-negative': item.isOverdue }">{{ formatDue(item.dueAt) }}</span>
-        <div v-if="item.completedAt" class="wp-muted wp-num">Selesai {{ formatDue(item.completedAt) }}</div>
+        <div v-if="item.completedAt" class="wp-muted wp-num">Done {{ formatDue(item.completedAt) }}</div>
       </template>
       <template #cell:status="{ item }">
         <ToneChip v-if="item.isOverdue && item.status === 'PENDING'" :tone="OVERDUE_TONE" />
-        <ErpStatusChip v-else :status="item.status" :label="item.status === 'PENDING' ? 'Terjadwal' : undefined" />
+        <ErpStatusChip v-else :status="item.status" :label="item.status === 'PENDING' ? 'Scheduled' : undefined" />
       </template>
 
       <template v-if="canManage" #actions="{ item }">
-        <v-tooltip text="Ubah aktivitas" location="top">
+        <v-tooltip text="Edit activity" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Ubah aktivitas" @click="openEdit(item)" />
+            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Edit activity" @click="openEdit(item)" />
           </template>
         </v-tooltip>
       </template>

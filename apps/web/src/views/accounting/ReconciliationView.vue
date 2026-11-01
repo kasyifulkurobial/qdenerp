@@ -67,13 +67,13 @@ const listLoading = computed(() => unreconciled.loading.value || partial.loading
 const listError = computed(() => unreconciled.error.value || partial.error.value || byStatus.error.value);
 
 const filters: FilterOption[] = [
-  { id: 'open', label: 'Perlu dicocokkan' },
-  { id: 'RECONCILED', label: 'Sudah cocok' },
+  { id: 'open', label: 'To reconcile' },
+  { id: 'RECONCILED', label: 'Reconciled' },
 ];
 const lineColumns: DataTableColumn[] = [
-  { key: 'transactionDate', label: 'Tanggal', width: '110px' },
-  { key: 'description', label: 'Mutasi' },
-  { key: 'remaining', label: 'Sisa', width: '150px' },
+  { key: 'transactionDate', label: 'Date', width: '110px' },
+  { key: 'description', label: 'Statement line' },
+  { key: 'remaining', label: 'Remaining', width: '150px' },
 ];
 
 // Candidates for the selected statement line
@@ -98,10 +98,10 @@ watch(
 );
 
 const candidateColumns: DataTableColumn[] = [
-  { key: 'date', label: 'Tanggal', width: '110px' },
-  { key: 'entryNumber', label: 'Jurnal' },
-  { key: 'remaining', label: 'Belum cocok', width: '150px' },
-  { key: 'amount', label: 'Cocokkan', width: '170px' },
+  { key: 'date', label: 'Date', width: '110px' },
+  { key: 'entryNumber', label: 'Journal entry' },
+  { key: 'remaining', label: 'Unmatched', width: '150px' },
+  { key: 'amount', label: 'Match amount', width: '170px' },
   { key: 'action', label: '', width: '110px' },
 ];
 
@@ -113,7 +113,7 @@ async function afterChange(line: StatementLineDto) {
 async function match(c: ReconciliationCandidateDto) {
   const amount = amounts.value[c.entryLineId];
   if (!selected.value || !amount || amount <= 0) {
-    actionError.value = 'Isi nominal pencocokan lebih dari 0';
+    actionError.value = 'Enter a match amount greater than 0';
     return;
   }
   busy.value = true;
@@ -121,7 +121,7 @@ async function match(c: ReconciliationCandidateDto) {
   try {
     await afterChange(await accountingApi.match({ statementLineId: selected.value.id, entryLineId: c.entryLineId, amount }));
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : 'Gagal mencocokkan mutasi';
+    actionError.value = err instanceof Error ? err.message : 'The statement line could not be matched';
   } finally {
     busy.value = false;
   }
@@ -133,7 +133,7 @@ async function unmatch(matchId: string) {
   try {
     await afterChange(await accountingApi.unmatch(matchId));
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : 'Gagal melepas pencocokan';
+    actionError.value = err instanceof Error ? err.message : 'The match could not be removed';
   } finally {
     busy.value = false;
   }
@@ -142,16 +142,16 @@ async function unmatch(matchId: string) {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Rekonsiliasi Bank" subtitle="Cocokkan setiap baris rekening koran dengan jurnal yang diposting ke akun bank yang sama. Arah dan sisa nominal diperiksa ulang oleh server." />
+    <PageHeader title="Reconciliation" subtitle="Match each bank statement line with journal items posted to the same bank account. The server re-checks direction and remaining amounts." />
 
     <div class="wp-toolbar mb-4">
-      <v-select v-model="journalId" :items="journalOptions" label="Jurnal bank/kas" density="compact" variant="outlined" hide-details class="wp-grow" />
+      <v-select v-model="journalId" :items="journalOptions" label="Bank or cash journal" density="compact" variant="outlined" hide-details class="wp-grow" />
       <FilterToolbar v-model="filter" :options="filters" />
     </div>
     <v-alert v-if="listError" type="error" variant="tonal" density="compact" class="mb-4">{{ listError }}</v-alert>
 
     <div class="workspace">
-      <section aria-label="Mutasi bank">
+      <section aria-label="Bank statement lines">
         <DataTable
           :columns="lineColumns"
           :rows="rows"
@@ -160,8 +160,8 @@ async function unmatch(matchId: string) {
           :page="page"
           :limit="limit"
           empty-icon="mdi-check-all"
-          :empty-title="filter === 'open' ? 'Semua mutasi sudah cocok' : 'Belum ada mutasi yang cocok'"
-          empty-description="Mutasi baru dicatat di halaman Mutasi Bank & Kas."
+          :empty-title="filter === 'open' ? 'All statement lines are reconciled' : 'No reconciled statement lines yet'"
+          empty-description="New statement lines are recorded in Bank & Cash."
           @update:page="page = $event"
           @update:limit="limit = $event"
           @row-click="select"
@@ -170,7 +170,7 @@ async function unmatch(matchId: string) {
           <template #cell:description="{ item }">
             <span :class="{ 'wp-strong': selected?.id === item.id }">{{ item.description }}</span>
             <div class="wp-muted">
-              <span :class="{ 'wp-negative': Number(item.amount) < 0 }">{{ Number(item.amount) > 0 ? 'Masuk' : 'Keluar' }} {{ formatIdr(Math.abs(Number(item.amount))) }}</span>
+              <span :class="{ 'wp-negative': Number(item.amount) < 0 }">{{ Number(item.amount) > 0 ? 'In' : 'Out' }} {{ formatIdr(Math.abs(Number(item.amount))) }}</span>
               <span v-if="item.reference">, {{ item.reference }}</span>
             </div>
           </template>
@@ -181,13 +181,13 @@ async function unmatch(matchId: string) {
         </DataTable>
       </section>
 
-      <section class="wp-card" aria-label="Pencocokan">
-        <EmptyState v-if="!selected" icon="mdi-gesture-tap" title="Pilih mutasi" description="Pilih baris rekening koran di sebelah kiri untuk melihat jurnal yang dapat dicocokkan." />
+      <section class="wp-card" aria-label="Matching">
+        <EmptyState v-if="!selected" icon="mdi-gesture-tap" title="Select a statement line" description="Select a bank statement line on the left to see the journal items it can be matched with." />
         <template v-else>
           <div class="selected-head">
             <div>
               <h2 class="wp-section-title mb-1">{{ selected.description }}</h2>
-              <p class="wp-hint">{{ formatDate(selected.transactionDate) }}, {{ Number(selected.amount) > 0 ? 'Uang masuk' : 'Uang keluar' }} {{ formatIdr(Math.abs(Number(selected.amount))) }}, sisa {{ formatIdr(selected.remaining) }}</p>
+              <p class="wp-hint">{{ formatDate(selected.transactionDate) }}, {{ Number(selected.amount) > 0 ? 'Money in' : 'Money out' }} {{ formatIdr(Math.abs(Number(selected.amount))) }}, remaining {{ formatIdr(selected.remaining) }}</p>
             </div>
             <ToneChip :tone="STATEMENT_STATUS_META[selected.status]" />
           </div>
@@ -195,19 +195,19 @@ async function unmatch(matchId: string) {
           <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="my-3" closable @click:close="actionError = null">{{ actionError }}</v-alert>
 
           <template v-if="selected.matches.length">
-            <h3 class="sub-title">Pencocokan</h3>
+            <h3 class="sub-title">Matches</h3>
             <ul class="matches">
               <li v-for="m in selected.matches" :key="m.id" :class="{ reversed: m.status === 'REVERSED' }">
                 <span class="wp-code">{{ m.entryNumber }}</span>
                 <span class="wp-num">{{ formatIdr(m.amount) }}</span>
-                <span class="wp-muted">{{ m.status === 'ACTIVE' ? formatDate(m.createdAt) : 'dilepas' }}</span>
-                <v-btn v-if="m.status === 'ACTIVE'" size="small" variant="text" color="error" class="text-none" :disabled="busy" @click="unmatch(m.id)">Lepas</v-btn>
+                <span class="wp-muted">{{ m.status === 'ACTIVE' ? formatDate(m.createdAt) : 'removed' }}</span>
+                <v-btn v-if="m.status === 'ACTIVE'" size="small" variant="text" color="error" class="text-none" :disabled="busy" @click="unmatch(m.id)">Unmatch</v-btn>
               </li>
             </ul>
           </template>
 
           <template v-if="Number(selected.remaining) > 0">
-            <h3 class="sub-title">Jurnal kandidat</h3>
+            <h3 class="sub-title">Candidate journal items</h3>
             <DataTable
               :columns="candidateColumns"
               :rows="candidates.data.value ?? []"
@@ -215,25 +215,25 @@ async function unmatch(matchId: string) {
               hide-pagination
               :clickable-rows="false"
               empty-icon="mdi-book-search-outline"
-              empty-title="Tidak ada jurnal kandidat"
-              empty-description="Belum ada jurnal diposting ke akun bank ini dengan arah yang sama. Catat pembayaran atau jurnal manual terlebih dahulu."
+              empty-title="No candidate journal items"
+              empty-description="No journal items in the same direction are posted to this bank account. Record a payment or a journal entry first."
             >
               <template #cell:date="{ item }">{{ formatDate(item.date) }}</template>
               <template #cell:entryNumber="{ item }">
                 <span class="wp-code">{{ item.entryNumber }}</span>
-                <span v-if="item.isExactMatch" class="exact">nominal sama</span>
+                <span v-if="item.isExactMatch" class="exact">same amount</span>
                 <div class="wp-muted">{{ item.label || item.reference }}<span v-if="item.partnerName">, {{ item.partnerName }}</span></div>
               </template>
               <template #cell:remaining="{ item }"><span class="wp-num">{{ formatIdr(Math.abs(Number(item.remaining))) }}</span></template>
               <template #cell:amount="{ item }">
-                <v-text-field v-model.number="amounts[item.entryLineId]" type="number" min="0" step="0.01" density="compact" variant="outlined" hide-details aria-label="Nominal dicocokkan" class="num-input" />
+                <v-text-field v-model.number="amounts[item.entryLineId]" type="number" min="0" step="0.01" density="compact" variant="outlined" hide-details aria-label="Amount to match" class="num-input" />
               </template>
               <template #cell:action="{ item }">
-                <v-btn size="small" color="primary" elevation="0" class="text-none" :loading="busy" @click="match(item)">Cocokkan</v-btn>
+                <v-btn size="small" color="primary" elevation="0" class="text-none" :loading="busy" @click="match(item)">Match</v-btn>
               </template>
             </DataTable>
           </template>
-          <p v-else class="wp-hint mt-3">Mutasi ini sudah cocok seluruhnya. Lepas pencocokan untuk mengoreksi.</p>
+          <p v-else class="wp-hint mt-3">This statement line is fully reconciled. Unmatch it to make a correction.</p>
         </template>
       </section>
     </div>

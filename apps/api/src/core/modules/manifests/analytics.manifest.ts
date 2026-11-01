@@ -4,8 +4,8 @@ export const analyticsManifest: ModuleManifest = {
   id: 'analytics',
   name: 'Advanced Analytics',
   version: '1.0.0',
-  summary: 'Dasbor eksekutif penjualan terkonfirmasi dan proyeksi tren pendapatan',
-  description: 'Ringkasan pendapatan bulanan, pelanggan utama, dan proyeksi tren linear tiga bulan dari pesanan penjualan terkonfirmasi. Memerlukan lisensi Enterprise; proyeksi memerlukan hak fitur analytics.forecasts.',
+  summary: 'Executive dashboard of confirmed sales and revenue trend forecasts',
+  description: 'Monthly revenue summary, top customers and a three-month linear trend forecast from confirmed sales orders. Requires an Enterprise license; forecasts require the analytics.forecasts feature entitlement.',
   author: 'Nusa Enterprise Team',
   edition: 'enterprise',
   category: 'system',
@@ -18,21 +18,21 @@ export const analyticsManifest: ModuleManifest = {
   permissions: [
     {
       code: 'analytics.read',
-      name: 'Lihat Analitik',
-      description: 'Melihat grafik proyeksi dan dasbor eksekutif',
-      category: 'Analitik',
+      name: 'View Analytics',
+      description: 'View forecast charts and the executive dashboard',
+      category: 'Analytics',
     },
     {
       code: 'analytics.manage',
-      name: 'Kelola Model Analitik',
-      description: 'Mengatur parameter proyeksi analitik',
-      category: 'Analitik',
+      name: 'Manage Analytics Models',
+      description: 'Configure analytics forecast parameters',
+      category: 'Analytics',
     },
   ],
   navigation: [
     {
       id: 'analytics-overview',
-      label: 'Dasbor Eksekutif',
+      label: 'Executive Dashboard',
       icon: 'mdi-chart-line',
       path: '/analytics/overview',
       order: 10,
@@ -40,7 +40,7 @@ export const analyticsManifest: ModuleManifest = {
     },
     {
       id: 'analytics-forecasts',
-      label: 'Proyeksi Pendapatan',
+      label: 'Revenue Forecast',
       icon: 'mdi-finance',
       path: '/analytics/forecasts',
       order: 20,

@@ -204,7 +204,7 @@ test('Nusa ERP Core — Sales Module E2E Test Suite (Phase 8)', async (t) => {
       });
       assert.equal(incompRes.status, 400);
       const incompData = await incompRes.json();
-      assert.match(incompData.message, /tidak kompatibel/i);
+      assert.match(incompData.message, /not compatible/i);
     }
   });
 
@@ -323,7 +323,7 @@ test('Nusa ERP Core — Sales Module E2E Test Suite (Phase 8)', async (t) => {
     });
     assert.equal(res.status, 400);
     const data = await res.json();
-    assert.match(data.message, /Hanya dokumen berstatus DRAFT/i);
+    assert.match(data.message, /Only DRAFT documents/i);
   });
 
   await t.test('9. Confirm Quotation into active Sales Order', async () => {
@@ -351,7 +351,7 @@ test('Nusa ERP Core — Sales Module E2E Test Suite (Phase 8)', async (t) => {
     });
     assert.equal(res.status, 400);
     const data = await res.json();
-    assert.match(data.message, /Hanya penawaran dengan status DRAFT atau SENT yang dapat diubah/i);
+    assert.match(data.message, /Only DRAFT or SENT quotations can be edited/i);
   });
 
   await t.test('11. Cancel confirmed Sales Order with mandatory reason', async () => {
@@ -394,7 +394,7 @@ test('Nusa ERP Core — Sales Module E2E Test Suite (Phase 8)', async (t) => {
     });
     assert.equal(cancelAgainRes.status, 400);
     const data = await cancelAgainRes.json();
-    assert.match(data.message, /sudah dibatalkan sebelumnya/i);
+    assert.match(data.message, /already cancelled/i);
   });
 
   await t.test('13. Cross-company access denial (multi-company isolation)', async () => {
@@ -456,7 +456,7 @@ test('Nusa ERP Core — Sales Module E2E Test Suite (Phase 8)', async (t) => {
     });
     assert.equal(res.status, 403, 'Disabled module access must return 403 Forbidden');
     const data = await res.json();
-    assert.match(data.message, /belum dipasang atau sedang dinonaktifkan/i);
+    assert.match(data.message, /not installed or is disabled/i);
 
     // Re-enable Sales module
     await prisma.moduleInstallation.update({

@@ -45,17 +45,15 @@ export function usePurchaseOrderMatchButtons(purchaseOrderId: Ref<string | undef
       {
         id: `po-match-${id}`,
         icon: 'mdi-compare-horizontal',
-        label: s ? `Pencocokan: ${PO_MATCH_META[s.status].label}` : 'Pencocokan Tagihan',
+        label: s ? `Bill Matching: ${PO_MATCH_META[s.status].label}` : 'Bill Matching',
         count: s ? s.bills.length : null,
         loading: loading.value,
         module: 'accounting',
         permission: 'accounting.read',
-        disabled: s !== null && s.bills.length === 0,
-        disabledTooltip: 'Belum ada tagihan vendor untuk pesanan ini',
         onClick: () =>
           s && s.bills.length === 1
-            ? nav.openBillMatch(s.bills[0]!.invoiceId, s.bills[0]!.documentNumber ?? 'draf')
-            : nav.open(`/accounting/matching?purchaseOrderId=${id}`, 'Pencocokan pesanan', 'mdi-compare-horizontal', 'matching', `purchaseOrderId=${id}`),
+            ? nav.openBillMatch(s.bills[0]!.invoiceId, s.bills[0]!.documentNumber ?? 'draft')
+            : nav.open(`/accounting/matching?purchaseOrderId=${id}`, 'Bill Matching', 'mdi-compare-horizontal', 'matching', `purchaseOrderId=${id}`),
       },
     ];
   });
@@ -89,11 +87,11 @@ export function useBillMatchButtons(invoiceId: Ref<string | undefined>, isVendor
         id: `bill-match-${invoiceId.value}`,
         icon: 'mdi-compare-horizontal',
         // Count = product lines checked; the label carries the outcome
-        label: !m ? 'Pencocokan Tiga Arah' : m.blockingCount > 0 ? `Diblokir: ${m.blockingCount} baris` : `Pencocokan: ${MATCH_CLASS_META[m.overall].label}`,
+        label: !m ? 'Three-way matching' : m.blockingCount > 0 ? `Blocked: ${m.blockingCount} ${m.blockingCount === 1 ? 'line' : 'lines'}` : `Matching: ${MATCH_CLASS_META[m.overall].label}`,
         count: m ? m.lines.length : null,
         module: 'accounting',
         permission: 'accounting.read',
-        onClick: () => nav.openBillMatch(invoiceId.value!, m?.documentNumber ?? 'draf'),
+        onClick: () => nav.openBillMatch(invoiceId.value!, m?.documentNumber ?? 'draft'),
       },
     ];
   });

@@ -10,7 +10,7 @@ const props = withDefaults(
     disabled?: boolean;
   }>(),
   {
-    placeholder: 'Cari data...',
+    placeholder: 'Search…',
     delay: 350,
     loading: false,
     disabled: false,
@@ -86,7 +86,7 @@ function onClear() {
       v-else-if="localValue.length > 0"
       type="button"
       class="clear-btn"
-      title="Hapus pencarian"
+      title="Clear search" aria-label="Clear search"
       @click="onClear"
     >
       <v-icon icon="mdi-close-circle" size="16" />
@@ -101,10 +101,19 @@ function onClear() {
   background-color: var(--erp-surface);
   border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-md, 8px);
-  padding: 0 10px;
+  padding: 0 12px;
   height: 38px;
-  min-width: 260px;
+  box-sizing: border-box;
+  min-width: 220px;
+  max-width: 100%;
   transition: all 0.2s ease;
+}
+
+@media (max-width: 768px) {
+  .erp-search-field {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
 }
 
 .erp-search-field:focus-within {

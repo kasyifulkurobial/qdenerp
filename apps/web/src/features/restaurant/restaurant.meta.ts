@@ -7,22 +7,22 @@ const tone = (label: string, kind: 'info' | 'success' | 'warning' | 'error' | 'n
     : { label, color: `var(--erp-status-${kind})`, bg: `var(--erp-status-${kind}-bg)` };
 
 export const ORDER_STATUS: Record<RestaurantOrderStatus, Tone> = {
-  OPEN: tone('Berjalan', 'info'),
-  PAID: tone('Lunas', 'success'),
-  CANCELLED: tone('Dibatalkan', 'neutral'),
+  OPEN: tone('Open', 'info'),
+  PAID: tone('Paid', 'success'),
+  CANCELLED: tone('Cancelled', 'neutral'),
 };
 
 export const TICKET_STATUS: Record<KitchenTicketStatus, Tone> = {
-  QUEUED: tone('Antre', 'warning'),
-  PREPARING: tone('Dimasak', 'info'),
-  READY: tone('Siap saji', 'success'),
-  SERVED: tone('Disajikan', 'neutral'),
-  CANCELLED: tone('Dibatalkan', 'error'),
+  QUEUED: tone('Queued', 'warning'),
+  PREPARING: tone('Preparing', 'info'),
+  READY: tone('Ready', 'success'),
+  SERVED: tone('Served', 'neutral'),
+  CANCELLED: tone('Cancelled', 'error'),
 };
 
 /** The one forward step offered on a kitchen card. */
 export const NEXT_TICKET: Partial<Record<KitchenTicketStatus, { status: 'PREPARING' | 'READY' | 'SERVED'; label: string }>> = {
-  QUEUED: { status: 'PREPARING', label: 'Mulai masak' },
-  PREPARING: { status: 'READY', label: 'Siap saji' },
-  READY: { status: 'SERVED', label: 'Sudah disajikan' },
+  QUEUED: { status: 'PREPARING', label: 'Start preparing' },
+  PREPARING: { status: 'READY', label: 'Mark as ready' },
+  READY: { status: 'SERVED', label: 'Mark as served' },
 };

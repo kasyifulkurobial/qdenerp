@@ -12,23 +12,44 @@ export interface WorkspaceTab {
   closable: boolean;
   /** Restored without its stored title; the next openTab supplies the real one. */
   placeholderTitle?: boolean;
+  /** App whose menu the topbar shows while this tab is active; set when the tab opens and kept while drilling */
+  appId: string;
+  /** Earlier steps of this tab (breadcrumb), root first; the tab itself is the current step */
+  trail: Crumb[];
 }
+
+export interface Crumb {
+  title: string;
+  path: string;
+  placeholderTitle?: boolean;
+}
+
+export interface OpenTabOptions {
+  /** Menu, launcher, palette and direct URLs: open (or focus) a tab of its own instead of drilling into the active one */
+  root?: boolean;
+}
+
+/** Forms are replaced, not stacked: leaving a create/edit page for its result does not add a breadcrumb. */
+const isFormPath = (path: string) => /\/(new|edit)(\?|$)/.test(path);
 
 /**
  * Tabs are kept per user in sessionStorage (cleared with the browser session, never shared between accounts).
  * Record tabs are stored without their titles (names, document numbers); on restore they get their view's title.
  */
-const STORAGE_PREFIX = 'nusa_erp_workspace_tabs_v5';
+const STORAGE_PREFIX = 'nusa_erp_workspace_tabs_v6';
 const LEGACY_KEYS = ['nusa_erp_workspace_tabs_v3', 'nusa_erp_workspace_tabs_v4'];
+const LEGACY_SESSION_PREFIX = 'nusa_erp_workspace_tabs_v5';
 
 const HOME_TAB: WorkspaceTab = {
   id: 'workspace:home',
   moduleId: 'workspace',
   viewId: 'home',
-  title: 'Beranda',
+  title: 'Home',
   icon: 'mdi-home-outline',
   path: '/',
   closable: false,
+  appId: 'workspace',
+  trail: [],
 };
 
 export const useWorkspaceStore = defineStore('workspace', () => {
@@ -57,6 +78,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         icon: t.icon,
         path: t.path,
         closable: t.closable,
+        appId: t.appId,
+        // Breadcrumb paths only; record names stay out of storage like tab titles
+        trail: t.trail.map((c) => c.path),
       }));
       sessionStorage.setItem(storageKey, JSON.stringify({ tabs: safe, activeId: activeTabId.value }));
     } catch {
@@ -75,6 +99,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (storageKey === key) return;
     storageKey = key;
     try {
+      sessionStorage.removeItem(`${LEGACY_SESSION_PREFIX}:${userId}`);
+    } catch {
+      // storage unavailable
+    }
+    try {
       const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null');
       if (!saved || !Array.isArray(saved.tabs)) return persist();
       const restored: WorkspaceTab[] = [];
@@ -88,11 +117,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
           moduleId: String(t.moduleId || 'workspace'),
           viewId: String(t.viewId || 'home'),
           recordId: t.recordId ? String(t.recordId) : undefined,
-          title: t.title ? String(t.title) : (titleFor(String(t.path)) ?? 'Dokumen'),
+          title: t.title ? String(t.title) : (titleFor(String(t.path)) ?? 'Document'),
           placeholderTitle: !t.title,
           icon: t.icon ? String(t.icon) : 'mdi-file-outline',
           path: String(t.path),
           closable: t.closable !== false,
+          appId: String(t.appId || t.moduleId || 'workspace'),
+          trail: Array.isArray(t.trail)
+            ? t.trail
+                .filter((p: unknown): p is string => typeof p === 'string' && p.startsWith('/'))
+                .map((p: string) => ({ path: p, title: titleFor(p) ?? 'Document', placeholderTitle: true }))
+            : [],
         });
       }
       for (const current of tabs.value) if (!seen.has(current.id) && !restored.some((r) => r.path === current.path)) restored.push(current);
@@ -107,26 +142,46 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  function openTab(payload: {
-    moduleId: string;
-    viewId: string;
-    recordId?: string;
-    title: string;
-    icon?: string;
-    path: string;
-    closable?: boolean;
-  }): WorkspaceTab {
+  /**
+   * Opens `payload.path`. With `root` (menus, launcher, palette, direct URLs) the path gets a tab of its own, or an
+   * open tab with that path is focused. Otherwise the call comes from inside a page (a record, a smart button,
+   * New/Edit) and the active tab moves there, keeping its app and remembering where it came from.
+   */
+  function openTab(
+    payload: {
+      moduleId: string;
+      viewId: string;
+      recordId?: string;
+      title: string;
+      icon?: string;
+      path: string;
+      closable?: boolean;
+    },
+    options: OpenTabOptions = {},
+  ): WorkspaceTab {
+    const active = getActiveTab();
+    if (active.path === payload.path) {
+      if (payload.title && (active.placeholderTitle || !options.root)) {
+        active.title = payload.title;
+        active.placeholderTitle = false;
+      }
+      return active;
+    }
+    if (!options.root && active.closable) return drill(active, payload.path, payload.title, payload.icon);
+
     const id = payload.recordId
       ? `${payload.moduleId}:${payload.viewId}:${payload.recordId}`
       : `${payload.moduleId}:${payload.viewId}`;
 
     // An open record or view gets focus instead of a duplicate
-    const existing = tabs.value.find((t) => t.id === id || (Boolean(payload.path) && t.path === payload.path));
+    const existing = tabs.value.find((t) => t.path === payload.path) ?? tabs.value.find((t) => t.id === id && t.trail.length === 0);
     if (existing) {
       if (existing.placeholderTitle && payload.title) {
         existing.title = payload.title;
         existing.placeholderTitle = false;
       }
+      // A view tab follows its own query changes (e.g. a list switched to another view mode)
+      if (existing.path !== payload.path && !existing.recordId) existing.path = payload.path;
       activeTabId.value = existing.id;
       return existing;
     }
@@ -140,10 +195,54 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       icon: payload.icon || 'mdi-file-outline',
       path: payload.path,
       closable: payload.closable ?? true,
+      appId: payload.moduleId,
+      trail: [],
     };
     tabs.value.push(newTab);
     activeTabId.value = newTab.id;
     return newTab;
+  }
+
+  /** Moves `tab` to `path`: back to a breadcrumb it already has, in place of a form, or one level deeper. */
+  function drill(tab: WorkspaceTab, path: string, title: string, icon?: string): WorkspaceTab {
+    const back = tab.trail.findIndex((c) => c.path === path);
+    if (back >= 0) return backTo(back, tab);
+    if (!isFormPath(tab.path)) tab.trail.push({ title: tab.title, path: tab.path, placeholderTitle: tab.placeholderTitle });
+    tab.path = path;
+    tab.title = title;
+    tab.placeholderTitle = false;
+    if (icon && tab.trail.length === 0) tab.icon = icon;
+    return tab;
+  }
+
+  /** Returns the tab to breadcrumb `index`, dropping the steps after it. The caller navigates to the returned path. */
+  function backTo(index: number, tab: WorkspaceTab = getActiveTab()): WorkspaceTab {
+    const crumb = tab.trail[index];
+    if (!crumb) return tab;
+    tab.trail = tab.trail.slice(0, index);
+    tab.path = crumb.path;
+    tab.title = crumb.title;
+    tab.placeholderTitle = crumb.placeholderTitle;
+    return tab;
+  }
+
+  /** A tab the tab strip is switching to (set before its navigation), so the router focuses it instead of drilling. */
+  const switchingTo = ref<string | null>(null);
+  function expectTab(tabId: string | null) {
+    switchingTo.value = tabId;
+  }
+  /** The tab an in-flight tab switch targets when it matches `path`; consumed once. */
+  function takeExpectedTab(path: string): WorkspaceTab | null {
+    const id = switchingTo.value;
+    switchingTo.value = null;
+    const tab = id ? tabs.value.find((t) => t.id === id) : undefined;
+    return tab && tab.path === path ? tab : null;
+  }
+
+  /** Same view, another mode of it (kanban ↔ list): the active tab follows without a breadcrumb. */
+  function replaceActivePath(path: string) {
+    const tab = getActiveTab();
+    if (tab.closable) tab.path = path;
   }
 
   /** The tab that becomes active when `tabId` closes: right neighbour, else left neighbour, else home. */
@@ -183,8 +282,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return tabs.value.find((t) => t.id === activeTabId.value) || tabs.value[0]!;
   }
 
+  /**
+   * Sets a record's title once it has loaded. A record reached by drilling lives in another tab id, so the active tab
+   * is used when it shows that record (its path holds the record id, the last part of `tabId`).
+   */
   function updateTabTitle(tabId: string, newTitle: string) {
-    const target = tabs.value.find((t) => t.id === tabId);
+    const recordId = tabId.split(':')[2];
+    const active = getActiveTab();
+    const target = recordId && active.path.includes(recordId) ? active : tabs.value.find((t) => t.id === tabId);
     if (target) {
       target.title = newTitle;
       target.placeholderTitle = false;
@@ -226,6 +331,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     neighbourOf,
     setActiveTab,
     getActiveTab,
+    backTo,
+    replaceActivePath,
+    expectTab,
+    takeExpectedTab,
     updateTabTitle,
     restoreForUser,
     resetToDefault,

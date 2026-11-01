@@ -4,6 +4,10 @@
  */
 
 export type ProductType = 'GOODS' | 'SERVICE';
+export type CostingMethod = 'AVCO' | 'FIFO' | 'STANDARD';
+export type ValuationMode = 'AUTOMATED' | 'MANUAL';
+export type PurchaseBillingPolicy = 'ORDERED' | 'RECEIVED';
+export type TrackingMethod = 'NONE' | 'LOT' | 'SERIAL';
 
 export interface ProductCategoryDto {
   id: string;
@@ -12,6 +16,8 @@ export interface ProductCategoryDto {
   code: string | null;
   parentId: string | null;
   parentName?: string | null;
+  costingMethod?: CostingMethod;
+  valuationMode?: ValuationMode;
   isActive: boolean;
   productCount?: number;
   createdAt: string;
@@ -39,6 +45,8 @@ export interface UomDto {
   roundingPrecision: string; // Serialized Decimal string e.g. "0.0010"
   isBaseUnit: boolean;
   isActive: boolean;
+  /** DJP unit code used on e-Faktur (Phase 17.3) */
+  coretaxUnitCode: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -79,6 +87,17 @@ export interface ProductListItemDto {
   purchaseUomSymbol: string | null;
   salePrice: string; // Serialized Decimal string e.g. "1250000.00"
   purchasePrice: string; // Serialized Decimal string e.g. "950000.00"
+  averageCost?: string; // Serialized Decimal string e.g. "950000.00" per Base UoM (Phase 18.4b)
+  purchasePolicy?: PurchaseBillingPolicy; // ORDERED or RECEIVED (Phase 18.4d)
+  trackingMethod?: TrackingMethod; // NONE, LOT, or SERIAL (Phase 18.5a)
+  useExpirationDate?: boolean;
+  expirationTimeDays?: number | null;
+  useTimeDays?: number | null;
+  removalTimeDays?: number | null;
+  alertTimeDays?: number | null;
+  /** Default PPN codes for new document lines (Phase 17.2) */
+  saleTaxCodeId: string | null;
+  purchaseTaxCodeId: string | null;
   currencyCode: string;
   canBeSold: boolean;
   canBePurchased: boolean;
@@ -104,4 +123,57 @@ export interface PaginatedProductsResponse {
     limit: number;
     totalPages: number;
   };
+}
+
+// -------------------------------------------------------------
+// PRODUCT PACKAGING (Phase 18.5d)
+// -------------------------------------------------------------
+
+export interface ProductPackagingDto {
+  id: string;
+  companyId: string;
+  productId?: string;
+  productName?: string;
+  name: string;
+  quantity: string;
+  barcode: string | null;
+  isDefaultSales: boolean;
+  isDefaultPurchase: boolean;
+  sequence: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProductPackagingPayload {
+  productId: string;
+  name: string;
+  quantity: number | string;
+  barcode?: string | null;
+  isDefaultSales?: boolean;
+  isDefaultPurchase?: boolean;
+  sequence?: number;
+}
+
+export interface UpdateProductPackagingPayload {
+  name?: string;
+  quantity?: number | string;
+  barcode?: string | null;
+  isDefaultSales?: boolean;
+  isDefaultPurchase?: boolean;
+  sequence?: number;
+}
+
+export interface BarcodeLookupResultDto {
+  type: 'PRODUCT' | 'PACKAGING';
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  baseUomId: string;
+  baseUomSymbol: string;
+  salePrice: string;
+  purchasePrice: string;
+  packagingId: string | null;
+  packagingName: string | null;
+  packagingQuantity: string | null;
+  matchedBarcode: string;
 }

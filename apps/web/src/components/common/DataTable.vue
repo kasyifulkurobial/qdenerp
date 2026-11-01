@@ -37,8 +37,8 @@ const props = withDefaults(
     sortBy: '',
     sortOrder: 'asc',
     emptyIcon: 'mdi-file-search-outline',
-    emptyTitle: 'Tidak ada data',
-    emptyDescription: 'Tidak ada data yang sesuai dengan filter saat ini.',
+    emptyTitle: 'No records',
+    emptyDescription: 'No records match the current filters.',
     emptyActionLabel: undefined,
     hidePagination: false,
     clickableRows: true,
@@ -94,7 +94,7 @@ function onRowKey(e: KeyboardEvent, item: any) {
               </button>
               <template v-else>{{ col.label }}</template>
             </th>
-            <th v-if="$slots.actions" scope="col">Aksi</th>
+            <th v-if="$slots.actions" scope="col">Actions</th>
           </tr>
         </thead>
 

@@ -52,7 +52,7 @@ withDefaults(
   background: linear-gradient(
     90deg,
     var(--erp-hover) 25%,
-    #E4EAE3 37%,
+    #E7EDE9 37%,
     var(--erp-hover) 63%
   );
   background-size: 400% 100%;

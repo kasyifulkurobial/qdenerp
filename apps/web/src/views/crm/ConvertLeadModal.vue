@@ -31,7 +31,7 @@ const expectedClosingDate = ref<string>('');
 const contactOptions = computed(() => {
   return (contactsStore.contacts || []).map((c) => ({
     value: c.id,
-    title: `${c.name} (${c.type === 'COMPANY' ? 'Perusahaan' : 'Personal'})`,
+    title: `${c.name} (${c.type === 'COMPANY' ? 'Company' : 'Individual'})`,
   }));
 });
 
@@ -91,12 +91,12 @@ async function handleConvert() {
   if (!props.lead?.id) return;
 
   if (contactMode.value === 'existing' && !selectedContactId.value) {
-    errorMessage.value = 'Pilih kontak mitra yang ingin dihubungkan.';
+    errorMessage.value = 'Choose the contact to link.';
     return;
   }
 
   if (contactMode.value === 'new' && !newContactName.value.trim()) {
-    errorMessage.value = 'Nama master kontak baru tidak boleh kosong.';
+    errorMessage.value = 'Enter a name for the new contact.';
     return;
   }
 
@@ -118,7 +118,7 @@ async function handleConvert() {
     emit('converted', res);
     closeModal();
   } catch (err: any) {
-    errorMessage.value = err.message || 'Gagal mengonversi prospek.';
+    errorMessage.value = err.message || 'Could not convert the lead.';
   } finally {
     isSubmitting.value = false;
   }
@@ -136,9 +136,9 @@ async function handleConvert() {
       <v-card-title class="px-6 py-4 d-flex align-center justify-space-between border-b bg-surface">
         <div class="d-flex align-center ga-2">
           <v-icon color="success" size="24">mdi-transit-connection-variant</v-icon>
-          <span class="text-subtitle-1 font-weight-bold">Konversi Prospek ke Peluang (Opportunity)</span>
+          <span class="text-subtitle-1 font-weight-bold">Convert to opportunity</span>
         </div>
-        <v-btn icon="mdi-close" variant="text" size="small" aria-label="Tutup" title="Tutup" @click="closeModal" />
+        <v-btn icon="mdi-close" variant="text" size="small" aria-label="Close" title="Close" @click="closeModal" />
       </v-card-title>
 
       <v-card-text class="pa-6">
@@ -158,7 +158,7 @@ async function handleConvert() {
             <v-icon size="20">mdi-account-filter-outline</v-icon>
           </v-avatar>
           <div>
-            <div class="text-caption text-medium-emphasis">Judul Prospek:</div>
+            <div class="text-caption text-medium-emphasis">Lead</div>
             <div class="font-weight-bold text-body-2">{{ lead?.title }}</div>
           </div>
         </div>
@@ -166,21 +166,21 @@ async function handleConvert() {
         <v-form @submit.prevent="handleConvert">
           <!-- Contact Options -->
           <div class="mb-4">
-            <div class="text-subtitle-2 font-weight-bold mb-2">Integrasi Master Kontak</div>
+            <div class="text-subtitle-2 font-weight-bold mb-2">Contact</div>
             <v-radio-group v-model="contactMode" density="compact" hide-details>
               <v-radio
                 value="new"
-                label="Buat Master Kontak Baru di Modul Contacts"
+                label="Create a new contact"
                 color="primary"
               />
               <v-radio
                 value="existing"
-                label="Hubungkan ke Master Kontak yang Sudah Ada"
+                label="Link to an existing contact"
                 color="primary"
               />
               <v-radio
                 value="none"
-                label="Jangan buat / hubungkan kontak (hanya ubah ke Peluang)"
+                label="Do not create or link a contact"
                 color="primary"
               />
             </v-radio-group>
@@ -189,12 +189,12 @@ async function handleConvert() {
           <div v-if="contactMode === 'new'" class="mb-4 pl-4 border-s-md border-primary">
             <v-text-field
               v-model="newContactName"
-              label="Nama Kontak / Perusahaan Baru *"
-              placeholder="Contoh: PT Sukses Mandiri"
+              label="New contact or company name *"
+              placeholder="e.g. PT Sukses Mandiri"
               variant="outlined"
               density="comfortable"
               prepend-inner-icon="mdi-account-plus-outline"
-              hint="Kontak akan otomatis ditambahkan ke direktori Kontak sebagai Pelanggan (Customer)."
+              hint="The contact is added to Contacts as a customer."
               persistent-hint
             />
           </div>
@@ -205,8 +205,8 @@ async function handleConvert() {
               :items="contactOptions"
               item-value="value"
               item-title="title"
-              label="Pilih Kontak Terdaftar *"
-              placeholder="Cari nama kontak..."
+              label="Existing contact *"
+              placeholder="Search contacts"
               variant="outlined"
               density="comfortable"
               prepend-inner-icon="mdi-account-search-outline"
@@ -216,7 +216,7 @@ async function handleConvert() {
           <v-divider class="my-4" />
 
           <!-- Opportunity Parameters -->
-          <div class="text-subtitle-2 font-weight-bold mb-3">Parameter Peluang Bisnis</div>
+          <div class="text-subtitle-2 font-weight-bold mb-3">Opportunity</div>
 
           <v-row dense>
             <v-col cols="12">
@@ -225,7 +225,7 @@ async function handleConvert() {
                 :items="stageOptions"
                 item-value="value"
                 item-title="title"
-                label="Tahapan Pipeline Awal *"
+                label="Initial stage *"
                 variant="outlined"
                 density="comfortable"
                 prepend-inner-icon="mdi-view-column-outline"
@@ -235,7 +235,7 @@ async function handleConvert() {
             <v-col cols="12" sm="6">
               <v-text-field
                 v-model.number="expectedRevenue"
-                label="Estimasi Nilai Pendapatan (IDR)"
+                label="Expected revenue (IDR)"
                 prefix="Rp"
                 type="number"
                 min="0"
@@ -250,7 +250,7 @@ async function handleConvert() {
             <v-col cols="12" sm="6">
               <v-text-field
                 v-model="expectedClosingDate"
-                label="Target Tanggal Penutupan"
+                label="Expected closing date"
                 type="date"
                 variant="outlined"
                 density="comfortable"
@@ -260,7 +260,7 @@ async function handleConvert() {
 
             <v-col cols="12">
               <div class="d-flex justify-space-between text-caption text-medium-emphasis mb-1">
-                <span>Probabilitas Kemenangan</span>
+                <span>Probability</span>
                 <span class="font-weight-bold text-primary">{{ probability }}%</span>
               </div>
               <v-slider
@@ -280,7 +280,7 @@ async function handleConvert() {
 
       <v-card-actions class="px-6 py-4 border-t d-flex justify-end ga-2">
         <v-btn variant="text" :disabled="isSubmitting" @click="closeModal">
-          Batal
+          Cancel
         </v-btn>
         <v-btn
           color="primary"
@@ -289,7 +289,7 @@ async function handleConvert() {
           prepend-icon="mdi-check-decagram"
           @click="handleConvert"
         >
-          Konfirmasi Konversi
+          Convert
         </v-btn>
       </v-card-actions>
     </v-card>

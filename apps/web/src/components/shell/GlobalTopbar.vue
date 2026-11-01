@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import ContextualNav from '@/components/shell/ContextualNav.vue';
 import { useAppStore } from '@/stores/app';
 import { useAuthStore } from '@/stores/auth';
 import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { collaborationApi } from '@/features/collaboration/api';
+import type { ActivitySummaryDto } from '@nusa-erp/core-manifest';
 
 /**
  * Contextual topbar: one row with the launcher (brand mark), the active module and its menu, then the company,
@@ -18,10 +20,10 @@ const registry = useModuleRegistryStore();
 const workspace = useWorkspaceStore();
 
 const activeCompany = computed(() => authStore.activeCompany);
-const userDisplayName = computed(() => authStore.user?.fullName || authStore.user?.email || 'Pengguna');
+const userDisplayName = computed(() => authStore.user?.fullName || authStore.user?.email || 'User');
 const userRoleName = computed(() => {
   const roles = authStore.activeMembership?.roles;
-  if (!roles || roles.length === 0) return 'Pengguna';
+  if (!roles || roles.length === 0) return 'User';
   return roles.map((r: { id: string; code: string; name: string }) => r.name).join(', ');
 });
 const initials = computed(() =>
@@ -35,10 +37,10 @@ const initials = computed(() =>
 
 const adminLinks = computed(() =>
   [
-    { path: '/admin/users', label: 'Pengguna', icon: 'mdi-account-group-outline', permission: 'users.read' },
-    { path: '/admin/companies', label: 'Entitas Bisnis', icon: 'mdi-domain', permission: 'companies.read' },
+    { path: '/admin/users', label: 'Users', icon: 'mdi-account-group-outline', permission: 'users.read' },
+    { path: '/admin/companies', label: 'Companies', icon: 'mdi-domain', permission: 'companies.read' },
     { path: '/admin/apps', label: 'Apps Catalog', icon: 'mdi-apps', permission: 'modules.read' },
-    { path: '/admin/license', label: 'Lisensi', icon: 'mdi-license', permission: 'licensing.read' },
+    { path: '/admin/license', label: 'License', icon: 'mdi-license', permission: 'licensing.read' },
   ].filter((l) => authStore.hasPermission(l.permission)),
 );
 
@@ -47,7 +49,7 @@ function openModuleHome() {
   const first = registry.contextualNavigation[0];
   const path = mod.id === 'workspace' ? '/' : first?.path ?? mod.defaultPath;
   if (first && mod.id !== 'workspace') {
-    workspace.openTab({ moduleId: mod.id, viewId: first.id.replace(`${mod.id}-`, ''), title: first.label, icon: first.icon, path });
+    workspace.openTab({ moduleId: mod.id, viewId: first.id.replace(`${mod.id}-`, ''), title: first.label, icon: first.icon, path }, { root: true });
   }
   router.push(path);
 }
@@ -61,15 +63,52 @@ async function handleLogout() {
   await authStore.logout();
   router.push('/login');
 }
+
+const activitySummary = ref<ActivitySummaryDto | null>(null);
+
+async function fetchActivitySummary() {
+  if (!authStore.isAuthenticated) return;
+  try {
+    activitySummary.value = await collaborationApi.getActivitySummary(true);
+  } catch {
+    // Non-critical, ignore
+  }
+}
+
+let activityTimer: ReturnType<typeof setInterval> | null = null;
+onMounted(() => {
+  fetchActivitySummary();
+  activityTimer = setInterval(fetchActivitySummary, 60000);
+});
+onUnmounted(() => {
+  if (activityTimer) clearInterval(activityTimer);
+});
+
+watch(() => authStore.activeCompanyId, () => {
+  fetchActivitySummary();
+});
+
+const totalPendingActivities = computed(() => {
+  if (!activitySummary.value) return 0;
+  return activitySummary.value.overdue + activitySummary.value.today;
+});
+
+function openActivitiesPage() {
+  workspace.openTab(
+    { moduleId: 'workspace', viewId: 'my-activities', title: 'My Activities', icon: 'mdi-clock-check-outline', path: '/activities/my' },
+    { root: true },
+  );
+  router.push('/activities/my');
+}
 </script>
 
 <template>
   <header class="topbar">
-    <button type="button" class="brand" aria-label="Nusa ERP: buka App Launcher" title="App Launcher" @click="appStore.toggleAppLauncher()">
+    <button type="button" class="brand" aria-label="Nusa ERP: open the App Launcher" title="App Launcher" @click="appStore.toggleAppLauncher()">
       <v-icon icon="mdi-view-grid-outline" size="18" color="#FFFFFF" />
     </button>
 
-    <button type="button" class="module-name" :title="`Buka ${registry.activeModule.name}`" @click="openModuleHome">
+    <button type="button" class="module-name" :title="`Open ${registry.activeModule.name}`" @click="openModuleHome">
       {{ registry.activeModule.id === 'workspace' ? 'Nusa ERP' : registry.activeModule.name }}
     </button>
 
@@ -79,15 +118,15 @@ async function handleLogout() {
     <div class="actions">
       <v-menu location="bottom end">
         <template #activator="{ props }">
-          <button v-bind="props" type="button" class="action company" :aria-label="`Entitas bisnis aktif: ${activeCompany?.name ?? 'belum dipilih'}. Ganti entitas`">
+          <button v-bind="props" type="button" class="action company" :aria-label="`Active company: ${activeCompany?.name ?? 'none selected'}. Switch company`">
             <v-icon icon="mdi-domain" size="17" />
             <span class="company-code">{{ activeCompany?.code ?? '—' }}</span>
-            <span class="company-name">{{ activeCompany?.name ?? 'Pilih entitas' }}</span>
+            <span class="company-name">{{ activeCompany?.name ?? 'Select company' }}</span>
             <v-icon icon="mdi-chevron-down" size="16" />
           </button>
         </template>
         <v-list density="compact" class="py-1" min-width="260">
-          <v-list-subheader>Entitas bisnis</v-list-subheader>
+          <v-list-subheader>Companies</v-list-subheader>
           <v-list-item
             v-for="company in authStore.companies"
             :key="company.companyId"
@@ -101,21 +140,97 @@ async function handleLogout() {
           <template v-if="authStore.hasPermission('companies.read')">
             <v-divider class="my-1" />
             <v-list-item prepend-icon="mdi-cog-outline" @click="router.push('/admin/companies')">
-              <v-list-item-title>Kelola entitas bisnis</v-list-item-title>
+              <v-list-item-title>Manage companies</v-list-item-title>
             </v-list-item>
           </template>
         </v-list>
       </v-menu>
 
-      <button type="button" class="action search" aria-label="Cari dan perintah (Ctrl+K)" @click="appStore.openCommandPalette()">
+      <!-- Activities Quick Indicator & Menu -->
+      <v-menu location="bottom end" :close-on-content-click="false">
+        <template #activator="{ props }">
+          <button
+            v-bind="props"
+            type="button"
+            class="action activities-btn"
+            :title="`${totalPendingActivities} pending activities`"
+            aria-label="Activities"
+          >
+            <v-badge
+              v-if="totalPendingActivities > 0"
+              :content="totalPendingActivities > 99 ? '99+' : String(totalPendingActivities)"
+              :color="activitySummary?.overdue ? 'error' : 'warning'"
+              offset-x="-2"
+              offset-y="-2"
+            >
+              <v-icon icon="mdi-clock-check-outline" size="18" />
+            </v-badge>
+            <v-icon v-else icon="mdi-clock-check-outline" size="18" />
+          </button>
+        </template>
+        <v-card min-width="260" max-width="300" class="activity-popup-card">
+          <div class="d-flex align-center justify-space-between px-3 py-2 border-b">
+            <span class="text-caption font-weight-bold text-uppercase" style="letter-spacing: 0.5px;">Activities</span>
+            <v-btn
+              variant="text"
+              density="compact"
+              size="small"
+              color="primary"
+              class="text-caption font-weight-medium px-1 text-none"
+              @click="openActivitiesPage"
+            >
+              View all
+            </v-btn>
+          </div>
+          <div class="px-3 py-2">
+            <div class="d-flex align-center justify-space-between mb-2">
+              <div class="d-flex align-center ga-1 text-caption text-error font-weight-medium">
+                <v-icon icon="mdi-alert-circle-outline" size="14" color="error" />
+                <span>Overdue</span>
+              </div>
+              <v-chip size="x-small" color="error" variant="flat">{{ activitySummary?.overdue ?? 0 }}</v-chip>
+            </div>
+            <div class="d-flex align-center justify-space-between mb-2">
+              <div class="d-flex align-center ga-1 text-caption text-warning font-weight-medium">
+                <v-icon icon="mdi-clock-alert-outline" size="14" color="warning" />
+                <span>Today</span>
+              </div>
+              <v-chip size="x-small" color="warning" variant="flat">{{ activitySummary?.today ?? 0 }}</v-chip>
+            </div>
+            <div class="d-flex align-center justify-space-between">
+              <div class="d-flex align-center ga-1 text-caption text-success font-weight-medium">
+                <v-icon icon="mdi-calendar-clock" size="14" color="success" />
+                <span>Future</span>
+              </div>
+              <v-chip size="x-small" color="success" variant="flat">{{ activitySummary?.future ?? 0 }}</v-chip>
+            </div>
+          </div>
+          <v-divider />
+          <div class="pa-2">
+            <v-btn
+              block
+              variant="tonal"
+              color="primary"
+              size="small"
+              class="text-none"
+              prepend-icon="mdi-format-list-checks"
+              @click="openActivitiesPage"
+            >
+              Open Activity Dashboard
+            </v-btn>
+          </div>
+        </v-card>
+      </v-menu>
+
+      <button type="button" class="action search" aria-label="Search and commands (Ctrl+K)" @click="appStore.openCommandPalette()">
         <v-icon icon="mdi-magnify" size="18" />
-        <span class="search-label">Cari</span>
+        <span class="search-label">Search</span>
         <kbd class="kbd">Ctrl K</kbd>
       </button>
 
       <v-menu location="bottom end">
         <template #activator="{ props }">
-          <button v-bind="props" type="button" class="action account" :aria-label="`Akun: ${userDisplayName}`">
+          <button v-bind="props" type="button" class="action account" :aria-label="`Account: ${userDisplayName}`">
             <span class="avatar" aria-hidden="true">{{ initials }}</span>
             <span class="account-name">{{ userDisplayName }}</span>
             <v-icon icon="mdi-chevron-down" size="16" />
@@ -131,7 +246,7 @@ async function handleLogout() {
           </template>
           <v-divider class="my-1" />
           <v-list-item prepend-icon="mdi-logout" base-color="error" @click="handleLogout">
-            <v-list-item-title>Keluar</v-list-item-title>
+            <v-list-item-title>Log out</v-list-item-title>
           </v-list-item>
         </v-list>
       </v-menu>
@@ -225,6 +340,11 @@ async function handleLogout() {
   max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.activities-btn {
+  padding: 0 6px;
+  position: relative;
 }
 
 .search {

@@ -7,7 +7,7 @@ import { assertCompanyUser } from '../../core/modules/company-users';
 import { isModuleInstalled, type ModuleActor } from '../../core/modules/module-active.guard';
 import { MilestoneDto, MoveTaskDto, ProjectDto, QueryProjectsDto, QueryTasksDto, QueryTimeEntriesDto, TaskDto, TimeEntryDto as TimeEntryInput, TimeEntryStatusDto } from './dto/projects.dto';
 
-const CONCURRENCY = 'Data telah diubah oleh pengguna lain. Muat ulang lalu coba lagi.';
+const CONCURRENCY = 'The record was changed by another user. Reload and try again.';
 const TX = { timeout: 15000, maxWait: 10000 };
 const dateOnly = (v: string | null | undefined) => (v ? new Date(`${v.slice(0, 10)}T00:00:00.000Z`) : null);
 const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -100,7 +100,7 @@ export class ProjectsService {
         milestones: { include: { tasks: { select: { status: true } } }, orderBy: [{ sequence: 'asc' }, { dueDate: 'asc' }] },
       },
     });
-    if (!p) throw new NotFoundException('Proyek tidak ditemukan');
+    if (!p) throw new NotFoundException('Project not found');
     const [logged, approved, invoiceCount] = await Promise.all([
       this.prisma.projectTimeEntry.aggregate({ where: { projectId: id, status: { not: 'REJECTED' } }, _sum: { minutes: true } }),
       this.prisma.projectTimeEntry.aggregate({ where: { projectId: id, status: 'APPROVED' }, _sum: { minutes: true } }),
@@ -132,16 +132,16 @@ export class ProjectsService {
 
   async save(actor: ModuleActor, id: string | null, dto: ProjectDto): Promise<ProjectDetailDto> {
     const customer = await this.prisma.contact.findFirst({ where: { id: dto.customerId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true }, select: { id: true } });
-    if (!customer) throw new BadRequestException('Pelanggan tidak ditemukan atau tidak aktif di perusahaan ini');
-    await assertCompanyUser(this.prisma, actor.tenantId, actor.companyId, dto.ownerId, 'Penanggung jawab proyek');
+    if (!customer) throw new BadRequestException('Customer not found or inactive in this company');
+    await assertCompanyUser(this.prisma, actor.tenantId, actor.companyId, dto.ownerId, 'Project responsible');
     if (dto.salesOrderId) {
       const so = await this.prisma.salesOrder.findFirst({ where: { id: dto.salesOrderId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { customerId: true } });
-      if (!so) throw new BadRequestException('Pesanan penjualan tidak ditemukan di perusahaan ini');
-      if (so.customerId !== dto.customerId) throw new BadRequestException('Pesanan penjualan harus milik pelanggan proyek yang sama');
+      if (!so) throw new BadRequestException('Sales order not found in this company');
+      if (so.customerId !== dto.customerId) throw new BadRequestException('The sales order must belong to the project customer');
     }
     const startDate = dateOnly(dto.startDate);
     const dueDate = dateOnly(dto.dueDate);
-    if (startDate && dueDate && dueDate < startDate) throw new BadRequestException('Tenggat tidak boleh sebelum tanggal mulai');
+    if (startDate && dueDate && dueDate < startDate) throw new BadRequestException('The due date cannot be before the start date');
     const data = {
       customerId: dto.customerId,
       title: dto.title.trim(),
@@ -157,7 +157,7 @@ export class ProjectsService {
       const res = await this.prisma.project.updateMany({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId, version: dto.version ?? -1 }, data: { ...data, version: { increment: 1 } } });
       if (res.count === 0) {
         const exists = await this.prisma.project.count({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
-        if (!exists) throw new NotFoundException('Proyek tidak ditemukan');
+        if (!exists) throw new NotFoundException('Project not found');
         throw new ConflictException(CONCURRENCY);
       }
       projectId = id;
@@ -190,7 +190,7 @@ export class ProjectsService {
 
   async updateMilestone(actor: ModuleActor, milestoneId: string, dto: MilestoneDto): Promise<ProjectDetailDto> {
     const m = await this.prisma.projectMilestone.findFirst({ where: { id: milestoneId, project: { tenantId: actor.tenantId, companyId: actor.companyId } } });
-    if (!m) throw new NotFoundException('Milestone tidak ditemukan');
+    if (!m) throw new NotFoundException('Milestone not found');
     await this.prisma.projectMilestone.update({
       where: { id: milestoneId },
       data: { name: dto.name.trim(), dueDate: dateOnly(dto.dueDate), completedAt: dto.completed ? (m.completedAt ?? new Date()) : null },
@@ -221,21 +221,21 @@ export class ProjectsService {
 
   async task(actor: ModuleActor, id: string): Promise<ProjectTaskDto> {
     const t = await this.prisma.projectTask.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, include: taskInclude });
-    if (!t) throw new NotFoundException('Tugas tidak ditemukan');
+    if (!t) throw new NotFoundException('Task not found');
     return toTaskDto(t);
   }
 
   async saveTask(actor: ModuleActor, projectId: string | null, taskId: string | null, dto: TaskDto): Promise<ProjectTaskDto> {
     const existing = taskId ? await this.prisma.projectTask.findFirst({ where: { id: taskId, tenantId: actor.tenantId, companyId: actor.companyId } }) : null;
-    if (taskId && !existing) throw new NotFoundException('Tugas tidak ditemukan');
+    if (taskId && !existing) throw new NotFoundException('Task not found');
     const pid = existing?.projectId ?? projectId!;
     const project = await this.project(actor, pid);
-    if (project.status === 'CANCELLED' || project.status === 'COMPLETED') throw new BadRequestException('Proyek sudah selesai atau dibatalkan');
+    if (project.status === 'CANCELLED' || project.status === 'COMPLETED') throw new BadRequestException('The project is already completed or cancelled');
     // Only users of this company can be assigned; task edits by the assignee need tasks.update, creation needs manage
-    await assertCompanyUser(this.prisma, actor.tenantId, actor.companyId, dto.assigneeId, 'Penerima tugas');
+    await assertCompanyUser(this.prisma, actor.tenantId, actor.companyId, dto.assigneeId, 'Task assignee');
     if (dto.milestoneId) {
       const ms = await this.prisma.projectMilestone.count({ where: { id: dto.milestoneId, projectId: pid } });
-      if (!ms) throw new BadRequestException('Milestone bukan bagian dari proyek ini');
+      if (!ms) throw new BadRequestException('The milestone does not belong to this project');
     }
     const status = dto.status ?? existing?.status ?? 'TODO';
     const data = {
@@ -254,7 +254,7 @@ export class ProjectsService {
       if (res.count === 0) throw new ConflictException(CONCURRENCY);
       id = existing.id;
     } else {
-      if (!actor.can('projects.manage')) throw new ForbiddenException('Membuat tugas memerlukan izin kelola proyek');
+      if (!actor.can('projects.manage')) throw new ForbiddenException('Creating tasks requires the manage projects permission');
       const last = await this.prisma.projectTask.aggregate({ where: { projectId: pid, status }, _max: { sortOrder: true } });
       id = (await this.prisma.projectTask.create({ data: { ...data, tenantId: actor.tenantId, companyId: actor.companyId, projectId: pid, sortOrder: (last._max.sortOrder ?? -1) + 1 } })).id;
     }
@@ -265,9 +265,9 @@ export class ProjectsService {
   /** Kanban move (drag-and-drop or the status menu): persisted with a version check. */
   async moveTask(actor: ModuleActor, id: string, dto: MoveTaskDto): Promise<ProjectTaskDto> {
     const t = await this.prisma.projectTask.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, include: { project: { select: { status: true } } } });
-    if (!t) throw new NotFoundException('Tugas tidak ditemukan');
-    if (t.project.status === 'CANCELLED' || t.project.status === 'COMPLETED') throw new BadRequestException('Proyek sudah selesai atau dibatalkan');
-    if (!actor.can('projects.manage') && t.assigneeId !== actor.userId) throw new ForbiddenException('Hanya penerima tugas atau pengelola proyek yang dapat memindahkan tugas ini');
+    if (!t) throw new NotFoundException('Task not found');
+    if (t.project.status === 'CANCELLED' || t.project.status === 'COMPLETED') throw new BadRequestException('The project is already completed or cancelled');
+    if (!actor.can('projects.manage') && t.assigneeId !== actor.userId) throw new ForbiddenException('Only the task assignee or a project manager can move this task');
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.projectTask.updateMany({
         where: { id, version: dto.version },
@@ -329,27 +329,27 @@ export class ProjectsService {
   }
 
   async logTime(actor: ModuleActor, projectId: string, dto: TimeEntryInput): Promise<TimeEntryDto> {
-    if (!actor.userId) throw new ForbiddenException('Pengguna tidak dikenali');
+    if (!actor.userId) throw new ForbiddenException('Unknown user');
     const replay = await this.prisma.projectTimeEntry.findUnique({ where: { companyId_idempotencyKey: { companyId: actor.companyId, idempotencyKey: dto.idempotencyKey } }, include: this.entryInclude });
     if (replay) {
-      if (replay.userId !== actor.userId || replay.projectId !== projectId) throw new ConflictException('Kunci pencatatan sudah dipakai');
+      if (replay.userId !== actor.userId || replay.projectId !== projectId) throw new ConflictException('This entry key is already in use');
       return this.toEntryDto(replay);
     }
     const project = await this.project(actor, projectId);
-    if (project.status !== 'ACTIVE' && project.status !== 'ON_HOLD') throw new BadRequestException('Waktu hanya dapat dicatat pada proyek aktif');
+    if (project.status !== 'ACTIVE' && project.status !== 'ON_HOLD') throw new BadRequestException('Time can only be logged on active projects');
     if (dto.taskId) {
       const t = await this.prisma.projectTask.count({ where: { id: dto.taskId, projectId } });
-      if (!t) throw new BadRequestException('Tugas bukan bagian dari proyek ini');
+      if (!t) throw new BadRequestException('The task does not belong to this project');
     }
     const date = dateOnly(dto.date)!;
-    if (date > new Date(Date.now() + 864e5)) throw new BadRequestException('Waktu tidak dapat dicatat untuk tanggal mendatang');
+    if (date > new Date(Date.now() + 864e5)) throw new BadRequestException('Time cannot be logged for a future date');
     let id: string;
     try {
       id = await this.prisma.$transaction(async (tx) => {
         // Serialize per user and day, so concurrent entries cannot exceed 24 hours together
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`timesheet:${actor.userId}:${dto.date.slice(0, 10)}`}, 0))::text AS locked`;
         const day = await tx.projectTimeEntry.aggregate({ where: { userId: actor.userId!, date, status: { not: 'REJECTED' } }, _sum: { minutes: true } });
-        if ((day._sum.minutes ?? 0) + dto.minutes > 1440) throw new BadRequestException('Total waktu Anda pada tanggal ini akan melebihi 24 jam');
+        if ((day._sum.minutes ?? 0) + dto.minutes > 1440) throw new BadRequestException('Your total time on this date would exceed 24 hours');
         const row = await tx.projectTimeEntry.create({
           data: {
             tenantId: actor.tenantId,
@@ -380,9 +380,9 @@ export class ProjectsService {
 
   async setTimeStatus(actor: ModuleActor, id: string, dto: TimeEntryStatusDto): Promise<TimeEntryDto> {
     const e = await this.prisma.projectTimeEntry.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
-    if (!e) throw new NotFoundException('Catatan waktu tidak ditemukan');
-    if (e.userId === actor.userId) throw new ForbiddenException('Catatan waktu sendiri harus disetujui orang lain');
-    if (e.status !== 'SUBMITTED') throw new BadRequestException('Hanya catatan berstatus diajukan yang dapat disetujui atau ditolak');
+    if (!e) throw new NotFoundException('Time entry not found');
+    if (e.userId === actor.userId) throw new ForbiddenException('Your own time entries must be approved by someone else');
+    if (e.status !== 'SUBMITTED') throw new BadRequestException('Only submitted time entries can be approved or rejected');
     const res = await this.prisma.projectTimeEntry.updateMany({
       where: { id, version: dto.version, status: 'SUBMITTED' },
       data: { status: dto.status, approvedById: actor.userId, approvedAt: new Date(), version: { increment: 1 } },
@@ -400,7 +400,7 @@ export class ProjectsService {
 
   private async project(actor: ModuleActor, id: string) {
     const p = await this.prisma.project.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
-    if (!p) throw new NotFoundException('Proyek tidak ditemukan');
+    if (!p) throw new NotFoundException('Project not found');
     return p;
   }
 

@@ -46,7 +46,7 @@ export class MatchingService implements OnModuleInit {
       const blocking = result.lines.filter((l) => l.blocking && !l.approved);
       if (blocking.length > 0) {
         throw new BadRequestException(
-          `Tagihan tidak dapat diposting: pencocokan tiga arah belum sesuai (${blocking.map((l) => `${l.productName}: ${l.classification}`).join('; ')}). Tinjau di Accounting › Bill Matching.`,
+          `The bill cannot be posted: three-way matching failed (${blocking.map((l) => `${l.productName}: ${l.classification}`).join('; ')}). Review it in Accounting › Bill Matching.`,
         );
       }
     });
@@ -96,7 +96,7 @@ export class MatchingService implements OnModuleInit {
         matchApprovals: { include: { approvedBy: { select: { fullName: true } } } },
       },
     });
-    if (!bill) throw new NotFoundException('Tagihan vendor tidak ditemukan');
+    if (!bill) throw new NotFoundException('Vendor bill not found');
     const p = policy ?? (await this.policy(db, companyId));
     const po = bill.purchaseOrder;
     const productLines = bill.lines.filter((l) => l.lineKind === 'PRODUCT');
@@ -124,18 +124,18 @@ export class MatchingService implements OnModuleInit {
 
       if (!po || !poLine) {
         classification = 'MISSING_PURCHASE_ORDER';
-        reasons.push(po ? 'Baris tidak terhubung ke baris pesanan pembelian' : 'Tagihan tidak terhubung ke pesanan pembelian');
+        reasons.push(po ? 'The line is not linked to a purchase order line' : 'The bill is not linked to a purchase order');
       } else {
         const isGoods = poLine.productType === 'GOODS' && inventory;
         receivedQty = isGoods ? received.get(poLine.id) ?? ZERO : null;
-        if (bill.partnerId !== po.vendorId) reasons.push('Vendor tagihan berbeda dari vendor pesanan');
-        if (l.uomId !== poLine.uomId) reasons.push('Satuan tagihan berbeda dari satuan pesanan');
-        if (bill.currencyCode !== po.currencyCode) reasons.push('Mata uang berbeda');
+        if (bill.partnerId !== po.vendorId) reasons.push('The bill vendor differs from the purchase order vendor');
+        if (l.uomId !== poLine.uomId) reasons.push('The bill unit of measure differs from the purchase order unit');
+        if (bill.currencyCode !== po.currencyCode) reasons.push('Different currency');
         if (po.status !== 'CONFIRMED') reasons.push(`Pesanan berstatus ${po.status}`);
         if (reasons.length) classification = 'REVIEW_REQUIRED';
         else if (isGoods && receivedQty!.isZero()) {
           classification = 'MISSING_RECEIPT';
-          reasons.push('Belum ada barang yang diterima untuk baris ini');
+          reasons.push('Nothing has been received for this line yet');
         } else {
           const cap = isGoods ? receivedQty! : poLine.quantity;
           const allowed = cap.mul(new Prisma.Decimal(100).add(p.quantityTolerancePercent)).div(100);
@@ -144,13 +144,13 @@ export class MatchingService implements OnModuleInit {
           const priceAllowed = poLine.unitPrice.mul(p.priceTolerancePercent).div(100);
           if (cumulative.gt(allowed)) {
             classification = 'QUANTITY_MISMATCH';
-            reasons.push(`Kumulatif ditagih ${q(cumulative)} melebihi ${isGoods ? 'diterima' : 'dipesan'} ${q(cap)} ${poLine.uomName}`);
+            reasons.push(`Total billed ${q(cumulative)} exceeds ${isGoods ? 'received' : 'ordered'} ${q(cap)} ${poLine.uomName}`);
           } else if (priceDiff.gt(priceAllowed) || !l.discountPercent.equals(poLine.discountPercent)) {
             classification = 'PRICE_MISMATCH';
-            reasons.push(`Harga tagihan ${l.unitPrice.toFixed(2)} (diskon ${l.discountPercent.toFixed(2)}%) berbeda dari PO ${poLine.unitPrice.toFixed(2)} (diskon ${poLine.discountPercent.toFixed(2)}%)`);
+            reasons.push(`Bill price ${l.unitPrice.toFixed(2)} (discount ${l.discountPercent.toFixed(2)}%) differs from the PO price ${poLine.unitPrice.toFixed(2)} (discount ${poLine.discountPercent.toFixed(2)}%)`);
           }
         }
-        if (!isGoods && poLine.productType === 'GOODS') reasons.push('Modul Inventory tidak terpasang: kuantitas dibandingkan dengan kuantitas dipesan');
+        if (!isGoods && poLine.productType === 'GOODS') reasons.push('Inventory is not installed: quantities are compared with the ordered quantity');
       }
 
       const blocking = classification !== 'MATCHED' && (classification !== 'MISSING_PURCHASE_ORDER' || p.requirePurchaseOrder);
@@ -270,12 +270,12 @@ export class MatchingService implements OnModuleInit {
   /** Approve an exception for the line's current situation; any later change invalidates it. */
   async approve(actor: AccountingActor, dto: ApproveMatchDto): Promise<BillMatchDto> {
     const line = await this.prisma.invoiceLine.findFirst({ where: { id: dto.invoiceLineId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { invoiceId: true } });
-    if (!line) throw new NotFoundException('Baris tagihan tidak ditemukan');
+    if (!line) throw new NotFoundException('Bill line not found');
     const result = await this.evaluate(this.prisma, actor.tenantId, actor.companyId, line.invoiceId);
     const evaluated = result.lines.find((l) => l.invoiceLineId === dto.invoiceLineId);
-    if (!evaluated) throw new BadRequestException('Baris ini tidak dievaluasi oleh pencocokan tiga arah');
-    if (evaluated.classification === 'MATCHED') throw new BadRequestException('Baris sudah sesuai; tidak ada pengecualian yang perlu disetujui');
-    if (evaluated.approved) throw new ConflictException('Pengecualian untuk kondisi ini sudah disetujui');
+    if (!evaluated) throw new BadRequestException('This line is not checked by three-way matching');
+    if (evaluated.classification === 'MATCHED') throw new BadRequestException('The line already matches; there is no exception to approve');
+    if (evaluated.approved) throw new ConflictException('An exception for this situation is already approved');
 
     const lineRow = await this.prisma.invoiceLine.findUniqueOrThrow({ where: { id: dto.invoiceLineId } });
     const fingerprint = fingerprintOf(
@@ -299,7 +299,7 @@ export class MatchingService implements OnModuleInit {
         },
       });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('Pengecualian untuk kondisi ini sudah disetujui');
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('An exception for this situation is already approved');
       throw err;
     }
     await this.accounts.log(actor, 'accounting.matching.exception_approved', line.invoiceId, {
@@ -312,7 +312,7 @@ export class MatchingService implements OnModuleInit {
 
   async purchaseOrder(actor: AccountingActor, purchaseOrderId: string): Promise<PurchaseOrderMatchDto> {
     const po = await this.prisma.purchaseOrder.findFirst({ where: { id: purchaseOrderId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true } });
-    if (!po) throw new NotFoundException('Pesanan pembelian tidak ditemukan');
+    if (!po) throw new NotFoundException('Purchase order not found');
     const poLines = await this.quantities.orderLines(this.prisma, 'purchase', po.id);
     const inventory = await this.quantities.inventoryInstalled(this.prisma, actor.tenantId);
     const received = inventory ? await this.quantities.shippedQuantities(this.prisma, 'purchase', poLines) : null;

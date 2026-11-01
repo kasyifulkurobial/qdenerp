@@ -26,7 +26,7 @@ export function useOrderStockButtons(kind: 'sales' | 'purchase', orderId: Ref<st
   const generating = ref(false);
   const error = ref<string | null>(null);
 
-  const label = kind === 'sales' ? 'Pengiriman' : 'Penerimaan';
+  const label = kind === 'sales' ? 'Delivery' : 'Receipt';
   const listPath = kind === 'sales' ? '/inventory/deliveries' : '/inventory/receipts';
   const linkKey = kind === 'sales' ? 'salesOrderId' : 'purchaseOrderId';
 
@@ -53,7 +53,7 @@ export function useOrderStockButtons(kind: 'sales' | 'purchase', orderId: Ref<st
       return;
     }
     const path = `${listPath}?${linkKey}=${orderId.value}`;
-    nav.open(path, `${label} terkait`, kind === 'sales' ? 'mdi-truck-delivery-outline' : 'mdi-tray-arrow-down', kind === 'sales' ? 'deliveries' : 'receipts', `${linkKey}=${orderId.value}`);
+    nav.open(path, kind === 'sales' ? 'Deliveries' : 'Receipts', kind === 'sales' ? 'mdi-truck-delivery-outline' : 'mdi-tray-arrow-down', kind === 'sales' ? 'deliveries' : 'receipts', `${linkKey}=${orderId.value}`);
   }
 
   const buttons = computed<SmartButtonItem[]>(() => {
@@ -63,7 +63,7 @@ export function useOrderStockButtons(kind: 'sales' | 'purchase', orderId: Ref<st
       {
         id: `${kind}-stock-${orderId.value}`,
         icon: kind === 'sales' ? 'mdi-truck-delivery-outline' : 'mdi-tray-arrow-down',
-        label: s && s.open > 0 ? `${label} (${s.open} terbuka)` : label,
+        label: s && s.open > 0 ? `${label} (${s.open} open)` : label,
         count: s ? s.count : null,
         loading: loading.value,
         module: 'inventory',
@@ -93,9 +93,9 @@ export function useOrderStockButtons(kind: 'sales' | 'purchase', orderId: Ref<st
         : await inventoryApi.createReceiptForPurchaseOrder(orderId.value);
       await refresh();
       if (res.operation) nav.openOperation(res.operation);
-      else error.value = `Tidak ada sisa kuantitas barang yang perlu di${kind === 'sales' ? 'kirim' : 'terima'}.`;
+      else error.value = `There is no remaining quantity to ${kind === 'sales' ? 'deliver' : 'receive'}.`;
     } catch (err) {
-      error.value = err instanceof Error ? err.message : `Gagal membuat dokumen ${label.toLowerCase()}`;
+      error.value = err instanceof Error ? err.message : `Could not create the ${label.toLowerCase()}`;
     } finally {
       generating.value = false;
     }
@@ -136,34 +136,35 @@ export function useProductStockButtons(productId: Ref<string | undefined>, isGoo
       {
         id: `stock-onhand-${id}`,
         icon: 'mdi-warehouse',
-        label: 'Stok di Tangan',
-        count: s ? `${formatQty(s.onHand)} ${s.baseUomSymbol}` : null,
+        label: 'On Hand',
+        // No stock is nothing to open: the button hides (RecordSmartButtons hides a null count)
+        count: s && Number(s.onHand) !== 0 ? `${formatQty(s.onHand)} ${s.baseUomSymbol}` : null,
         loading: loading.value,
         module: 'inventory',
         permission: 'inventory.reports.read',
-        onClick: () => nav.open(`/inventory/products?productId=${id}`, 'Stok Produk', 'mdi-warehouse', 'products', `productId=${id}`),
+        onClick: () => nav.open(`/inventory/products?productId=${id}`, 'Stock on Hand', 'mdi-warehouse', 'products', `productId=${id}`),
       },
     ];
     if (s && Number(s.reserved) > 0) {
       items.push({
         id: `stock-available-${id}`,
         icon: 'mdi-lock-outline',
-        label: `Tersedia (dicadangkan ${formatQty(s.reserved)})`,
+        label: `Available (${formatQty(s.reserved)} reserved)`,
         count: `${formatQty(s.available)} ${s.baseUomSymbol}`,
         module: 'inventory',
         permission: 'inventory.read',
-        onClick: () => nav.open(`/inventory/deliveries?productId=${id}&status=READY`, 'Pengiriman dicadangkan', 'mdi-lock-outline', 'deliveries', `productId=${id}`),
+        onClick: () => nav.open(`/inventory/deliveries?productId=${id}&status=READY`, 'Reserved Deliveries', 'mdi-lock-outline', 'deliveries', `productId=${id}`),
       });
     }
     items.push({
       id: `stock-moves-${id}`,
       icon: 'mdi-history',
-      label: 'Mutasi Stok',
+      label: 'Stock Moves',
       count: s ? s.movementCount : null,
       loading: loading.value,
       module: 'inventory',
       permission: 'inventory.read',
-      onClick: () => nav.open(`/inventory/movements?productId=${id}`, 'Stock Movements', 'mdi-history', 'movements', `productId=${id}`),
+      onClick: () => nav.open(`/inventory/movements?productId=${id}`, 'Stock Moves', 'mdi-history', 'movements', `productId=${id}`),
     });
     return items;
   });

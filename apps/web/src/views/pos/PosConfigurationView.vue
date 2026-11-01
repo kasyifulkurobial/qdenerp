@@ -23,19 +23,19 @@ onMounted(async () => {
 });
 
 const registerColumns: DataTableColumn[] = [
-  { key: 'code', label: 'Kode', width: '100px' },
-  { key: 'name', label: 'Kasir' },
-  { key: 'warehouseName', label: 'Lokasi stok', width: '240px' },
-  { key: 'cashJournalCode', label: 'Jurnal kas', width: '110px' },
-  { key: 'maxDiscountPercent', label: 'Maks. diskon', width: '120px' },
-  { key: 'differenceAccountCode', label: 'Akun selisih', width: '130px' },
+  { key: 'code', label: 'Code', width: '100px' },
+  { key: 'name', label: 'Register' },
+  { key: 'warehouseName', label: 'Stock location', width: '240px' },
+  { key: 'cashJournalCode', label: 'Cash journal', width: '110px' },
+  { key: 'maxDiscountPercent', label: 'Max. discount', width: '120px' },
+  { key: 'differenceAccountCode', label: 'Difference account', width: '130px' },
   { key: 'isActive', label: 'Status', width: '100px' },
 ];
 const methodColumns: DataTableColumn[] = [
-  { key: 'name', label: 'Metode' },
-  { key: 'type', label: 'Jenis', width: '260px' },
-  { key: 'journalCode', label: 'Jurnal', width: '140px' },
-  { key: 'isActive', label: 'Aktif', width: '90px' },
+  { key: 'name', label: 'Method' },
+  { key: 'type', label: 'Type', width: '260px' },
+  { key: 'journalCode', label: 'Journal', width: '140px' },
+  { key: 'isActive', label: 'Active', width: '90px' },
 ];
 
 // Payment method editor (inline: a short form, not a CRUD modal)
@@ -65,11 +65,11 @@ function startEdit(m: PosPaymentMethodDto | null) {
 async function saveMethod() {
   error.value = null;
   if (mName.value.trim().length < 2) {
-    error.value = 'Isi nama metode';
+    error.value = 'Enter the method name';
     return;
   }
   if (mType.value !== 'CASH' && !mJournal.value) {
-    error.value = 'Metode transfer/QRIS memerlukan jurnal bank';
+    error.value = 'A bank transfer/QRIS method needs a bank journal';
     return;
   }
   saving.value = true;
@@ -78,7 +78,7 @@ async function saveMethod() {
     methods.data.value = editing.value ? await posApi.updatePaymentMethod(editing.value.id, payload) : await posApi.createPaymentMethod(payload);
     formOpen.value = false;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menyimpan metode';
+    error.value = err instanceof Error ? err.message : 'The method could not be saved';
   } finally {
     saving.value = false;
   }
@@ -87,11 +87,11 @@ async function saveMethod() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Konfigurasi POS" subtitle="Kasir (laci dan lokasi stok) serta metode pembayaran. Tidak ada koneksi payment gateway: transfer dan QRIS dikonfirmasi manual." />
+    <PageHeader title="Configuration" subtitle="Registers (drawer and stock location) and payment methods. There is no payment gateway connection: bank transfers and QRIS are confirmed manually." />
 
     <div class="head-row">
-      <h2 class="wp-section-title mb-0">Kasir</h2>
-      <v-btn v-if="canManage" size="small" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="nav.openRegisterForm()">Kasir Baru</v-btn>
+      <h2 class="wp-section-title mb-0">Registers</h2>
+      <v-btn v-if="canManage" size="small" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="nav.openRegisterForm()">New register</v-btn>
     </div>
     <v-alert v-if="registers.error.value" type="error" variant="tonal" density="compact" class="my-3">{{ registers.error.value }}</v-alert>
     <DataTable
@@ -101,36 +101,36 @@ async function saveMethod() {
       hide-pagination
       :clickable-rows="canManage"
       empty-icon="mdi-cash-register"
-      empty-title="Belum ada kasir"
-      empty-description="Buat kasir pertama: pilih gudang, lokasi stok, dan jurnal kas laci."
+      empty-title="No registers yet"
+      empty-description="Create the first register: choose the warehouse, stock location and drawer cash journal."
       class="mt-3 mb-6"
       @row-click="(r: PosRegisterDto) => nav.openRegisterForm(r)"
     >
       <template #cell:code="{ item }"><span class="wp-code">{{ item.code }}</span></template>
       <template #cell:warehouseName="{ item }">{{ item.warehouseName }} <span class="wp-muted">· {{ item.stockLocationCode }}</span></template>
       <template #cell:maxDiscountPercent="{ item }"><span class="wp-num">{{ Number(item.maxDiscountPercent) }}%</span></template>
-      <template #cell:differenceAccountCode="{ item }"><span class="wp-muted">{{ item.differenceAccountCode ?? 'Belum diatur' }}</span></template>
-      <template #cell:isActive="{ item }"><span :class="item.isActive ? 'wp-ok' : 'wp-muted'">{{ item.isActive ? 'Aktif' : 'Nonaktif' }}</span></template>
+      <template #cell:differenceAccountCode="{ item }"><span class="wp-muted">{{ item.differenceAccountCode ?? 'Not set' }}</span></template>
+      <template #cell:isActive="{ item }"><span :class="item.isActive ? 'wp-ok' : 'wp-muted'">{{ item.isActive ? 'Active' : 'Inactive' }}</span></template>
     </DataTable>
 
     <div class="head-row">
-      <h2 class="wp-section-title mb-0">Metode pembayaran</h2>
-      <v-btn v-if="canManage" size="small" variant="outlined" color="primary" class="text-none" prepend-icon="mdi-plus" @click="startEdit(null)">Metode Baru</v-btn>
+      <h2 class="wp-section-title mb-0">Payment methods</h2>
+      <v-btn v-if="canManage" size="small" variant="outlined" color="primary" class="text-none" prepend-icon="mdi-plus" @click="startEdit(null)">New method</v-btn>
     </div>
 
-    <section v-if="formOpen" class="wp-card mt-3" aria-label="Metode pembayaran">
+    <section v-if="formOpen" class="wp-card mt-3" aria-label="Payment method">
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
       <div class="wp-form-grid">
-        <v-text-field v-model="mName" label="Nama *" density="comfortable" variant="outlined" maxlength="60" />
-        <v-select v-model="mType" :items="typeOptions" label="Jenis *" density="comfortable" variant="outlined" />
-        <v-select v-if="mType !== 'CASH'" v-model="mJournal" :items="bankJournals" label="Jurnal bank *" hint="Dana masuk didebit ke akun jurnal ini" persistent-hint density="comfortable" variant="outlined" />
-        <v-switch v-model="mActive" label="Aktif" color="primary" inset hide-details />
+        <v-text-field v-model="mName" label="Name *" density="comfortable" variant="outlined" maxlength="60" />
+        <v-select v-model="mType" :items="typeOptions" label="Type *" density="comfortable" variant="outlined" />
+        <v-select v-if="mType !== 'CASH'" v-model="mJournal" :items="bankJournals" label="Bank journal *" hint="Money received is debited to this journal's account" persistent-hint density="comfortable" variant="outlined" />
+        <v-switch v-model="mActive" label="Active" color="primary" inset hide-details />
       </div>
-      <p v-if="mType === 'QRIS'" class="wp-hint">Gunakan QRIS statis milik usaha Anda yang sah. Sistem tidak membuat kode QRIS dan tidak menerima status pembayaran otomatis.</p>
+      <p v-if="mType === 'QRIS'" class="wp-hint">Use your business's own registered static QRIS. The system does not generate QRIS codes and does not receive payment status automatically.</p>
       <div class="wp-toolbar mt-3">
         <v-spacer />
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="formOpen = false">Batal</v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" :loading="saving" @click="saveMethod">Simpan</v-btn>
+        <v-btn variant="text" class="text-none" :disabled="saving" @click="formOpen = false">Discard</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" :loading="saving" @click="saveMethod">Save</v-btn>
       </div>
     </section>
 
@@ -141,17 +141,17 @@ async function saveMethod() {
       hide-pagination
       :clickable-rows="canManage"
       empty-icon="mdi-cash-multiple"
-      empty-title="Belum ada metode"
-      empty-description="Metode Tunai, Transfer Bank, dan QRIS dibuat otomatis saat halaman ini pertama dibuka."
+      empty-title="No methods yet"
+      empty-description="The default cash, bank transfer and QRIS methods are created automatically the first time this page is opened."
       class="mt-3"
       @row-click="startEdit"
     >
       <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
       <template #cell:type="{ item }">{{ METHOD_TYPE_LABELS[item.type as PosPaymentType] }}</template>
-      <template #cell:journalCode="{ item }"><span class="wp-muted">{{ item.type === 'CASH' ? 'Jurnal kas kasir' : item.journalCode ?? '—' }}</span></template>
-      <template #cell:isActive="{ item }"><span :class="item.isActive ? 'wp-ok' : 'wp-muted'">{{ item.isActive ? 'Ya' : 'Tidak' }}</span></template>
+      <template #cell:journalCode="{ item }"><span class="wp-muted">{{ item.type === 'CASH' ? 'Register cash journal' : item.journalCode ?? '—' }}</span></template>
+      <template #cell:isActive="{ item }"><span :class="item.isActive ? 'wp-ok' : 'wp-muted'">{{ item.isActive ? 'Yes' : 'No' }}</span></template>
     </DataTable>
-    <p v-if="!canManage" class="wp-hint mt-2">Hanya pengguna dengan izin pos.config.manage yang dapat mengubah konfigurasi.</p>
+    <p v-if="!canManage" class="wp-hint mt-2">Only users with the pos.config.manage permission can change the configuration.</p>
   </div>
 </template>
 

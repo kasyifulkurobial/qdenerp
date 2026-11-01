@@ -5,12 +5,12 @@ const MONEY = { maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false };
 
 export class AttributeValueDto {
   @IsString()
-  @MinLength(1, { message: 'Nama nilai atribut wajib diisi' })
+  @MinLength(1, { message: 'Attribute value name is required' })
   @MaxLength(60)
   name: string;
 
   @IsString()
-  @Matches(/^[A-Za-z0-9]{1,10}$/, { message: 'Kode nilai 1–10 huruf/angka (dipakai di SKU)' })
+  @Matches(/^[A-Za-z0-9]{1,10}$/, { message: 'Value code must be 1–10 letters or digits (used in the SKU)' })
   code: string;
 
   @IsOptional()
@@ -22,7 +22,7 @@ export class AttributeValueDto {
 
 export class AttributeDto {
   @IsString()
-  @MinLength(2, { message: 'Nama atribut minimal 2 karakter' })
+  @MinLength(2, { message: 'Attribute name must be at least 2 characters' })
   @MaxLength(60)
   name: string;
 
@@ -33,7 +33,7 @@ export class AttributeDto {
   sequence?: number;
 
   @IsArray()
-  @ArrayMinSize(1, { message: 'Isi minimal satu nilai atribut' })
+  @ArrayMinSize(1, { message: 'Add at least one attribute value' })
   @ArrayMaxSize(50)
   @ValidateNested({ each: true })
   @Type(() => AttributeValueDto)
@@ -42,12 +42,12 @@ export class AttributeDto {
 
 export class CreateTemplateDto {
   @IsString()
-  @MinLength(2, { message: 'Nama template minimal 2 karakter' })
+  @MinLength(2, { message: 'Template name must be at least 2 characters' })
   @MaxLength(200)
   name: string;
 
   @IsString()
-  @Matches(/^[A-Za-z0-9]{2,20}$/, { message: 'Prefiks SKU 2–20 huruf/angka' })
+  @Matches(/^[A-Za-z0-9]{2,20}$/, { message: 'SKU prefix must be 2–20 letters or digits' })
   skuPrefix: string;
 
   @IsIn(['GOODS', 'SERVICE'])
@@ -57,7 +57,7 @@ export class CreateTemplateDto {
   @IsUUID('all')
   categoryId?: string | null;
 
-  @IsUUID('all', { message: 'Satuan dasar wajib dipilih' })
+  @IsUUID('all', { message: 'Select a base unit of measure' })
   baseUomId: string;
 
   @Type(() => Number)
@@ -71,8 +71,8 @@ export class CreateTemplateDto {
   purchasePrice: number;
 
   @IsArray()
-  @ArrayMinSize(1, { message: 'Pilih minimal satu atribut varian' })
-  @ArrayMaxSize(3, { message: 'Maksimal tiga atribut varian per template' })
+  @ArrayMinSize(1, { message: 'Select at least one variant attribute' })
+  @ArrayMaxSize(3, { message: 'A template can have at most three variant attributes' })
   @IsUUID('all', { each: true })
   attributeIds: string[];
 }

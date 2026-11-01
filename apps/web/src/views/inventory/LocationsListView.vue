@@ -33,9 +33,9 @@ watch([warehouseId, search, scope], () => {
 }, { immediate: true });
 
 const options: FilterOption[] = [
-  { id: 'owned', label: 'Lokasi internal & transit' },
-  { id: 'virtual', label: 'Lokasi virtual' },
-  { id: 'all', label: 'Semua termasuk arsip' },
+  { id: 'owned', label: 'Internal and transit' },
+  { id: 'virtual', label: 'Virtual locations' },
+  { id: 'all', label: 'All, including archived' },
 ];
 
 const rows = computed(() => {
@@ -57,20 +57,20 @@ const rows = computed(() => {
 const pageRows = computed(() => rows.value.slice((page.value - 1) * limit.value, page.value * limit.value));
 
 const warehouseOptions = computed(() => [
-  { value: null, title: 'Semua gudang' },
+  { value: null, title: 'All warehouses' },
   ...(warehouses.data.value ?? []).map((w) => ({ value: w.id, title: `${w.code} — ${w.name}` })),
 ]);
 
 const columns: DataTableColumn[] = [
-  { key: 'code', label: 'Kode Lokasi' },
-  { key: 'name', label: 'Nama' },
-  { key: 'type', label: 'Tipe', width: '170px' },
-  { key: 'warehouseCode', label: 'Gudang', width: '120px' },
+  { key: 'code', label: 'Location code' },
+  { key: 'name', label: 'Name' },
+  { key: 'type', label: 'Type', width: '170px' },
+  { key: 'warehouseCode', label: 'Warehouse', width: '120px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 
 const canManage = computed(() => auth.hasPermission('inventory.warehouses.manage'));
-const openNew = () => nav.open('/inventory/locations/new', 'Lokasi Baru', 'mdi-plus-box-outline', 'location-new');
+const openNew = () => nav.open('/inventory/locations/new', 'New location', 'mdi-plus-box-outline', 'location-new');
 function openRow(l: StockLocationDto) {
   if (l.isSystem || !canManage.value) return;
   nav.open(`/inventory/locations/${l.id}/edit`, l.code, 'mdi-map-marker-outline', 'location-edit', l.id);
@@ -79,16 +79,16 @@ function openRow(l: StockLocationDto) {
 
 <template>
   <div class="inv-page pa-4 pa-md-6">
-    <PageHeader title="Lokasi Stok" subtitle="Stok perusahaan dihitung dari lokasi internal dan transit. Lokasi virtual hanya menjadi lawan mutasi.">
+    <PageHeader title="Locations" subtitle="Company stock is counted from internal and transit locations. Virtual locations are only the other side of a move.">
       <template #actions>
-        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openNew">Lokasi Baru</v-btn>
+        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openNew">New location</v-btn>
       </template>
     </PageHeader>
 
     <FilterToolbar v-model="scope" :options="options" class="mb-4">
       <template #append>
-        <v-select v-model="warehouseId" :items="warehouseOptions" density="compact" variant="outlined" hide-details class="wh-select" aria-label="Filter gudang" />
-        <SearchField v-model="search" placeholder="Cari kode atau nama lokasi…" />
+        <v-select v-model="warehouseId" :items="warehouseOptions" density="compact" variant="outlined" hide-details class="wh-select" aria-label="Filter by warehouse" />
+        <SearchField v-model="search" placeholder="Search location code or name…" />
       </template>
     </FilterToolbar>
 
@@ -103,8 +103,8 @@ function openRow(l: StockLocationDto) {
       :limit="limit"
       :clickable-rows="canManage"
       empty-icon="mdi-map-marker-radius-outline"
-      empty-title="Tidak ada lokasi"
-      empty-description="Lokasi stok utama dibuat otomatis bersama gudang. Tambahkan rak atau area sebagai sub-lokasi."
+      empty-title="No locations"
+      empty-description="The main stock location is created with each warehouse. Add shelves or areas as sub-locations."
       @update:page="page = $event"
       @update:limit="limit = $event"
       @row-click="openRow"
@@ -119,7 +119,7 @@ function openRow(l: StockLocationDto) {
         <span :class="{ muted: item.isSystem }">{{ LOCATION_TYPE_LABELS[item.type as keyof typeof LOCATION_TYPE_LABELS] }}</span>
       </template>
       <template #cell:warehouseCode="{ item }">{{ item.warehouseCode || '—' }}</template>
-      <template #cell:isActive="{ item }">{{ item.isActive ? 'Aktif' : 'Arsip' }}</template>
+      <template #cell:isActive="{ item }">{{ item.isActive ? 'Active' : 'Archived' }}</template>
     </DataTable>
   </div>
 </template>

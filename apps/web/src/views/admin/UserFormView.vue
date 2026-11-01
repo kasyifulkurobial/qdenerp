@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { apiClient } from '@/lib/api-client';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
+import { useTabBack } from '@/composables/useTabNavigation';
 import PageHeader from '@/components/common/PageHeader.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
@@ -23,6 +24,7 @@ interface RoleItem {
 
 const router = useRouter();
 const workspace = useWorkspaceStore();
+const tabBack = useTabBack();
 
 const companies = ref<CompanyItem[]>([]);
 const roles = ref<RoleItem[]>([]);
@@ -48,7 +50,7 @@ onMounted(async () => {
     roles.value = r;
     if (c.length > 0) companyIds.value = [c[0]!.id];
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat entitas dan peran.';
+    error.value = err instanceof Error ? err.message : 'Companies and roles could not be loaded.';
   } finally {
     loading.value = false;
     setTimeout(() => (isDirty.value = false));
@@ -65,13 +67,13 @@ function backToList(notice?: string) {
 async function save() {
   errors.value = {};
   error.value = null;
-  if (!email.value.trim()) errors.value.email = 'E-mail wajib diisi';
-  else if (!/^[^\s@]+@[^\s@]+$/.test(email.value.trim())) errors.value.email = 'Format e-mail tidak valid';
-  if (!fullName.value.trim()) errors.value.fullName = 'Nama lengkap wajib diisi';
-  if (!password.value) errors.value.password = 'Kata sandi sementara wajib diisi';
-  else if (password.value.length < 6) errors.value.password = 'Minimal 6 karakter';
-  if (companyIds.value.length === 0) errors.value.companies = 'Pilih setidaknya satu entitas';
-  if (roleCodes.value.length === 0) errors.value.roles = 'Pilih setidaknya satu peran';
+  if (!email.value.trim()) errors.value.email = 'Email is required';
+  else if (!/^[^\s@]+@[^\s@]+$/.test(email.value.trim())) errors.value.email = 'Invalid email format';
+  if (!fullName.value.trim()) errors.value.fullName = 'Full name is required';
+  if (!password.value) errors.value.password = 'Temporary password is required';
+  else if (password.value.length < 6) errors.value.password = 'At least 6 characters';
+  if (companyIds.value.length === 0) errors.value.companies = 'Select at least one company';
+  if (roleCodes.value.length === 0) errors.value.roles = 'Select at least one role';
   if (Object.keys(errors.value).length) return;
 
   saving.value = true;
@@ -84,9 +86,9 @@ async function save() {
       roleCodes: roleCodes.value,
     });
     isDirty.value = false;
-    backToList(`Pengguna ${fullName.value.trim()} berhasil didaftarkan.`);
+    backToList(`User ${fullName.value.trim()} was created.`);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menyimpan pengguna.';
+    error.value = err instanceof Error ? err.message : 'The user could not be saved.';
   } finally {
     saving.value = false;
   }
@@ -94,24 +96,24 @@ async function save() {
 
 function discard() {
   if (isDirty.value) discardOpen.value = true;
-  else backToList();
+  else tabBack(() => backToList());
 }
 
 function confirmDiscard() {
   if (leaveGuard.leave()) return;
   isDirty.value = false;
   discardOpen.value = false;
-  backToList();
+  tabBack(() => backToList());
 }
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Pengguna Baru" subtitle="Pengguna masuk dengan e-mail dan kata sandi sementara ini, lalu bekerja di entitas yang dipilih.">
+    <PageHeader title="New user" subtitle="The user signs in with this email and temporary password, then works in the selected companies.">
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="discard">Batal</v-btn>
+        <v-btn variant="text" class="text-none" :disabled="saving" @click="discard">Discard</v-btn>
         <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading" @click="save">
-          Simpan
+          Save
         </v-btn>
       </template>
     </PageHeader>
@@ -120,28 +122,28 @@ function confirmDiscard() {
     <form v-else class="form-card" novalidate @submit.prevent="save">
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
 
-      <h2 class="wp-section-title">Akun</h2>
+      <h2 class="wp-section-title">Account</h2>
       <div class="form-grid">
-        <v-text-field v-model="fullName" label="Nama lengkap *" density="comfortable" variant="outlined" autocomplete="off" :error-messages="errors.fullName" />
-        <v-text-field v-model="email" label="E-mail *" type="email" density="comfortable" variant="outlined" autocomplete="off" :error-messages="errors.email" />
+        <v-text-field v-model="fullName" label="Full name *" density="comfortable" variant="outlined" autocomplete="off" :error-messages="errors.fullName" />
+        <v-text-field v-model="email" label="Email *" type="email" density="comfortable" variant="outlined" autocomplete="off" :error-messages="errors.email" />
         <v-text-field
           v-model="password"
-          label="Kata sandi sementara *"
+          label="Temporary password *"
           type="password"
           density="comfortable"
           variant="outlined"
           autocomplete="new-password"
-          hint="Minimal 6 karakter. Sampaikan kepada pengguna secara langsung."
+          hint="At least 6 characters. Hand it to the user in person."
           persistent-hint
           :error-messages="errors.password"
         />
       </div>
 
       <div class="form-section">
-        <h2 class="wp-section-title">Akses</h2>
+        <h2 class="wp-section-title">Access</h2>
         <div class="form-grid">
           <fieldset class="choice-group">
-            <legend class="choice-legend">Entitas *</legend>
+            <legend class="choice-legend">Companies *</legend>
             <v-checkbox
               v-for="c in companies"
               :key="c.id"
@@ -152,12 +154,12 @@ function confirmDiscard() {
               density="compact"
               hide-details
             />
-            <p v-if="companies.length === 0" class="wp-hint">Belum ada entitas yang dapat dipilih.</p>
+            <p v-if="companies.length === 0" class="wp-hint">No companies available to select.</p>
             <p v-if="errors.companies" class="choice-error" role="alert">{{ errors.companies }}</p>
           </fieldset>
 
           <fieldset class="choice-group">
-            <legend class="choice-legend">Peran *</legend>
+            <legend class="choice-legend">Roles *</legend>
             <v-checkbox v-for="r in roles" :key="r.id" v-model="roleCodes" :value="r.code" color="primary" density="compact" hide-details>
               <template #label>
                 <span>
@@ -169,16 +171,16 @@ function confirmDiscard() {
             <p v-if="errors.roles" class="choice-error" role="alert">{{ errors.roles }}</p>
           </fieldset>
         </div>
-        <p class="wp-hint mt-2">Peran yang dipilih berlaku di setiap entitas yang dipilih.</p>
+        <p class="wp-hint mt-2">The selected roles apply in every selected company.</p>
       </div>
     </form>
 
     <ConfirmDialog
       v-model="discardOpen"
-      title="Buang perubahan?"
-      message="Data pengguna baru belum disimpan."
-      confirm-text="Buang perubahan"
-      cancel-text="Tetap di sini"
+      title="Discard changes?"
+      message="The new user is not saved."
+      confirm-text="Discard changes"
+      cancel-text="Stay here"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"
@@ -192,7 +194,7 @@ function confirmDiscard() {
   border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-lg);
   padding: 20px;
-  max-width: 880px;
+  width: 100%;
 }
 
 .form-grid {

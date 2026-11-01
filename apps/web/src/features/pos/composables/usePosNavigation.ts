@@ -13,11 +13,11 @@ export function usePosNavigation() {
 
   return {
     open,
-    openOrder: (o: { id: string; orderNumber: string | null }) => open(`/pos/orders/${o.id}`, o.orderNumber ?? 'Transaksi tertunda', 'mdi-receipt-text-outline', 'order', o.id),
-    openRefund: (o: { id: string; orderNumber: string | null }) => open(`/pos/orders/${o.id}/refund`, `Retur ${o.orderNumber ?? ''}`, 'mdi-undo-variant', 'order-refund', o.id),
+    openOrder: (o: { id: string; orderNumber: string | null }) => open(`/pos/orders/${o.id}`, o.orderNumber ?? 'Pending order', 'mdi-receipt-text-outline', 'order', o.id),
+    openRefund: (o: { id: string; orderNumber: string | null }) => open(`/pos/orders/${o.id}/refund`, `Refund ${o.orderNumber ?? ''}`, 'mdi-undo-variant', 'order-refund', o.id),
     openSession: (s: { id: string; sessionNumber: string }) => open(`/pos/sessions/${s.id}`, s.sessionNumber, 'mdi-account-clock-outline', 'session', s.id),
     openRegisterForm: (r?: { id: string; name: string }) =>
-      r ? open(`/pos/registers/${r.id}/edit`, `Edit ${r.name}`, 'mdi-pencil-outline', 'register-edit', r.id) : open('/pos/registers/new', 'Kasir Baru', 'mdi-plus-box-outline', 'register-new'),
+      r ? open(`/pos/registers/${r.id}/edit`, `Edit ${r.name}`, 'mdi-pencil-outline', 'register-edit', r.id) : open('/pos/registers/new', 'New register', 'mdi-plus-box-outline', 'register-new'),
     /** The register screen runs in the focus layout, outside the workspace tabs. */
     enterRegister: (registerId: string) => router.push(`/pos/register/${registerId}`),
   };

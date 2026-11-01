@@ -229,7 +229,7 @@ test('Nusa ERP Core — Contacts Management E2E Suite', async (t) => {
 
     assert.equal(res.status, 400, 'Circular parent relationship must be rejected with 400 Bad Request');
     const body = await res.json();
-    assert.ok(body.message.includes('melingkar') || body.message.includes('induk'));
+    assert.ok(body.message.includes('Circular') || body.message.includes('parent'));
   });
 
   await t.test('11. Validation error: Missing name returns 400', async () => {

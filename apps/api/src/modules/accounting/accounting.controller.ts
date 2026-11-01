@@ -26,6 +26,7 @@ import { EntriesService } from './entries.service';
 import { ReportsService } from './reports.service';
 import { BankService } from './bank.service';
 import { MatchingService } from './matching.service';
+import { InvoicingReportsService } from '../invoicing/invoicing-reports.service';
 import {
   ApproveMatchDto,
   CreateAccountDto,
@@ -33,6 +34,7 @@ import {
   CreateMatchDto,
   CreatePeriodDto,
   CreateStatementLinesDto,
+  ImportBankCsvDto,
   QueryAccountsDto,
   QueryAsOfDto,
   QueryEntriesDto,
@@ -56,18 +58,18 @@ export class AccountingActiveGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const user = context.switchToHttp().getRequest().user as AuthenticatedRequestUser | undefined;
-    if (!user) throw new ForbiddenException('Akses ditolak: Autentikasi diperlukan');
+    if (!user) throw new ForbiddenException('Access denied: authentication required');
     const inst = await this.prisma.moduleInstallation.findUnique({
       where: { tenantId_moduleId: { tenantId: user.tenantId, moduleId: ACCOUNTING_MODULE_ID } },
       select: { status: true },
     });
-    if (inst?.status !== 'INSTALLED') throw new ForbiddenException('Modul Accounting belum dipasang atau sedang dinonaktifkan pada tenant ini.');
+    if (inst?.status !== 'INSTALLED') throw new ForbiddenException('The Accounting module is not installed or is disabled for this tenant.');
     return true;
   }
 }
 
 function actor(user: AuthenticatedRequestUser): AccountingActor {
-  if (!user?.activeCompanyId) throw new BadRequestException('Konteks perusahaan aktif tidak ditemukan dalam sesi login Anda.');
+  if (!user?.activeCompanyId) throw new BadRequestException('No active company was found in your session.');
   return { tenantId: user.tenantId, companyId: user.activeCompanyId, userId: user.id ?? null };
 }
 
@@ -82,6 +84,7 @@ export class AccountingController {
     private readonly reports: ReportsService,
     private readonly bank: BankService,
     private readonly matching: MatchingService,
+    private readonly invoicingReports: InvoicingReportsService,
   ) {}
 
   // -------------------------------------------------------------
@@ -117,6 +120,33 @@ export class AccountingController {
   @RequirePermissions('accounting.reports.read')
   balanceSheet(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryAsOfDto) {
     return this.reports.balanceSheet(actor(user), q.asOf);
+  }
+
+  @Get('reports/aged-balances')
+  @RequirePermissions('accounting.reports.read')
+  agedBalances(
+    @CurrentUser() user: AuthenticatedRequestUser,
+    @Query('side') side?: string,
+    @Query('asOf') asOf?: string,
+  ) {
+    return this.invoicingReports.agedBalances(actor(user), side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER', asOf);
+  }
+
+  @Get('reports/partner-ledger')
+  @RequirePermissions('accounting.reports.read')
+  partnerLedger(
+    @CurrentUser() user: AuthenticatedRequestUser,
+    @Query('side') side?: string,
+    @Query('partnerId') partnerId?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    return this.invoicingReports.partnerLedger(actor(user), {
+      side: side === 'CUSTOMER' || side === 'VENDOR' ? side : 'ALL',
+      partnerId,
+      dateFrom,
+      dateTo,
+    });
   }
 
   // -------------------------------------------------------------
@@ -253,6 +283,12 @@ export class AccountingController {
   @RequirePermissions('accounting.reconcile')
   createStatementLines(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateStatementLinesDto) {
     return this.bank.create(actor(user), dto);
+  }
+
+  @Post('bank/import-csv')
+  @RequirePermissions('accounting.reconcile')
+  importBankCsv(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: ImportBankCsvDto) {
+    return this.bank.importCsv(actor(user), dto);
   }
 
   @Get('bank/statement-lines/:id')

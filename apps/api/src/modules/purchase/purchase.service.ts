@@ -7,6 +7,10 @@ import {
 import { PrismaService } from '../../core/prisma/prisma.service.js';
 import { PurchaseRepository } from './purchase.repository.js';
 import { PdfService } from '../../common/pdf/pdf.service.js';
+import { CompanyProfileService } from '../../core/companies/company-profile.service.js';
+import { TaxesService } from '../../core/taxes/taxes.service';
+import { documentTotals, taxFieldsOf, taxRuleOfLine, taxedLine, taxedLineAmounts, withholdingRuleOfLine } from '../../core/taxes/tax-amounts';
+import { taxRowsFor } from '../../common/pdf/pdf.service.js';
 import { DomainEventsService } from '../../core/events/domain-events.service.js';
 import { Prisma, PurchaseOrderStatus } from '@prisma/client';
 import type {
@@ -29,6 +33,8 @@ export class PurchaseService {
     private readonly purchaseRepository: PurchaseRepository,
     private readonly pdfService: PdfService,
     private readonly domainEvents: DomainEventsService,
+    private readonly companyProfile: CompanyProfileService,
+    private readonly taxes: TaxesService,
   ) {}
 
   // -------------------------------------------------------------
@@ -42,7 +48,7 @@ export class PurchaseService {
     payload: CreatePurchaseOrderPayload,
   ): Promise<PurchaseOrderDetailDto> {
     if (!payload.lines || payload.lines.length === 0) {
-      throw new BadRequestException('Pesanan pembelian harus memiliki minimal 1 baris produk');
+      throw new BadRequestException('A purchase order needs at least one line');
     }
 
     // 1. Validate Vendor
@@ -62,7 +68,7 @@ export class PurchaseService {
     });
 
     if (!vendor) {
-      throw new NotFoundException('Vendor tidak ditemukan atau tidak aktif');
+      throw new NotFoundException('Vendor not found or inactive');
     }
 
     const primaryAddress = vendor.addresses[0];
@@ -79,12 +85,7 @@ export class PurchaseService {
       payload.lines,
     );
 
-    const subtotal = validatedLines.reduce((acc, l) => acc.add(l.subtotal), new Prisma.Decimal(0));
-    const discountTotal = validatedLines.reduce(
-      (acc, l) => acc.add(l.discountAmount),
-      new Prisma.Decimal(0),
-    );
-    const totalAmount = subtotal.sub(discountTotal);
+    const { subtotal, discountTotal, taxTotal, withholdingTaxTotal, totalAmount } = documentTotals(validatedLines);
 
     // 3. Execute Transaction
     const createdId = await this.prisma.$transaction(async (tx) => {
@@ -115,6 +116,8 @@ export class PurchaseService {
           vendorEmailSnapshot: vendor.email || null,
           subtotal,
           discountTotal,
+          taxTotal,
+          withholdingTaxTotal,
           totalAmount,
           notes: payload.notes?.trim() || null,
           termsAndConditions: payload.termsAndConditions?.trim() || null,
@@ -138,6 +141,7 @@ export class PurchaseService {
           discountAmount: l.discountAmount,
           totalAmount: l.totalAmount,
           leadTimeDays: l.leadTimeDays,
+          ...taxFieldsOf(l),
         })),
         tx,
       );
@@ -146,7 +150,7 @@ export class PurchaseService {
     });
 
     const result = await this.purchaseRepository.findById(tenantId, companyId, createdId);
-    if (!result) throw new NotFoundException('Gagal memuat pesanan setelah dibuat');
+    if (!result) throw new NotFoundException('The order could not be loaded after it was created');
     return result;
   }
 
@@ -159,12 +163,12 @@ export class PurchaseService {
   ): Promise<PurchaseOrderDetailDto> {
     const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
     if (!existing) {
-      throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+      throw new NotFoundException('Purchase order not found');
     }
 
     if (existing.status !== 'DRAFT' && existing.status !== 'RFQ_SENT') {
       throw new BadRequestException(
-        `Pesanan dengan status "${existing.status}" tidak dapat diubah lagi`,
+        `An order with status "${existing.status}" can no longer be edited`,
       );
     }
 
@@ -181,7 +185,7 @@ export class PurchaseService {
         where: { id: payload.vendorId, tenantId, companyId, isActive: true },
         include: { addresses: { where: { isPrimary: true }, take: 1 } },
       });
-      if (!vendor) throw new NotFoundException('Vendor baru tidak ditemukan');
+      if (!vendor) throw new NotFoundException('The new vendor was not found');
 
       const primaryAddress = vendor.addresses[0];
       vendorSnapshots = {
@@ -201,6 +205,8 @@ export class PurchaseService {
     let subtotal = new Prisma.Decimal(Number(existing.subtotal));
     let discountTotal = new Prisma.Decimal(Number(existing.discountTotal));
     let totalAmount = new Prisma.Decimal(Number(existing.totalAmount));
+    let taxTotal = new Prisma.Decimal(Number(existing.taxTotal));
+    let withholdingTaxTotal = new Prisma.Decimal(Number(existing.withholdingTaxTotal ?? 0));
 
     if (payload.lines && payload.lines.length > 0) {
       const validatedLines = await this.validateAndCalculateLines(
@@ -209,12 +215,7 @@ export class PurchaseService {
         payload.lines,
       );
 
-      subtotal = validatedLines.reduce((acc, l) => acc.add(l.subtotal), new Prisma.Decimal(0));
-      discountTotal = validatedLines.reduce(
-        (acc, l) => acc.add(l.discountAmount),
-        new Prisma.Decimal(0),
-      );
-      totalAmount = subtotal.sub(discountTotal);
+      ({ subtotal, discountTotal, taxTotal, withholdingTaxTotal, totalAmount } = documentTotals(validatedLines));
 
       lineCreates = validatedLines.map((l, idx) => ({
         tenantId,
@@ -233,6 +234,7 @@ export class PurchaseService {
         discountAmount: l.discountAmount,
         totalAmount: l.totalAmount,
         leadTimeDays: l.leadTimeDays,
+        ...taxFieldsOf(l),
       }));
     }
 
@@ -260,6 +262,8 @@ export class PurchaseService {
             : undefined,
         subtotal,
         discountTotal,
+        taxTotal,
+        withholdingTaxTotal,
         totalAmount,
         updatedById: userId,
       },
@@ -267,7 +271,7 @@ export class PurchaseService {
     );
 
     const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
-    if (!updated) throw new NotFoundException('Gagal memuat pesanan setelah diubah');
+    if (!updated) throw new NotFoundException('The order could not be loaded after it was updated');
     return updated;
   }
 
@@ -278,10 +282,10 @@ export class PurchaseService {
     id: string,
   ): Promise<PurchaseOrderDetailDto> {
     const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
-    if (!existing) throw new NotFoundException('Dokumen RFQ tidak ditemukan');
+    if (!existing) throw new NotFoundException('RFQ not found');
 
     if (existing.status !== 'DRAFT') {
-      throw new BadRequestException('Hanya RFQ berstatus DRAFT yang dapat ditandai Terkirim');
+      throw new BadRequestException('Only a draft RFQ can be marked as sent');
     }
 
     await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'RFQ_SENT', {
@@ -299,16 +303,16 @@ export class PurchaseService {
     id: string,
   ): Promise<PurchaseOrderDetailDto> {
     const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
-    if (!existing) throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+    if (!existing) throw new NotFoundException('Purchase order not found');
 
     if (existing.status !== 'DRAFT' && existing.status !== 'RFQ_SENT') {
       throw new BadRequestException(
-        `Pesanan dengan status "${existing.status}" tidak dapat dikonfirmasi`,
+        `An order with status "${existing.status}" cannot be confirmed`,
       );
     }
 
     if (!existing.lines || existing.lines.length === 0) {
-      throw new BadRequestException('Pesanan harus memiliki minimal 1 baris item untuk dikonfirmasi');
+      throw new BadRequestException('An order needs at least one line to be confirmed');
     }
 
     // Atomic confirmation
@@ -331,14 +335,14 @@ export class PurchaseService {
     reason: string,
   ): Promise<PurchaseOrderDetailDto> {
     const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
-    if (!existing) throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+    if (!existing) throw new NotFoundException('Purchase order not found');
 
     if (existing.status === 'CANCELLED') {
-      throw new BadRequestException('Dokumen sudah berstatus DIBATALKAN');
+      throw new BadRequestException('The document is already cancelled');
     }
 
     if (!reason || reason.trim().length < 3) {
-      throw new BadRequestException('Alasan pembatalan wajib diisi minimal 3 karakter');
+      throw new BadRequestException('The cancellation reason must be at least 3 characters');
     }
 
     await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'CANCELLED', {
@@ -359,7 +363,7 @@ export class PurchaseService {
     id: string,
   ): Promise<PurchaseOrderDetailDto> {
     const order = await this.purchaseRepository.findById(tenantId, companyId, id);
-    if (!order) throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+    if (!order) throw new NotFoundException('Purchase order not found');
     return order;
   }
 
@@ -412,9 +416,9 @@ export class PurchaseService {
       }),
     ]);
 
-    if (!vendor) throw new NotFoundException('Vendor tidak ditemukan');
-    if (!product) throw new NotFoundException('Produk tidak ditemukan');
-    if (!uom) throw new NotFoundException('Satuan ukuran tidak valid');
+    if (!vendor) throw new NotFoundException('Vendor not found');
+    if (!product) throw new NotFoundException('Product not found');
+    if (!uom) throw new NotFoundException('Invalid unit of measure');
 
     return this.purchaseRepository.createVendorPrice(tenantId, companyId, {
       vendorId: payload.vendorId,
@@ -439,7 +443,7 @@ export class PurchaseService {
     const existing = await this.prisma.vendorProductPrice.findFirst({
       where: { id, tenantId, companyId },
     });
-    if (!existing) throw new NotFoundException('Data harga acuan vendor tidak ditemukan');
+    if (!existing) throw new NotFoundException('Vendor price not found');
 
     return this.purchaseRepository.updateVendorPrice(tenantId, companyId, id, {
       minQuantity: payload.minQuantity !== undefined ? new Prisma.Decimal(payload.minQuantity) : undefined,
@@ -457,7 +461,7 @@ export class PurchaseService {
     const existing = await this.prisma.vendorProductPrice.findFirst({
       where: { id, tenantId, companyId },
     });
-    if (!existing) throw new NotFoundException('Data harga acuan vendor tidak ditemukan');
+    if (!existing) throw new NotFoundException('Vendor price not found');
     return this.purchaseRepository.deleteVendorPrice(tenantId, companyId, id);
   }
 
@@ -488,10 +492,10 @@ export class PurchaseService {
     payload: { sourceRfqId: string; targetVendorId: string; notes?: string },
   ): Promise<PurchaseOrderDetailDto> {
     const source = await this.purchaseRepository.findById(tenantId, companyId, payload.sourceRfqId);
-    if (!source) throw new NotFoundException('Dokumen RFQ asal tidak ditemukan');
+    if (!source) throw new NotFoundException('The source RFQ was not found');
 
     if (source.vendorId === payload.targetVendorId) {
-      throw new BadRequestException('Vendor alternatif tidak boleh sama dengan vendor asal');
+      throw new BadRequestException('The alternative vendor must differ from the original vendor');
     }
 
     // Determine or generate shared alternativeGroupId
@@ -510,7 +514,7 @@ export class PurchaseService {
       where: { id: payload.targetVendorId, tenantId, companyId, isActive: true },
       include: { addresses: { where: { isPrimary: true }, take: 1 } },
     });
-    if (!vendor) throw new NotFoundException('Vendor alternatif tidak ditemukan');
+    if (!vendor) throw new NotFoundException('The alternative vendor was not found');
 
     const primaryAddress = vendor.addresses[0];
     const vendorAddressSnapshot = primaryAddress
@@ -542,11 +546,32 @@ export class PurchaseService {
         const qtyDecimal = new Prisma.Decimal(Number(l.quantity));
         const priceDecimal = new Prisma.Decimal(unitPrice);
         const discPercentDecimal = new Prisma.Decimal(Number(l.discountPercent) || 0);
-        const subtotal = qtyDecimal.mul(priceDecimal);
-        const discountAmount = subtotal.mul(discPercentDecimal).div(100);
-        const totalAmount = subtotal.sub(discountAmount);
+        const tax = {
+          taxCodeId: l.taxCodeId,
+          taxNameSnapshot: l.taxName,
+          taxRate: new Prisma.Decimal(l.taxRate),
+          taxDppNumerator: l.taxDppNumerator,
+          taxDppDenominator: l.taxDppDenominator,
+          taxPriceIncluded: l.taxPriceIncluded,
+          withholdingTaxCodeId: l.withholdingTaxCodeId,
+          withholdingTaxNameSnapshot: l.withholdingTaxName,
+          withholdingTaxType: l.withholdingTaxType,
+          withholdingTaxObjectCode: l.withholdingTaxObjectCode,
+          withholdingTaxRate: new Prisma.Decimal(l.withholdingTaxRate ?? 0),
+        };
+        const { subtotal, discountAmount, totalAmount, taxBase, taxAmount, withholdingTaxAmount } = taxedLineAmounts(
+          qtyDecimal,
+          priceDecimal,
+          discPercentDecimal,
+          taxRuleOfLine(tax),
+          withholdingRuleOfLine(tax),
+        );
 
         return {
+          ...tax,
+          taxBase,
+          taxAmount,
+          withholdingTaxAmount,
           productId: l.productId,
           productNameSnapshot: l.productNameSnapshot,
           productSkuSnapshot: l.productSkuSnapshot,
@@ -564,12 +589,7 @@ export class PurchaseService {
       }),
     );
 
-    const subtotal = linesToClone.reduce((acc, l) => acc.add(l.subtotal), new Prisma.Decimal(0));
-    const discountTotal = linesToClone.reduce(
-      (acc, l) => acc.add(l.discountAmount),
-      new Prisma.Decimal(0),
-    );
-    const totalAmount = subtotal.sub(discountTotal);
+    const { subtotal, discountTotal, taxTotal, withholdingTaxTotal, totalAmount } = documentTotals(linesToClone);
 
     // Create alternative draft RFQ
     const createdId = await this.prisma.$transaction(async (tx) => {
@@ -600,6 +620,8 @@ export class PurchaseService {
           vendorEmailSnapshot: vendor.email || null,
           subtotal,
           discountTotal,
+          taxTotal,
+          withholdingTaxTotal,
           totalAmount,
           notes: payload.notes?.trim() || `Alternatif penawaran untuk ${source.documentNumber}`,
           termsAndConditions: source.termsAndConditions,
@@ -623,6 +645,7 @@ export class PurchaseService {
           discountAmount: l.discountAmount,
           totalAmount: l.totalAmount,
           leadTimeDays: l.leadTimeDays,
+          ...taxFieldsOf(l),
         })),
         tx,
       );
@@ -631,7 +654,7 @@ export class PurchaseService {
     });
 
     const result = await this.purchaseRepository.findById(tenantId, companyId, createdId);
-    if (!result) throw new NotFoundException('Gagal memuat pesanan setelah dibuat');
+    if (!result) throw new NotFoundException('The order could not be loaded after it was created');
     return result;
   }
 
@@ -654,12 +677,9 @@ export class PurchaseService {
     type: 'rfq' | 'po',
   ): Promise<Buffer> {
     const order = await this.purchaseRepository.findById(tenantId, companyId, id);
-    if (!order) throw new NotFoundException('Dokumen pesanan pembelian tidak ditemukan');
+    if (!order) throw new NotFoundException('Purchase order not found');
 
-    const company = await this.prisma.company.findFirst({
-      where: { id: companyId, tenantId },
-    });
-    if (!company) throw new NotFoundException('Entitas perusahaan tidak ditemukan');
+    const company = await this.companyProfile.documentHeader(tenantId, companyId);
 
     const isRfq = type === 'rfq' || order.status === 'DRAFT' || order.status === 'RFQ_SENT';
 
@@ -685,9 +705,11 @@ export class PurchaseService {
       company: {
         name: company.name,
         code: company.code,
-        address: 'Jl. Jenderal Sudirman Kav. 52-53, Jakarta Selatan',
-        phone: '+62 21 555-0100',
-        email: 'procurement@nusa.co.id',
+        address: company.address,
+        phone: company.phone,
+        email: company.email,
+        npwp: company.npwp,
+        logo: company.logo,
       },
       partner: {
         label: 'Vendor / Pemasok',
@@ -710,6 +732,7 @@ export class PurchaseService {
         discountPercent: Number(l.discountPercent),
         totalAmount: Number(l.totalAmount),
       })),
+      taxRows: taxRowsFor(order.lines, order.untaxedTotal),
       subtotal: Number(order.subtotal),
       discountTotal: Number(order.discountTotal),
       totalAmount: Number(order.totalAmount),
@@ -733,8 +756,26 @@ export class PurchaseService {
       unitPrice: number;
       discountPercent?: number;
       leadTimeDays?: number;
+      taxCodeId?: string | null;
+      withholdingTaxCodeId?: string | null;
     }>,
   ) {
+    const [taxCodes, withholdingCodes] = await Promise.all([
+      this.taxes.resolveForLines(
+        this.prisma,
+        tenantId,
+        companyId,
+        lines.map((l) => l.taxCodeId).filter((v): v is string => Boolean(v)),
+        'PURCHASE',
+      ),
+      this.taxes.resolveWithholdingForLines(
+        this.prisma,
+        tenantId,
+        companyId,
+        lines.map((l) => l.withholdingTaxCodeId).filter((v): v is string => Boolean(v)),
+        'PURCHASE',
+      ),
+    ]);
     const productIds = lines.map((l) => l.productId).filter(Boolean) as string[];
     const uomIds = lines.map((l) => l.uomId);
 
@@ -760,10 +801,10 @@ export class PurchaseService {
       if (l.productId) {
         const prod = productMap.get(l.productId);
         if (!prod) {
-          throw new NotFoundException(`Produk dengan ID "${l.productId}" tidak ditemukan atau tidak aktif`);
+          throw new NotFoundException(`Product with ID "${l.productId}" not found or inactive`);
         }
         if (!prod.canBePurchased) {
-          throw new BadRequestException(`Produk "${prod.name}" tidak dapat dibeli (canBePurchased = false)`);
+          throw new BadRequestException(`Product "${prod.name}" cannot be purchased (canBePurchased = false)`);
         }
 
         productName = prod.name;
@@ -772,7 +813,7 @@ export class PurchaseService {
 
       const uom = uomMap.get(l.uomId);
       if (!uom) {
-        throw new NotFoundException(`Satuan ukuran (UoM) dengan ID "${l.uomId}" tidak valid`);
+        throw new NotFoundException(`Unit of measure with ID "${l.uomId}" is invalid`);
       }
 
       // If product has a baseUom, ensure line UoM belongs to the same category
@@ -780,7 +821,7 @@ export class PurchaseService {
         const prod = productMap.get(l.productId);
         if (prod && prod.baseUom && prod.baseUom.categoryId !== uom.categoryId) {
           throw new BadRequestException(
-            `Satuan "${uom.name}" tidak sesuai dengan kategori satuan produk "${prod.name}"`,
+            `Unit "${uom.name}" does not match the unit category of product "${prod.name}"`,
           );
         }
       }
@@ -789,11 +830,17 @@ export class PurchaseService {
       const priceDecimal = new Prisma.Decimal(l.unitPrice);
       const discPercentDecimal = new Prisma.Decimal(l.discountPercent || 0);
 
-      const subtotal = qtyDecimal.mul(priceDecimal);
-      const discountAmount = subtotal.mul(discPercentDecimal).div(100);
-      const totalAmount = subtotal.sub(discountAmount);
+      // Amounts, PPN, and PPh withholding from the shared calculator (2-decimal lines, whole-Rupiah tax)
+      const amounts = taxedLine(
+        qtyDecimal,
+        priceDecimal,
+        discPercentDecimal,
+        l.taxCodeId ? taxCodes.get(l.taxCodeId)! : null,
+        l.withholdingTaxCodeId ? withholdingCodes.get(l.withholdingTaxCodeId)! : null,
+      );
 
       return {
+        ...amounts,
         productId: l.productId || null,
         productNameSnapshot: productName,
         productSkuSnapshot: productSku,
@@ -803,9 +850,6 @@ export class PurchaseService {
         uomNameSnapshot: uom.name,
         unitPrice: priceDecimal,
         discountPercent: discPercentDecimal,
-        subtotal,
-        discountAmount,
-        totalAmount,
         leadTimeDays: l.leadTimeDays || 1,
       };
     });

@@ -18,21 +18,21 @@ const emit = defineEmits<{
 }>();
 
 const viewConfig: Record<ViewMode, { label: string; icon: string }> = {
-  list: { label: 'Tabel', icon: 'mdi-format-list-bulleted' },
+  list: { label: 'List', icon: 'mdi-format-list-bulleted' },
   kanban: { label: 'Kanban', icon: 'mdi-view-column-outline' },
-  grid: { label: 'Kartu', icon: 'mdi-view-grid-outline' },
+  grid: { label: 'Cards', icon: 'mdi-view-grid-outline' },
 };
 </script>
 
 <template>
-  <div class="view-switcher-group d-inline-flex align-center p-1 rounded-lg">
+  <div class="view-switcher-group">
     <button
       v-for="mode in availableViews"
       :key="mode"
       type="button"
-      class="view-btn d-flex align-center ga-1 px-3 py-1 text-caption font-weight-medium"
+      class="view-btn"
       :class="{ 'is-active': modelValue === mode }"
-      :title="`Tampilan ${viewConfig[mode]?.label || mode}`"
+      :title="`${viewConfig[mode]?.label || mode} view`"
       @click="emit('update:modelValue', mode)"
     >
       <v-icon :icon="viewConfig[mode]?.icon" size="16" />
@@ -43,19 +43,42 @@ const viewConfig: Record<ViewMode, { label: string; icon: string }> = {
 
 <style scoped>
 .view-switcher-group {
-  background-color: var(--erp-hover);
+  display: inline-flex;
+  align-items: stretch;
+  background-color: var(--erp-surface);
   border: 1px solid var(--erp-border);
-  gap: 2px;
+  border-radius: var(--erp-radius-md, 8px);
+  height: 40px;
+  padding: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .view-btn {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 14px;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-right: 1px solid var(--erp-divider);
+  border-radius: 0;
   color: var(--erp-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   transition: all 0.15s ease-in-out;
   outline: none;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.view-btn:last-child {
+  border-right: none;
 }
 
 .view-btn:hover:not(.is-active) {
@@ -64,14 +87,13 @@ const viewConfig: Record<ViewMode, { label: string; icon: string }> = {
 }
 
 .view-btn.is-active {
-  background-color: var(--erp-surface);
+  background-color: var(--erp-primary-soft);
   color: var(--erp-text-primary);
-  font-weight: 700;
-  box-shadow: inset 0 0 0 1px var(--erp-border);
+  font-weight: 600;
 }
 
 .view-btn:focus-visible {
   outline: 2px solid var(--erp-focus-ring);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 </style>

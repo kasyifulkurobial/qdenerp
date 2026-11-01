@@ -29,28 +29,28 @@ const list = useRequest(() =>
   }),
 );
 watch(filter, () => (page.value = 1));
-watch([filter, page, limit], () => list.run(), { immediate: true });
+watch([filter, page, limit, sessionId], () => list.run(), { immediate: true });
 
 const filters: FilterOption[] = [
-  { id: 'all', label: 'Semua' },
-  { id: 'PENDING', label: 'Belum dikonfirmasi' },
-  { id: 'CASH', label: 'Tunai' },
-  { id: 'BANK_TRANSFER', label: 'Transfer' },
+  { id: 'all', label: 'All' },
+  { id: 'PENDING', label: 'Not confirmed' },
+  { id: 'CASH', label: 'Cash' },
+  { id: 'BANK_TRANSFER', label: 'Bank transfer' },
   { id: 'QRIS', label: 'QRIS' },
 ];
 const columns: DataTableColumn[] = [
-  { key: 'createdAt', label: 'Waktu (WIB)', width: '170px' },
-  { key: 'orderNumber', label: 'Transaksi', width: '170px' },
-  { key: 'methodName', label: 'Metode' },
-  { key: 'reference', label: 'Referensi', width: '170px' },
-  { key: 'amount', label: 'Nominal', width: '150px' },
-  { key: 'verificationStatus', label: 'Konfirmasi', width: '220px' },
+  { key: 'createdAt', label: 'Time (WIB)', width: '170px' },
+  { key: 'orderNumber', label: 'Order', width: '170px' },
+  { key: 'methodName', label: 'Method' },
+  { key: 'reference', label: 'Reference', width: '170px' },
+  { key: 'amount', label: 'Amount', width: '150px' },
+  { key: 'verificationStatus', label: 'Confirmation', width: '220px' },
 ];
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Pembayaran POS" subtitle="Nominal yang diterima per transaksi (tunai setelah kembalian). Transfer dan QRIS dikonfirmasi manual oleh kasir, bukan oleh bank." />
+    <PageHeader title="POS Payments" subtitle="Amounts received per order (cash net of change). Bank transfers and QRIS are confirmed manually by the cashier, not by the bank." />
     <FilterToolbar v-model="filter" :options="filters" class="mb-4" />
     <v-alert v-if="list.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ list.error.value }}</v-alert>
     <DataTable
@@ -61,14 +61,14 @@ const columns: DataTableColumn[] = [
       :page="page"
       :limit="limit"
       empty-icon="mdi-cash-multiple"
-      empty-title="Belum ada pembayaran"
-      empty-description="Pembayaran tercatat saat kasir menyelesaikan transaksi."
+      empty-title="No payments yet"
+      empty-description="Payments are recorded when a cashier completes an order."
       @update:page="page = $event"
       @update:limit="limit = $event"
       @row-click="(p: PosPaymentDto) => nav.openOrder({ id: p.orderId, orderNumber: p.orderNumber })"
     >
       <template #cell:createdAt="{ item }">{{ formatDateTime(item.createdAt) }}</template>
-      <template #cell:orderNumber="{ item }"><span class="wp-code">{{ item.orderNumber ?? 'Belum selesai' }}</span></template>
+      <template #cell:orderNumber="{ item }"><span class="wp-code">{{ item.orderNumber ?? 'Not completed' }}</span></template>
       <template #cell:methodName="{ item }">{{ item.methodName }} <span class="wp-muted">· {{ METHOD_TYPE_LABELS[item.methodType as PosPaymentType] }}</span></template>
       <template #cell:reference="{ item }"><span class="wp-muted">{{ item.reference ?? '—' }}</span></template>
       <template #cell:amount="{ item }"><span class="wp-num">{{ formatIdr(item.amount) }}</span></template>

@@ -50,7 +50,7 @@ export function useOrderInvoiceButtons(kind: 'sales' | 'purchase', orderId: Ref<
       {
         id: `${kind}-invoices-${orderId.value}`,
         icon: kind === 'sales' ? 'mdi-receipt-text-outline' : 'mdi-file-document-arrow-right-outline',
-        label: kind === 'sales' ? 'Faktur' : 'Tagihan Vendor',
+        label: kind === 'sales' ? 'Invoices' : 'Vendor Bills',
         count: s ? live(s.invoices).length : null,
         loading: loading.value,
         module: 'invoicing',
@@ -58,7 +58,7 @@ export function useOrderInvoiceButtons(kind: 'sales' | 'purchase', orderId: Ref<
         onClick: () => {
           const docs = s ? live(s.invoices) : [];
           if (docs.length === 1) nav.openInvoice(docs[0]!);
-          else openList('', kind === 'sales' ? 'Faktur pesanan' : 'Tagihan pesanan');
+          else openList('', kind === 'sales' ? 'Invoices' : 'Vendor Bills');
         },
       },
     ];
@@ -66,12 +66,16 @@ export function useOrderInvoiceButtons(kind: 'sales' | 'purchase', orderId: Ref<
       items.push({
         id: `sales-dp-${orderId.value}`,
         icon: 'mdi-cash-fast',
-        label: s && Number(s.downPaymentUndeducted) > 0 ? `Uang Muka (${formatIdr(s.downPaymentUndeducted)} belum dipotong)` : 'Uang Muka',
+        label: s && Number(s.downPaymentUndeducted) > 0 ? `Down Payments (${formatIdr(s.downPaymentUndeducted)} not deducted)` : 'Down Payments',
         count: s ? live(s.downPayments).length : null,
         loading: loading.value,
         module: 'invoicing',
         permission: 'invoicing.read',
-        onClick: () => openList('&downPayment=true', 'Uang muka pesanan'),
+        onClick: () => {
+          const docs = s ? live(s.downPayments) : [];
+          if (docs.length === 1) nav.openInvoice(docs[0]!);
+          else openList('&downPayment=true', 'Down Payments');
+        },
       });
     }
     return items;
@@ -112,33 +116,33 @@ export function useContactInvoiceButtons(contactId: Ref<string | undefined>, fla
       items.push({
         id: `contact-inv-${id}`,
         icon: 'mdi-receipt-text-outline',
-        label: s && Number(s.receivableDue) > 0 ? `Faktur (piutang ${formatIdr(s.receivableDue)})` : 'Faktur Pelanggan',
+        label: s && Number(s.receivableDue) > 0 ? `Invoices (${formatIdr(s.receivableDue)} receivable)` : 'Invoices',
         count: s?.customerInvoices ?? null,
         module: 'invoicing',
         permission: 'invoicing.read',
-        onClick: () => nav.open(`/invoicing/customer-invoices?partnerId=${id}`, 'Faktur mitra', 'mdi-receipt-text-outline', 'customer-invoices', `partnerId=${id}`),
+        onClick: () => nav.open(`/invoicing/customer-invoices?partnerId=${id}`, 'Customer Invoices', 'mdi-receipt-text-outline', 'customer-invoices', `partnerId=${id}`),
       });
     }
     if (flags.value.isVendor || (s?.vendorBills ?? 0) > 0) {
       items.push({
         id: `contact-bills-${id}`,
         icon: 'mdi-file-document-arrow-right-outline',
-        label: s && Number(s.payableDue) > 0 ? `Tagihan (utang ${formatIdr(s.payableDue)})` : 'Tagihan Vendor',
+        label: s && Number(s.payableDue) > 0 ? `Vendor Bills (${formatIdr(s.payableDue)} payable)` : 'Vendor Bills',
         count: s?.vendorBills ?? null,
         module: 'invoicing',
         permission: 'invoicing.read',
-        onClick: () => nav.open(`/invoicing/vendor-bills?partnerId=${id}`, 'Tagihan mitra', 'mdi-file-document-arrow-right-outline', 'vendor-bills', `partnerId=${id}`),
+        onClick: () => nav.open(`/invoicing/vendor-bills?partnerId=${id}`, 'Vendor Bills', 'mdi-file-document-arrow-right-outline', 'vendor-bills', `partnerId=${id}`),
       });
     }
     if (auth.hasPermission('invoicing.payments.read')) {
       items.push({
         id: `contact-pay-${id}`,
         icon: 'mdi-cash-multiple',
-        label: 'Pembayaran',
+        label: 'Payments',
         count: s?.payments ?? null,
         module: 'invoicing',
         permission: 'invoicing.payments.read',
-        onClick: () => nav.open(`/invoicing/payments?partnerId=${id}`, 'Pembayaran mitra', 'mdi-cash-multiple', 'payments', `partnerId=${id}`),
+        onClick: () => nav.open(`/invoicing/payments?partnerId=${id}`, 'Payments', 'mdi-cash-multiple', 'payments', `partnerId=${id}`),
       });
     }
     return items;

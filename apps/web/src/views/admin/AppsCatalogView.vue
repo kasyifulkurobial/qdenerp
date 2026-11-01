@@ -89,7 +89,7 @@ async function handleInstallClick(module: ModuleCatalogItem) {
     const plan = await registry.getPlan(module.id);
     currentPlan.value = plan;
   } catch (err: any) {
-    dialogErrorMessage.value = err.message || 'Gagal memuat rencana pemasangan.';
+    dialogErrorMessage.value = err.message || 'The installation plan could not be loaded.';
   } finally {
     isActionLoading.value = false;
   }
@@ -110,7 +110,7 @@ async function confirmInstall() {
       color: 'success',
     };
   } catch (err: any) {
-    dialogErrorMessage.value = err.message || 'Pemasangan modul gagal.';
+    dialogErrorMessage.value = err.message || 'The app could not be installed.';
   } finally {
     isActionLoading.value = false;
   }
@@ -138,7 +138,7 @@ async function confirmDisable() {
       color: 'success',
     };
   } catch (err: any) {
-    dialogErrorMessage.value = err.message || 'Gagal menonaktifkan modul.';
+    dialogErrorMessage.value = err.message || 'The app could not be disabled.';
   } finally {
     isActionLoading.value = false;
   }
@@ -157,7 +157,7 @@ async function handleEnableClick(module: ModuleCatalogItem) {
   } catch (err: any) {
     snackbar.value = {
       show: true,
-      message: err.message || 'Gagal mengaktifkan modul.',
+      message: err.message || 'The app could not be enabled.',
       color: 'error',
     };
   } finally {
@@ -170,17 +170,17 @@ const tone = (label: string, kind: 'success' | 'warning' | 'info' | 'neutral'): 
 
 /** State shown per module, from the registry status and the server's entitlement decision only. */
 function stateTone(item: ModuleCatalogItem): Tone {
-  if (item.status === 'INSTALLED') return isLocked(item) ? tone('Terpasang, terkunci', 'warning') : tone('Terpasang', 'success');
-  if (item.status === 'DISABLED') return tone('Nonaktif', 'neutral');
-  if (item.status === 'ERROR') return tone('Galat', 'warning');
-  return isLocked(item) ? tone('Perlu lisensi', 'info') : tone('Tersedia', 'neutral');
+  if (item.status === 'INSTALLED') return isLocked(item) ? tone('Installed, locked', 'warning') : tone('Installed', 'success');
+  if (item.status === 'DISABLED') return tone('Disabled', 'neutral');
+  if (item.status === 'ERROR') return tone('Error', 'warning');
+  return isLocked(item) ? tone('License required', 'info') : tone('Available', 'neutral');
 }
 
 const nameOf = (id: string) => registry.catalog.find((m) => m.id === id)?.name ?? id;
 
 const filterOptions = computed(() => [
-  { id: 'all', label: 'Semua', badge: registry.catalog.length },
-  { id: 'installed', label: 'Terpasang', badge: registry.catalog.filter((m) => m.status === 'INSTALLED').length },
+  { id: 'all', label: 'All', badge: registry.catalog.length },
+  { id: 'installed', label: 'Installed', badge: registry.catalog.filter((m) => m.status === 'INSTALLED').length },
   { id: 'community', label: 'Community', badge: registry.catalog.filter((m) => m.edition === 'community').length },
   { id: 'enterprise', label: 'Enterprise', badge: registry.catalog.filter((m) => m.edition === 'enterprise').length },
 ]);
@@ -188,9 +188,9 @@ const filterOptions = computed(() => [
 
 <template>
   <div class="wp-page catalog">
-    <PageHeader title="Apps Catalog" subtitle="Pasang, nonaktifkan, dan aktifkan kembali aplikasi untuk tenant ini. Data tetap tersimpan saat aplikasi dinonaktifkan.">
+    <PageHeader title="Apps Catalog" subtitle="Install, disable and re-enable apps for this tenant. Data is kept while an app is disabled.">
       <template #actions>
-        <span class="edition">Edisi {{ tenantEdition === 'ENTERPRISE' ? 'Enterprise' : 'Community' }}</span>
+        <span class="edition">{{ tenantEdition === 'ENTERPRISE' ? 'Enterprise' : 'Community' }} edition</span>
       </template>
     </PageHeader>
 
@@ -199,12 +199,12 @@ const filterOptions = computed(() => [
       <v-text-field
         v-model="searchQuery"
         class="wp-grow search"
-        placeholder="Cari aplikasi"
+        placeholder="Search apps"
         prepend-inner-icon="mdi-magnify"
         density="compact"
         hide-details
         clearable
-        aria-label="Cari aplikasi"
+        aria-label="Search apps"
       />
     </div>
 
@@ -214,7 +214,7 @@ const filterOptions = computed(() => [
       <template v-if="registry.isLoading && registry.catalog.length === 0">
         <div v-for="n in 6" :key="n" class="row"><v-skeleton-loader type="list-item-avatar-two-line" class="w-100" /></div>
       </template>
-      <p v-else-if="filteredModules.length === 0" class="empty">Tidak ada aplikasi yang cocok dengan filter atau pencarian.</p>
+      <p v-else-if="filteredModules.length === 0" class="empty">No apps match the filter or search.</p>
 
       <div v-for="item in filteredModules" v-else :key="item.id" class="row" :class="{ locked: isLocked(item) }">
         <span class="icon"><v-icon :icon="item.icon || 'mdi-puzzle-outline'" size="20" /></span>
@@ -224,27 +224,27 @@ const filterOptions = computed(() => [
             <span class="edition-label">{{ item.edition === 'enterprise' ? 'Enterprise' : 'Community' }}</span>
           </div>
           <p class="summary">{{ item.summary }}</p>
-          <p v-if="item.dependencies?.length" class="meta">Membutuhkan {{ item.dependencies.map(nameOf).join(', ') }}</p>
+          <p v-if="item.dependencies?.length" class="meta">Requires {{ item.dependencies.map(nameOf).join(', ') }}</p>
           <p v-if="isLocked(item)" class="meta">
-            Memerlukan hak modul "{{ item.id }}" pada lisensi Enterprise{{ item.status === 'AVAILABLE' ? '' : '; data yang sudah ada tetap tersimpan' }}.
-            <router-link v-if="authStore.hasPermission('licensing.read')" to="/admin/license" class="link">Lihat lisensi</router-link>
+            Requires the "{{ item.id }}" module entitlement on an Enterprise license{{ item.status === 'AVAILABLE' ? '' : '; existing data is kept' }}.
+            <router-link v-if="authStore.hasPermission('licensing.read')" to="/admin/license" class="link">View license</router-link>
           </p>
-          <p v-if="item.status === 'INSTALLED' && item.reverseDependencies?.length" class="meta">Dipakai oleh {{ item.reverseDependencies.join(', ') }}</p>
+          <p v-if="item.status === 'INSTALLED' && item.reverseDependencies?.length" class="meta">Used by {{ item.reverseDependencies.join(', ') }}</p>
         </div>
         <ToneChip class="state" :tone="stateTone(item)" />
         <div class="actions">
           <template v-if="canManage">
-            <v-btn v-if="item.status === 'AVAILABLE' && !isLocked(item)" color="primary" variant="flat" size="small" :disabled="isActionLoading" @click="handleInstallClick(item)">Pasang</v-btn>
-            <v-btn v-else-if="item.status === 'DISABLED'" color="primary" variant="outlined" size="small" :disabled="isActionLoading || !item.canEnable" @click="handleEnableClick(item)">Aktifkan kembali</v-btn>
+            <v-btn v-if="item.status === 'AVAILABLE' && !isLocked(item)" color="primary" variant="flat" size="small" :disabled="isActionLoading" @click="handleInstallClick(item)">Install</v-btn>
+            <v-btn v-else-if="item.status === 'DISABLED'" color="primary" variant="outlined" size="small" :disabled="isActionLoading || !item.canEnable" @click="handleEnableClick(item)">Enable again</v-btn>
             <v-btn
               v-else-if="item.status === 'INSTALLED' && !item.isCore"
               variant="text"
               size="small"
               :disabled="isActionLoading"
-              :title="item.canDisable ? 'Nonaktifkan aplikasi' : `Dipakai oleh ${item.reverseDependencies.join(', ')}`"
+              :title="item.canDisable ? 'Disable app' : `Used by ${item.reverseDependencies.join(', ')}`"
               @click="handleDisableClick(item)"
             >
-              Nonaktifkan
+              Disable
             </v-btn>
           </template>
         </div>
@@ -253,17 +253,17 @@ const filterOptions = computed(() => [
 
     <v-dialog v-model="isPlanDialogOpen" max-width="520" persistent>
       <v-card>
-        <v-card-title class="dialog-title">Pasang {{ selectedModule?.name }}</v-card-title>
+        <v-card-title class="dialog-title">Install {{ selectedModule?.name }}</v-card-title>
         <v-card-text>
           <v-alert v-if="dialogErrorMessage" type="error" variant="tonal" density="compact" class="mb-3">{{ dialogErrorMessage }}</v-alert>
           <v-skeleton-loader v-if="isActionLoading && !currentPlan" type="paragraph" />
           <template v-else-if="currentPlan">
-            <p class="mb-2">Aplikasi berikut akan dipasang, berurutan:</p>
+            <p class="mb-2">The following apps will be installed, in this order:</p>
             <ol class="plan">
               <li v-for="modId in currentPlan.dependenciesToInstall" :key="modId">{{ nameOf(modId) }}</li>
             </ol>
             <p v-if="currentPlan.alreadyInstalledDependencies?.length" class="meta mt-2">
-              Sudah terpasang: {{ currentPlan.alreadyInstalledDependencies.map(nameOf).join(', ') }}
+              Already installed: {{ currentPlan.alreadyInstalledDependencies.map(nameOf).join(', ') }}
             </p>
             <v-alert v-if="currentPlan.warnings?.length" type="warning" variant="tonal" density="compact" class="mt-3">
               <div v-for="w in currentPlan.warnings" :key="w">{{ w }}</div>
@@ -272,9 +272,9 @@ const filterOptions = computed(() => [
         </v-card-text>
         <v-card-actions class="px-6 pb-4">
           <v-spacer />
-          <v-btn variant="text" :disabled="isActionLoading" @click="isPlanDialogOpen = false">Batal</v-btn>
+          <v-btn variant="text" :disabled="isActionLoading" @click="isPlanDialogOpen = false">Cancel</v-btn>
           <v-btn color="primary" variant="flat" :loading="isActionLoading && Boolean(currentPlan)" :disabled="Boolean(isActionLoading || !currentPlan || !currentPlan.canInstall)" @click="confirmInstall">
-            Pasang
+            Install
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -282,16 +282,16 @@ const filterOptions = computed(() => [
 
     <v-dialog v-model="isDisableDialogOpen" max-width="460" persistent>
       <v-card>
-        <v-card-title class="dialog-title">Nonaktifkan {{ selectedModule?.name }}?</v-card-title>
+        <v-card-title class="dialog-title">Disable {{ selectedModule?.name }}?</v-card-title>
         <v-card-text>
           <v-alert v-if="dialogErrorMessage" type="error" variant="tonal" density="compact" class="mb-3">{{ dialogErrorMessage }}</v-alert>
-          Menu dan tab aplikasi ini ditutup untuk semua pengguna tenant. Data transaksinya tetap tersimpan dan tersedia lagi saat
-          aplikasi diaktifkan kembali.
+          The app's menus and tabs close for every user of the tenant. Its transaction data is kept and becomes available again
+          when the app is enabled.
         </v-card-text>
         <v-card-actions class="px-6 pb-4">
           <v-spacer />
-          <v-btn variant="text" :disabled="isActionLoading" @click="isDisableDialogOpen = false">Batal</v-btn>
-          <v-btn color="error" variant="flat" :loading="isActionLoading" @click="confirmDisable">Nonaktifkan</v-btn>
+          <v-btn variant="text" :disabled="isActionLoading" @click="isDisableDialogOpen = false">Cancel</v-btn>
+          <v-btn color="error" variant="flat" :loading="isActionLoading" @click="confirmDisable">Disable</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -299,7 +299,7 @@ const filterOptions = computed(() => [
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" timeout="4000" location="bottom right">
       {{ snackbar.message }}
       <template #actions>
-        <v-btn variant="text" @click="snackbar.show = false">Tutup</v-btn>
+        <v-btn variant="text" @click="snackbar.show = false">Close</v-btn>
       </template>
     </v-snackbar>
   </div>

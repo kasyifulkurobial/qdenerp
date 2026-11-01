@@ -19,7 +19,7 @@ import type { CreateSalesOrderDto } from '../sales/dto/sales.dto';
 import { TX, nextDocumentNumber } from '../pos/pos.constants';
 import { GarmentModelDto, MatrixOrderDto, QueryWorkOrdersDto, WorkOrderDto, WorkOrderProgressDto, WorkOrderStatusDto } from './dto/garment.dto';
 
-const CONCURRENCY = 'Perintah kerja telah diubah oleh pengguna lain. Muat ulang lalu coba lagi.';
+const CONCURRENCY = 'The work order was changed by another user. Reload and try again.';
 const q4 = (v: Prisma.Decimal) => v.toFixed(4);
 
 /** Forward one step at a time; cancellable until completed. Drag-and-drop on the board uses the same rules. */
@@ -78,7 +78,7 @@ export class GarmentService {
       where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { ...modelInclude, matrixOrders: { where: { salesOrderId: { not: null } }, include: { salesOrder: { select: { id: true, documentNumber: true, status: true, createdAt: true } } }, orderBy: { createdAt: 'desc' }, take: 20 }, _count: { select: { workOrders: true } } },
     });
-    if (!m) throw new NotFoundException('Model garmen tidak ditemukan');
+    if (!m) throw new NotFoundException('Garment model not found');
     return {
       ...this.toModelItem(m),
       sizeAttributeId: m.sizeAttributeId,
@@ -108,7 +108,7 @@ export class GarmentService {
     const sizes = values.filter((v) => v.attributeId === sizeAttributeId && used.some((u) => u.size === v.id)).map((v) => ({ valueId: v.id, name: v.name }));
     const colors = colorAttributeId
       ? values.filter((v) => v.attributeId === colorAttributeId && used.some((u) => u.color === v.id)).map((v) => ({ valueId: v.id as string | null, name: v.name }))
-      : [{ valueId: null, name: 'Semua' }];
+      : [{ valueId: null, name: 'All' }];
     const cells = colors.flatMap((c) =>
       sizes.map((s) => {
         const v = variants.find((x) => {
@@ -126,13 +126,13 @@ export class GarmentService {
       where: { id: dto.templateId, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { attributes: { select: { attributeId: true } } },
     });
-    if (!template) throw new BadRequestException('Template produk tidak ditemukan di perusahaan ini');
-    if (template.productType !== 'GOODS') throw new BadRequestException('Model garmen memerlukan template bertipe barang');
+    if (!template) throw new BadRequestException('Product template not found in this company');
+    if (template.productType !== 'GOODS') throw new BadRequestException('A garment model requires a goods template');
     const attrs = new Set(template.attributes.map((a) => a.attributeId));
     const wanted = new Set([dto.sizeAttributeId, ...(dto.colorAttributeId ? [dto.colorAttributeId] : [])]);
     // Matrix cells must be unambiguous: the template varies by exactly size (and colour)
     if (dto.colorAttributeId === dto.sizeAttributeId || attrs.size !== wanted.size || [...wanted].some((a) => !attrs.has(a))) {
-      throw new BadRequestException('Atribut template harus tepat ukuran (dan warna bila ada) agar matriks ukuran tidak ambigu');
+      throw new BadRequestException('The template attributes must be exactly size (and colour, if any) so that the size matrix is unambiguous');
     }
     try {
       const m = await this.prisma.garmentModel.create({
@@ -141,7 +141,7 @@ export class GarmentService {
       await this.log(actor, 'garment.model.created', m.id, { code: m.code }, 'GarmentModel');
       return this.model(actor, m.id);
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Kode model ${dto.code.toUpperCase()} sudah dipakai`);
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Model code ${dto.code.toUpperCase()} is already in use`);
       throw err;
     }
   }
@@ -154,18 +154,18 @@ export class GarmentService {
   async createMatrixOrder(actor: ModuleActor, modelId: string, dto: MatrixOrderDto): Promise<GarmentMatrixOrderResult> {
     const existing = await this.prisma.garmentMatrixOrder.findUnique({ where: { companyId_requestKey: { companyId: actor.companyId, requestKey: dto.requestKey } }, include: { salesOrder: { include: { lines: true } } } });
     if (existing) {
-      if (!existing.salesOrder) throw new ConflictException('Pesanan dengan kunci ini sedang diproses. Tunggu sebentar lalu muat ulang.');
+      if (!existing.salesOrder) throw new ConflictException('An order with this key is being processed. Wait a moment, then reload.');
       return this.matrixResult(existing.salesOrder);
     }
     const m = await this.prisma.garmentModel.findFirst({ where: { id: modelId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true } });
-    if (!m) throw new NotFoundException('Model garmen tidak ditemukan atau nonaktif');
+    if (!m) throw new NotFoundException('Garment model not found or inactive');
     const ids = dto.cells.map((c) => c.productId);
-    if (new Set(ids).size !== ids.length) throw new BadRequestException('Satu varian hanya boleh muncul sekali dalam matriks');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException('A variant can appear only once in the matrix');
     const variants = await this.prisma.product.findMany({
       where: { id: { in: ids }, templateId: m.templateId, companyId: actor.companyId, isActive: true },
       include: { variantValues: { select: { attributeValue: { select: { id: true, attributeId: true } } } } },
     });
-    if (variants.length !== ids.length) throw new BadRequestException('Sel matriks harus varian aktif dari model ini');
+    if (variants.length !== ids.length) throw new BadRequestException('Matrix cells must be active variants of this model');
     const sizePrice = new Map((dto.sizePrices ?? []).map((s) => [s.sizeValueId, new Prisma.Decimal(s.unitPrice)]));
     const lines = dto.cells
       .filter((c) => c.quantity > 0)
@@ -175,13 +175,13 @@ export class GarmentService {
         const unitPrice = (size ? sizePrice.get(size) : undefined) ?? v.salePrice;
         return { sequence: i + 1, productId: v.id, quantity: c.quantity, uomId: v.baseUomId, unitPrice: Number(unitPrice.toFixed(2)), discountPercent: 0 };
       });
-    if (lines.length === 0) throw new BadRequestException('Isi kuantitas minimal pada satu ukuran');
+    if (lines.length === 0) throw new BadRequestException('Enter a quantity for at least one size');
 
     let claim: { id: string };
     try {
       claim = await this.prisma.garmentMatrixOrder.create({ data: { tenantId: actor.tenantId, companyId: actor.companyId, modelId: m.id, requestKey: dto.requestKey, createdById: actor.userId } });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('Pesanan dengan kunci ini sedang diproses. Tunggu sebentar lalu muat ulang.');
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('An order with this key is being processed. Wait a moment, then reload.');
       throw err;
     }
     try {
@@ -258,7 +258,7 @@ export class GarmentService {
       where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { ...this.woInclude, logs: { include: { user: { select: { fullName: true } } }, orderBy: { createdAt: 'desc' }, take: 100 } },
     });
-    if (!w) throw new NotFoundException('Perintah kerja tidak ditemukan');
+    if (!w) throw new NotFoundException('Work order not found');
     return {
       ...this.toWoItem(w),
       modelId: w.modelId,
@@ -272,16 +272,16 @@ export class GarmentService {
 
   async createWorkOrder(actor: ModuleActor, dto: WorkOrderDto): Promise<GarmentWorkOrderDetailDto> {
     const m = await this.prisma.garmentModel.findFirst({ where: { id: dto.modelId, tenantId: actor.tenantId, companyId: actor.companyId } });
-    if (!m) throw new BadRequestException('Model garmen tidak ditemukan');
+    if (!m) throw new BadRequestException('Garment model not found');
     const ids = dto.lines.map((l) => l.productId);
-    if (new Set(ids).size !== ids.length) throw new BadRequestException('Satu varian hanya boleh muncul sekali');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException('A variant can appear only once');
     const count = await this.prisma.product.count({ where: { id: { in: ids }, templateId: m.templateId, companyId: actor.companyId } });
-    if (count !== ids.length) throw new BadRequestException('Baris harus varian dari model ini');
+    if (count !== ids.length) throw new BadRequestException('Lines must be variants of this model');
     if (dto.salesOrderId) {
       const so = await this.prisma.salesOrder.findFirst({ where: { id: dto.salesOrderId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true } });
-      if (!so) throw new BadRequestException('Pesanan penjualan tidak ditemukan di perusahaan ini');
+      if (!so) throw new BadRequestException('Sales order not found in this company');
     }
-    await assertCompanyUser(this.prisma, actor.tenantId, actor.companyId, dto.responsibleId, 'Penanggung jawab');
+    await assertCompanyUser(this.prisma, actor.tenantId, actor.companyId, dto.responsibleId, 'Responsible');
     const id = await this.prisma.$transaction(async (tx) => {
       const number = await nextDocumentNumber(tx, actor.tenantId, actor.companyId, 'GARMENT_WORK_ORDER', 'WO');
       const w = await tx.garmentWorkOrder.create({
@@ -296,7 +296,7 @@ export class GarmentService {
           notes: dto.notes?.trim() || null,
           createdById: actor.userId,
           lines: { create: dto.lines.map((l) => ({ productId: l.productId, plannedQuantity: new Prisma.Decimal(l.plannedQuantity) })) },
-          logs: { create: { userId: actor.userId, note: 'Perintah kerja dibuat' } },
+          logs: { create: { userId: actor.userId, note: 'Work order created' } },
         },
       });
       return w.id;
@@ -307,8 +307,8 @@ export class GarmentService {
 
   async setStatus(actor: ModuleActor, id: string, dto: WorkOrderStatusDto): Promise<GarmentWorkOrderDetailDto> {
     const w = await this.prisma.garmentWorkOrder.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
-    if (!w) throw new NotFoundException('Perintah kerja tidak ditemukan');
-    if (!TRANSITIONS[w.status]!.includes(dto.status)) throw new BadRequestException(`Status tidak dapat berubah dari ${w.status} ke ${dto.status}`);
+    if (!w) throw new NotFoundException('Work order not found');
+    if (!TRANSITIONS[w.status]!.includes(dto.status)) throw new BadRequestException(`The status cannot change from ${w.status} to ${dto.status}`);
     await this.prisma.$transaction(async (tx) => {
       // Conditional on version and current status: a second, concurrent completion changes nothing
       const res = await tx.garmentWorkOrder.updateMany({
@@ -326,16 +326,16 @@ export class GarmentService {
     await this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM mod_garment_work_orders WHERE id = ${id} AND "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-      if (rows.length === 0) throw new NotFoundException('Perintah kerja tidak ditemukan');
+      if (rows.length === 0) throw new NotFoundException('Work order not found');
       const w = await tx.garmentWorkOrder.findUniqueOrThrow({ where: { id }, include: { lines: true } });
       if (w.version !== dto.version) throw new ConflictException(CONCURRENCY);
-      if (w.status !== 'PLANNED' && w.status !== 'IN_PROGRESS') throw new BadRequestException('Progres hanya dapat dicatat untuk perintah kerja yang direncanakan atau sedang berjalan');
+      if (w.status !== 'PLANNED' && w.status !== 'IN_PROGRESS') throw new BadRequestException('Progress can only be logged for planned or in-progress work orders');
       const quantities: Record<string, string> = {};
       for (const p of dto.lines) {
         const line = w.lines.find((l) => l.id === p.lineId);
-        if (!line) throw new BadRequestException('Baris perintah kerja tidak ditemukan');
+        if (!line) throw new BadRequestException('Work order line not found');
         const next = line.completedQuantity.add(p.quantity);
-        if (next.gt(line.plannedQuantity)) throw new BadRequestException(`Kuantitas selesai melebihi rencana (${line.plannedQuantity.toFixed(0)})`);
+        if (next.gt(line.plannedQuantity)) throw new BadRequestException(`The completed quantity exceeds the plan (${line.plannedQuantity.toFixed(0)})`);
         await tx.garmentWorkOrderLine.update({ where: { id: line.id }, data: { completedQuantity: next } });
         quantities[line.id] = String(p.quantity);
       }

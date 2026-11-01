@@ -43,8 +43,8 @@ export const LICENSED_FEATURE_CATALOG: ReadonlyArray<{ key: LicensedFeatureKey; 
   {
     key: LICENSED_FEATURES.ANALYTICS_FORECASTS,
     moduleId: 'analytics',
-    name: 'Proyeksi Pendapatan',
-    description: 'Proyeksi tren linear penjualan terkonfirmasi untuk tiga bulan ke depan',
+    name: 'Revenue Forecast',
+    description: 'Linear trend forecast of confirmed sales for the next three months',
   },
 ];
 
@@ -118,7 +118,7 @@ function idList(value: unknown, field: string, errors: string[]): string[] {
  * internal consistency only, not trust, deployment binding or the current time.
  */
 export function validateLicensePayload(input: unknown): { ok: true; payload: LicensePayload } | { ok: false; unsupportedSchema: boolean; errors: string[] } {
-  if (!isPlainObject(input)) return { ok: false, unsupportedSchema: false, errors: ['Isi lisensi harus berupa objek JSON.'] };
+  if (!isPlainObject(input)) return { ok: false, unsupportedSchema: false, errors: ['The license content must be a JSON object.'] };
   if (input.schemaVersion !== LICENSE_SCHEMA_VERSION) {
     return { ok: false, unsupportedSchema: true, errors: [`Versi skema lisensi ${String(input.schemaVersion)} tidak didukung (didukung: ${LICENSE_SCHEMA_VERSION}).`] };
   }
@@ -127,22 +127,22 @@ export function validateLicensePayload(input: unknown): { ok: true; payload: Lic
   if (unknown.length) errors.push(`Kolom tidak dikenal: ${unknown.join(', ')}.`);
   for (const k of PAYLOAD_KEYS) if (!(k in input)) errors.push(`Kolom ${k} wajib ada.`);
 
-  if (typeof input.licenseId !== 'string' || !LICENSE_ID_PATTERN.test(input.licenseId)) errors.push('licenseId tidak valid (huruf besar, angka, tanda hubung; 3–64 karakter).');
+  if (typeof input.licenseId !== 'string' || !LICENSE_ID_PATTERN.test(input.licenseId)) errors.push('Invalid licenseId (uppercase letters, digits, hyphens; 3–64 characters).');
   if (typeof input.licensedOrganization !== 'string' || !input.licensedOrganization.trim() || input.licensedOrganization.length > 200) {
-    errors.push('licensedOrganization wajib diisi (maksimal 200 karakter).');
+    errors.push('licensedOrganization is required (at most 200 characters).');
   }
-  if (input.edition !== 'ENTERPRISE') errors.push('edition harus ENTERPRISE.');
-  if (typeof input.deploymentId !== 'string' || !DEPLOYMENT_ID_PATTERN.test(input.deploymentId)) errors.push('deploymentId tidak valid.');
-  if (typeof input.keyId !== 'string' || !LICENSE_KEY_ID_PATTERN.test(input.keyId)) errors.push('keyId tidak valid.');
+  if (input.edition !== 'ENTERPRISE') errors.push('edition must be ENTERPRISE.');
+  if (typeof input.deploymentId !== 'string' || !DEPLOYMENT_ID_PATTERN.test(input.deploymentId)) errors.push('Invalid deploymentId.');
+  if (typeof input.keyId !== 'string' || !LICENSE_KEY_ID_PATTERN.test(input.keyId)) errors.push('Invalid keyId.');
 
   const issuedAt = parseUtc(input.issuedAt, 'issuedAt', errors);
   const validFrom = parseUtc(input.validFrom, 'validFrom', errors);
   const expiresAt = parseUtc(input.expiresAt, 'expiresAt', errors);
   if (validFrom !== null && expiresAt !== null) {
-    if (validFrom >= expiresAt) errors.push('validFrom harus sebelum expiresAt.');
+    if (validFrom >= expiresAt) errors.push('validFrom must be before expiresAt.');
     if (expiresAt - validFrom > LICENSE_MAX_TERM_DAYS * 86_400_000) errors.push(`Masa berlaku lisensi maksimal ${LICENSE_MAX_TERM_DAYS} hari.`);
   }
-  if (issuedAt !== null && expiresAt !== null && issuedAt > expiresAt) errors.push('issuedAt tidak boleh setelah expiresAt.');
+  if (issuedAt !== null && expiresAt !== null && issuedAt > expiresAt) errors.push('issuedAt must not be after expiresAt.');
 
   const grace = input.gracePeriodDays;
   if (!Number.isInteger(grace) || (grace as number) < 0 || (grace as number) > LICENSE_MAX_GRACE_DAYS) {
@@ -150,7 +150,7 @@ export function validateLicensePayload(input: unknown): { ok: true; payload: Lic
   }
 
   if (!isPlainObject(input.entitlements)) {
-    errors.push('entitlements harus berupa objek { modules, features }.');
+    errors.push('entitlements must be an object { modules, features }.');
   } else {
     const extra = Object.keys(input.entitlements).filter((k) => k !== 'modules' && k !== 'features');
     if (extra.length) errors.push(`entitlements berisi kolom tidak dikenal: ${extra.join(', ')}.`);
@@ -159,7 +159,7 @@ export function validateLicensePayload(input: unknown): { ok: true; payload: Lic
   }
 
   if (!isPlainObject(input.usageLimits)) {
-    errors.push('usageLimits harus berupa objek.');
+    errors.push('usageLimits must be an object.');
   } else {
     for (const [k, v] of Object.entries(input.usageLimits)) {
       if (!(USAGE_LIMIT_KEYS as readonly string[]).includes(k)) errors.push(`usageLimits.${k} tidak dikenal.`);

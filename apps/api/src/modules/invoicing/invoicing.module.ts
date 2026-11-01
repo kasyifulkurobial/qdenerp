@@ -1,3 +1,5 @@
+import { CompaniesModule } from '../../core/companies/companies.module';
+import { TaxesModule } from '../../core/taxes/taxes.module';
 import { Module } from '@nestjs/common';
 import { PdfService } from '../../common/pdf/pdf.service';
 import { InvoicingActiveGuard, InvoicingController } from './invoicing.controller';
@@ -9,9 +11,12 @@ import { OrderInvoicingService } from './order-invoicing.service';
 import { PaymentsService } from './payments.service';
 import { InvoicingReportsService } from './invoicing-reports.service';
 import { InvoicingPdfService } from './invoicing-pdf.service';
+import { EfakturService } from './efaktur.service';
+import { WithholdingService } from './withholding.service';
 
 // PrismaModule and AuditModule are global
 @Module({
+  imports: [CompaniesModule, TaxesModule],
   controllers: [InvoicingController],
   providers: [
     InvoicingActiveGuard,
@@ -23,9 +28,11 @@ import { InvoicingPdfService } from './invoicing-pdf.service';
     PaymentsService,
     InvoicingReportsService,
     InvoicingPdfService,
+    EfakturService,
+    WithholdingService,
     PdfService,
   ],
   // Shared ledger infrastructure for the Accounting module (no second ledger)
-  exports: [LedgerService, OrderQuantitiesService, InvoicingRepository],
+  exports: [LedgerService, OrderQuantitiesService, InvoicingRepository, InvoicingReportsService],
 })
 export class InvoicingModule {}

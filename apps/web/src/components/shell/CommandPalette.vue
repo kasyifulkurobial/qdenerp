@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
+import { useMenuSearch } from '@/composables/useMenuSearch';
 import { useAppStore } from '@/stores/app';
 import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -17,71 +18,50 @@ const selectedIndex = ref(0);
 
 interface CommandAction {
   id: string;
-  category: 'Aplikasi' | 'Navigasi' | 'Entitas' | 'Aksi';
+  category: 'App' | 'Menu' | 'Company' | 'Action';
   title: string;
   subtitle: string;
   icon: string;
   action: () => void;
 }
 
+const menus = useMenuSearch();
+
+function openApp(mod: (typeof moduleRegistry.modules)[number]) {
+  moduleRegistry.setActiveModule(mod.id);
+  const first = mod.navigation[0];
+  if (!first) return;
+  workspaceStore.openTab(
+    { moduleId: mod.id, viewId: first.id.replace(`${mod.id}-`, ''), title: first.label, icon: first.icon, path: first.path },
+    { root: true },
+  );
+  router.push(first.path);
+}
+
 const actions = computed<CommandAction[]>(() => {
   const list: CommandAction[] = [];
 
-  // 1. Installed Applications
   for (const mod of moduleRegistry.modules) {
-    if (mod.isInstalled) {
-      list.push({
-        id: `app-${mod.id}`,
-        category: 'Aplikasi',
-        title: `Buka Aplikasi ${mod.name}`,
-        subtitle: mod.summary,
-        icon: mod.icon,
-        action: () => {
-          moduleRegistry.setActiveModule(mod.id);
-          const first = mod.navigation[0]!;
-          workspaceStore.openTab({
-            moduleId: mod.id,
-            viewId: first.id.replace(`${mod.id}-`, ''),
-            title: first.label,
-            icon: first.icon,
-            path: first.path,
-          });
-          router.push(first.path);
-          appStore.closeCommandPalette();
-        },
-      });
-    }
-  }
-
-  // 2. Navigation items for active module
-  for (const nav of moduleRegistry.contextualNavigation) {
+    if (!mod.isInstalled || mod.id === 'workspace' || !mod.navigation.length) continue;
     list.push({
-      id: `nav-${nav.id}`,
-      category: 'Navigasi',
-      title: `${moduleRegistry.activeModule.name}: ${nav.label}`,
-      subtitle: `Rute navigasi ${nav.path}`,
-      icon: nav.icon || 'mdi-file-outline',
+      id: `app-${mod.id}`,
+      category: 'App',
+      title: mod.name,
+      subtitle: mod.summary,
+      icon: mod.icon,
       action: () => {
-        workspaceStore.openTab({
-          moduleId: moduleRegistry.activeModuleId,
-          viewId: nav.id.replace(`${moduleRegistry.activeModuleId}-`, ''),
-          title: nav.label,
-          icon: nav.icon,
-          path: nav.path,
-        });
-        router.push(nav.path);
+        openApp(mod);
         appStore.closeCommandPalette();
       },
     });
   }
 
-  // 3. Switch Business Entities
   for (const comp of tenantStore.companies) {
     list.push({
       id: `comp-${comp.id}`,
-      category: 'Entitas',
-      title: `Beralih ke: ${comp.name}`,
-      subtitle: `Kode Entitas: ${comp.code}, Mata Uang: ${comp.currency}`,
+      category: 'Company',
+      title: `Switch to ${comp.name}`,
+      subtitle: `Company code ${comp.code}, currency ${comp.currency}`,
       icon: 'mdi-domain',
       action: () => {
         tenantStore.switchCompany(comp.id);
@@ -90,36 +70,44 @@ const actions = computed<CommandAction[]>(() => {
     });
   }
 
-  // 4. Quick Action: Create Order
   list.push({
-    id: 'quick-new-order',
-    category: 'Aksi',
-    title: '+ Buat Pesanan Penjualan Baru',
-    subtitle: 'Buka formulir pembuatan Sales Order',
+    id: 'quick-new-quotation',
+    category: 'Action',
+    title: 'New quotation',
+    subtitle: 'Sales / Quotations',
     icon: 'mdi-plus-circle-outline',
     action: () => {
-      workspaceStore.openTab({
-        moduleId: 'sales',
-        viewId: 'orders',
-        title: 'Orders',
-        icon: 'mdi-clipboard-list-outline',
-        path: '/sales/orders',
-      });
-      router.push('/sales/orders?action=new');
+      workspaceStore.openTab(
+        { moduleId: 'sales', viewId: 'quotation-new', title: 'New quotation', icon: 'mdi-plus-box-outline', path: '/sales/quotations/new' },
+        { root: true },
+      );
+      router.push('/sales/quotations/new');
       appStore.closeCommandPalette();
     },
   });
 
   const q = query.value.trim().toLowerCase();
-  if (!q) return list;
-
-  return list.filter(
-    (item) =>
-      item.title.toLowerCase().includes(q) ||
-      item.subtitle.toLowerCase().includes(q) ||
-      item.category.toLowerCase().includes(q),
-  );
+  // Without a query: apps and actions. With one: matching menus of every app first ("warehouse" → Inventory / Warehouses)
+  if (!q) return list.filter((i) => i.category !== 'Company' || tenantStore.companies.length > 1);
+  const menuItems: CommandAction[] = menus.search(q).map((m) => ({
+    id: `menu-${m.key}`,
+    category: m.isHome ? 'App' : 'Menu',
+    title: m.isHome ? m.module.name : m.item.label,
+    subtitle: m.isHome ? `${m.item.label} · app home` : m.breadcrumb,
+    icon: m.isHome ? m.module.icon : m.item.icon || m.module.icon,
+    action: () => {
+      menus.open(m);
+      appStore.closeCommandPalette();
+    },
+  }));
+  const homes = new Set(menus.search(q).filter((m) => m.isHome).map((m) => `app-${m.module.id}`));
+  return [
+    ...menuItems,
+    ...list.filter((item) => !homes.has(item.id) && (item.title.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q))),
+  ];
 });
+
+watch(query, () => (selectedIndex.value = 0));
 
 function handleKeydown(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -171,7 +159,7 @@ onUnmounted(() => {
         <input
           v-model="query"
           type="text"
-          placeholder="Ketik nama aplikasi, menu, atau entitas..."
+          placeholder="Search apps, menus and companies"
           class="palette-input"
           spellcheck="false"
           autocomplete="off"
@@ -183,7 +171,7 @@ onUnmounted(() => {
       <!-- Action Items List -->
       <div class="results-list py-2" role="listbox">
         <div v-if="actions.length === 0" class="pa-6 text-center text-caption text-muted">
-          Tidak ada hasil untuk "{{ query }}"
+          No results for "{{ query }}"
         </div>
 
         <div
@@ -213,7 +201,7 @@ onUnmounted(() => {
 
       <!-- Footer Help -->
       <div class="palette-footer px-4 py-2 d-flex align-center justify-space-between text-caption text-muted">
-        <span>Gunakan <kbd class="key-hint">↑</kbd> <kbd class="key-hint">↓</kbd> untuk memilih, <kbd class="key-hint">↵</kbd> untuk membuka</span>
+        <span>Use <kbd class="key-hint">↑</kbd> <kbd class="key-hint">↓</kbd> to select, <kbd class="key-hint">↵</kbd> to open</span>
         <span>Nusa ERP</span>
       </div>
     </div>

@@ -30,55 +30,56 @@ const r = computed(() => report.data.value);
 const tiles = computed(() =>
   r.value
     ? [
-        { label: 'Penjualan kotor', value: formatIdr(r.value.totals.grossSales), hint: 'Sebelum diskon' },
-        { label: 'Diskon', value: formatIdr(r.value.totals.discounts), hint: 'Diskon baris' },
-        { label: 'Penjualan bersih', value: formatIdr(r.value.totals.netSales), hint: `${r.value.totals.orderCount} transaksi selesai` },
-        { label: 'Retur', value: formatIdr(r.value.totals.refunds), hint: 'Dana dikembalikan pada periode' },
-        { label: 'Bersih setelah retur', value: formatIdr(r.value.totals.netAfterRefunds), hint: 'Penjualan bersih − retur' },
+        { label: 'Gross sales', value: formatIdr(r.value.totals.grossSales), hint: 'Before discounts' },
+        { label: 'Discounts', value: formatIdr(r.value.totals.discounts), hint: 'Line discounts' },
+        { label: 'Net sales', value: formatIdr(r.value.totals.netSales), hint: `${r.value.totals.orderCount} completed orders, excluding PPN` },
+        ...(Number(r.value.totals.taxes) ? [{ label: 'Output VAT (PPN)', value: formatIdr(r.value.totals.taxes), hint: 'Collected, net of refunds' }] : []),
+        { label: 'Refunds', value: formatIdr(r.value.totals.refunds), hint: 'Refunded in the period, excluding PPN' },
+        { label: 'Net after refunds', value: formatIdr(r.value.totals.netAfterRefunds), hint: 'Net sales − refunds' },
       ]
     : [],
 );
 
 const dayCols: DataTableColumn[] = [
-  { key: 'day', label: 'Tanggal (WIB)' },
-  { key: 'orderCount', label: 'Transaksi', width: '120px' },
-  { key: 'netSales', label: 'Penjualan bersih', width: '180px' },
-  { key: 'refunds', label: 'Retur', width: '160px' },
+  { key: 'day', label: 'Date (WIB)' },
+  { key: 'orderCount', label: 'Orders', width: '120px' },
+  { key: 'netSales', label: 'Net sales', width: '180px' },
+  { key: 'refunds', label: 'Refunds', width: '160px' },
 ];
 const groupCols = (label: string): DataTableColumn[] => [
   { key: 'name', label },
-  { key: 'orderCount', label: 'Transaksi', width: '120px' },
-  { key: 'netSales', label: 'Penjualan bersih', width: '180px' },
+  { key: 'orderCount', label: 'Orders', width: '120px' },
+  { key: 'netSales', label: 'Net sales', width: '180px' },
 ];
 const productCols: DataTableColumn[] = [
-  { key: 'productName', label: 'Produk' },
-  { key: 'quantity', label: 'Terjual', width: '120px' },
-  { key: 'refundedQuantity', label: 'Diretur', width: '120px' },
-  { key: 'netSales', label: 'Penjualan bersih', width: '180px' },
+  { key: 'productName', label: 'Product' },
+  { key: 'quantity', label: 'Sold', width: '120px' },
+  { key: 'refundedQuantity', label: 'Refunded', width: '120px' },
+  { key: 'netSales', label: 'Net sales', width: '180px' },
 ];
 const methodCols: DataTableColumn[] = [
-  { key: 'methodName', label: 'Metode' },
-  { key: 'amount', label: 'Diterima (terkonfirmasi)', width: '200px' },
+  { key: 'methodName', label: 'Method' },
+  { key: 'amount', label: 'Received (confirmed)', width: '200px' },
 ];
 const sessionCols: DataTableColumn[] = [
-  { key: 'sessionNumber', label: 'Sesi', width: '190px' },
-  { key: 'registerName', label: 'Kasir' },
-  { key: 'closedAt', label: 'Ditutup', width: '170px' },
-  { key: 'expectedCash', label: 'Seharusnya', width: '150px' },
-  { key: 'countedCash', label: 'Dihitung', width: '150px' },
-  { key: 'cashDifference', label: 'Selisih', width: '140px' },
+  { key: 'sessionNumber', label: 'Session', width: '190px' },
+  { key: 'registerName', label: 'Register' },
+  { key: 'closedAt', label: 'Closed', width: '170px' },
+  { key: 'expectedCash', label: 'Expected', width: '150px' },
+  { key: 'countedCash', label: 'Counted', width: '150px' },
+  { key: 'cashDifference', label: 'Difference', width: '140px' },
 ];
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Laporan POS" subtitle="Dari transaksi yang selesai, dikelompokkan per hari WIB. Angka penjualan bukan setoran kas atau dana yang sudah mengendap di bank." />
+    <PageHeader title="Reporting" subtitle="From completed orders, grouped by WIB day. Sales figures are not cash deposits or money that has settled in the bank." />
 
-    <section class="wp-card mb-4" aria-label="Filter laporan">
+    <section class="wp-card mb-4" aria-label="Report filters">
       <div class="wp-toolbar">
-        <v-text-field v-model="dateFrom" type="date" label="Dari" density="compact" variant="outlined" hide-details />
-        <v-text-field v-model="dateTo" type="date" label="Sampai" density="compact" variant="outlined" hide-details />
-        <v-select v-model="registerId" :items="registers.map((x) => ({ value: x.id, title: x.name }))" label="Kasir" clearable density="compact" variant="outlined" hide-details />
+        <v-text-field v-model="dateFrom" type="date" label="From" density="compact" variant="outlined" hide-details />
+        <v-text-field v-model="dateTo" type="date" label="To" density="compact" variant="outlined" hide-details />
+        <v-select v-model="registerId" :items="registers.map((x) => ({ value: x.id, title: x.name }))" label="Register" clearable density="compact" variant="outlined" hide-details />
       </div>
     </section>
     <v-alert v-if="report.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ report.error.value }}</v-alert>
@@ -94,46 +95,46 @@ const sessionCols: DataTableColumn[] = [
     <template v-if="r">
       <div class="report-grid">
         <section>
-          <h2 class="wp-section-title">Per hari</h2>
-          <DataTable :columns="dayCols" :rows="r.byDay" hide-pagination :clickable-rows="false" empty-title="Tidak ada penjualan" empty-description="Tidak ada transaksi selesai pada rentang ini.">
+          <h2 class="wp-section-title">By day</h2>
+          <DataTable :columns="dayCols" :rows="r.byDay" hide-pagination :clickable-rows="false" empty-title="No sales" empty-description="No completed orders in this range.">
             <template #cell:netSales="{ item }"><span class="wp-num">{{ formatIdr(item.netSales) }}</span></template>
             <template #cell:refunds="{ item }"><span class="wp-num">{{ Number(item.refunds) ? formatIdr(item.refunds) : '—' }}</span></template>
           </DataTable>
         </section>
         <section>
-          <h2 class="wp-section-title">Per metode pembayaran</h2>
-          <DataTable :columns="methodCols" :rows="r.byPaymentMethod" hide-pagination :clickable-rows="false" empty-title="Tidak ada pembayaran" empty-description="Hanya pembayaran yang sudah dikonfirmasi.">
+          <h2 class="wp-section-title">By payment method</h2>
+          <DataTable :columns="methodCols" :rows="r.byPaymentMethod" hide-pagination :clickable-rows="false" empty-title="No payments" empty-description="Only confirmed payments are counted.">
             <template #cell:amount="{ item }"><span class="wp-num">{{ formatIdr(item.amount) }}</span></template>
           </DataTable>
         </section>
         <section>
-          <h2 class="wp-section-title">Per kasir</h2>
-          <DataTable :columns="groupCols('Kasir')" :rows="r.byRegister.map((x) => ({ ...x, id: x.registerId, name: x.registerName }))" hide-pagination :clickable-rows="false" empty-title="—" empty-description="">
+          <h2 class="wp-section-title">By register</h2>
+          <DataTable :columns="groupCols('Register')" :rows="r.byRegister.map((x) => ({ ...x, id: x.registerId, name: x.registerName }))" hide-pagination :clickable-rows="false" empty-title="—" empty-description="">
             <template #cell:netSales="{ item }"><span class="wp-num">{{ formatIdr(item.netSales) }}</span></template>
           </DataTable>
         </section>
         <section>
-          <h2 class="wp-section-title">Per petugas</h2>
-          <DataTable :columns="groupCols('Petugas')" :rows="r.byCashier.map((x) => ({ ...x, id: x.userId ?? 'none', name: x.cashierName }))" hide-pagination :clickable-rows="false" empty-title="—" empty-description="">
+          <h2 class="wp-section-title">By cashier</h2>
+          <DataTable :columns="groupCols('Cashier')" :rows="r.byCashier.map((x) => ({ ...x, id: x.userId ?? 'none', name: x.cashierName }))" hide-pagination :clickable-rows="false" empty-title="—" empty-description="">
             <template #cell:netSales="{ item }"><span class="wp-num">{{ formatIdr(item.netSales) }}</span></template>
           </DataTable>
         </section>
       </div>
 
-      <h2 class="wp-section-title mt-6">Per produk (50 teratas)</h2>
-      <DataTable :columns="productCols" :rows="r.byProduct.map((x) => ({ ...x, id: x.productId }))" hide-pagination :clickable-rows="false" empty-title="Tidak ada produk terjual" empty-description="" class="mb-6">
+      <h2 class="wp-section-title mt-6">By product (top 50)</h2>
+      <DataTable :columns="productCols" :rows="r.byProduct.map((x) => ({ ...x, id: x.productId }))" hide-pagination :clickable-rows="false" empty-title="No products sold" empty-description="" class="mb-6">
         <template #cell:quantity="{ item }"><span class="wp-num">{{ formatQty(item.quantity) }}</span></template>
         <template #cell:refundedQuantity="{ item }"><span class="wp-num">{{ Number(item.refundedQuantity) ? formatQty(item.refundedQuantity) : '—' }}</span></template>
         <template #cell:netSales="{ item }"><span class="wp-num">{{ formatIdr(item.netSales) }}</span></template>
       </DataTable>
 
-      <h2 class="wp-section-title">Selisih kas sesi yang ditutup</h2>
+      <h2 class="wp-section-title">Cash differences of closed sessions</h2>
       <DataTable
         :columns="sessionCols"
         :rows="r.sessions.map((x) => ({ ...x, id: x.sessionId }))"
         hide-pagination
-        empty-title="Tidak ada sesi ditutup"
-        empty-description="Sesi muncul setelah ditutup pada rentang tanggal ini."
+        empty-title="No closed sessions"
+        empty-description="Sessions appear once they are closed within this date range."
         @row-click="openSessionRow"
       >
         <template #cell:sessionNumber="{ item }"><span class="wp-code">{{ item.sessionNumber }}</span></template>

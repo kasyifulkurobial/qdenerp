@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useAuthStore } from '@/stores/auth';
-import { apiClient } from '@/lib/api-client';
+import { companiesApi, type CompanyListRow } from '@/features/companies/companies.service';
 import { useRequest } from '@/composables/useRequest';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import PageHeader from '@/components/common/PageHeader.vue';
@@ -9,24 +9,10 @@ import DataTable, { type DataTableColumn } from '@/components/common/DataTable.v
 import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
 
-interface CompanyRow {
-  id: string;
-  code: string;
-  name: string;
-  currency: string;
-  country: string;
-  isDefault: boolean;
-  isActive: boolean;
-  createdAt: string;
-  _count?: {
-    memberships: number;
-  };
-}
-
 const authStore = useAuthStore();
 const openTab = useTabNavigation('workspace');
 
-const list = useRequest(() => apiClient.get<CompanyRow[]>('/companies'));
+const list = useRequest(() => companiesApi.list());
 const search = ref('');
 const page = ref(1);
 const limit = ref(20);
@@ -47,25 +33,26 @@ const filtered = computed(() => {
 const pageRows = computed(() => filtered.value.slice((page.value - 1) * limit.value, page.value * limit.value));
 
 const columns: DataTableColumn[] = [
-  { key: 'code', label: 'Kode', width: '110px' },
-  { key: 'name', label: 'Nama entitas' },
-  { key: 'currency', label: 'Mata uang', width: '110px' },
-  { key: 'country', label: 'Negara', width: '90px' },
-  { key: 'isDefault', label: 'Jenis', width: '140px' },
-  { key: 'members', label: 'Anggota', width: '100px' },
+  { key: 'code', label: 'Code', width: '110px' },
+  { key: 'name', label: 'Company name' },
+  { key: 'currency', label: 'Currency', width: '110px' },
+  { key: 'country', label: 'Country', width: '90px' },
+  { key: 'isDefault', label: 'Type', width: '140px' },
+  { key: 'members', label: 'Members', width: '100px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 
 const canManage = computed(() => authStore.hasPermission('companies.manage'));
-const openNew = () => openTab('/admin/companies/new', 'Entitas Baru', 'mdi-domain-plus', 'company-new');
+const openNew = () => openTab('/admin/companies/new', 'New company', 'mdi-domain-plus', 'company-new');
+const openProfile = (c: CompanyListRow) => openTab(`/admin/companies/${c.id}/edit`, `Edit ${c.code}`, 'mdi-pencil-outline', 'company-edit', c.id);
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Entitas" subtitle="Kantor pusat dan cabang dalam satu tenant, masing-masing dengan mata uang pembukuannya.">
+    <PageHeader title="Companies" subtitle="Head office and branches of one tenant, each with its own accounting currency.">
       <template #actions>
-        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-refresh" :loading="list.loading.value" @click="list.run()">Segarkan</v-btn>
-        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openNew">Entitas Baru</v-btn>
+        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-refresh" :loading="list.loading.value" @click="list.run()">Refresh</v-btn>
+        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openNew">New company</v-btn>
       </template>
     </PageHeader>
 
@@ -73,7 +60,7 @@ const openNew = () => openTab('/admin/companies/new', 'Entitas Baru', 'mdi-domai
     <v-alert v-if="list.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ list.error.value }}</v-alert>
 
     <div class="toolbar mb-4">
-      <SearchField v-model="search" placeholder="Cari kode atau nama entitas…" />
+      <SearchField v-model="search" placeholder="Search code or company name…" />
     </div>
 
     <DataTable
@@ -83,18 +70,19 @@ const openNew = () => openTab('/admin/companies/new', 'Entitas Baru', 'mdi-domai
       :total="filtered.length"
       :page="page"
       :limit="limit"
-      :clickable-rows="false"
+      :clickable-rows="canManage"
       empty-icon="mdi-domain"
-      :empty-title="search ? 'Tidak ada entitas yang cocok' : 'Belum ada entitas'"
-      :empty-description="search ? 'Ubah kata kunci pencarian.' : 'Tambahkan kantor pusat atau cabang pertama.'"
-      :empty-action-label="canManage && !search ? 'Entitas Baru' : undefined"
+      :empty-title="search ? 'No matching companies' : 'No companies yet'"
+      :empty-description="search ? 'Change the search term.' : 'Add the first head office or branch.'"
+      :empty-action-label="canManage && !search ? 'New company' : undefined"
       @empty-action="openNew"
       @update:page="page = $event"
       @update:limit="limit = $event"
+      @row-click="openProfile"
     >
       <template #cell:code="{ item }"><span class="wp-code">{{ item.code }}</span></template>
       <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
-      <template #cell:isDefault="{ item }">{{ item.isDefault ? 'Kantor pusat' : 'Cabang' }}</template>
+      <template #cell:isDefault="{ item }">{{ item.isDefault ? 'Head office' : 'Branch' }}</template>
       <template #cell:members="{ item }">
         <span class="wp-num">{{ item._count?.memberships ?? '—' }}</span>
       </template>

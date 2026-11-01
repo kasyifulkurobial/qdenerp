@@ -12,6 +12,7 @@ import {
   Max,
   IsIn,
   IsUUID,
+  IsBoolean,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { SalesOrderStatus } from '@prisma/client';
@@ -22,53 +23,130 @@ export class CreateSalesOrderLineDto {
   sequence?: number;
 
   @IsOptional()
+  @IsIn(['PRODUCT', 'SECTION', 'NOTE'])
+  lineType?: 'PRODUCT' | 'SECTION' | 'NOTE';
+
+  @IsOptional()
+  @IsBoolean()
+  isOptional?: boolean;
+
+  @IsOptional()
   @IsUUID()
-  productId?: string;
+  productId?: string | null;
 
   @IsOptional()
   @IsString()
-  description?: string;
-
-  @IsNotEmpty({ message: 'Kuantitas (quantity) wajib diisi' })
-  @IsNumber({}, { message: 'Kuantitas harus berupa bilangan numerik' })
-  @Min(0.0001, { message: 'Kuantitas minimal 0.0001' })
-  @Type(() => Number)
-  quantity: number;
-
-  @IsNotEmpty({ message: 'Satuan ukuran (UoM) wajib dipilih' })
-  @IsUUID('all', { message: 'ID Satuan ukuran (UoM) tidak valid' })
-  uomId: string;
-
-  @IsNotEmpty({ message: 'Harga satuan (unit price) wajib diisi' })
-  @IsNumber({}, { message: 'Harga satuan harus berupa angka' })
-  @Min(0, { message: 'Harga satuan tidak boleh negatif' })
-  @Type(() => Number)
-  unitPrice: number;
+  productNameSnapshot?: string;
 
   @IsOptional()
-  @IsNumber({}, { message: 'Diskon harus berupa angka persentase' })
-  @Min(0, { message: 'Diskon minimal 0%' })
-  @Max(100, { message: 'Diskon maksimal 100%' })
+  @IsString()
+  description?: string | null;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Quantity must be a number' })
+  @Type(() => Number)
+  quantity?: number;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid unit of measure ID' })
+  uomId?: string | null;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Unit price must be a number' })
+  @Min(0, { message: 'Unit price cannot be negative' })
+  @Type(() => Number)
+  unitPrice?: number;
+
+  @IsOptional()
+  @IsNumber({}, { message: 'Discount must be a percentage' })
+  @Min(0, { message: 'Discount must be at least 0%' })
+  @Max(100, { message: 'Discount must be at most 100%' })
   @Type(() => Number)
   discountPercent?: number = 0;
+
+  /** PPN code of the line (Phase 17.2); null or absent = no tax */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid tax code' })
+  taxCodeId?: string | null;
 }
 
 export class CreateSalesOrderDto {
-  @IsNotEmpty({ message: 'Pelanggan (customer) wajib dipilih' })
-  @IsUUID('all', { message: 'ID Pelanggan tidak valid' })
+  @IsNotEmpty({ message: 'Customer is required' })
+  @IsUUID('all', { message: 'Invalid customer ID' })
   customerId: string;
 
   @IsOptional()
-  @IsUUID('all', { message: 'ID Peluang CRM tidak valid' })
-  opportunityId?: string;
+  @IsUUID('all', { message: 'Invalid CRM opportunity ID' })
+  opportunityId?: string | null;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal penawaran tidak valid' })
+  @IsUUID('all', { message: 'Invalid quotation template ID' })
+  templateId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid salesperson ID' })
+  salespersonId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid sales team ID' })
+  teamId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  customerReference?: string | null;
+
+  @IsOptional()
+  @IsString()
+  invoiceAddressSnapshot?: string | null;
+
+  @IsOptional()
+  @IsString()
+  deliveryAddressSnapshot?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid payment term ID' })
+  paymentTermId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid pricelist ID' })
+  priceListId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid warehouse ID' })
+  warehouseId?: string | null;
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Invalid delivery date format' })
+  deliveryDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  sourceDocument?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid campaign ID' })
+  utmCampaignId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid medium ID' })
+  utmMediumId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid source ID' })
+  utmSourceId?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID('all', { each: true })
+  tagIds?: string[];
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Invalid quotation date format' })
   quotationDate?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal kedaluwarsa tidak valid' })
-  expirationDate?: string;
+  @IsDateString({}, { message: 'Invalid expiration date format' })
+  expirationDate?: string | null;
 
   @IsOptional()
   @IsString()
@@ -76,13 +154,13 @@ export class CreateSalesOrderDto {
 
   @IsOptional()
   @IsString()
-  notes?: string;
+  notes?: string | null;
 
   @IsOptional()
   @IsString()
-  termsAndConditions?: string;
+  termsAndConditions?: string | null;
 
-  @IsArray({ message: 'Daftar item pesanan harus berupa array' })
+  @IsArray({ message: 'Order lines must be an array' })
   @ValidateNested({ each: true })
   @Type(() => CreateSalesOrderLineDto)
   lines: CreateSalesOrderLineDto[];
@@ -90,20 +168,81 @@ export class CreateSalesOrderDto {
 
 export class UpdateSalesOrderDto {
   @IsOptional()
-  @IsUUID('all', { message: 'ID Pelanggan tidak valid' })
+  @IsUUID('all', { message: 'Invalid customer ID' })
   customerId?: string;
 
   @IsOptional()
-  @IsUUID('all', { message: 'ID Peluang CRM tidak valid' })
-  opportunityId?: string;
+  @IsUUID('all', { message: 'Invalid CRM opportunity ID' })
+  opportunityId?: string | null;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal penawaran tidak valid' })
+  @IsUUID('all', { message: 'Invalid quotation template ID' })
+  templateId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid salesperson ID' })
+  salespersonId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid sales team ID' })
+  teamId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  customerReference?: string | null;
+
+  @IsOptional()
+  @IsString()
+  invoiceAddressSnapshot?: string | null;
+
+  @IsOptional()
+  @IsString()
+  deliveryAddressSnapshot?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid payment term ID' })
+  paymentTermId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid pricelist ID' })
+  priceListId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid warehouse ID' })
+  warehouseId?: string | null;
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Invalid delivery date format' })
+  deliveryDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  sourceDocument?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid campaign ID' })
+  utmCampaignId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid medium ID' })
+  utmMediumId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid source ID' })
+  utmSourceId?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID('all', { each: true })
+  tagIds?: string[];
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Invalid quotation date format' })
   quotationDate?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal kedaluwarsa tidak valid' })
-  expirationDate?: string;
+  @IsDateString({}, { message: 'Invalid expiration date format' })
+  expirationDate?: string | null;
 
   @IsOptional()
   @IsString()
@@ -111,37 +250,45 @@ export class UpdateSalesOrderDto {
 
   @IsOptional()
   @IsString()
-  notes?: string;
+  notes?: string | null;
 
   @IsOptional()
   @IsString()
-  termsAndConditions?: string;
+  termsAndConditions?: string | null;
 
   @IsOptional()
-  @IsArray({ message: 'Daftar item pesanan harus berupa array' })
+  @IsArray({ message: 'Order lines must be an array' })
   @ValidateNested({ each: true })
   @Type(() => CreateSalesOrderLineDto)
   lines?: CreateSalesOrderLineDto[];
 }
 
 export class CancelSalesOrderDto {
-  @IsNotEmpty({ message: 'Alasan pembatalan (reason) wajib diisi' })
-  @IsString({ message: 'Alasan pembatalan harus berupa teks' })
+  @IsNotEmpty({ message: 'Cancellation reason is required' })
+  @IsString({ message: 'Cancellation reason must be text' })
   reason: string;
 }
 
 export class QuerySalesOrderDto {
   @IsOptional()
-  @IsEnum(SalesOrderStatus, { message: 'Status dokumen penjualan tidak valid' })
+  @IsEnum(SalesOrderStatus, { message: 'Invalid sales document status' })
   status?: SalesOrderStatus;
 
   @IsOptional()
-  @IsUUID('all', { message: 'ID Pelanggan tidak valid' })
+  @IsUUID('all', { message: 'Invalid customer ID' })
   customerId?: string;
 
   @IsOptional()
-  @IsUUID('all', { message: 'ID Peluang CRM tidak valid' })
+  @IsUUID('all', { message: 'Invalid CRM opportunity ID' })
   opportunityId?: string;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid salesperson ID' })
+  salespersonId?: string;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid sales team ID' })
+  teamId?: string;
 
   @IsOptional()
   @IsString()
@@ -175,4 +322,139 @@ export class QuerySalesOrderDto {
   @IsOptional()
   @IsIn(['asc', 'desc'])
   sortOrder?: 'asc' | 'desc' = 'desc';
+
+  @IsOptional()
+  @IsIn(['NOTHING', 'TO_INVOICE', 'INVOICED', 'UPSELLING'])
+  invoiceStatus?: 'NOTHING' | 'TO_INVOICE' | 'INVOICED' | 'UPSELLING';
 }
+
+export class CreateQuotationTemplateLineDto {
+  @IsOptional()
+  @IsInt()
+  sequence?: number;
+
+  @IsOptional()
+  @IsIn(['PRODUCT', 'SECTION', 'NOTE'])
+  lineType?: 'PRODUCT' | 'SECTION' | 'NOTE';
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid product ID' })
+  productId?: string | null;
+
+  @IsNotEmpty({ message: 'Line description/name is required' })
+  @IsString()
+  name: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  quantity?: number;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid unit of measure ID' })
+  uomId?: string | null;
+
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  unitPrice?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  discountPercent?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isOptional?: boolean;
+}
+
+export class CreateQuotationTemplateDto {
+  @IsNotEmpty({ message: 'Template name is required' })
+  @IsString()
+  name: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  validityDays?: number;
+
+  @IsOptional()
+  @IsString()
+  notes?: string | null;
+
+  @IsOptional()
+  @IsString()
+  termsAndConditions?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  sequence?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateQuotationTemplateLineDto)
+  lines?: CreateQuotationTemplateLineDto[];
+}
+
+export class UpdateQuotationTemplateDto {
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  validityDays?: number;
+
+  @IsOptional()
+  @IsString()
+  notes?: string | null;
+
+  @IsOptional()
+  @IsString()
+  termsAndConditions?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  sequence?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateQuotationTemplateLineDto)
+  lines?: CreateQuotationTemplateLineDto[];
+}
+
+export class SendOrderEmailDto {
+  @IsNotEmpty({ message: 'Recipient email is required' })
+  @IsString()
+  recipientEmail: string;
+
+  @IsOptional()
+  @IsString()
+  recipientName?: string;
+
+  @IsNotEmpty({ message: 'Subject is required' })
+  @IsString()
+  subject: string;
+
+  @IsNotEmpty({ message: 'Email body is required' })
+  @IsString()
+  bodyText: string;
+
+  @IsOptional()
+  @IsBoolean()
+  attachPdf?: boolean = true;
+}
+
+

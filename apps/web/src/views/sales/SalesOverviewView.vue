@@ -22,9 +22,9 @@ const metrics = computed(() => salesStore.dashboardMetrics);
 const canCreate = computed(() => authStore.hasPermission('sales.create'));
 
 const columns: DataTableColumn[] = [
-  { key: 'documentNumber', label: 'Nomor', width: '160px' },
-  { key: 'customerName', label: 'Pelanggan' },
-  { key: 'quotationDate', label: 'Tanggal', width: '130px' },
+  { key: 'documentNumber', label: 'Number', width: '160px' },
+  { key: 'customerName', label: 'Customer' },
+  { key: 'quotationDate', label: 'Quotation date', width: '130px' },
   { key: 'totalAmount', label: 'Total', width: '160px' },
   { key: 'status', label: 'Status', width: '130px' },
 ];
@@ -36,7 +36,7 @@ function formatIdr(amount: string | number | undefined | null): string {
 
 function formatDate(dateStr: string | undefined | null): string {
   if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleDateString('id-ID', { year: 'numeric', month: 'short', day: 'numeric' });
+  return new Date(dateStr).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 function openOrderDetail(order: SalesOrderListItemDto) {
@@ -56,7 +56,7 @@ function navigateToQuotations() {
   workspaceStore.openTab({
     moduleId: 'sales',
     viewId: 'quotations',
-    title: 'Penawaran',
+    title: 'Quotations',
     icon: 'mdi-file-document-outline',
     path: '/sales/quotations',
     closable: true,
@@ -68,7 +68,7 @@ function navigateToOrders() {
   workspaceStore.openTab({
     moduleId: 'sales',
     viewId: 'orders',
-    title: 'Pesanan Penjualan',
+    title: 'Sales Orders',
     icon: 'mdi-clipboard-list-outline',
     path: '/sales/orders',
     closable: true,
@@ -80,7 +80,7 @@ function navigateToNewQuotation() {
   workspaceStore.openTab({
     moduleId: 'sales',
     viewId: 'quotation-new',
-    title: 'Penawaran Baru',
+    title: 'New quotation',
     icon: 'mdi-plus-circle-outline',
     path: '/sales/quotations/new',
     closable: true,
@@ -91,10 +91,10 @@ function navigateToNewQuotation() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Ringkasan Penjualan" subtitle="Jumlah penawaran dan pesanan menurut status, serta dokumen yang terakhir diperbarui.">
+    <PageHeader title="Sales Overview" subtitle="Quotations and orders by status, and the most recently updated documents.">
       <template #actions>
-        <v-btn variant="outlined" class="text-none" @click="navigateToOrders">Pesanan Penjualan</v-btn>
-        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="navigateToNewQuotation">Penawaran Baru</v-btn>
+        <v-btn variant="outlined" class="text-none" @click="navigateToOrders">Sales Orders</v-btn>
+        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="navigateToNewQuotation">New quotation</v-btn>
       </template>
     </PageHeader>
 
@@ -107,30 +107,30 @@ function navigateToNewQuotation() {
       <template v-else>
         <button type="button" class="wp-stat" @click="navigateToQuotations">
           <span class="wp-stat-value">{{ metrics.totalDraftQuotations }}</span>
-          <span class="wp-stat-label">Draf penawaran</span>
-          <span class="wp-stat-hint">Belum dikirim ke pelanggan</span>
+          <span class="wp-stat-label">Draft quotations</span>
+          <span class="wp-stat-hint">Not sent to the customer yet</span>
         </button>
         <button type="button" class="wp-stat" @click="navigateToQuotations">
           <span class="wp-stat-value">{{ metrics.totalSentQuotations }}</span>
-          <span class="wp-stat-label">Penawaran terkirim</span>
-          <span class="wp-stat-hint">Nilai {{ formatIdr(metrics.totalSentQuotationsAmount) }}</span>
+          <span class="wp-stat-label">Sent quotations</span>
+          <span class="wp-stat-hint">Value {{ formatIdr(metrics.totalSentQuotationsAmount) }}</span>
         </button>
         <button type="button" class="wp-stat" @click="navigateToOrders">
           <span class="wp-stat-value">{{ metrics.totalConfirmedOrders }}</span>
-          <span class="wp-stat-label">Pesanan dikonfirmasi</span>
-          <span class="wp-stat-hint">Nilai {{ formatIdr(metrics.totalConfirmedAmount) }}</span>
+          <span class="wp-stat-label">Confirmed orders</span>
+          <span class="wp-stat-hint">Value {{ formatIdr(metrics.totalConfirmedAmount) }}</span>
         </button>
         <div class="wp-stat static">
           <span class="wp-stat-value">{{ metrics.totalCancelledOrders }}</span>
-          <span class="wp-stat-label">Dibatalkan</span>
-          <span class="wp-stat-hint">Penawaran dan pesanan</span>
+          <span class="wp-stat-label">Cancelled</span>
+          <span class="wp-stat-hint">Quotations and orders</span>
         </div>
       </template>
     </div>
 
     <div class="section-head">
-      <h2 class="wp-section-title mb-0">Dokumen terbaru</h2>
-      <v-btn variant="text" color="primary" size="small" class="text-none" @click="navigateToOrders">Semua pesanan</v-btn>
+      <h2 class="wp-section-title mb-0">Recent documents</h2>
+      <v-btn variant="text" color="primary" size="small" class="text-none" @click="navigateToOrders">All orders</v-btn>
     </div>
     <DataTable
       :columns="columns"
@@ -138,14 +138,14 @@ function navigateToNewQuotation() {
       :loading="salesStore.isLoading"
       hide-pagination
       empty-icon="mdi-file-document-outline"
-      empty-title="Belum ada dokumen penjualan"
-      empty-description="Penawaran dan pesanan yang dibuat akan muncul di sini."
+      empty-title="No sales documents yet"
+      empty-description="Quotations and orders you create appear here."
       @row-click="openOrderDetail"
     >
       <template #cell:documentNumber="{ value }"><span class="wp-code">{{ value }}</span></template>
       <template #cell:customerName="{ item, value }">
         <div>{{ value }}</div>
-        <div v-if="item.opportunityTitle" class="wp-muted">Peluang: {{ item.opportunityTitle }}</div>
+        <div v-if="item.opportunityTitle" class="wp-muted">Opportunity: {{ item.opportunityTitle }}</div>
       </template>
       <template #cell:quotationDate="{ value }">{{ formatDate(value) }}</template>
       <template #cell:totalAmount="{ value }"><span class="wp-num wp-strong">{{ formatIdr(value) }}</span></template>

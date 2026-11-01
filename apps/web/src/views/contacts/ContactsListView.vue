@@ -20,12 +20,12 @@ const openTab = useTabNavigation('contacts');
 type FilterPreset = 'all' | 'customer' | 'vendor' | 'person' | 'company' | 'archived';
 const activePreset = ref<FilterPreset>('all');
 const filterOptions: FilterOption[] = [
-  { id: 'all', label: 'Semua' },
-  { id: 'customer', label: 'Pelanggan' },
-  { id: 'vendor', label: 'Vendor' },
-  { id: 'company', label: 'Perusahaan' },
-  { id: 'person', label: 'Individu' },
-  { id: 'archived', label: 'Arsip' },
+  { id: 'all', label: 'All' },
+  { id: 'customer', label: 'Customers' },
+  { id: 'vendor', label: 'Vendors' },
+  { id: 'company', label: 'Companies' },
+  { id: 'person', label: 'Individuals' },
+  { id: 'archived', label: 'Archived' },
 ];
 
 const searchQuery = ref('');
@@ -43,11 +43,11 @@ const canUpdate = computed(() => authStore.hasPermission('contacts.update'));
 const canArchive = computed(() => authStore.hasPermission('contacts.archive'));
 
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Nama', sortable: true },
-  { key: 'type', label: 'Jenis', width: '120px', sortable: true },
-  { key: 'email', label: 'E-mail' },
-  { key: 'phone', label: 'Telepon', width: '160px' },
-  { key: 'primaryCity', label: 'Kota', width: '160px' },
+  { key: 'name', label: 'Name', sortable: true },
+  { key: 'type', label: 'Type', width: '120px', sortable: true },
+  { key: 'email', label: 'Email' },
+  { key: 'phone', label: 'Phone', width: '160px' },
+  { key: 'primaryCity', label: 'City', width: '160px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 
@@ -139,8 +139,8 @@ function onLimit(limit: number) {
   loadData();
 }
 
-const openCreate = () => openTab('/contacts/new', 'Kontak Baru', 'mdi-account-plus-outline', 'contact-new');
-const openEdit = (c: ContactListItemDto) => openTab(`/contacts/${c.id}/edit`, `Ubah ${c.name}`, 'mdi-account-edit-outline', 'contact-edit', c.id);
+const openCreate = () => openTab('/contacts/new', 'New Contact', 'mdi-account-plus-outline', 'contact-new');
+const openEdit = (c: ContactListItemDto) => openTab(`/contacts/${c.id}/edit`, `Edit ${c.name}`, 'mdi-account-edit-outline', 'contact-edit', c.id);
 const openContactDetail = (c: ContactListItemDto) =>
   openTab(`/contacts/${c.id}`, c.name, c.type === 'PERSON' ? 'mdi-account-outline' : 'mdi-domain', 'contact-detail', c.id);
 
@@ -172,22 +172,22 @@ onMounted(() => {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Kontak" subtitle="Pelanggan, vendor, dan narahubung yang dipakai di penjualan, pembelian, dan penagihan.">
+    <PageHeader title="Contacts" subtitle="Customers, vendors and contact persons used in sales, purchasing and invoicing.">
       <template #actions>
-        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openCreate">Kontak Baru</v-btn>
+        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openCreate">New contact</v-btn>
       </template>
     </PageHeader>
 
     <FilterToolbar v-model="activePreset" :options="filterOptions" class="mb-4" @change="onFilterChange">
       <template #append>
-        <SearchField v-model="searchQuery" placeholder="Cari nama, e-mail, atau telepon…" :loading="contactsStore.isLoading" @search="onSearch" />
+        <SearchField v-model="searchQuery" placeholder="Search name, email or phone…" :loading="contactsStore.isLoading" @search="onSearch" />
       </template>
     </FilterToolbar>
 
     <v-alert v-if="contactsStore.error" type="error" variant="tonal" density="compact" class="mb-4">
       <div class="alert-row">
         <span>{{ contactsStore.error }}</span>
-        <v-btn variant="text" size="small" class="text-none" @click="loadData">Coba lagi</v-btn>
+        <v-btn variant="text" size="small" class="text-none" @click="loadData">Try again</v-btn>
       </div>
     </v-alert>
 
@@ -201,9 +201,9 @@ onMounted(() => {
       :sort-by="sortBy"
       :sort-order="sortOrder"
       empty-icon="mdi-card-account-phone-outline"
-      :empty-title="isFiltered ? 'Tidak ada kontak yang cocok' : 'Belum ada kontak'"
-      :empty-description="isFiltered ? 'Ubah kata kunci atau filter.' : 'Tambahkan pelanggan atau vendor pertama.'"
-      :empty-action-label="canCreate && !isFiltered ? 'Kontak Baru' : undefined"
+      :empty-title="isFiltered ? 'No matching contacts' : 'No contacts yet'"
+      :empty-description="isFiltered ? 'Change the search or filter.' : 'Add your first customer or vendor.'"
+      :empty-action-label="canCreate && !isFiltered ? 'New contact' : undefined"
       @sort="onSort"
       @update:page="onPage"
       @update:limit="onLimit"
@@ -214,7 +214,7 @@ onMounted(() => {
         <div class="wp-strong">{{ item.name }}</div>
         <div v-if="item.parentContactName" class="wp-muted">{{ item.parentContactName }}</div>
       </template>
-      <template #cell:type="{ item }">{{ item.type === 'PERSON' ? 'Individu' : 'Perusahaan' }}</template>
+      <template #cell:type="{ item }">{{ item.type === 'PERSON' ? 'Individual' : 'Company' }}</template>
       <template #cell:email="{ item }">
         <span v-if="item.email" class="ellipsis" :title="item.email">{{ item.email }}</span>
         <span v-else class="wp-muted">—</span>
@@ -229,19 +229,19 @@ onMounted(() => {
 
       <template v-if="canUpdate || canArchive" #actions="{ item }">
         <div class="row-actions">
-          <v-tooltip v-if="canUpdate" text="Ubah" location="top">
+          <v-tooltip v-if="canUpdate" text="Edit" location="top">
             <template #activator="{ props: tip }">
-              <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" :aria-label="`Ubah ${item.name}`" @click.stop="openEdit(item)" />
+              <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" :aria-label="`Edit ${item.name}`" @click.stop="openEdit(item)" />
             </template>
           </v-tooltip>
-          <v-tooltip v-if="canArchive" :text="item.isActive ? 'Arsipkan' : 'Pulihkan'" location="top">
+          <v-tooltip v-if="canArchive" :text="item.isActive ? 'Archive' : 'Restore'" location="top">
             <template #activator="{ props: tip }">
               <v-btn
                 v-bind="tip"
                 :icon="item.isActive ? 'mdi-archive-outline' : 'mdi-restore'"
                 size="small"
                 variant="text"
-                :aria-label="`${item.isActive ? 'Arsipkan' : 'Pulihkan'} ${item.name}`"
+                :aria-label="`${item.isActive ? 'Archive' : 'Restore'} ${item.name}`"
                 @click.stop="openArchiveModal(item, item.isActive ? 'archive' : 'restore')"
               />
             </template>
@@ -252,13 +252,13 @@ onMounted(() => {
 
     <ConfirmDialog
       v-model="isArchiveModalOpen"
-      :title="archiveActionType === 'archive' ? 'Arsipkan kontak?' : 'Pulihkan kontak?'"
+      :title="archiveActionType === 'archive' ? 'Archive contact?' : 'Restore contact?'"
       :message="
         archiveActionType === 'archive'
-          ? `Kontak ${contactToArchiveOrRestore?.name} tidak lagi muncul di daftar aktif. Transaksi dan riwayatnya tetap tersimpan, dan kontak dapat dipulihkan kapan saja.`
-          : `Kontak ${contactToArchiveOrRestore?.name} kembali aktif dan dapat dipakai di semua modul.`
+          ? `${contactToArchiveOrRestore?.name} no longer appears in active lists. Its transactions and history are kept, and the contact can be restored at any time.`
+          : `${contactToArchiveOrRestore?.name} becomes active again and can be used in all modules.`
       "
-      :confirm-text="archiveActionType === 'archive' ? 'Arsipkan' : 'Pulihkan'"
+      :confirm-text="archiveActionType === 'archive' ? 'Archive' : 'Restore'"
       :color="archiveActionType === 'archive' ? 'error' : 'primary'"
       :icon="archiveActionType === 'archive' ? 'mdi-archive-outline' : 'mdi-restore'"
       :loading="contactsStore.isSaving"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { StockOperationListItemDto, StockOperationStatus, StockOperationType } from '@nusa-erp/core-manifest';
+import type { OperationScheduleBucket, StockOperationListItemDto, StockOperationStatus, StockOperationType } from '@nusa-erp/core-manifest';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import ViewSwitcher, { type ViewMode } from '@/components/common/ViewSwitcher.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
@@ -12,12 +12,14 @@ import OperationStatusChip from '@/features/inventory/components/OperationStatus
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useRequest } from '@/composables/useRequest';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { OPERATION_TYPES, OPERATION_TYPE_META, STATUS_META, formatDate } from '@/features/inventory/inventory.meta';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const nav = useInventoryNavigation();
+const { openContact } = useMasterDataNavigation();
 
 /** Fixed by the route for Receipts / Deliveries / Transfers / Adjustments; free on the Operations page. */
 const routeType = computed(() => route.meta.operationType as StockOperationType | undefined);
@@ -31,13 +33,36 @@ const search = ref('');
 const page = ref(1);
 const limit = ref(20);
 
-// Links from Smart Buttons (Sales Order, Purchase Order, Product)
+const BUCKET_LABELS: Record<OperationScheduleBucket, string> = {
+  before: 'before yesterday',
+  yesterday: 'yesterday',
+  today: 'today',
+  day_1: 'tomorrow',
+  day_2: 'in 2 days',
+  after: 'after 2 days',
+};
+
+// Links from Smart Buttons and Overview Kanban Cards
 const linkFilter = computed(() => ({
   salesOrderId: (route.query.salesOrderId as string) || undefined,
   purchaseOrderId: (route.query.purchaseOrderId as string) || undefined,
   productId: (route.query.productId as string) || undefined,
+  warehouseId: (route.query.warehouseId as string) || undefined,
+  late: route.query.late === 'true' ? true : undefined,
+  backorders: route.query.backorders === 'true' ? true : undefined,
+  scheduleBucket: (route.query.scheduleBucket as OperationScheduleBucket) || undefined,
 }));
 const hasLinkFilter = computed(() => Object.values(linkFilter.value).some(Boolean));
+const isDocumentLink = computed(() => Boolean(linkFilter.value.salesOrderId || linkFilter.value.purchaseOrderId || linkFilter.value.productId));
+const linkFilterLabel = computed(() => {
+  if (isDocumentLink.value) return 'Showing the operations linked to the selected document';
+  const parts: string[] = [];
+  if (linkFilter.value.late) parts.push('late');
+  if (linkFilter.value.backorders) parts.push('back order');
+  const bucket = linkFilter.value.scheduleBucket ? ` scheduled ${BUCKET_LABELS[linkFilter.value.scheduleBucket] ?? ''}` : '';
+  const scope = linkFilter.value.warehouseId ? ' for the selected warehouse' : '';
+  return `Showing ${parts.length ? parts.join(' & ') + ' ' : ''}operations${bucket}${scope}`;
+});
 
 const list = useRequest(() =>
   inventoryApi.getOperations({
@@ -54,25 +79,25 @@ watch([effectiveType, status, search, linkFilter], () => (page.value = 1));
 watch([effectiveType, status, search, page, limit, viewMode, linkFilter], () => list.run(), { immediate: true });
 
 const statusOptions = computed<FilterOption[]>(() => [
-  { id: 'all', label: 'Semua' },
+  { id: 'all', label: 'All' },
   ...(['DRAFT', 'READY', 'DONE', 'CANCELLED'] as StockOperationStatus[]).map((s) => ({ id: s, label: STATUS_META[s].label })),
 ]);
 
 const typeOptions = OPERATION_TYPES.map((t) => ({ value: t, title: OPERATION_TYPE_META[t].title }));
 
-const title = computed(() => (routeType.value ? OPERATION_TYPE_META[routeType.value].title : 'Semua Operasi Stok'));
+const title = computed(() => (routeType.value ? OPERATION_TYPE_META[routeType.value].title : 'Operations'));
 const subtitle = computed(() => {
   switch (routeType.value) {
     case 'RECEIPT':
-      return 'Barang masuk dari pemasok. Stok bertambah hanya setelah penerimaan divalidasi.';
+      return 'Goods coming in from vendors. Stock increases only once a receipt is validated.';
     case 'DELIVERY':
-      return 'Barang keluar ke pelanggan. Ketersediaan stok diperiksa saat validasi.';
+      return 'Goods going out to customers. Stock availability is checked on validation.';
     case 'INTERNAL_TRANSFER':
-      return 'Perpindahan stok antar lokasi internal tanpa mengubah total stok perusahaan.';
+      return 'Stock moved between internal locations without changing the company total.';
     case 'ADJUSTMENT':
-      return 'Koreksi stok berdasarkan hitung fisik. Selisih dihitung oleh sistem saat diposting.';
+      return 'Stock corrections from physical counts. The difference is calculated when posted.';
     default:
-      return 'Penerimaan, pengiriman, transfer, dan penyesuaian dalam satu daftar.';
+      return 'Receipts, deliveries, transfers and adjustments in one list.';
   }
 });
 
@@ -81,12 +106,12 @@ const creatableTypes = computed(() =>
 );
 
 const columns = computed<DataTableColumn[]>(() => [
-  { key: 'documentNumber', label: 'Dokumen', width: '170px' },
-  ...(routeType.value ? [] : [{ key: 'type', label: 'Tipe', width: '150px' }]),
-  { key: 'route', label: 'Asal → Tujuan' },
-  { key: 'partnerName', label: 'Mitra' },
-  { key: 'originDocumentNumber', label: 'Dokumen Sumber', width: '160px' },
-  { key: 'scheduledDate', label: 'Jadwal', width: '130px' },
+  { key: 'documentNumber', label: 'Document', width: '170px' },
+  ...(routeType.value ? [] : [{ key: 'type', label: 'Type', width: '150px' }]),
+  { key: 'route', label: 'Source → Destination' },
+  { key: 'partnerName', label: 'Partner' },
+  { key: 'originDocumentNumber', label: 'Source document', width: '160px' },
+  { key: 'scheduledDate', label: 'Scheduled', width: '130px' },
   { key: 'status', label: 'Status', width: '110px' },
 ]);
 
@@ -114,13 +139,13 @@ function open(item: StockOperationListItemDto) {
         <ViewSwitcher v-model="viewMode" :available-views="['list', 'kanban']" />
         <template v-if="creatableTypes.length === 1">
           <v-btn color="primary" prepend-icon="mdi-plus" class="text-none" elevation="0" @click="nav.newOperation(creatableTypes[0]!)">
-            {{ OPERATION_TYPE_META[creatableTypes[0]!].singular }} Baru
+            New {{ OPERATION_TYPE_META[creatableTypes[0]!].singular.toLowerCase() }}
           </v-btn>
         </template>
         <v-menu v-else-if="creatableTypes.length > 1">
           <template #activator="{ props }">
             <v-btn v-bind="props" color="primary" prepend-icon="mdi-plus" append-icon="mdi-chevron-down" class="text-none" elevation="0">
-              Buat Operasi
+              New operation
             </v-btn>
           </template>
           <v-list density="compact">
@@ -142,20 +167,20 @@ function open(item: StockOperationListItemDto) {
           <v-select
             v-if="!routeType"
             v-model="typeFilter"
-            :items="[{ value: '', title: 'Semua tipe' }, ...typeOptions]"
+            :items="[{ value: '', title: 'All types' }, ...typeOptions]"
             density="compact"
             variant="outlined"
             hide-details
             class="type-select"
-            aria-label="Filter tipe operasi"
+            aria-label="Filter by operation type"
           />
-          <SearchField v-model="search" placeholder="Cari nomor dokumen, mitra, atau SO/PO…" />
+          <SearchField v-model="search" placeholder="Search document number, partner or SO/PO…" />
         </template>
       </FilterToolbar>
       <div v-if="hasLinkFilter" class="link-filter mt-2">
-        <v-icon icon="mdi-link-variant" size="16" />
-        <span>Menampilkan operasi yang terhubung dengan dokumen terpilih</span>
-        <button type="button" class="link-clear" @click="clearLinkFilter">Hapus filter</button>
+        <v-icon :icon="isDocumentLink ? 'mdi-link-variant' : 'mdi-filter-variant'" size="16" />
+        <span>{{ linkFilterLabel }}</span>
+        <button type="button" class="link-clear" @click="clearLinkFilter">Clear filter</button>
       </div>
     </div>
 
@@ -172,8 +197,8 @@ function open(item: StockOperationListItemDto) {
       :page="page"
       :limit="limit"
       :empty-icon="routeType ? OPERATION_TYPE_META[routeType].icon : 'mdi-swap-horizontal'"
-      empty-title="Belum ada operasi stok"
-      :empty-description="hasLinkFilter ? 'Dokumen ini belum memiliki operasi stok terkait.' : 'Operasi yang dibuat manual atau dari pesanan terkonfirmasi akan muncul di sini.'"
+      empty-title="No stock operations yet"
+      :empty-description="isDocumentLink ? 'This document has no linked stock operations yet.' : hasLinkFilter ? 'No operations match this filter.' : 'Operations created manually or from confirmed orders appear here.'"
       @update:page="page = $event"
       @update:limit="limit = $event"
       @row-click="open"
@@ -190,7 +215,32 @@ function open(item: StockOperationListItemDto) {
       <template #cell:route="{ item }">
         <span class="route-cell">{{ item.sourceLocationCode }} <span class="route-arrow">→</span> {{ item.destinationLocationCode }}</span>
       </template>
-      <template #cell:partnerName="{ item }">{{ item.partnerName || '—' }}</template>
+      <template #cell:partnerName="{ item }">
+        <div v-if="item.partnerId && item.partnerName" class="d-flex align-center gap-1">
+          <button
+            type="button"
+            class="link-btn"
+            @click.stop="openContact(item.partnerId, item.partnerName)"
+          >
+            {{ item.partnerName }}
+          </button>
+          <v-tooltip text="Open master contact" location="top">
+            <template #activator="{ props: tip }">
+              <v-btn
+                v-bind="tip"
+                icon="mdi-arrow-top-right"
+                variant="text"
+                size="x-small"
+                color="primary"
+                class="product-link-btn"
+                aria-label="Open master contact"
+                @click.stop="openContact(item.partnerId, item.partnerName)"
+              />
+            </template>
+          </v-tooltip>
+        </div>
+        <span v-else>{{ item.partnerName || '—' }}</span>
+      </template>
       <template #cell:originDocumentNumber="{ item }">{{ item.originDocumentNumber || '—' }}</template>
       <template #cell:scheduledDate="{ item }">{{ formatDate(item.scheduledDate) }}</template>
       <template #cell:status="{ item }"><OperationStatusChip :status="item.status" /></template>
@@ -211,7 +261,7 @@ function open(item: StockOperationListItemDto) {
             <span>{{ formatDate(item.scheduledDate) }}</span>
           </span>
         </button>
-        <p v-if="!list.loading.value && col.items.length === 0" class="kanban-empty">Tidak ada dokumen</p>
+        <p v-if="!list.loading.value && col.items.length === 0" class="kanban-empty">No documents</p>
       </section>
     </div>
   </div>

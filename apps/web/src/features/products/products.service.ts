@@ -3,10 +3,16 @@ import type {
   ProductListItemDto,
   ProductDetailDto,
   ProductCategoryDto,
+  CostingMethod,
+  ValuationMode,
   UomCategoryDto,
   UomDto,
   UomConversionResultDto,
   PaginatedProductsResponse,
+  ProductPackagingDto,
+  CreateProductPackagingPayload,
+  UpdateProductPackagingPayload,
+  BarcodeLookupResultDto,
 } from '@nusa-erp/core-manifest';
 import type {
   ProductsQueryParams,
@@ -60,12 +66,12 @@ export const productsApiService = {
     return apiClient.get<ProductCategoryDto[]>('/product-categories');
   },
 
-  async createCategory(payload: { name: string; code?: string; parentId?: string }): Promise<ProductCategoryDto> {
+  async createCategory(payload: { name: string; code?: string; parentId?: string; costingMethod?: CostingMethod; valuationMode?: ValuationMode }): Promise<ProductCategoryDto> {
     return apiClient.post<ProductCategoryDto>('/product-categories', payload);
   },
 
-  async updateCategory(id: string, payload: { name?: string; code?: string; parentId?: string | null }): Promise<ProductCategoryDto> {
-    return apiClient.put<ProductCategoryDto>(`/product-categories/${id}`, payload);
+  async updateCategory(id: string, payload: { name?: string; code?: string; parentId?: string | null; costingMethod?: CostingMethod; valuationMode?: ValuationMode }): Promise<ProductCategoryDto> {
+    return apiClient.patch<ProductCategoryDto>(`/product-categories/${id}`, payload);
   },
 
   async deleteCategory(id: string): Promise<{ success: boolean; message: string }> {
@@ -92,5 +98,26 @@ export const productsApiService = {
 
   async convertUom(payload: { fromUomId: string; toUomId: string; quantity: number | string }): Promise<UomConversionResultDto> {
     return apiClient.post<UomConversionResultDto>('/uom/convert', payload);
+  },
+
+  // Product Packaging (Phase 18.5d)
+  async getProductPackagings(productId: string): Promise<ProductPackagingDto[]> {
+    return apiClient.get<ProductPackagingDto[]>(`/products/${productId}/packagings`);
+  },
+
+  async createProductPackaging(productId: string, payload: CreateProductPackagingPayload): Promise<ProductPackagingDto> {
+    return apiClient.post<ProductPackagingDto>(`/products/${productId}/packagings`, payload);
+  },
+
+  async updateProductPackaging(id: string, payload: UpdateProductPackagingPayload): Promise<ProductPackagingDto> {
+    return apiClient.patch<ProductPackagingDto>(`/products/packagings/${id}`, payload);
+  },
+
+  async deleteProductPackaging(id: string): Promise<{ success: boolean; message: string }> {
+    return apiClient.delete(`/products/packagings/${id}`);
+  },
+
+  async lookupBarcode(barcode: string): Promise<BarcodeLookupResultDto> {
+    return apiClient.get<BarcodeLookupResultDto>(`/products/lookup-barcode/${encodeURIComponent(barcode)}`);
   },
 };

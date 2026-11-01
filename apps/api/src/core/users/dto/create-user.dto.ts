@@ -9,26 +9,26 @@ import {
 } from 'class-validator';
 
 export class CreateUserDto {
-  @IsEmail({}, { message: 'Format email tidak valid' })
-  @IsNotEmpty({ message: 'Email wajib diisi' })
+  @IsEmail({}, { message: 'Invalid email format' })
+  @IsNotEmpty({ message: 'Email is required' })
   email!: string;
 
-  @IsString({ message: 'Nama lengkap harus berupa teks' })
-  @IsNotEmpty({ message: 'Nama lengkap wajib diisi' })
-  @MinLength(2, { message: 'Nama lengkap minimal 2 karakter' })
+  @IsString({ message: 'Full name must be text' })
+  @IsNotEmpty({ message: 'Full name is required' })
+  @MinLength(2, { message: 'Full name must be at least 2 characters' })
   fullName!: string;
 
-  @IsString({ message: 'Password harus berupa teks' })
-  @IsNotEmpty({ message: 'Password wajib diisi' })
-  @MinLength(6, { message: 'Password minimal 6 karakter' })
+  @IsString({ message: 'Password must be text' })
+  @IsNotEmpty({ message: 'Password is required' })
+  @MinLength(6, { message: 'Password must be at least 6 characters' })
   password!: string;
 
-  @IsArray({ message: 'Daftar ID perusahaan harus berupa array' })
-  @IsUUID('4', { each: true, message: 'ID perusahaan tidak valid' })
+  @IsArray({ message: 'Company IDs must be an array' })
+  @IsUUID('4', { each: true, message: 'Invalid company ID' })
   companyIds!: string[];
 
-  @IsArray({ message: 'Daftar kode role harus berupa array' })
-  @IsString({ each: true, message: 'Kode role harus berupa teks' })
+  @IsArray({ message: 'Role codes must be an array' })
+  @IsString({ each: true, message: 'Role code must be text' })
   roleCodes!: string[];
 
   @IsOptional()

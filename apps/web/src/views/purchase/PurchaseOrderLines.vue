@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useProductsStore } from '@/stores/products';
+import { computeTaxedLine, type TaxCodeDto } from '@nusa-erp/core-manifest';
+import LineTaxCell from '@/components/erp/LineTaxCell.vue';
+import { useProductSearch } from '@/features/products/useProductSearch';
 import { purchaseApiService } from '@/features/purchase/api/purchase.service';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 
 export interface EditablePurchaseOrderLine {
   id?: string;
@@ -15,16 +19,26 @@ export interface EditablePurchaseOrderLine {
   unitPrice: number;
   discountPercent: number;
   leadTimeDays?: number;
+  receivedQuantity?: number;
+  billedQuantity?: number;
+  purchasePolicy?: 'ORDERED' | 'RECEIVED';
+  /** PPN (Phase 17.2): code while editing; name and stored amount for read-only lines */
+  taxCodeId?: string | null;
+  taxName?: string | null;
+  taxAmount?: string | number;
 }
 
 const props = withDefaults(
   defineProps<{
     modelValue: EditablePurchaseOrderLine[];
     vendorId?: string | null;
+    /** Purchase tax codes (empty for a non-PKP company: no tax column) */
+    taxCodes?: TaxCodeDto[];
     readonly?: boolean;
   }>(),
   {
     vendorId: null,
+    taxCodes: () => [],
     readonly: false,
   },
 );
@@ -34,6 +48,8 @@ const emit = defineEmits<{
 }>();
 
 const productsStore = useProductsStore();
+const productSearch = useProductSearch({ canBePurchased: true });
+const { openProduct } = useMasterDataNavigation();
 
 onMounted(async () => {
   if (productsStore.products.length === 0) {
@@ -45,7 +61,7 @@ onMounted(async () => {
 });
 
 const productOptions = computed(() => {
-  return productsStore.products
+  return productSearch.merged(productsStore.products)
     .filter((p) => p.canBePurchased)
     .map((p) => ({
       id: p.id,
@@ -55,6 +71,7 @@ const productOptions = computed(() => {
       uomId: p.purchaseUomId || p.baseUomId,
       uomName: p.baseUomName || '',
       displayName: p.internalReference ? `[${p.internalReference}] ${p.name}` : p.name,
+      taxCodeId: p.purchaseTaxCodeId as string | null,
     }));
 });
 
@@ -66,6 +83,15 @@ const uomOptions = computed(() => {
     displayName: `${u.name} (${u.symbol})`,
   }));
 });
+
+const showTax = computed(() => props.taxCodes.length > 0 || props.modelValue.some((l) => l.taxCodeId));
+const showFulfillment = computed(() => props.readonly && props.modelValue.some((l) => l.receivedQuantity !== undefined || l.billedQuantity !== undefined));
+const codeById = computed(() => new Map(props.taxCodes.map((c) => [c.id, c])));
+/** Same calculation as the server (core-manifest tax-calc). */
+function amountsOf(line: EditablePurchaseOrderLine) {
+  const code = line.taxCodeId ? codeById.value.get(line.taxCodeId) : undefined;
+  return computeTaxedLine({ quantity: Number(line.quantity) || 0, unitPrice: Number(line.unitPrice) || 0, discountPercent: Number(line.discountPercent) || 0, tax: code ?? null });
+}
 
 function calculateLineSubtotal(line: EditablePurchaseOrderLine): number {
   const qty = Number(line.quantity) || 0;
@@ -107,6 +133,8 @@ async function onProductSelected(index: number, productId: string | null) {
     line.uomId = selected.uomId || line.uomId;
     line.uomNameSnapshot = selected.uomName || line.uomNameSnapshot;
     line.unitPrice = selected.costPrice || 0;
+    // The product's default purchase tax, when the company may use it
+    if (selected.taxCodeId && codeById.value.get(selected.taxCodeId)?.isActive) line.taxCodeId = selected.taxCodeId;
 
     // Check vendor price list if vendor is selected
     if (props.vendorId) {
@@ -176,19 +204,22 @@ function removeLine(index: number) {
         <thead>
           <tr>
             <th class="col-seq">#</th>
-            <th>Produk dan keterangan{{ readonly ? '' : ' *' }}</th>
-            <th class="col-qty">Kuantitas{{ readonly ? '' : ' *' }}</th>
-            <th class="col-uom">Satuan{{ readonly ? '' : ' *' }}</th>
-            <th class="col-price">Harga satuan{{ readonly ? '' : ' *' }}</th>
-            <th class="col-disc">Diskon %</th>
-            <th class="col-total">Jumlah</th>
-            <th v-if="!readonly" class="col-action"><span class="sr-only">Aksi</span></th>
+            <th>Product and description{{ readonly ? '' : ' *' }}</th>
+            <th class="col-qty">Quantity{{ readonly ? '' : ' *' }}</th>
+            <th v-if="showFulfillment" class="col-qty">Received</th>
+            <th v-if="showFulfillment" class="col-qty">Billed</th>
+            <th class="col-uom">Unit{{ readonly ? '' : ' *' }}</th>
+            <th class="col-price">Unit price{{ readonly ? '' : ' *' }}</th>
+            <th class="col-disc">Discount %</th>
+            <th v-if="showTax" class="col-tax">Tax</th>
+            <th class="col-total">Amount</th>
+            <th v-if="!readonly" class="col-action"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="modelValue.length === 0">
-            <td :colspan="readonly ? 7 : 8" class="empty-cell">
-              <span class="wp-muted">Belum ada baris barang.</span>
+            <td :colspan="(readonly ? 7 : 8) + (showTax ? 1 : 0) + (showFulfillment ? 2 : 0)" class="empty-cell">
+              <span class="wp-muted">No lines yet.</span>
             </td>
           </tr>
 
@@ -197,7 +228,31 @@ function removeLine(index: number) {
 
             <td>
               <template v-if="readonly">
-                <span class="wp-strong">{{ line.productNameSnapshot || line.description || '—' }}</span>
+                <div class="d-flex align-center gap-2">
+                  <button
+                    v-if="line.productId"
+                    type="button"
+                    class="link-btn wp-strong"
+                    @click="openProduct(line.productId, line.productNameSnapshot)"
+                  >
+                    {{ line.productNameSnapshot || line.description || '—' }}
+                  </button>
+                  <span v-else class="wp-strong">{{ line.productNameSnapshot || line.description || '—' }}</span>
+                  <v-tooltip v-if="line.productId" text="Open master product" location="top">
+                    <template #activator="{ props: tip }">
+                      <v-btn
+                        v-bind="tip"
+                        icon="mdi-arrow-top-right"
+                        variant="text"
+                        size="x-small"
+                        color="primary"
+                        class="product-link-btn"
+                        aria-label="Open master product"
+                        @click="openProduct(line.productId, line.productNameSnapshot)"
+                      />
+                    </template>
+                  </v-tooltip>
+                </div>
                 <span v-if="line.productSkuSnapshot" class="wp-muted">, {{ line.productSkuSnapshot }}</span>
                 <div v-if="line.description && line.description !== line.productNameSnapshot" class="wp-muted">{{ line.description }}</div>
               </template>
@@ -207,21 +262,22 @@ function removeLine(index: number) {
                   :items="productOptions"
                   item-title="displayName"
                   item-value="id"
-                  placeholder="Pilih produk"
+                  placeholder="Select a product"
                   density="compact"
                   variant="outlined"
                   hide-details
-                  aria-label="Produk"
+                  aria-label="Product"
+                  @update:search="productSearch.search"
                   @update:model-value="(val) => onProductSelected(idx, val)"
                 />
                 <v-text-field
                   :model-value="line.description"
-                  placeholder="Keterangan"
+                  placeholder="Description"
                   density="compact"
                   variant="outlined"
                   hide-details
                   class="mt-1"
-                  aria-label="Keterangan"
+                  aria-label="Description"
                   @update:model-value="(val) => updateField(idx, 'description', val)"
                 />
               </template>
@@ -239,9 +295,17 @@ function removeLine(index: number) {
                 variant="outlined"
                 hide-details
                 class="num-input"
-                aria-label="Kuantitas"
+                aria-label="Quantity"
                 @update:model-value="(val) => updateField(idx, 'quantity', parseFloat(val) || 0)"
               />
+            </td>
+
+            <td v-if="showFulfillment" class="col-qty">
+              <span class="wp-num">{{ Number(line.receivedQuantity ?? 0).toLocaleString('id-ID') }}</span>
+            </td>
+
+            <td v-if="showFulfillment" class="col-qty">
+              <span class="wp-num">{{ Number(line.billedQuantity ?? 0).toLocaleString('id-ID') }}</span>
             </td>
 
             <td class="col-uom">
@@ -255,7 +319,7 @@ function removeLine(index: number) {
                 density="compact"
                 variant="outlined"
                 hide-details
-                aria-label="Satuan"
+                aria-label="Unit"
                 @update:model-value="(val) => updateField(idx, 'uomId', val)"
               />
             </td>
@@ -271,7 +335,7 @@ function removeLine(index: number) {
                 variant="outlined"
                 hide-details
                 class="num-input"
-                aria-label="Harga satuan"
+                aria-label="Unit price"
                 @update:model-value="(val) => updateField(idx, 'unitPrice', parseFloat(val) || 0)"
               />
             </td>
@@ -288,17 +352,28 @@ function removeLine(index: number) {
                 variant="outlined"
                 hide-details
                 class="num-input"
-                aria-label="Diskon persen"
+                aria-label="Discount percent"
                 @update:model-value="(val) => updateField(idx, 'discountPercent', parseFloat(val) || 0)"
               />
             </td>
 
+            <td v-if="showTax" class="col-tax">
+              <LineTaxCell
+                :model-value="line.taxCodeId"
+                :codes="taxCodes"
+                :readonly="readonly"
+                :tax-name="line.taxName"
+                :tax-amount="readonly ? line.taxAmount : amountsOf(line).taxAmount"
+                @update:model-value="(v: string | null) => updateField(idx, 'taxCodeId', v)"
+              />
+            </td>
+
             <td class="col-total">
-              <span class="wp-num wp-strong">{{ formatCurrency(calculateLineSubtotal(line)) }}</span>
+              <span class="wp-num wp-strong">{{ formatCurrency(readonly ? calculateLineSubtotal(line) : Number(amountsOf(line).totalAmount)) }}</span>
             </td>
 
             <td v-if="!readonly" class="col-action">
-              <v-tooltip text="Hapus baris" location="top">
+              <v-tooltip text="Remove line" location="top">
                 <template #activator="{ props: tip }">
                   <span v-bind="tip">
                     <v-btn
@@ -306,7 +381,7 @@ function removeLine(index: number) {
                       size="small"
                       color="error"
                       variant="text"
-                      aria-label="Hapus baris"
+                      aria-label="Remove line"
                       :disabled="modelValue.length <= 1"
                       @click="removeLine(idx)"
                     />
@@ -319,7 +394,7 @@ function removeLine(index: number) {
       </table>
     </div>
 
-    <v-btn v-if="!readonly" variant="text" color="primary" prepend-icon="mdi-plus" class="text-none mt-2" @click="addLine">Tambah baris</v-btn>
+    <v-btn v-if="!readonly" variant="text" color="primary" prepend-icon="mdi-plus" class="text-none mt-2" @click="addLine">Add line</v-btn>
   </div>
 </template>
 

@@ -21,7 +21,7 @@ async function load() {
     lastSync.value = new Date();
     error.value = null;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat tiket';
+    error.value = err instanceof Error ? err.message : 'The tickets could not be loaded';
   }
 }
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -32,10 +32,10 @@ onMounted(() => {
 onBeforeUnmount(() => timer && clearInterval(timer));
 
 const columns: Array<{ status: KitchenTicketStatus; label: string }> = [
-  { status: 'QUEUED', label: 'Antre' },
-  { status: 'PREPARING', label: 'Dimasak' },
-  { status: 'READY', label: 'Siap saji' },
-  { status: 'SERVED', label: 'Disajikan (2 jam terakhir)' },
+  { status: 'QUEUED', label: 'Queued' },
+  { status: 'PREPARING', label: 'Preparing' },
+  { status: 'READY', label: 'Ready' },
+  { status: 'SERVED', label: 'Served (last 2 hours)' },
 ];
 const of = (s: KitchenTicketStatus) => tickets.value.filter((t) => t.status === s);
 const waited = (t: KitchenTicketDto) => Math.max(0, Math.round((Date.now() - new Date(t.createdAt).getTime()) / 60000));
@@ -48,7 +48,7 @@ async function advance(t: KitchenTicketDto) {
     const updated = await restaurantApi.setTicketStatus(t.id, t.version, next.status);
     tickets.value = tickets.value.map((x) => (x.id === t.id ? updated : x));
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Status gagal diubah';
+    error.value = err instanceof Error ? err.message : 'The status could not be changed';
     await load();
   } finally {
     busy.value = null;
@@ -58,8 +58,8 @@ async function advance(t: KitchenTicketDto) {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Dapur" :subtitle="`Antrean persiapan, diperbarui setiap ${POLL_MS / 1000} detik${lastSync ? `, terakhir ${lastSync.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}. Status dapur tidak memengaruhi pembayaran maupun stok.`">
-      <template #actions><v-btn variant="outlined" color="primary" class="text-none" prepend-icon="mdi-refresh" @click="load">Muat ulang</v-btn></template>
+    <PageHeader title="Kitchen" :subtitle="`Preparation queue, refreshed every ${POLL_MS / 1000} seconds${lastSync ? `, last at ${lastSync.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}. The kitchen status does not affect payment or stock.`">
+      <template #actions><v-btn variant="outlined" color="primary" class="text-none" prepend-icon="mdi-refresh" @click="load">Refresh</v-btn></template>
     </PageHeader>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
     <div class="board">
@@ -67,8 +67,8 @@ async function advance(t: KitchenTicketDto) {
         <header class="col-head"><span>{{ c.label }}</span><span class="wp-num">{{ of(c.status).length }}</span></header>
         <article v-for="t in of(c.status)" :key="t.id" class="ticket" :class="{ late: c.status !== 'SERVED' && waited(t) >= 20 }">
           <div class="t-head">
-            <span class="t-table">{{ t.orderType === 'DINE_IN' ? `Meja ${t.tableName}` : 'Bawa pulang' }}</span>
-            <span class="wp-muted">{{ waited(t) }} mnt</span>
+            <span class="t-table">{{ t.orderType === 'DINE_IN' ? `Table ${t.tableName}` : 'Takeaway' }}</span>
+            <span class="wp-muted">{{ waited(t) }} min</span>
           </div>
           <div class="wp-muted">{{ t.ticketNumber }}, {{ t.orderNumber }}</div>
           <ul class="items">
@@ -79,7 +79,7 @@ async function advance(t: KitchenTicketDto) {
           </v-btn>
           <span v-else class="state" :style="{ color: TICKET_STATUS[t.status].color }">{{ TICKET_STATUS[t.status].label }}</span>
         </article>
-        <p v-if="of(c.status).length === 0" class="empty">Tidak ada tiket</p>
+        <p v-if="of(c.status).length === 0" class="empty">No tickets</p>
       </section>
     </div>
   </div>

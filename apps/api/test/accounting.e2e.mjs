@@ -164,7 +164,7 @@ test('Nusa ERP — Accounting, Ledger, Reconciliation & Bill Matching E2E (Phase
     assert.equal(unbalanced.data.isBalanced, false);
     const rejected = await postEntry(unbalanced.data.id);
     assert.equal(rejected.status, 400, `unbalanced entry rejected: ${msg(rejected)}`);
-    assert.match(rejected.data.message, /tidak seimbang/);
+    assert.match(rejected.data.message, /not balanced/);
 
     assert.equal((await entry([line(ctx.ar.id, 10, 0), line(ctx.bankAccount, 0, 10)])).status, 400, 'control accounts are document-only');
     assert.equal((await entry([line(ctx.expense.id, 10, 10), line(ctx.bankAccount, 0, 0)])).status, 400, 'one side per line');
@@ -196,7 +196,7 @@ test('Nusa ERP — Accounting, Ledger, Reconciliation & Bill Matching E2E (Phase
     ok(inLocked, 'draft in locked period may be saved');
     const blocked = await postEntry(inLocked.data.id);
     assert.equal(blocked.status, 400, 'manual posting into a locked period rejected');
-    assert.match(blocked.data.message, /dikunci/);
+    assert.match(blocked.data.message, /is locked/);
 
     const inv = await api('POST', '/invoicing/invoices', { ...A(), body: { documentType: 'CUSTOMER_INVOICE', partnerId: ctx.partner, invoiceDate: `${Y}-03-20`, lines: [{ description: 'Jasa', quantity: 1, unitPrice: 10 }] } });
     ok(inv, 'invoice draft');
@@ -282,7 +282,7 @@ test('Nusa ERP — Accounting, Ledger, Reconciliation & Bill Matching E2E (Phase
     ok(bs, 'balance sheet');
     assert.equal(bs.data.isBalanced, true, `difference ${bs.data.difference}`);
     assert.equal(bs.data.difference, '0.00');
-    assert.ok(bs.data.equity.some((l) => l.name.startsWith('Laba (rugi) berjalan')), 'unclosed earnings shown in equity');
+    assert.ok(bs.data.equity.some((l) => l.name.startsWith('Current year earnings')), 'unclosed earnings shown in equity');
     const assetAccounts = await prisma.financialAccount.findMany({ where: { companyId: ctx.hqId, type: 'ASSET' }, select: { id: true } });
     let assets = 0;
     for (const a of assetAccounts) assets += await ledgerSum(a.id, null, `${Y}-12-31`);
@@ -404,7 +404,7 @@ test('Nusa ERP — Accounting, Ledger, Reconciliation & Bill Matching E2E (Phase
     assert.equal(svcLine().classification, 'MATCHED', 'services compare with ordered quantity');
     const blocked = await invoicePost(ctx.bill);
     assert.equal(blocked.status, 400, 'mismatching bill cannot be posted');
-    assert.match(blocked.data.message, /pencocokan tiga arah/);
+    assert.match(blocked.data.message, /three-way matching/);
 
     const draft = (await api('GET', `/invoicing/invoices/${ctx.bill}`, A())).data;
     const lines = draft.lines.map((l) => (l.productId === ctx.goods ? { quantity: 4, unitPrice: 510 } : { quantity: Number(l.quantity), unitPrice: Number(l.unitPrice) }));

@@ -27,39 +27,49 @@ export class CreatePurchaseOrderLineDto {
   @IsString()
   description?: string;
 
-  @IsNotEmpty({ message: 'Kuantitas (quantity) wajib diisi' })
-  @IsNumber({}, { message: 'Kuantitas harus berupa bilangan numerik' })
-  @Min(0.0001, { message: 'Kuantitas minimal 0.0001' })
+  @IsNotEmpty({ message: 'Quantity is required' })
+  @IsNumber({}, { message: 'Quantity must be a number' })
+  @Min(0.0001, { message: 'Quantity must be at least 0.0001' })
   @Type(() => Number)
   quantity: number;
 
-  @IsNotEmpty({ message: 'Satuan ukuran (UoM) wajib dipilih' })
-  @IsUUID('all', { message: 'ID Satuan ukuran (UoM) tidak valid' })
+  @IsNotEmpty({ message: 'Select a unit of measure' })
+  @IsUUID('all', { message: 'Invalid unit of measure ID' })
   uomId: string;
 
-  @IsNotEmpty({ message: 'Harga satuan (unit price) wajib diisi' })
-  @IsNumber({}, { message: 'Harga satuan harus berupa angka' })
-  @Min(0, { message: 'Harga satuan tidak boleh negatif' })
+  @IsNotEmpty({ message: 'Unit price is required' })
+  @IsNumber({}, { message: 'Unit price must be a number' })
+  @Min(0, { message: 'Unit price cannot be negative' })
   @Type(() => Number)
   unitPrice: number;
 
   @IsOptional()
-  @IsNumber({}, { message: 'Diskon harus berupa angka persentase' })
-  @Min(0, { message: 'Diskon minimal 0%' })
-  @Max(100, { message: 'Diskon maksimal 100%' })
+  @IsNumber({}, { message: 'Discount must be a percentage' })
+  @Min(0, { message: 'Discount must be at least 0%' })
+  @Max(100, { message: 'Discount cannot exceed 100%' })
   @Type(() => Number)
   discountPercent?: number = 0;
 
   @IsOptional()
-  @IsInt({ message: 'Lead time harus berupa angka hari' })
-  @Min(0, { message: 'Lead time minimal 0 hari' })
+  @IsInt({ message: 'Lead time must be a whole number of days' })
+  @Min(0, { message: 'Lead time must be at least 0 days' })
   @Type(() => Number)
   leadTimeDays?: number = 1;
+
+  /** PPN code of the line (Phase 17.2); null or absent = no tax */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid tax code' })
+  taxCodeId?: string | null;
+
+  /** PPh Withholding code of the line (Phase 18.4a); null or absent = no withholding */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid withholding tax code' })
+  withholdingTaxCodeId?: string | null;
 }
 
 export class CreatePurchaseOrderDto {
-  @IsNotEmpty({ message: 'Vendor wajib dipilih' })
-  @IsUUID('all', { message: 'ID Vendor tidak valid' })
+  @IsNotEmpty({ message: 'Select a vendor' })
+  @IsUUID('all', { message: 'Invalid vendor ID' })
   vendorId: string;
 
   @IsOptional()
@@ -67,11 +77,11 @@ export class CreatePurchaseOrderDto {
   vendorReference?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal pesanan tidak valid' })
+  @IsDateString({}, { message: 'Invalid order date' })
   orderDate?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal perkiraan kedatangan tidak valid' })
+  @IsDateString({}, { message: 'Invalid expected arrival date' })
   expectedArrivalDate?: string;
 
   @IsOptional()
@@ -90,7 +100,7 @@ export class CreatePurchaseOrderDto {
   @IsString()
   alternativeGroupId?: string;
 
-  @IsArray({ message: 'Daftar item pesanan harus berupa array' })
+  @IsArray({ message: 'Order lines must be an array' })
   @ValidateNested({ each: true })
   @Type(() => CreatePurchaseOrderLineDto)
   lines: CreatePurchaseOrderLineDto[];
@@ -98,7 +108,7 @@ export class CreatePurchaseOrderDto {
 
 export class UpdatePurchaseOrderDto {
   @IsOptional()
-  @IsUUID('all', { message: 'ID Vendor tidak valid' })
+  @IsUUID('all', { message: 'Invalid vendor ID' })
   vendorId?: string;
 
   @IsOptional()
@@ -106,11 +116,11 @@ export class UpdatePurchaseOrderDto {
   vendorReference?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal pesanan tidak valid' })
+  @IsDateString({}, { message: 'Invalid order date' })
   orderDate?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal perkiraan kedatangan tidak valid' })
+  @IsDateString({}, { message: 'Invalid expected arrival date' })
   expectedArrivalDate?: string;
 
   @IsOptional()
@@ -122,25 +132,25 @@ export class UpdatePurchaseOrderDto {
   termsAndConditions?: string;
 
   @IsOptional()
-  @IsArray({ message: 'Daftar item pesanan harus berupa array' })
+  @IsArray({ message: 'Order lines must be an array' })
   @ValidateNested({ each: true })
   @Type(() => CreatePurchaseOrderLineDto)
   lines?: CreatePurchaseOrderLineDto[];
 }
 
 export class CancelPurchaseOrderDto {
-  @IsNotEmpty({ message: 'Alasan pembatalan wajib diisi' })
+  @IsNotEmpty({ message: 'A cancellation reason is required' })
   @IsString()
   reason: string;
 }
 
 export class CreateAlternativeRfqDto {
-  @IsNotEmpty({ message: 'ID RFQ asal wajib diisi' })
-  @IsUUID('all', { message: 'ID RFQ asal tidak valid' })
+  @IsNotEmpty({ message: 'The source RFQ ID is required' })
+  @IsUUID('all', { message: 'Invalid source RFQ ID' })
   sourceRfqId: string;
 
-  @IsNotEmpty({ message: 'Vendor tujuan alternatif wajib dipilih' })
-  @IsUUID('all', { message: 'ID Vendor tujuan tidak valid' })
+  @IsNotEmpty({ message: 'Select the alternative vendor' })
+  @IsUUID('all', { message: 'Invalid alternative vendor ID' })
   targetVendorId: string;
 
   @IsOptional()
@@ -149,46 +159,46 @@ export class CreateAlternativeRfqDto {
 }
 
 export class CreateVendorProductPriceDto {
-  @IsNotEmpty({ message: 'Vendor wajib dipilih' })
-  @IsUUID('all', { message: 'ID Vendor tidak valid' })
+  @IsNotEmpty({ message: 'Select a vendor' })
+  @IsUUID('all', { message: 'Invalid vendor ID' })
   vendorId: string;
 
-  @IsNotEmpty({ message: 'Produk wajib dipilih' })
-  @IsUUID('all', { message: 'ID Produk tidak valid' })
+  @IsNotEmpty({ message: 'Select a product' })
+  @IsUUID('all', { message: 'Invalid product ID' })
   productId: string;
 
   @IsOptional()
-  @IsNumber({}, { message: 'Kuantitas minimal harus berupa angka' })
-  @Min(0.0001, { message: 'Kuantitas minimal 0.0001' })
+  @IsNumber({}, { message: 'Minimum quantity must be a number' })
+  @Min(0.0001, { message: 'Quantity must be at least 0.0001' })
   @Type(() => Number)
   minQuantity?: number = 1.0;
 
-  @IsNotEmpty({ message: 'Satuan ukuran (UoM) wajib dipilih' })
-  @IsUUID('all', { message: 'ID Satuan ukuran tidak valid' })
+  @IsNotEmpty({ message: 'Select a unit of measure' })
+  @IsUUID('all', { message: 'Invalid unit of measure ID' })
   uomId: string;
 
   @IsOptional()
   @IsString()
   currencyCode?: string = 'IDR';
 
-  @IsNotEmpty({ message: 'Harga acuan vendor wajib diisi' })
-  @IsNumber({}, { message: 'Harga acuan harus berupa angka' })
-  @Min(0, { message: 'Harga acuan tidak boleh negatif' })
+  @IsNotEmpty({ message: 'The vendor price is required' })
+  @IsNumber({}, { message: 'The vendor price must be a number' })
+  @Min(0, { message: 'The vendor price cannot be negative' })
   @Type(() => Number)
   unitPrice: number;
 
   @IsOptional()
-  @IsInt({ message: 'Lead time harus berupa angka hari' })
-  @Min(0, { message: 'Lead time minimal 0 hari' })
+  @IsInt({ message: 'Lead time must be a whole number of days' })
+  @Min(0, { message: 'Lead time must be at least 0 days' })
   @Type(() => Number)
   leadTimeDays?: number = 1;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal berlaku awal tidak valid' })
+  @IsDateString({}, { message: 'Invalid valid-from date' })
   validFrom?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal berlaku akhir tidak valid' })
+  @IsDateString({}, { message: 'Invalid valid-to date' })
   validTo?: string;
 
   @IsOptional()
@@ -198,13 +208,13 @@ export class CreateVendorProductPriceDto {
 
 export class UpdateVendorProductPriceDto {
   @IsOptional()
-  @IsNumber({}, { message: 'Kuantitas minimal harus berupa angka' })
-  @Min(0.0001, { message: 'Kuantitas minimal 0.0001' })
+  @IsNumber({}, { message: 'Minimum quantity must be a number' })
+  @Min(0.0001, { message: 'Quantity must be at least 0.0001' })
   @Type(() => Number)
   minQuantity?: number;
 
   @IsOptional()
-  @IsUUID('all', { message: 'ID Satuan ukuran tidak valid' })
+  @IsUUID('all', { message: 'Invalid unit of measure ID' })
   uomId?: string;
 
   @IsOptional()
@@ -212,23 +222,23 @@ export class UpdateVendorProductPriceDto {
   currencyCode?: string;
 
   @IsOptional()
-  @IsNumber({}, { message: 'Harga acuan harus berupa angka' })
-  @Min(0, { message: 'Harga acuan tidak boleh negatif' })
+  @IsNumber({}, { message: 'The vendor price must be a number' })
+  @Min(0, { message: 'The vendor price cannot be negative' })
   @Type(() => Number)
   unitPrice?: number;
 
   @IsOptional()
-  @IsInt({ message: 'Lead time harus berupa angka hari' })
-  @Min(0, { message: 'Lead time minimal 0 hari' })
+  @IsInt({ message: 'Lead time must be a whole number of days' })
+  @Min(0, { message: 'Lead time must be at least 0 days' })
   @Type(() => Number)
   leadTimeDays?: number;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal berlaku awal tidak valid' })
+  @IsDateString({}, { message: 'Invalid valid-from date' })
   validFrom?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal berlaku akhir tidak valid' })
+  @IsDateString({}, { message: 'Invalid valid-to date' })
   validTo?: string;
 
   @IsOptional()

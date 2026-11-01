@@ -5,7 +5,7 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, CrmPriority } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
 import { CrmRepository } from './crm.repository';
@@ -34,6 +34,32 @@ import {
   CrmStageDto,
 } from '@nusa-erp/core-manifest';
 
+function normalizePriority(
+  priority?: CrmPriority,
+  priorityStars?: number,
+): { priority: CrmPriority; priorityStars: number } {
+  if (priorityStars !== undefined && priorityStars !== null) {
+    const stars = Math.min(3, Math.max(0, priorityStars));
+    const starToPriority: Record<number, CrmPriority> = {
+      0: 'LOW',
+      1: 'MEDIUM',
+      2: 'HIGH',
+      3: 'URGENT',
+    };
+    return { priority: priority || starToPriority[stars] || 'MEDIUM', priorityStars: stars };
+  }
+  if (priority) {
+    const priorityToStar: Record<CrmPriority, number> = {
+      LOW: 0,
+      MEDIUM: 1,
+      HIGH: 2,
+      URGENT: 3,
+    };
+    return { priority, priorityStars: priorityToStar[priority] ?? 1 };
+  }
+  return { priority: 'MEDIUM', priorityStars: 1 };
+}
+
 @Injectable()
 export class CrmService {
   private readonly logger = new Logger(CrmService.name);
@@ -60,7 +86,7 @@ export class CrmService {
 
     if (!installation || installation.status !== 'INSTALLED') {
       throw new ForbiddenException(
-        'Modul CRM belum dipasang atau sedang dinonaktifkan pada perusahaan ini.',
+        'The CRM module is not installed or is disabled for this company',
       );
     }
   }
@@ -78,7 +104,7 @@ export class CrmService {
     });
     if (!membership) {
       throw new BadRequestException(
-        'Pengguna yang dipilih tidak terdaftar sebagai anggota aktif dalam perusahaan ini.',
+        'The selected user is not an active member of this company',
       );
     }
   }
@@ -99,22 +125,52 @@ export class CrmService {
       await this.validateUserInCompany(tenantId, companyId, dto.ownerId);
     }
 
+    if (dto.teamId) {
+      const team = await this.prisma.salesTeam.findFirst({
+        where: { id: dto.teamId, tenantId, companyId, isActive: true },
+      });
+      if (!team) {
+        throw new BadRequestException('The selected sales team is invalid or inactive');
+      }
+    }
+
+    const { priority, priorityStars } = normalizePriority(dto.priority, dto.priorityStars);
+
     const lead = await this.crmRepo.createRecord({
       tenant: { connect: { id: tenantId } },
       company: { connect: { id: companyId } },
       recordType: 'LEAD',
       title: dto.title,
       contactName: dto.contactName || null,
+      contactTitle: dto.contactTitle || null,
       email: dto.email || null,
       phone: dto.phone || null,
+      website: dto.website || null,
+      street: dto.street || null,
+      street2: dto.street2 || null,
+      city: dto.city || null,
+      province: dto.province || null,
+      postalCode: dto.postalCode || null,
       description: dto.description || null,
       source: dto.source || null,
       expectedRevenue: dto.expectedRevenue != null ? new Prisma.Decimal(dto.expectedRevenue) : new Prisma.Decimal(0),
       probability: dto.probability != null ? dto.probability : 0,
-      priority: dto.priority || 'MEDIUM',
+      priority,
+      priorityStars,
       status: 'ACTIVE',
       createdById: userId,
       ...(dto.ownerId ? { owner: { connect: { id: dto.ownerId } } } : {}),
+      ...(dto.teamId ? { team: { connect: { id: dto.teamId } } } : {}),
+      ...(dto.utmCampaignId ? { utmCampaign: { connect: { id: dto.utmCampaignId } } } : {}),
+      ...(dto.utmMediumId ? { utmMedium: { connect: { id: dto.utmMediumId } } } : {}),
+      ...(dto.utmSourceId ? { utmSource: { connect: { id: dto.utmSourceId } } } : {}),
+      ...(dto.tagIds?.length
+        ? {
+            tags: {
+              create: dto.tagIds.map((tagId) => ({ tagId })),
+            },
+          }
+        : {}),
     });
 
     await this.audit.log({
@@ -150,13 +206,17 @@ export class CrmService {
     if (query.status) {
       where.status = query.status;
     } else {
-      // Default: exclude archived
       where.status = { not: 'ARCHIVED' };
     }
 
     if (query.priority) where.priority = query.priority;
+    if (query.priorityStars !== undefined) where.priorityStars = query.priorityStars;
     if (query.ownerId) where.ownerId = query.ownerId;
+    if (query.teamId) where.teamId = query.teamId;
     if (query.source) where.source = query.source;
+    if (query.tagId) {
+      where.tags = { some: { tagId: query.tagId } };
+    }
 
     if (query.search && query.search.trim()) {
       const q = query.search.trim();
@@ -180,28 +240,50 @@ export class CrmService {
       }),
     ]);
 
-    const data: CrmRecordListItemDto[] = records.map((r) => ({
+    const data: CrmRecordListItemDto[] = records.map((r: any) => ({
       id: r.id,
       companyId: r.companyId,
       recordType: r.recordType,
       title: r.title,
       contactId: r.contactId,
       contactName: r.contactName || r.contact?.name || null,
+      contactTitle: r.contactTitle || null,
       email: r.email,
       phone: r.phone,
+      website: r.website || null,
+      street: r.street || null,
+      street2: r.street2 || null,
+      city: r.city || null,
+      province: r.province || null,
+      postalCode: r.postalCode || null,
       source: r.source,
       stageId: r.stageId,
       stageName: r.stage?.name || null,
       ownerId: r.ownerId,
       ownerName: r.owner?.fullName || null,
+      teamId: r.teamId || null,
+      teamName: r.team?.name || null,
       expectedRevenue: r.expectedRevenue.toFixed(2),
       currencyCode: r.currencyCode,
       probability: r.probability,
       expectedClosingDate: r.expectedClosingDate ? r.expectedClosingDate.toISOString() : null,
       priority: r.priority,
+      priorityStars: r.priorityStars ?? 0,
       status: r.status,
       lostReason: r.lostReason,
+      lostReasonId: r.lostReasonId || null,
+      lostReasonName: r.lostReasonRef?.name || null,
+      lostReasonDetail: r.lostReasonDetail || null,
       convertedAt: r.convertedAt ? r.convertedAt.toISOString() : null,
+      dateClosed: r.dateClosed ? r.dateClosed.toISOString() : null,
+      dateStageChange: r.dateStageChange ? r.dateStageChange.toISOString() : null,
+      utmCampaignId: r.utmCampaignId || null,
+      utmCampaignName: r.utmCampaign?.name || null,
+      utmMediumId: r.utmMediumId || null,
+      utmMediumName: r.utmMedium?.name || null,
+      utmSourceId: r.utmSourceId || null,
+      utmSourceName: r.utmSource?.name || null,
+      tags: (r.tags || []).map((t: any) => t.tag),
       version: r.version,
       pendingActivitiesCount: r._count?.activities || 0,
       createdAt: r.createdAt.toISOString(),
@@ -228,7 +310,7 @@ export class CrmService {
 
     const record = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!record || record.recordType !== 'LEAD') {
-      throw new NotFoundException(`Data prospek dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Lead "${id}" not found`);
     }
 
     return this.mapToDetailDto(record);
@@ -245,17 +327,26 @@ export class CrmService {
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!existing || existing.recordType !== 'LEAD') {
-      throw new NotFoundException(`Data prospek dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Lead "${id}" not found`);
     }
 
     if (dto.version !== undefined && dto.version !== existing.version) {
       throw new BadRequestException(
-        'Data prospek telah diperbarui oleh pengguna lain. Harap muat ulang halaman terlebih dahulu.',
+        'This lead was updated by another user. Reload the page and try again',
       );
     }
 
     if (dto.ownerId && dto.ownerId !== existing.ownerId) {
       await this.validateUserInCompany(tenantId, companyId, dto.ownerId);
+    }
+
+    if (dto.teamId && dto.teamId !== existing.teamId) {
+      const team = await this.prisma.salesTeam.findFirst({
+        where: { id: dto.teamId, tenantId, companyId, isActive: true },
+      });
+      if (!team) {
+        throw new BadRequestException('The selected sales team is invalid or inactive');
+      }
     }
 
     const updateData: Prisma.CrmRecordUpdateInput = {
@@ -265,18 +356,53 @@ export class CrmService {
 
     if (dto.title !== undefined) updateData.title = dto.title;
     if (dto.contactName !== undefined) updateData.contactName = dto.contactName || null;
+    if (dto.contactTitle !== undefined) updateData.contactTitle = dto.contactTitle || null;
     if (dto.email !== undefined) updateData.email = dto.email || null;
     if (dto.phone !== undefined) updateData.phone = dto.phone || null;
+    if (dto.website !== undefined) updateData.website = dto.website || null;
+    if (dto.street !== undefined) updateData.street = dto.street || null;
+    if (dto.street2 !== undefined) updateData.street2 = dto.street2 || null;
+    if (dto.city !== undefined) updateData.city = dto.city || null;
+    if (dto.province !== undefined) updateData.province = dto.province || null;
+    if (dto.postalCode !== undefined) updateData.postalCode = dto.postalCode || null;
     if (dto.description !== undefined) updateData.description = dto.description || null;
     if (dto.source !== undefined) updateData.source = dto.source || null;
     if (dto.expectedRevenue !== undefined) {
       updateData.expectedRevenue = new Prisma.Decimal(dto.expectedRevenue);
     }
     if (dto.probability !== undefined) updateData.probability = dto.probability;
-    if (dto.priority !== undefined) updateData.priority = dto.priority;
+    if (dto.priority !== undefined || dto.priorityStars !== undefined) {
+      const { priority, priorityStars } = normalizePriority(
+        dto.priority || (existing.priority as CrmPriority),
+        dto.priorityStars ?? existing.priorityStars,
+      );
+      updateData.priority = priority;
+      updateData.priorityStars = priorityStars;
+    }
     if (dto.status !== undefined) updateData.status = dto.status;
     if (dto.ownerId !== undefined) {
       updateData.owner = dto.ownerId ? { connect: { id: dto.ownerId } } : { disconnect: true };
+    }
+    if (dto.teamId !== undefined) {
+      updateData.team = dto.teamId ? { connect: { id: dto.teamId } } : { disconnect: true };
+    }
+    if (dto.utmCampaignId !== undefined) {
+      updateData.utmCampaign = dto.utmCampaignId ? { connect: { id: dto.utmCampaignId } } : { disconnect: true };
+    }
+    if (dto.utmMediumId !== undefined) {
+      updateData.utmMedium = dto.utmMediumId ? { connect: { id: dto.utmMediumId } } : { disconnect: true };
+    }
+    if (dto.utmSourceId !== undefined) {
+      updateData.utmSource = dto.utmSourceId ? { connect: { id: dto.utmSourceId } } : { disconnect: true };
+    }
+
+    if (dto.tagIds !== undefined) {
+      await this.prisma.crmRecordTag.deleteMany({ where: { crmRecordId: id } });
+      if (dto.tagIds.length > 0) {
+        await this.prisma.crmRecordTag.createMany({
+          data: dto.tagIds.map((tagId) => ({ crmRecordId: id, tagId })),
+        });
+      }
     }
 
     await this.crmRepo.updateRecord(id, updateData);
@@ -304,7 +430,7 @@ export class CrmService {
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!existing || existing.recordType !== 'LEAD') {
-      throw new NotFoundException(`Data prospek dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Lead "${id}" not found`);
     }
 
     await this.crmRepo.updateRecord(id, {
@@ -323,7 +449,7 @@ export class CrmService {
       payload: { title: existing.title },
     });
 
-    return { success: true, message: 'Prospek berhasil diarsipkan.' };
+    return { success: true, message: 'Lead archived' };
   }
 
   // -------------------------------------------------------------
@@ -346,12 +472,12 @@ export class CrmService {
       });
 
       if (!lead || lead.recordType !== 'LEAD') {
-        throw new NotFoundException(`Data prospek dengan ID "${leadId}" tidak ditemukan.`);
+        throw new NotFoundException(`Lead "${leadId}" not found`);
       }
 
       if (lead.convertedAt || lead.status === 'ARCHIVED') {
         throw new BadRequestException(
-          'Prospek ini telah dikonversi sebelumnya atau telah diarsipkan.',
+          'This lead has already been converted or archived',
         );
       }
 
@@ -380,7 +506,7 @@ export class CrmService {
           where: { id: contactId, tenantId, companyId },
         });
         if (!existingContact) {
-          throw new BadRequestException('Kontak yang dipilih tidak valid dalam lingkup perusahaan aktif.');
+          throw new BadRequestException('The selected contact is not valid for the active company');
         }
       }
 
@@ -391,7 +517,7 @@ export class CrmService {
           where: { id: stageId, tenantId, companyId, isActive: true },
         });
         if (!stage) {
-          throw new BadRequestException('Tahapan pipeline yang dipilih tidak valid atau tidak aktif.');
+          throw new BadRequestException('The selected stage is invalid or inactive');
         }
       } else {
         const defaultStage = await tx.crmStage.findFirst({
@@ -463,25 +589,41 @@ export class CrmService {
       await this.validateUserInCompany(tenantId, companyId, dto.ownerId);
     }
 
+    if (dto.teamId) {
+      const team = await this.prisma.salesTeam.findFirst({
+        where: { id: dto.teamId, tenantId, companyId, isActive: true },
+      });
+      if (!team) {
+        throw new BadRequestException('The selected sales team is invalid or inactive');
+      }
+    }
+
     if (dto.contactId) {
       const contact = await this.prisma.contact.findFirst({
         where: { id: dto.contactId, tenantId, companyId },
       });
       if (!contact) {
-        throw new BadRequestException('Kontak yang dipilih tidak valid dalam lingkup perusahaan aktif.');
+        throw new BadRequestException('The selected contact is not valid for the active company');
       }
     }
 
     let stageId = dto.stageId;
+    let targetStage: any = null;
     if (stageId) {
-      const stage = await this.crmRepo.findStageById(tenantId, companyId, stageId);
-      if (!stage || !stage.isActive) {
-        throw new BadRequestException('Tahapan pipeline yang dipilih tidak valid atau tidak aktif.');
+      targetStage = await this.crmRepo.findStageById(tenantId, companyId, stageId);
+      if (!targetStage || !targetStage.isActive) {
+        throw new BadRequestException('The selected stage is invalid or inactive');
       }
     } else {
       const defaultStage = await this.crmRepo.findDefaultStage(tenantId, companyId);
       stageId = defaultStage?.id || undefined;
+      targetStage = defaultStage;
     }
+
+    const { priority, priorityStars } = normalizePriority(dto.priority, dto.priorityStars);
+
+    const isWon = targetStage?.isWonStage === true;
+    const now = new Date();
 
     const opp = await this.crmRepo.createRecord({
       tenant: { connect: { id: tenantId } },
@@ -489,19 +631,40 @@ export class CrmService {
       recordType: 'OPPORTUNITY',
       title: dto.title,
       contactName: dto.contactName || null,
+      contactTitle: dto.contactTitle || null,
       email: dto.email || null,
       phone: dto.phone || null,
+      website: dto.website || null,
+      street: dto.street || null,
+      street2: dto.street2 || null,
+      city: dto.city || null,
+      province: dto.province || null,
+      postalCode: dto.postalCode || null,
       description: dto.description || null,
       source: dto.source || null,
       expectedRevenue: dto.expectedRevenue != null ? new Prisma.Decimal(dto.expectedRevenue) : new Prisma.Decimal(0),
-      probability: dto.probability != null ? dto.probability : 20,
+      probability: isWon ? 100 : (dto.probability != null ? dto.probability : 20),
       expectedClosingDate: dto.expectedClosingDate ? new Date(dto.expectedClosingDate) : null,
-      priority: dto.priority || 'MEDIUM',
-      status: 'ACTIVE',
+      priority,
+      priorityStars,
+      status: isWon ? 'WON' : 'ACTIVE',
+      dateClosed: isWon ? now : null,
+      dateStageChange: now,
       createdById: userId,
       ...(stageId ? { stage: { connect: { id: stageId } } } : {}),
       ...(dto.contactId ? { contact: { connect: { id: dto.contactId } } } : {}),
       ...(dto.ownerId ? { owner: { connect: { id: dto.ownerId } } } : {}),
+      ...(dto.teamId ? { team: { connect: { id: dto.teamId } } } : {}),
+      ...(dto.utmCampaignId ? { utmCampaign: { connect: { id: dto.utmCampaignId } } } : {}),
+      ...(dto.utmMediumId ? { utmMedium: { connect: { id: dto.utmMediumId } } } : {}),
+      ...(dto.utmSourceId ? { utmSource: { connect: { id: dto.utmSourceId } } } : {}),
+      ...(dto.tagIds?.length
+        ? {
+            tags: {
+              create: dto.tagIds.map((tagId) => ({ tagId })),
+            },
+          }
+        : {}),
     });
 
     await this.audit.log({
@@ -542,8 +705,13 @@ export class CrmService {
 
     if (query.stageId) where.stageId = query.stageId;
     if (query.priority) where.priority = query.priority;
+    if (query.priorityStars !== undefined) where.priorityStars = query.priorityStars;
     if (query.ownerId) where.ownerId = query.ownerId;
+    if (query.teamId) where.teamId = query.teamId;
     if (query.source) where.source = query.source;
+    if (query.tagId) {
+      where.tags = { some: { tagId: query.tagId } };
+    }
 
     if (query.search && query.search.trim()) {
       const q = query.search.trim();
@@ -567,28 +735,50 @@ export class CrmService {
       }),
     ]);
 
-    const data: CrmRecordListItemDto[] = records.map((r) => ({
+    const data: CrmRecordListItemDto[] = records.map((r: any) => ({
       id: r.id,
       companyId: r.companyId,
       recordType: r.recordType,
       title: r.title,
       contactId: r.contactId,
       contactName: r.contactName || r.contact?.name || null,
+      contactTitle: r.contactTitle || null,
       email: r.email,
       phone: r.phone,
+      website: r.website || null,
+      street: r.street || null,
+      street2: r.street2 || null,
+      city: r.city || null,
+      province: r.province || null,
+      postalCode: r.postalCode || null,
       source: r.source,
       stageId: r.stageId,
       stageName: r.stage?.name || null,
       ownerId: r.ownerId,
       ownerName: r.owner?.fullName || null,
+      teamId: r.teamId || null,
+      teamName: r.team?.name || null,
       expectedRevenue: r.expectedRevenue.toFixed(2),
       currencyCode: r.currencyCode,
       probability: r.probability,
       expectedClosingDate: r.expectedClosingDate ? r.expectedClosingDate.toISOString() : null,
       priority: r.priority,
+      priorityStars: r.priorityStars ?? 0,
       status: r.status,
       lostReason: r.lostReason,
+      lostReasonId: r.lostReasonId || null,
+      lostReasonName: r.lostReasonRef?.name || null,
+      lostReasonDetail: r.lostReasonDetail || null,
       convertedAt: r.convertedAt ? r.convertedAt.toISOString() : null,
+      dateClosed: r.dateClosed ? r.dateClosed.toISOString() : null,
+      dateStageChange: r.dateStageChange ? r.dateStageChange.toISOString() : null,
+      utmCampaignId: r.utmCampaignId || null,
+      utmCampaignName: r.utmCampaign?.name || null,
+      utmMediumId: r.utmMediumId || null,
+      utmMediumName: r.utmMedium?.name || null,
+      utmSourceId: r.utmSourceId || null,
+      utmSourceName: r.utmSource?.name || null,
+      tags: (r.tags || []).map((t: any) => t.tag),
       version: r.version,
       pendingActivitiesCount: r._count?.activities || 0,
       createdAt: r.createdAt.toISOString(),
@@ -615,7 +805,7 @@ export class CrmService {
 
     const record = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!record || record.recordType !== 'OPPORTUNITY') {
-      throw new NotFoundException(`Data peluang (opportunity) dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Opportunity "${id}" not found`);
     }
 
     return this.mapToDetailDto(record);
@@ -632,12 +822,12 @@ export class CrmService {
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!existing || existing.recordType !== 'OPPORTUNITY') {
-      throw new NotFoundException(`Data peluang dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Opportunity "${id}" not found`);
     }
 
     if (dto.version !== undefined && dto.version !== existing.version) {
       throw new BadRequestException(
-        'Data peluang telah diperbarui oleh pengguna lain. Harap muat ulang halaman terlebih dahulu.',
+        'This opportunity was updated by another user. Reload the page and try again',
       );
     }
 
@@ -645,15 +835,28 @@ export class CrmService {
       await this.validateUserInCompany(tenantId, companyId, dto.ownerId);
     }
 
+    if (dto.teamId && dto.teamId !== existing.teamId) {
+      const team = await this.prisma.salesTeam.findFirst({
+        where: { id: dto.teamId, tenantId, companyId, isActive: true },
+      });
+      if (!team) {
+        throw new BadRequestException('The selected sales team is invalid or inactive');
+      }
+    }
+
+    let isAutoWon = false;
     if (dto.stageId && dto.stageId !== existing.stageId) {
       if (existing.status === 'WON' || existing.status === 'LOST') {
         throw new BadRequestException(
-          'Peluang dengan status Menang (Won) atau Kalah (Lost) tidak dapat berpindah tahapan secara langsung. Silakan aktifkan kembali peluang terlebih dahulu.',
+          'A won or lost opportunity cannot change stage. Reopen the opportunity first',
         );
       }
       const stage = await this.crmRepo.findStageById(tenantId, companyId, dto.stageId);
       if (!stage || !stage.isActive) {
-        throw new BadRequestException('Tahapan pipeline tidak valid atau tidak aktif.');
+        throw new BadRequestException('The stage is invalid or inactive');
+      }
+      if (stage.isWonStage) {
+        isAutoWon = true;
       }
     }
 
@@ -667,8 +870,15 @@ export class CrmService {
       updateData.contact = dto.contactId ? { connect: { id: dto.contactId } } : { disconnect: true };
     }
     if (dto.contactName !== undefined) updateData.contactName = dto.contactName || null;
+    if (dto.contactTitle !== undefined) updateData.contactTitle = dto.contactTitle || null;
     if (dto.email !== undefined) updateData.email = dto.email || null;
     if (dto.phone !== undefined) updateData.phone = dto.phone || null;
+    if (dto.website !== undefined) updateData.website = dto.website || null;
+    if (dto.street !== undefined) updateData.street = dto.street || null;
+    if (dto.street2 !== undefined) updateData.street2 = dto.street2 || null;
+    if (dto.city !== undefined) updateData.city = dto.city || null;
+    if (dto.province !== undefined) updateData.province = dto.province || null;
+    if (dto.postalCode !== undefined) updateData.postalCode = dto.postalCode || null;
     if (dto.description !== undefined) updateData.description = dto.description || null;
     if (dto.source !== undefined) updateData.source = dto.source || null;
     if (dto.expectedRevenue !== undefined) {
@@ -678,14 +888,52 @@ export class CrmService {
     if (dto.expectedClosingDate !== undefined) {
       updateData.expectedClosingDate = dto.expectedClosingDate ? new Date(dto.expectedClosingDate) : null;
     }
-    if (dto.priority !== undefined) updateData.priority = dto.priority;
+    if (dto.priority !== undefined || dto.priorityStars !== undefined) {
+      const { priority, priorityStars } = normalizePriority(
+        dto.priority || (existing.priority as CrmPriority),
+        dto.priorityStars ?? existing.priorityStars,
+      );
+      updateData.priority = priority;
+      updateData.priorityStars = priorityStars;
+    }
     if (dto.status !== undefined) updateData.status = dto.status;
     if (dto.lostReason !== undefined) updateData.lostReason = dto.lostReason || null;
+    if (dto.lostReasonId !== undefined) {
+      updateData.lostReasonRef = dto.lostReasonId ? { connect: { id: dto.lostReasonId } } : { disconnect: true };
+    }
+    if (dto.lostReasonDetail !== undefined) updateData.lostReasonDetail = dto.lostReasonDetail || null;
     if (dto.stageId !== undefined) {
       updateData.stage = dto.stageId ? { connect: { id: dto.stageId } } : { disconnect: true };
+      updateData.dateStageChange = new Date();
+      if (isAutoWon) {
+        updateData.status = 'WON';
+        updateData.probability = 100;
+        updateData.dateClosed = new Date();
+      }
     }
     if (dto.ownerId !== undefined) {
       updateData.owner = dto.ownerId ? { connect: { id: dto.ownerId } } : { disconnect: true };
+    }
+    if (dto.teamId !== undefined) {
+      updateData.team = dto.teamId ? { connect: { id: dto.teamId } } : { disconnect: true };
+    }
+    if (dto.utmCampaignId !== undefined) {
+      updateData.utmCampaign = dto.utmCampaignId ? { connect: { id: dto.utmCampaignId } } : { disconnect: true };
+    }
+    if (dto.utmMediumId !== undefined) {
+      updateData.utmMedium = dto.utmMediumId ? { connect: { id: dto.utmMediumId } } : { disconnect: true };
+    }
+    if (dto.utmSourceId !== undefined) {
+      updateData.utmSource = dto.utmSourceId ? { connect: { id: dto.utmSourceId } } : { disconnect: true };
+    }
+
+    if (dto.tagIds !== undefined) {
+      await this.prisma.crmRecordTag.deleteMany({ where: { crmRecordId: id } });
+      if (dto.tagIds.length > 0) {
+        await this.prisma.crmRecordTag.createMany({
+          data: dto.tagIds.map((tagId) => ({ crmRecordId: id, tagId })),
+        });
+      }
     }
 
     await this.crmRepo.updateRecord(id, updateData);
@@ -714,22 +962,33 @@ export class CrmService {
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!existing || existing.recordType !== 'OPPORTUNITY') {
-      throw new NotFoundException(`Data peluang dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Opportunity "${id}" not found`);
     }
 
     if (existing.status === 'WON' || existing.status === 'LOST') {
       throw new BadRequestException(
-        'Peluang dengan status Menang atau Kalah tidak dapat dipindahkan tahapannya. Silakan buka kembali peluang terlebih dahulu.',
+        'A won or lost opportunity cannot change stage. Reopen the opportunity first',
       );
     }
 
     const stage = await this.crmRepo.findStageById(tenantId, companyId, dto.stageId);
     if (!stage || !stage.isActive) {
-      throw new BadRequestException('Tahapan pipeline tujuan tidak valid atau tidak aktif.');
+      throw new BadRequestException('The target stage is invalid or inactive');
     }
+
+    const now = new Date();
+    const isWonStage = stage.isWonStage === true;
 
     await this.crmRepo.updateRecord(id, {
       stage: { connect: { id: dto.stageId } },
+      dateStageChange: now,
+      ...(isWonStage
+        ? {
+            status: 'WON',
+            probability: 100,
+            dateClosed: now,
+          }
+        : {}),
       updatedById: userId,
       version: { increment: 1 },
     });
@@ -738,13 +997,14 @@ export class CrmService {
       tenantId,
       companyId,
       userId,
-      action: 'CRM_STAGE_CHANGED',
+      action: isWonStage ? 'CRM_OPPORTUNITY_WON' : 'CRM_STAGE_CHANGED',
       entity: 'CrmRecord',
       entityId: id,
       payload: {
         fromStageId: existing.stageId,
         toStageId: dto.stageId,
         stageName: stage.name,
+        autoWon: isWonStage,
       },
     });
 
@@ -761,12 +1021,24 @@ export class CrmService {
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!existing || existing.recordType !== 'OPPORTUNITY') {
-      throw new NotFoundException(`Data peluang dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Opportunity "${id}" not found`);
     }
+
+    const now = new Date();
+
+    // Check if there is a stage flagged with isWonStage
+    const wonStage = await this.prisma.crmStage.findFirst({
+      where: { tenantId, companyId, isWonStage: true, isActive: true },
+    });
 
     await this.crmRepo.updateRecord(id, {
       status: 'WON',
       probability: 100,
+      dateClosed: now,
+      dateStageChange: now,
+      ...(wonStage && existing.stageId !== wonStage.id
+        ? { stage: { connect: { id: wonStage.id } } }
+        : {}),
       updatedById: userId,
       version: { increment: 1 },
     });
@@ -795,13 +1067,34 @@ export class CrmService {
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!existing || existing.recordType !== 'OPPORTUNITY') {
-      throw new NotFoundException(`Data peluang dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Opportunity "${id}" not found`);
     }
+
+    let lostReasonText = dto.lostReason;
+    if (dto.lostReasonId) {
+      const reason = await this.prisma.crmLostReason.findFirst({
+        where: { id: dto.lostReasonId, tenantId, companyId },
+      });
+      if (reason && !lostReasonText) {
+        lostReasonText = reason.name;
+      }
+    }
+
+    if (!lostReasonText) {
+      lostReasonText = 'Lost';
+    }
+
+    const now = new Date();
 
     await this.crmRepo.updateRecord(id, {
       status: 'LOST',
-      lostReason: dto.lostReason,
+      lostReason: lostReasonText,
+      lostReasonDetail: dto.lostReasonDetail || null,
+      ...(dto.lostReasonId
+        ? { lostReasonRef: { connect: { id: dto.lostReasonId } } }
+        : { lostReasonRef: { disconnect: true } }),
       probability: 0,
+      dateClosed: now,
       updatedById: userId,
       version: { increment: 1 },
     });
@@ -813,7 +1106,11 @@ export class CrmService {
       action: 'CRM_OPPORTUNITY_LOST',
       entity: 'CrmRecord',
       entityId: id,
-      payload: { title: existing.title, lostReason: dto.lostReason },
+      payload: {
+        title: existing.title,
+        lostReason: lostReasonText,
+        lostReasonId: dto.lostReasonId,
+      },
     });
 
     return this.findOpportunityById(tenantId, companyId, id);
@@ -829,12 +1126,15 @@ export class CrmService {
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!existing || existing.recordType !== 'OPPORTUNITY') {
-      throw new NotFoundException(`Data peluang dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Opportunity "${id}" not found`);
     }
 
     await this.crmRepo.updateRecord(id, {
       status: 'ACTIVE',
       lostReason: null,
+      lostReasonRef: { disconnect: true },
+      lostReasonDetail: null,
+      dateClosed: null,
       probability: 20,
       updatedById: userId,
       version: { increment: 1 },
@@ -863,7 +1163,7 @@ export class CrmService {
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!existing || existing.recordType !== 'OPPORTUNITY') {
-      throw new NotFoundException(`Data peluang dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Opportunity "${id}" not found`);
     }
 
     await this.crmRepo.updateRecord(id, {
@@ -882,16 +1182,20 @@ export class CrmService {
       payload: { title: existing.title },
     });
 
-    return { success: true, message: 'Peluang berhasil diarsipkan.' };
+    return { success: true, message: 'Opportunity archived' };
   }
 
   // -------------------------------------------------------------
   // 4. SALES PIPELINE (KANBAN)
   // -------------------------------------------------------------
 
-  async getPipeline(tenantId: string, companyId: string) {
+  async getPipeline(
+    tenantId: string,
+    companyId: string,
+    options?: { teamId?: string; ownerId?: string },
+  ) {
     await this.assertModuleActive(tenantId);
-    return this.crmRepo.getPipelineBoard(tenantId, companyId);
+    return this.crmRepo.getPipelineBoard(tenantId, companyId, options);
   }
 
   // -------------------------------------------------------------
@@ -908,7 +1212,7 @@ export class CrmService {
 
     const record = await this.crmRepo.findRecordById(tenantId, companyId, dto.crmRecordId);
     if (!record) {
-      throw new NotFoundException('Record CRM terkait tidak ditemukan dalam lingkup perusahaan aktif.');
+      throw new NotFoundException('The related CRM record was not found in the active company');
     }
 
     if (dto.assignedToId) {
@@ -1018,7 +1322,7 @@ export class CrmService {
 
     const act = await this.crmRepo.findActivityById(tenantId, companyId, id);
     if (!act) {
-      throw new NotFoundException(`Aktivitas dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Activity "${id}" not found`);
     }
 
     const now = new Date();
@@ -1054,7 +1358,7 @@ export class CrmService {
 
     const existing = await this.crmRepo.findActivityById(tenantId, companyId, id);
     if (!existing) {
-      throw new NotFoundException(`Aktivitas dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Activity "${id}" not found`);
     }
 
     if (dto.assignedToId && dto.assignedToId !== existing.assignedToId) {
@@ -1114,6 +1418,9 @@ export class CrmService {
       sequence: s.sequence,
       isActive: s.isActive,
       isDefault: s.isDefault,
+      isWonStage: s.isWonStage,
+      isFolded: s.isFolded,
+      requirements: s.requirements,
       createdAt: s.createdAt.toISOString(),
       updatedAt: s.updatedAt.toISOString(),
     }));
@@ -1129,7 +1436,7 @@ export class CrmService {
 
     const existingName = await this.crmRepo.findStageByName(companyId, dto.name.trim());
     if (existingName) {
-      throw new BadRequestException(`Tahapan dengan nama "${dto.name}" sudah ada.`);
+      throw new BadRequestException(`A stage named "${dto.name}" already exists`);
     }
 
     if (dto.isDefault) {
@@ -1146,6 +1453,9 @@ export class CrmService {
       name: dto.name.trim(),
       sequence: dto.sequence !== undefined ? dto.sequence : 10,
       isDefault: dto.isDefault || false,
+      isWonStage: dto.isWonStage || false,
+      isFolded: dto.isFolded || false,
+      requirements: dto.requirements?.trim() || null,
       isActive: true,
     });
 
@@ -1173,13 +1483,13 @@ export class CrmService {
 
     const existing = await this.crmRepo.findStageById(tenantId, companyId, id);
     if (!existing) {
-      throw new NotFoundException(`Tahapan pipeline dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Stage "${id}" not found`);
     }
 
     if (dto.name && dto.name.trim() !== existing.name) {
       const existingName = await this.crmRepo.findStageByName(companyId, dto.name.trim(), id);
       if (existingName) {
-        throw new BadRequestException(`Tahapan dengan nama "${dto.name}" sudah ada.`);
+        throw new BadRequestException(`A stage named "${dto.name}" already exists`);
       }
     }
 
@@ -1195,6 +1505,9 @@ export class CrmService {
       ...(dto.sequence !== undefined ? { sequence: dto.sequence } : {}),
       ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
       ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
+      ...(dto.isWonStage !== undefined ? { isWonStage: dto.isWonStage } : {}),
+      ...(dto.isFolded !== undefined ? { isFolded: dto.isFolded } : {}),
+      ...(dto.requirements !== undefined ? { requirements: dto.requirements?.trim() || null } : {}),
     });
 
     await this.audit.log({
@@ -1220,19 +1533,19 @@ export class CrmService {
 
     const stage = await this.crmRepo.findStageById(tenantId, companyId, id);
     if (!stage) {
-      throw new NotFoundException(`Tahapan pipeline dengan ID "${id}" tidak ditemukan.`);
+      throw new NotFoundException(`Stage "${id}" not found`);
     }
 
     if (stage.isDefault) {
       throw new BadRequestException(
-        'Tahapan pipeline default tidak dapat dihapus. Silakan tentukan tahapan default lain terlebih dahulu.',
+        'The default stage cannot be deleted. Set another stage as default first',
       );
     }
 
     const activeCount = await this.crmRepo.countStageOpportunities(companyId, id);
     if (activeCount > 0) {
       throw new BadRequestException(
-        `Tahapan pipeline ini tidak dapat dihapus karena masih digunakan oleh ${activeCount} peluang aktif.`,
+        `This stage cannot be deleted because ${activeCount} active opportunities still use it`,
       );
     }
 
@@ -1248,7 +1561,7 @@ export class CrmService {
       payload: { name: stage.name },
     });
 
-    return { success: true, message: 'Tahapan pipeline berhasil dihapus.' };
+    return { success: true, message: 'Stage deleted' };
   }
 
   // -------------------------------------------------------------
@@ -1258,6 +1571,19 @@ export class CrmService {
   async getDashboard(tenantId: string, companyId: string) {
     await this.assertModuleActive(tenantId);
     return this.crmRepo.getDashboardMetrics(tenantId, companyId);
+  }
+
+  // -------------------------------------------------------------
+  // 8. DUPLICATE CHECKING
+  // -------------------------------------------------------------
+
+  async checkDuplicates(
+    tenantId: string,
+    companyId: string,
+    dto: { email?: string; phone?: string; name?: string; excludeRecordId?: string },
+  ) {
+    await this.assertModuleActive(tenantId);
+    return this.crmRepo.findDuplicates(tenantId, companyId, dto);
   }
 
   // -------------------------------------------------------------
@@ -1273,22 +1599,44 @@ export class CrmService {
       title: record.title,
       contactId: record.contactId,
       contactName: record.contactName || record.contact?.name || null,
+      contactTitle: record.contactTitle || null,
       email: record.email,
       phone: record.phone,
+      website: record.website || null,
+      street: record.street || null,
+      street2: record.street2 || null,
+      city: record.city || null,
+      province: record.province || null,
+      postalCode: record.postalCode || null,
       description: record.description,
       source: record.source,
       stageId: record.stageId,
       stageName: record.stage?.name || null,
       ownerId: record.ownerId,
       ownerName: record.owner?.fullName || null,
+      teamId: record.teamId || null,
+      teamName: record.team?.name || null,
       expectedRevenue: record.expectedRevenue.toFixed(2),
       currencyCode: record.currencyCode,
       probability: record.probability,
       expectedClosingDate: record.expectedClosingDate ? record.expectedClosingDate.toISOString() : null,
       priority: record.priority,
+      priorityStars: record.priorityStars ?? 0,
       status: record.status,
       lostReason: record.lostReason,
+      lostReasonId: record.lostReasonId || null,
+      lostReasonName: record.lostReasonRef?.name || null,
+      lostReasonDetail: record.lostReasonDetail || null,
       convertedAt: record.convertedAt ? record.convertedAt.toISOString() : null,
+      dateClosed: record.dateClosed ? record.dateClosed.toISOString() : null,
+      dateStageChange: record.dateStageChange ? record.dateStageChange.toISOString() : null,
+      utmCampaignId: record.utmCampaignId || null,
+      utmCampaignName: record.utmCampaign?.name || null,
+      utmMediumId: record.utmMediumId || null,
+      utmMediumName: record.utmMedium?.name || null,
+      utmSourceId: record.utmSourceId || null,
+      utmSourceName: record.utmSource?.name || null,
+      tags: (record.tags || []).map((t: any) => t.tag),
       version: record.version,
       createdById: record.createdById,
       updatedById: record.updatedById,

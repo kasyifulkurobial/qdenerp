@@ -45,7 +45,7 @@ const HEADER_KEYS = ['alg', 'kid', 'typ'];
 /** Strips optional armor lines and all whitespace; enforces the size limit before any parsing. */
 export function normalizeArtifact(input: string): string {
   if (typeof input !== 'string' || input.length > LICENSE_MAX_ARTIFACT_LENGTH) {
-    throw new LicenseVerificationError('LICENSE_TOO_LARGE', `Berkas lisensi melebihi batas ${LICENSE_MAX_ARTIFACT_LENGTH} karakter.`);
+    throw new LicenseVerificationError('LICENSE_TOO_LARGE', `The license file exceeds the ${LICENSE_MAX_ARTIFACT_LENGTH}-character limit.`);
   }
   return input.replace(LICENSE_ARMOR_BEGIN, '').replace(LICENSE_ARMOR_END, '').replace(/\s+/g, '');
 }
@@ -54,7 +54,7 @@ function decodeJson(segment: string, what: string): unknown {
   try {
     return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8'));
   } catch {
-    throw new LicenseVerificationError('LICENSE_MALFORMED', `Bagian ${what} lisensi bukan JSON yang valid.`);
+    throw new LicenseVerificationError('LICENSE_MALFORMED', `The license ${what} is not valid JSON.`);
   }
 }
 
@@ -68,49 +68,49 @@ export function verifyLicenseArtifact(input: string, registry: TrustRegistry): V
   const artifact = normalizeArtifact(input);
   const parts = artifact.split('.');
   if (parts.length !== 3 || !parts.every((p) => p.length > 0 && B64URL.test(p))) {
-    throw new LicenseVerificationError('LICENSE_MALFORMED', 'Format lisensi tidak dikenali. Tempel seluruh isi berkas .lic tanpa perubahan.');
+    throw new LicenseVerificationError('LICENSE_MALFORMED', 'Unrecognized license format. Paste the full content of the .lic file unchanged.');
   }
   const [h, p, s] = parts as [string, string, string];
 
   const header = decodeJson(h, 'header');
   if (typeof header !== 'object' || header === null || Array.isArray(header)) {
-    throw new LicenseVerificationError('LICENSE_MALFORMED', 'Header lisensi tidak valid.');
+    throw new LicenseVerificationError('LICENSE_MALFORMED', 'Invalid license header.');
   }
   const hdr = header as Record<string, unknown>;
   if (hdr.alg !== LICENSE_JWS_ALG) {
-    throw new LicenseVerificationError('LICENSE_UNSUPPORTED_ALGORITHM', `Algoritma tanda tangan "${String(hdr.alg)}" tidak didukung. Hanya ${LICENSE_JWS_ALG} (Ed25519) yang diterima.`);
+    throw new LicenseVerificationError('LICENSE_UNSUPPORTED_ALGORITHM', `Signature algorithm "${String(hdr.alg)}" is not supported. Only ${LICENSE_JWS_ALG} (Ed25519) is accepted.`);
   }
   const keys = Object.keys(hdr).sort();
   if (hdr.typ !== LICENSE_JWS_TYP || keys.length !== HEADER_KEYS.length || keys.some((k, i) => k !== HEADER_KEYS[i])) {
-    throw new LicenseVerificationError('LICENSE_MALFORMED', 'Header lisensi berisi kolom yang tidak diizinkan.');
+    throw new LicenseVerificationError('LICENSE_MALFORMED', 'The license header contains fields that are not allowed.');
   }
   const kid = hdr.kid;
   const key = typeof kid === 'string' ? registry.keys.get(kid) : undefined;
   if (!key) {
-    throw new LicenseVerificationError('LICENSE_UNKNOWN_KEY', `Lisensi ditandatangani dengan kunci "${String(kid)}" yang tidak dipercaya oleh instalasi ini.`);
+    throw new LicenseVerificationError('LICENSE_UNKNOWN_KEY', `The license is signed with key "${String(kid)}", which this installation does not trust.`);
   }
 
   const signature = Buffer.from(s, 'base64url');
   const valid = signature.length === 64 && verifySignature(null, Buffer.from(`${h}.${p}`, 'ascii'), key.publicKey, signature);
   if (!valid) {
-    throw new LicenseVerificationError('LICENSE_BAD_SIGNATURE', 'Tanda tangan digital lisensi tidak valid. Berkas telah diubah atau bukan diterbitkan oleh Nusa ERP.');
+    throw new LicenseVerificationError('LICENSE_BAD_SIGNATURE', 'The license digital signature is invalid. The file was modified or was not issued by Nusa ERP.');
   }
 
   const result = validateLicensePayload(decodeJson(p, 'isi'));
   if (!result.ok) {
     throw result.unsupportedSchema
       ? new LicenseVerificationError('LICENSE_UNSUPPORTED_SCHEMA', result.errors[0]!)
-      : new LicenseVerificationError('LICENSE_INVALID_PAYLOAD', 'Isi lisensi tidak memenuhi skema.', result.errors);
+      : new LicenseVerificationError('LICENSE_INVALID_PAYLOAD', 'The license content does not match the schema.', result.errors);
   }
   const payload = result.payload;
   if (payload.keyId !== kid) {
-    throw new LicenseVerificationError('LICENSE_KEY_MISMATCH', 'keyId pada isi lisensi tidak sama dengan kunci penandatangan.');
+    throw new LicenseVerificationError('LICENSE_KEY_MISMATCH', 'The keyId in the license content does not match the signing key.');
   }
   if (key.retiredAfter !== undefined && Date.parse(payload.issuedAt) > key.retiredAfter) {
-    throw new LicenseVerificationError('LICENSE_KEY_RETIRED', `Kunci "${kid}" sudah dipensiunkan sebelum lisensi ini diterbitkan.`);
+    throw new LicenseVerificationError('LICENSE_KEY_RETIRED', `Key "${kid}" was retired before this license was issued.`);
   }
   if (registry.revokedLicenseIds.has(payload.licenseId)) {
-    throw new LicenseVerificationError('LICENSE_REVOKED', `Lisensi ${payload.licenseId} telah dicabut.`);
+    throw new LicenseVerificationError('LICENSE_REVOKED', `License ${payload.licenseId} has been revoked.`);
   }
 
   return { payload, artifact, artifactHash: createHash('sha256').update(artifact).digest('hex') };
@@ -121,7 +121,7 @@ export function assertDeployment(payload: LicensePayload, deploymentId: string):
   if (payload.deploymentId !== deploymentId) {
     throw new LicenseVerificationError(
       'LICENSE_DEPLOYMENT_MISMATCH',
-      `Lisensi diterbitkan untuk deployment ${payload.deploymentId}, bukan untuk instalasi ini (${deploymentId}).`,
+      `The license was issued for deployment ${payload.deploymentId}, not for this installation (${deploymentId}).`,
     );
   }
 }
@@ -131,13 +131,13 @@ export function assertUsableNow(payload: LicensePayload, now: number): void {
   if (Date.parse(payload.issuedAt) > now + 24 * 3_600_000) {
     throw new LicenseVerificationError(
       'LICENSE_ISSUED_IN_FUTURE',
-      'Tanggal terbit lisensi berada di masa depan menurut jam server. Periksa pengaturan tanggal dan jam server.',
+      'The license issue date is in the future according to the server clock. Check the server date and time settings.',
     );
   }
   if (now < Date.parse(payload.validFrom)) {
-    throw new LicenseVerificationError('LICENSE_NOT_YET_VALID', `Lisensi baru berlaku mulai ${payload.validFrom}.`);
+    throw new LicenseVerificationError('LICENSE_NOT_YET_VALID', `The license is valid from ${payload.validFrom}.`);
   }
   if (now >= Date.parse(payload.expiresAt)) {
-    throw new LicenseVerificationError('LICENSE_EXPIRED', `Lisensi telah berakhir pada ${payload.expiresAt}.`);
+    throw new LicenseVerificationError('LICENSE_EXPIRED', `The license expired on ${payload.expiresAt}.`);
   }
 }

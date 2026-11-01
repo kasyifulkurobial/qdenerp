@@ -1,22 +1,24 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { ContactDetailDto } from '@nusa-erp/core-manifest';
+import { TAX_ID_TYPE_LABELS, type ContactDetailDto } from '@nusa-erp/core-manifest';
 import { useContactsStore } from '@/stores/contacts';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import ContactArchiveModal from './ContactArchiveModal.vue';
-import PageHeader from '@/components/common/PageHeader.vue';
+import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import { useTabNavigation } from '@/composables/useTabNavigation';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useContactInvoiceButtons } from '@/features/invoicing/composables/useInvoicingSmartButtons';
 import { usePosOrdersButton } from '@/features/pos/composables/usePosSmartButtons';
 import { useRelatedButtons } from '@/composables/useRelatedButtons';
 import { projectsApi } from '@/features/projects/projects.service';
+import { salesApiService } from '@/features/sales/api/sales.service';
+import { purchaseApiService } from '@/features/purchase/api/purchase.service';
 
 const route = useRoute();
 const openTab = useTabNavigation('contacts');
@@ -44,39 +46,95 @@ const invoicingButtons = useContactInvoiceButtons(
 );
 // POS orders of this customer (inert when POS is not installed)
 const posButtons = usePosOrdersButton('contact', computed(() => contact.value?.id));
+const openProjects = useTabNavigation('service-projects');
 const projectButtons = useRelatedButtons('service-projects', 'projects.read', computed(() => contact.value?.id), (id) => projectsApi.forContact(id), (d, id) => [
-  { id: `contact-projects-${id}`, icon: 'mdi-briefcase-outline', label: 'Proyek', count: d?.count ?? null, disabled: d?.count === 0, disabledTooltip: 'Belum ada proyek', to: { path: '/projects', query: { customerId: id } } },
+  {
+    id: `contact-projects-${id}`,
+    icon: 'mdi-briefcase-outline',
+    label: 'Projects',
+    count: d?.count ?? null,
+    onClick: () => openProjects(`/projects?customerId=${id}`, 'Projects', 'mdi-briefcase-outline', 'projects', `customerId=${id}`),
+  },
 ]);
+
+// Quotations and sales orders of a customer: one document opens its form, several the list filtered to this contact
+const openSales = useTabNavigation('sales');
+const salesButtons = useRelatedButtons(
+  'sales',
+  'sales.read',
+  computed(() => (contact.value?.isCustomer ? contact.value.id : undefined)),
+  async (id) => {
+    const [quotations, orders] = await Promise.all([
+      salesApiService.getQuotations({ customerId: id, limit: 1 }),
+      salesApiService.getOrders({ customerId: id, status: 'CONFIRMED', limit: 1 }),
+    ]);
+    return { quotations, orders };
+  },
+  (d, id) =>
+    (['quotations', 'orders'] as const).map((kind) => {
+      const res = d?.[kind];
+      const title = kind === 'quotations' ? 'Quotations' : 'Sales Orders';
+      return {
+        id: `contact-${kind}-${id}`,
+        icon: kind === 'quotations' ? 'mdi-file-document-edit-outline' : 'mdi-clipboard-list-outline',
+        label: title,
+        count: res ? res.meta.total : null,
+        onClick: () => {
+          const one = res?.meta.total === 1 ? res.data[0] : undefined;
+          if (one) return openSales(`/sales/orders/${one.id}`, one.documentNumber, 'mdi-file-document-outline', 'order-detail', one.id);
+          openSales(`/sales/${kind}?customerId=${id}`, title, 'mdi-file-document-outline', kind, `customerId=${id}`);
+        },
+      };
+    }),
+);
+
+// Requests for quotation and purchase orders of a vendor
+const openPurchase = useTabNavigation('purchase');
+const purchaseButtons = useRelatedButtons(
+  'purchase',
+  'purchase.read',
+  computed(() => (contact.value?.isVendor ? contact.value.id : undefined)),
+  async (id) => {
+    const [rfqs, orders] = await Promise.all([
+      purchaseApiService.getOrders({ vendorId: id, isRfq: true, limit: 1 }),
+      purchaseApiService.getOrders({ vendorId: id, status: 'CONFIRMED', limit: 1 }),
+    ]);
+    return { rfqs, orders };
+  },
+  (d, id) =>
+    (['rfqs', 'orders'] as const).map((kind) => {
+      const res = d?.[kind];
+      const title = kind === 'rfqs' ? 'Requests for Quotation' : 'Purchase Orders';
+      return {
+        id: `contact-po-${kind}-${id}`,
+        icon: kind === 'rfqs' ? 'mdi-file-document-edit-outline' : 'mdi-truck-outline',
+        label: kind === 'rfqs' ? 'RFQs' : 'Purchase Orders',
+        count: res ? res.total : null,
+        onClick: () => {
+          const one = res?.total === 1 ? res.items[0] : undefined;
+          if (one) return openPurchase(`/purchase/orders/${one.id}`, one.documentNumber, 'mdi-truck-outline', 'order-detail', one.id);
+          openPurchase(`/purchase/${kind}?vendorId=${id}`, title, 'mdi-clipboard-check-outline', kind, `vendorId=${id}`);
+        },
+      };
+    }),
+);
 
 const smartButtons = computed<SmartButtonItem[]>(() => {
   if (!contact.value) return [];
-  const items: SmartButtonItem[] = [];
-  if (contact.value.isCustomer) {
-    items.push({
-      id: 'sales-orders',
-      label: 'Sales Orders',
-      icon: 'mdi-clipboard-list-outline',
-      targetPath: `/sales/orders?customerId=${contact.value.id}`,
-    });
-  }
-  if (contact.value.isVendor) {
-    items.push({
-      id: 'purchase-orders',
-      label: 'Purchase Orders',
-      icon: 'mdi-truck-outline',
-      targetPath: `/purchase/orders?vendorId=${contact.value.id}`,
-    });
-  }
-  items.push({
-    id: 'opportunities',
-    label: 'CRM Peluang',
-    icon: 'mdi-handshake-outline',
-    targetPath: `/crm/opportunities`,
-  });
-  items.push(...invoicingButtons.value);
-  items.push(...posButtons.value);
-  items.push(...projectButtons.value);
-  return items;
+  return [...salesButtons.value, ...purchaseButtons.value, ...invoicingButtons.value, ...posButtons.value, ...projectButtons.value];
+});
+
+const ACTIVE_TONE = { label: 'Active', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' };
+const ARCHIVED_TONE = { label: 'Archived', color: 'var(--erp-text-secondary)', bg: 'var(--erp-disabled-bg)' };
+
+const actions = computed<RecordAction[]>(() => {
+  const c = contact.value;
+  if (!c) return [];
+  const list: RecordAction[] = [];
+  if (canUpdate.value && c.isActive) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: openEditModal });
+  if (canArchive.value && c.isActive) list.push({ id: 'archive', label: 'Archive', icon: 'mdi-archive-outline', danger: true, onClick: () => openArchiveModal('archive') });
+  if (canArchive.value && !c.isActive) list.push({ id: 'restore', label: 'Restore', icon: 'mdi-restore', onClick: () => openArchiveModal('restore') });
+  return list;
 });
 
 async function loadDetail() {
@@ -87,18 +145,10 @@ async function loadDetail() {
   const data = await contactsStore.fetchContactDetail(contactId.value);
   if (data) {
     contact.value = data;
-    // Update workspace tab title with real contact name
-    workspaceStore.openTab({
-      moduleId: 'contacts',
-      viewId: 'contact-detail',
-      recordId: data.id,
-      title: data.name,
-      icon: data.type === 'PERSON' ? 'mdi-account-outline' : 'mdi-domain',
-      path: `/contacts/${data.id}`,
-      closable: true,
-    });
+    // The loaded record names its tab (also when this page was reached inside another tab)
+    workspaceStore.updateTabTitle(`contacts:contact-detail:${data.id}`, data.name);
   } else {
-    errorMessage.value = contactsStore.error || 'Kontak tidak ditemukan atau Anda tidak memiliki akses.';
+    errorMessage.value = contactsStore.error || 'The contact was not found or you do not have access to it.';
   }
   isLoading.value = false;
 }
@@ -112,11 +162,11 @@ onMounted(() => {
 });
 
 function goBack() {
-  openTab('/contacts', 'Semua Kontak', 'mdi-card-account-phone-outline', 'all');
+  openTab('/contacts', 'Contacts', 'mdi-card-account-phone-outline', 'all');
 }
 
 function openEditModal() {
-  openTab(`/contacts/${contactId.value}/edit`, `Ubah ${contact.value?.name || 'Kontak'}`, 'mdi-account-edit-outline', 'contact-edit', contactId.value);
+  openTab(`/contacts/${contactId.value}/edit`, `Edit ${contact.value?.name || 'contact'}`, 'mdi-account-edit-outline', 'contact-edit', contactId.value);
 }
 
 function openArchiveModal(action: 'archive' | 'restore') {
@@ -133,16 +183,16 @@ function navigateToSubContact(sub: { id: string; name: string }) {
 }
 
 const subContactColumns: DataTableColumn[] = [
-  { key: 'name', label: 'Nama' },
-  { key: 'email', label: 'E-mail' },
-  { key: 'phone', label: 'Ponsel', width: '170px' },
+  { key: 'name', label: 'Name' },
+  { key: 'email', label: 'Email' },
+  { key: 'phone', label: 'Mobile', width: '170px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 
 const roleLabel = computed(() => {
   if (!contact.value) return '';
-  const roles = [contact.value.isCustomer && 'Pelanggan', contact.value.isVendor && 'Vendor'].filter(Boolean);
-  return roles.join(' dan ');
+  const roles = [contact.value.isCustomer && 'Customer', contact.value.isVendor && 'Vendor'].filter(Boolean);
+  return roles.join(' and ');
 });
 
 const websiteHref = computed(() => {
@@ -151,8 +201,13 @@ const websiteHref = computed(() => {
   return site.startsWith('http') ? site : `https://${site}`;
 });
 
-const formatDate = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { dateStyle: 'long' });
-const formatDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+const formatDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { dateStyle: 'long' });
+const formatDateTime = (iso: string) => new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+const formatIdr = (v: string | number | undefined) => {
+  const n = Number(v ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return 'No credit limit';
+  return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n);
+};
 </script>
 
 <template>
@@ -161,88 +216,54 @@ const formatDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID', { 
     <EmptyState
       v-else-if="errorMessage || !contact"
       icon="mdi-alert-circle-outline"
-      title="Kontak tidak dapat ditampilkan"
-      :description="errorMessage || 'Kontak tidak ditemukan.'"
-      action-label="Kembali ke kontak"
+      title="The contact could not be displayed"
+      :description="errorMessage || 'The contact was not found.'"
+      action-label="Back to contacts"
       action-icon="mdi-arrow-left"
       @action="goBack"
     />
 
     <template v-else>
-      <PageHeader :title="contact.name">
-        <template #actions>
-          <v-btn
-            v-if="canUpdate && contact.isActive"
-            variant="outlined"
-            color="primary"
-            class="text-none"
-            prepend-icon="mdi-pencil-outline"
-            @click="openEditModal"
-          >
-            Ubah
-          </v-btn>
-          <v-btn
-            v-if="canArchive && contact.isActive"
-            variant="text"
-            color="error"
-            class="text-none"
-            prepend-icon="mdi-archive-outline"
-            @click="openArchiveModal('archive')"
-          >
-            Arsipkan
-          </v-btn>
-          <v-btn
-            v-if="canArchive && !contact.isActive"
-            variant="outlined"
-            color="primary"
-            class="text-none"
-            prepend-icon="mdi-restore"
-            @click="openArchiveModal('restore')"
-          >
-            Pulihkan
-          </v-btn>
-        </template>
-      </PageHeader>
+      <RecordHeader
+        :title="contact.name"
+        :subtitle="[contact.type === 'COMPANY' ? 'Company' : 'Individual', roleLabel].filter(Boolean).join(' · ')"
+        :status="contact.isActive ? ACTIVE_TONE : ARCHIVED_TONE"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+      />
 
-      <div class="record-meta mb-4">
-        <ErpStatusChip :status="contact.isActive ? 'active' : 'archived'" />
-        <span>{{ contact.type === 'COMPANY' ? 'Perusahaan' : 'Individu' }}</span>
-        <span v-if="roleLabel">{{ roleLabel }}</span>
-        <span v-if="contact.parentContact">
-          Bagian dari
-          <router-link :to="`/contacts/${contact.parentContact.id}`" class="link">{{ contact.parentContact.name }}</router-link>
-        </span>
-      </div>
-
-      <RecordSmartButtons :items="smartButtons" class="mb-4" />
+      <p v-if="contact.parentContact" class="record-meta mb-4">
+        Part of
+        <button type="button" class="link link-btn" @click="navigateToSubContact(contact.parentContact)">{{ contact.parentContact.name }}</button>
+      </p>
 
       <div class="wp-card mb-6">
         <section class="wp-doc-section">
-          <h2 class="wp-doc-section-title">Komunikasi</h2>
+          <h2 class="wp-doc-section-title">Communication</h2>
           <dl class="wp-facts">
             <div>
-              <dt>E-mail</dt>
+              <dt>Email</dt>
               <dd>
                 <a v-if="contact.email" :href="`mailto:${contact.email}`" class="link">{{ contact.email }}</a>
                 <span v-else class="empty">—</span>
               </dd>
             </div>
             <div>
-              <dt>Telepon kantor</dt>
+              <dt>Office phone</dt>
               <dd>
                 <a v-if="contact.phone" :href="`tel:${contact.phone}`" class="link">{{ contact.phone }}</a>
                 <span v-else class="empty">—</span>
               </dd>
             </div>
             <div>
-              <dt>Ponsel</dt>
+              <dt>Mobile</dt>
               <dd>
                 <a v-if="contact.mobile" :href="`tel:${contact.mobile}`" class="link">{{ contact.mobile }}</a>
                 <span v-else class="empty">—</span>
               </dd>
             </div>
             <div>
-              <dt>Situs web</dt>
+              <dt>Website</dt>
               <dd>
                 <a v-if="contact.website" :href="websiteHref" target="_blank" rel="noopener noreferrer" class="link">
                   {{ contact.website }}<v-icon icon="mdi-open-in-new" size="13" class="ml-1" aria-hidden="true" />
@@ -254,11 +275,21 @@ const formatDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID', { 
         </section>
 
         <section class="wp-doc-section">
-          <h2 class="wp-doc-section-title">Alamat</h2>
-          <p v-if="!contact.addresses || contact.addresses.length === 0" class="wp-hint">Belum ada alamat untuk kontak ini.</p>
+          <h2 class="wp-doc-section-title">Tax identity</h2>
+          <p v-if="!contact.taxIdNumber" class="wp-hint">No tax identity yet. It is required for Faktur Pajak to PKP customers.</p>
+          <dl v-else class="wp-facts">
+            <div><dt>{{ TAX_ID_TYPE_LABELS[contact.taxIdType!] }}</dt><dd class="wp-num">{{ contact.taxIdNumber }}</dd></div>
+            <div><dt>NITKU</dt><dd class="wp-num">{{ contact.nitku || '—' }}</dd></div>
+            <div><dt>PKP status</dt><dd>{{ contact.isPkp ? 'Taxable entrepreneur (PKP)' : 'Not PKP' }}</dd></div>
+          </dl>
+        </section>
+
+        <section class="wp-doc-section">
+          <h2 class="wp-doc-section-title">Addresses</h2>
+          <p v-if="!contact.addresses || contact.addresses.length === 0" class="wp-hint">This contact has no addresses yet.</p>
           <dl v-else class="wp-facts">
             <div v-for="addr in contact.addresses" :key="addr.id">
-              <dt>{{ addr.label }}<span v-if="addr.isPrimary"> · utama</span></dt>
+              <dt>{{ addr.label }}<span v-if="addr.isPrimary"> · primary</span></dt>
               <dd class="address">
                 <span>{{ addr.street }}</span>
                 <span v-if="addr.street2">{{ addr.street2 }}</span>
@@ -272,22 +303,43 @@ const formatDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID', { 
         </section>
 
         <section class="wp-doc-section">
-          <h2 class="wp-doc-section-title">Catatan internal</h2>
+          <h2 class="wp-doc-section-title">Credit limit &amp; bank accounts</h2>
+          <dl class="wp-facts">
+            <div v-if="contact.isCustomer">
+              <dt>Customer credit limit</dt>
+              <dd class="wp-num">{{ formatIdr(contact.creditLimit) }}</dd>
+            </div>
+            <div v-for="bank in contact.bankAccounts ?? []" :key="bank.id || bank.accountNumber">
+              <dt>{{ bank.bankName }}<span v-if="bank.isPrimary"> · primary</span></dt>
+              <dd>
+                <span class="wp-num font-weight-medium">{{ bank.accountNumber }}</span>
+                <span class="text-medium-emphasis"> — {{ bank.accountHolder }}</span>
+                <span v-if="bank.branch" class="text-medium-emphasis"> ({{ bank.branch }})</span>
+              </dd>
+            </div>
+          </dl>
+          <p v-if="!contact.isCustomer && (!contact.bankAccounts || contact.bankAccounts.length === 0)" class="wp-hint">
+            No bank accounts recorded for this partner.
+          </p>
+        </section>
+
+        <section class="wp-doc-section">
+          <h2 class="wp-doc-section-title">Internal notes</h2>
           <p v-if="contact.notes" class="notes">{{ contact.notes }}</p>
-          <p v-else class="wp-hint">Tidak ada catatan.</p>
+          <p v-else class="wp-hint">No notes.</p>
         </section>
       </div>
 
       <template v-if="contact.type === 'COMPANY'">
-        <h2 class="wp-section-title">Narahubung</h2>
+        <h2 class="wp-section-title">Contact persons</h2>
         <DataTable
           :columns="subContactColumns"
           :rows="contact.subContacts ?? []"
           hide-pagination
           class="mb-6"
           empty-icon="mdi-account-multiple-outline"
-          empty-title="Belum ada narahubung"
-          empty-description="Kontak individu yang memilih perusahaan ini sebagai perusahaan induk muncul di sini."
+          empty-title="No contact persons yet"
+          empty-description="Individual contacts that have this company as their parent company appear here."
           @row-click="navigateToSubContact"
         >
           <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
@@ -300,9 +352,9 @@ const formatDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID', { 
       </template>
 
       <dl class="audit">
-        <div><dt>Terdaftar sejak</dt><dd>{{ formatDate(contact.createdAt) }}</dd></div>
-        <div><dt>Terakhir diperbarui</dt><dd>{{ formatDateTime(contact.updatedAt) }}</dd></div>
-        <div><dt>ID kontak</dt><dd class="id">{{ contact.id }}</dd></div>
+        <div><dt>Created</dt><dd>{{ formatDate(contact.createdAt) }}</dd></div>
+        <div><dt>Last updated</dt><dd>{{ formatDateTime(contact.updatedAt) }}</dd></div>
+        <div><dt>Contact ID</dt><dd class="id">{{ contact.id }}</dd></div>
       </dl>
     </template>
 
@@ -312,10 +364,6 @@ const formatDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID', { 
 
 <style scoped>
 .record-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
   margin-top: -8px;
   font-size: var(--erp-fs-label);
   color: var(--erp-text-secondary);
@@ -323,6 +371,15 @@ const formatDateTime = (iso: string) => new Date(iso).toLocaleString('id-ID', { 
 
 .empty {
   color: var(--erp-text-muted);
+}
+
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
 }
 
 .link:focus-visible {

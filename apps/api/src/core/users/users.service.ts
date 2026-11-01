@@ -120,7 +120,7 @@ export class UsersService {
     });
 
     if (!user) {
-      throw new NotFoundException('Pengguna tidak ditemukan');
+      throw new NotFoundException('User not found');
     }
 
     return {
@@ -151,7 +151,7 @@ export class UsersService {
     });
 
     if (existing) {
-      throw new ConflictException('Pengguna dengan email ini sudah terdaftar');
+      throw new ConflictException('A user with this email already exists');
     }
 
     // Verify companies belong to tenant
@@ -163,7 +163,7 @@ export class UsersService {
     });
 
     if (companies.length === 0) {
-      throw new BadRequestException('Pilih setidaknya satu perusahaan yang valid');
+      throw new BadRequestException('Select at least one valid company');
     }
 
     // Find requested roles in tenant
@@ -175,7 +175,7 @@ export class UsersService {
     });
 
     if (roles.length === 0) {
-      throw new BadRequestException('Pilih setidaknya satu role yang valid');
+      throw new BadRequestException('Select at least one valid role');
     }
 
     const passwordHash = PasswordUtil.hash(dto.password);
@@ -248,7 +248,7 @@ export class UsersService {
     });
 
     if (!user) {
-      throw new NotFoundException('Pengguna tidak ditemukan');
+      throw new NotFoundException('User not found');
     }
 
     const updateData: any = {};
@@ -295,7 +295,7 @@ export class UsersService {
     });
 
     if (!user) {
-      throw new NotFoundException('Pengguna tidak ditemukan');
+      throw new NotFoundException('User not found');
     }
 
     const company = await this.prisma.company.findFirst({
@@ -303,7 +303,7 @@ export class UsersService {
     });
 
     if (!company) {
-      throw new NotFoundException('Perusahaan tidak ditemukan');
+      throw new NotFoundException('Company not found');
     }
 
     const roles = await this.prisma.role.findMany({

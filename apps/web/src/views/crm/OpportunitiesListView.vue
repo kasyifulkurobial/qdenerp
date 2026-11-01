@@ -4,6 +4,7 @@ import type { CrmRecordListItemDto } from '@nusa-erp/core-manifest';
 import { useCrmStore } from '@/stores/crm';
 import { useAuthStore } from '@/stores/auth';
 import { useTabNavigation } from '@/composables/useTabNavigation';
+import { useViewModeSwitch } from '@/composables/useViewModeSwitch';
 import type { CrmQueryParams } from '@/features/crm/api/crm.service';
 import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
@@ -16,21 +17,23 @@ import OpportunityLostModal from './OpportunityLostModal.vue';
 const crmStore = useCrmStore();
 const authStore = useAuthStore();
 const open = useTabNavigation('crm');
+// Kanban and list are two modes of the Pipeline menu: switching stays in this tab
+const switchMode = useViewModeSwitch();
 
 type FilterPreset = 'all' | 'won' | 'lost' | 'archived';
 const activePreset = ref<FilterPreset>('all');
 const filterOptions: FilterOption[] = [
-  { id: 'all', label: 'Aktif' },
-  { id: 'won', label: 'Menang' },
-  { id: 'lost', label: 'Kalah' },
-  { id: 'archived', label: 'Arsip' },
+  { id: 'all', label: 'Active' },
+  { id: 'won', label: 'Won' },
+  { id: 'lost', label: 'Lost' },
+  { id: 'archived', label: 'Archived' },
 ];
 
 const PRIORITY_ITEMS = [
-  { value: 'LOW', title: 'Rendah' },
-  { value: 'MEDIUM', title: 'Sedang' },
-  { value: 'HIGH', title: 'Tinggi' },
-  { value: 'URGENT', title: 'Mendesak' },
+  { value: 'LOW', title: 'Low' },
+  { value: 'MEDIUM', title: 'Medium' },
+  { value: 'HIGH', title: 'High' },
+  { value: 'URGENT', title: 'Urgent' },
 ];
 
 const searchQuery = ref('');
@@ -48,11 +51,11 @@ const canCreate = computed(() => authStore.hasPermission('crm.create'));
 const canUpdate = computed(() => authStore.hasPermission('crm.update'));
 
 const columns: DataTableColumn[] = [
-  { key: 'title', label: 'Peluang', sortable: true },
-  { key: 'stageName', label: 'Tahapan', width: '160px' },
-  { key: 'expectedRevenue', label: 'Estimasi nilai', sortable: true, width: '160px' },
-  { key: 'probability', label: 'Probabilitas', width: '110px' },
-  { key: 'expectedClosingDate', label: 'Target penutupan', width: '140px' },
+  { key: 'title', label: 'Opportunity', sortable: true },
+  { key: 'stageName', label: 'Stage', width: '160px' },
+  { key: 'expectedRevenue', label: 'Expected revenue', sortable: true, width: '160px' },
+  { key: 'probability', label: 'Probability', width: '110px' },
+  { key: 'expectedClosingDate', label: 'Expected closing', width: '140px' },
   { key: 'status', label: 'Status', width: '110px' },
 ];
 
@@ -112,19 +115,19 @@ function handleLimitChange(limit: number) {
 }
 
 function switchView(mode: ViewMode) {
-  if (mode === 'kanban') open('/crm/pipeline', 'Pipeline Penjualan', 'mdi-view-column-outline', 'pipeline');
+  if (mode === 'kanban') switchMode('/crm/pipeline');
 }
 
 function openNew() {
-  open('/crm/opportunities/new', 'Peluang baru', 'mdi-plus-circle-outline', 'opportunity-new');
+  open('/crm/opportunities/new', 'New opportunity', 'mdi-plus-circle-outline', 'opportunity-new');
 }
 
 function openEdit(opp: CrmRecordListItemDto) {
-  open(`/crm/opportunities/${opp.id}/edit`, `Ubah: ${opp.title}`, 'mdi-pencil-outline', 'opportunity-edit', opp.id);
+  open(`/crm/opportunities/${opp.id}/edit`, `Edit ${opp.title}`, 'mdi-pencil-outline', 'opportunity-edit', opp.id);
 }
 
 function openDetail(opp: CrmRecordListItemDto) {
-  open(`/crm/opportunities/${opp.id}`, `Peluang: ${opp.title}`, 'mdi-handshake-outline', 'opportunity-detail', opp.id);
+  open(`/crm/opportunities/${opp.id}`, opp.title, 'mdi-handshake-outline', 'opportunity-detail', opp.id);
 }
 
 function askLost(opp: CrmRecordListItemDto) {
@@ -148,24 +151,24 @@ function formatIdr(amount: string | number): string {
 }
 
 const formatDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
 </script>
 
 <template>
   <div class="wp-page crm-page">
-    <PageHeader title="Peluang" subtitle="Kesepakatan penjualan dari kualifikasi hingga menang atau kalah.">
+    <PageHeader title="Pipeline" subtitle="Sales deals from qualification to won or lost.">
       <template #actions>
-        <ViewSwitcher model-value="list" @update:model-value="switchView" />
-        <v-btn v-if="canCreate" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">Peluang baru</v-btn>
+        <v-btn v-if="canCreate" color="primary" variant="flat" prepend-icon="mdi-plus" class="text-none new-opportunity-btn" @click="openNew">New opportunity</v-btn>
       </template>
     </PageHeader>
 
     <FilterToolbar v-model="activePreset" :options="filterOptions" class="mb-4">
       <template #append>
         <div class="wp-toolbar crm-toolbar">
-          <v-select v-model="selectedStageId" :items="stageItems" label="Tahapan" density="compact" hide-details clearable />
-          <v-select v-model="selectedPriority" :items="PRIORITY_ITEMS" label="Prioritas" density="compact" hide-details clearable />
-          <SearchField v-model="searchQuery" class="wp-grow" placeholder="Cari peluang, pelanggan, email, telepon…" @search="handleSearch" />
+          <v-select v-model="selectedStageId" :items="stageItems" label="Stage" density="compact" hide-details clearable />
+          <v-select v-model="selectedPriority" :items="PRIORITY_ITEMS" label="Priority" density="compact" hide-details clearable />
+          <SearchField v-model="searchQuery" class="wp-grow" placeholder="Search opportunities, customers, email, phone…" @search="handleSearch" />
+          <ViewSwitcher model-value="list" @update:model-value="switchView" />
         </div>
       </template>
     </FilterToolbar>
@@ -180,9 +183,9 @@ const formatDate = (iso: string | null | undefined) =>
       :sort-by="sortBy"
       :sort-order="sortOrder"
       empty-icon="mdi-handshake-outline"
-      empty-title="Belum ada peluang"
-      empty-description="Buat peluang baru atau konversi prospek yang sudah terkualifikasi."
-      :empty-action-label="canCreate && activePreset === 'all' && !searchQuery ? 'Peluang baru' : undefined"
+      empty-title="No opportunities yet"
+      empty-description="Create an opportunity or convert a qualified lead."
+      :empty-action-label="canCreate && activePreset === 'all' && !searchQuery ? 'New opportunity' : undefined"
       @empty-action="openNew"
       @sort="handleSort"
       @update:page="handlePageChange"
@@ -191,7 +194,7 @@ const formatDate = (iso: string | null | undefined) =>
     >
       <template #cell:title="{ item }">
         <div class="wp-strong">{{ item.title }}</div>
-        <div class="wp-muted">{{ item.contactName || 'Tanpa kontak' }}</div>
+        <div class="wp-muted">{{ item.contactName || 'No contact' }}</div>
       </template>
       <template #cell:stageName="{ item }">{{ item.stageName || '—' }}</template>
       <template #cell:expectedRevenue="{ item }"><span class="wp-num">{{ formatIdr(item.expectedRevenue) }}</span></template>
@@ -200,23 +203,23 @@ const formatDate = (iso: string | null | undefined) =>
       <template #cell:status="{ item }"><ErpStatusChip :status="item.status" /></template>
 
       <template v-if="canUpdate" #actions="{ item }">
-        <v-tooltip v-if="item.status === 'ACTIVE'" text="Tandai menang" location="top">
+        <v-tooltip v-if="item.status === 'ACTIVE'" text="Mark as won" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-trophy-outline" size="small" variant="text" aria-label="Tandai menang" @click="markWon(item)" />
+            <v-btn v-bind="tip" icon="mdi-trophy-outline" size="small" variant="text" aria-label="Mark as won" @click="markWon(item)" />
           </template>
         </v-tooltip>
-        <v-tooltip v-else-if="item.status === 'WON' || item.status === 'LOST'" text="Buka kembali" location="top">
+        <v-tooltip v-else-if="item.status === 'WON' || item.status === 'LOST'" text="Reopen" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-refresh" size="small" variant="text" aria-label="Buka kembali" @click="reopen(item)" />
+            <v-btn v-bind="tip" icon="mdi-refresh" size="small" variant="text" aria-label="Reopen" @click="reopen(item)" />
           </template>
         </v-tooltip>
         <v-menu location="bottom end">
           <template #activator="{ props: menu }">
-            <v-btn v-bind="menu" icon="mdi-dots-vertical" size="small" variant="text" aria-label="Tindakan lain" title="Tindakan lain" />
+            <v-btn v-bind="menu" icon="mdi-dots-vertical" size="small" variant="text" aria-label="More actions" title="More actions" />
           </template>
           <v-list density="compact">
-            <v-list-item prepend-icon="mdi-pencil-outline" title="Ubah" @click="openEdit(item)" />
-            <v-list-item v-if="item.status === 'ACTIVE'" prepend-icon="mdi-close-circle-outline" title="Tandai kalah" @click="askLost(item)" />
+            <v-list-item prepend-icon="mdi-pencil-outline" title="Edit" @click="openEdit(item)" />
+            <v-list-item v-if="item.status === 'ACTIVE'" prepend-icon="mdi-close-circle-outline" title="Mark as lost" @click="askLost(item)" />
           </v-list>
         </v-menu>
       </template>
@@ -233,6 +236,17 @@ const formatDate = (iso: string | null | undefined) =>
 
 .crm-toolbar {
   justify-content: flex-end;
+}
+
+.new-opportunity-btn {
+  width: 170px !important;
+  min-width: 170px !important;
+  height: 40px !important;
+  justify-content: center;
+}
+
+.crm-toolbar :deep(.view-switcher-group) {
+  width: 170px;
 }
 
 /* One row on wide screens; the toolbar only wraps where it would overflow */

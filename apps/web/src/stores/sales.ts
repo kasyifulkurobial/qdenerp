@@ -42,7 +42,7 @@ export const useSalesStore = defineStore('sales', () => {
       quotationsMeta.value = res.meta;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat daftar penawaran harga.';
+      error.value = err.message || 'Quotations could not be loaded.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -58,7 +58,7 @@ export const useSalesStore = defineStore('sales', () => {
       ordersMeta.value = res.meta;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat daftar pesanan penjualan.';
+      error.value = err.message || 'Sales orders could not be loaded.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -73,7 +73,7 @@ export const useSalesStore = defineStore('sales', () => {
       currentOrder.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat rincian dokumen penjualan.';
+      error.value = err.message || 'The sales document could not be loaded.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -88,7 +88,7 @@ export const useSalesStore = defineStore('sales', () => {
       currentOrder.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat dokumen penjualan baru.';
+      error.value = err.message || 'The sales document could not be created.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -105,7 +105,7 @@ export const useSalesStore = defineStore('sales', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui dokumen penjualan.';
+      error.value = err.message || 'The sales document could not be updated.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -127,7 +127,7 @@ export const useSalesStore = defineStore('sales', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal menandai penawaran sebagai terkirim.';
+      error.value = err.message || 'The quotation could not be marked as sent.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -150,7 +150,7 @@ export const useSalesStore = defineStore('sales', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal mengonfirmasi pesanan penjualan.';
+      error.value = err.message || 'The quotation could not be confirmed.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -179,7 +179,7 @@ export const useSalesStore = defineStore('sales', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membatalkan dokumen penjualan.';
+      error.value = err.message || 'The sales document could not be cancelled.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -194,7 +194,7 @@ export const useSalesStore = defineStore('sales', () => {
       dashboardMetrics.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat ringkasan metriks penjualan.';
+      error.value = err.message || 'Sales figures could not be loaded.';
       throw err;
     } finally {
       isLoading.value = false;

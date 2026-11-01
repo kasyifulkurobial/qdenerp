@@ -93,7 +93,7 @@ export const useAuthStore = defineStore('auth', () => {
       setSessionData(res.session);
       return { success: true };
     } catch (err: any) {
-      const msg = err.message || 'Login gagal. Periksa kembali email dan password Anda.';
+      const msg = err.message || 'Login failed. Check your email and password.';
       error.value = msg;
       return { success: false, message: msg };
     }

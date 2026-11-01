@@ -1,11 +1,14 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Invoice, InvoiceLine, Prisma } from '@prisma/client';
+import { Invoice, InvoiceLine, Prisma, TaxIdType, WithholdingTaxType } from '@prisma/client';
 import type { InvoiceDetailDto, InvoiceListItemDto, InvoiceRef, PaginatedResult } from '@nusa-erp/core-manifest';
+import { computePaymentSchedule } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
 import { InvoicingRepository, invoiceRefSelect, toRef } from './invoicing.repository';
 import { LedgerService, PostingLine } from './ledger.service';
-import { AccountRole, DOCUMENT_TYPES, ZERO, computeLineAmounts, creditNoteTypeFor, formatIdr, money, sum } from './invoicing.constants';
+import { AccountRole, DOCUMENT_TYPES, ZERO, creditNoteTypeFor, formatIdr, lineUntaxed, money, sum, taxedLineAmounts } from './invoicing.constants';
+import { TaxesService, taxRuleOfLine, taxSnapshotOf, withholdingRuleOfLine } from '../../core/taxes/taxes.service';
+import { documentTotals } from '../../core/taxes/tax-amounts';
 import { CancelDto, CreateInvoiceDto, InvoiceLineDto, QueryInvoicesDto, UpdateInvoiceDto } from './dto/invoicing.dto';
 import { OrderQuantitiesService } from './order-quantities.service';
 import { PostingHooksService } from '../../core/events/posting-hooks.service';
@@ -18,7 +21,7 @@ export interface InvoicingActor {
 
 export type LineCreate = Omit<Prisma.InvoiceLineUncheckedCreateInput, 'invoiceId'>;
 
-export const CONCURRENCY_MESSAGE = 'Konflik konkurensi: dokumen telah diubah oleh pengguna lain. Muat ulang data lalu coba lagi.';
+export const CONCURRENCY_MESSAGE = 'Concurrency conflict: the document was changed by another user. Reload the data and try again.';
 export const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 
 export function paymentStateFor(total: Prisma.Decimal, paid: Prisma.Decimal): 'NOT_PAID' | 'PARTIAL' | 'PAID' {
@@ -28,14 +31,8 @@ export function paymentStateFor(total: Prisma.Decimal, paid: Prisma.Decimal): 'N
 
 type Amount = Prisma.Decimal | Prisma.DecimalJsLike | string | number;
 
-export function totalsOf(lines: Array<{ subtotal?: Amount; discountAmount?: Amount; totalAmount?: Amount }>) {
-  const d = (v?: Amount) => new Prisma.Decimal((v ?? 0) as Prisma.Decimal.Value);
-  return {
-    subtotal: sum(lines.map((l) => d(l.subtotal))),
-    discountTotal: sum(lines.map((l) => d(l.discountAmount))),
-    totalAmount: sum(lines.map((l) => d(l.totalAmount))),
-  };
-}
+/** Document totals: untaxed amounts plus line taxes minus withholding taxes (shared with Sales and Purchase). */
+export const totalsOf = documentTotals;
 
 @Injectable()
 export class InvoicesService {
@@ -46,6 +43,7 @@ export class InvoicesService {
     private readonly ledger: LedgerService,
     private readonly quantities: OrderQuantitiesService,
     private readonly hooks: PostingHooksService,
+    private readonly taxes: TaxesService,
   ) {}
 
   // -------------------------------------------------------------
@@ -54,7 +52,7 @@ export class InvoicesService {
 
   async get(actor: InvoicingActor, id: string): Promise<InvoiceDetailDto> {
     const inv = await this.repo.findDetail(this.prisma, actor.tenantId, actor.companyId, id);
-    if (!inv) throw new NotFoundException('Dokumen tidak ditemukan');
+    if (!inv) throw new NotFoundException('Document not found');
     return inv;
   }
 
@@ -71,19 +69,37 @@ export class InvoicesService {
     const partner = await this.resolvePartner(actor, dto.partnerId, dto.documentType === 'CUSTOMER_INVOICE' ? 'CUSTOMER' : 'VENDOR');
     const vendorReference = dto.documentType === 'VENDOR_BILL' ? dto.vendorReference?.trim() || null : null;
     if (vendorReference) await this.assertUniqueVendorReference(this.prisma, actor, partner.id, vendorReference);
-    const lines = await this.buildManualLines(actor, dto.lines);
+    const lines = await this.buildManualLines(actor, dto.lines, DOCUMENT_TYPES[dto.documentType].side);
+
+    let dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
+    if (!dueDate && dto.paymentTermId) {
+      const term = await this.prisma.paymentTerm.findUnique({
+        where: { id: dto.paymentTermId },
+        include: { lines: { orderBy: { sequence: 'asc' } } },
+      });
+      if (term && term.lines.length > 0) {
+        const docTotals = totalsOf(lines);
+        const schedule = computePaymentSchedule(
+          term as any,
+          Number(docTotals.totalAmount),
+          dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
+        );
+        if (schedule.length > 0) {
+          dueDate = new Date(schedule[schedule.length - 1].dueDate);
+        }
+      }
+    }
 
     const created = await this.prisma.invoice.create({
       data: {
         tenantId: actor.tenantId,
         companyId: actor.companyId,
         documentType: dto.documentType,
-        partnerId: partner.id,
-        partnerNameSnapshot: partner.name,
-        partnerAddressSnapshot: partner.address,
+        ...partnerSnapshot(partner),
         vendorReference,
+        paymentTermId: dto.paymentTermId || null,
         invoiceDate: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
-        dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+        dueDate,
         notes: dto.notes?.trim() || null,
         ...totalsOf(lines),
         createdById: actor.userId,
@@ -99,16 +115,16 @@ export class InvoicesService {
       where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { lines: { orderBy: { sequence: 'asc' } } },
     });
-    if (!existing) throw new NotFoundException('Dokumen tidak ditemukan');
-    if (existing.status !== 'DRAFT') throw new BadRequestException('Dokumen yang sudah diposting tidak dapat diubah. Gunakan nota kredit untuk koreksi.');
+    if (!existing) throw new NotFoundException('Document not found');
+    if (existing.status !== 'DRAFT') throw new BadRequestException('A posted document cannot be edited. Use a credit note for corrections.');
     if (existing.version !== dto.version) throw new ConflictException(CONCURRENCY_MESSAGE);
 
     const meta = DOCUMENT_TYPES[existing.documentType];
     const isLinked = Boolean(existing.salesOrderId || existing.purchaseOrderId || existing.reversedInvoiceId || existing.isDownPayment);
 
-    let partner: { id: string; name: string; address: string | null } | undefined;
+    let partner: InvoicePartner | undefined;
     if (dto.partnerId && dto.partnerId !== existing.partnerId) {
-      if (isLinked) throw new BadRequestException('Mitra dokumen yang berasal dari pesanan atau faktur asal tidak dapat diubah');
+      if (isLinked) throw new BadRequestException('The partner of a document created from an order or an origin invoice cannot be changed');
       partner = await this.resolvePartner(actor, dto.partnerId, meta.side);
     }
     const vendorReference = meta.side === 'VENDOR' && dto.vendorReference !== undefined ? dto.vendorReference?.trim() || null : undefined;
@@ -116,17 +132,32 @@ export class InvoicesService {
 
     let lines: LineCreate[] | undefined;
     if (dto.lines) {
-      lines = isLinked ? this.applyLinkedLineEdits(actor, existing.lines, dto.lines) : await this.buildManualLines(actor, dto.lines);
+      lines = isLinked ? await this.applyLinkedLineEdits(actor, existing.lines, dto.lines, meta.side) : await this.buildManualLines(actor, dto.lines, meta.side);
+    }
+
+    let dueDate = dto.dueDate !== undefined ? (dto.dueDate ? new Date(dto.dueDate) : null) : undefined;
+    if (dueDate === undefined && dto.paymentTermId && dto.paymentTermId !== existing.paymentTermId) {
+      const term = await this.prisma.paymentTerm.findUnique({
+        where: { id: dto.paymentTermId },
+        include: { lines: { orderBy: { sequence: 'asc' } } },
+      });
+      if (term && term.lines.length > 0) {
+        const schedule = computePaymentSchedule(term as any, Number(existing.totalAmount), existing.invoiceDate);
+        if (schedule.length > 0) {
+          dueDate = new Date(schedule[schedule.length - 1].dueDate);
+        }
+      }
     }
 
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.invoice.updateMany({
         where: { id, companyId: actor.companyId, version: dto.version, status: 'DRAFT' },
         data: {
-          ...(partner ? { partnerId: partner.id, partnerNameSnapshot: partner.name, partnerAddressSnapshot: partner.address } : {}),
+          ...(partner ? partnerSnapshot(partner) : {}),
           vendorReference,
+          paymentTermId: dto.paymentTermId !== undefined ? dto.paymentTermId || null : undefined,
           invoiceDate: dto.invoiceDate ? new Date(dto.invoiceDate) : undefined,
-          dueDate: dto.dueDate !== undefined ? (dto.dueDate ? new Date(dto.dueDate) : null) : undefined,
+          dueDate,
           notes: dto.notes !== undefined ? dto.notes?.trim() || null : undefined,
           ...(lines ? totalsOf(lines) : {}),
           updatedById: actor.userId,
@@ -149,20 +180,28 @@ export class InvoicesService {
   // -------------------------------------------------------------
 
   async post(actor: InvoicingActor, id: string, version: number): Promise<InvoiceDetailDto> {
+    await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
     const result = await this.prisma.$transaction(async (tx) => {
       const head = await tx.invoice.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, select: { reversedInvoiceId: true } });
-      if (!head) throw new NotFoundException('Dokumen tidak ditemukan');
+      if (!head) throw new NotFoundException('Document not found');
       await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, [id, ...(head.reversedInvoiceId ? [head.reversedInvoiceId] : [])]);
 
       const inv = await tx.invoice.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { sequence: 'asc' } } } });
-      if (inv.status !== 'DRAFT') throw new ConflictException(`Dokumen sudah berstatus ${inv.status} dan tidak dapat diposting lagi`);
+      if (inv.status !== 'DRAFT') throw new ConflictException(`The document is already ${inv.status} and cannot be posted again`);
       if (inv.version !== version) throw new ConflictException(CONCURRENCY_MESSAGE);
-      if (!inv.totalAmount.gt(0)) throw new BadRequestException('Total dokumen harus lebih besar dari 0 untuk diposting');
+      if (!inv.totalAmount.gt(0)) throw new BadRequestException('The document total must be greater than 0 to post it');
       const meta = DOCUMENT_TYPES[inv.documentType];
 
-      const partner = await tx.contact.findFirst({ where: { id: inv.partnerId, companyId: actor.companyId, isActive: true }, select: { id: true } });
-      if (!partner) throw new BadRequestException('Mitra dokumen tidak aktif atau tidak ditemukan');
+      const partner = await tx.contact.findFirst({
+        where: { id: inv.partnerId, companyId: actor.companyId, isActive: true },
+        select: { id: true, taxIdType: true, taxIdNumber: true, nitku: true },
+      });
+      if (!partner) throw new BadRequestException('The document partner is inactive or not found');
       if (inv.vendorReference) await this.assertUniqueVendorReference(tx, actor, inv.partnerId, inv.vendorReference, inv.id);
+      if (!meta.isCreditNote && inv.lines.some((l) => l.taxCodeId)) {
+        const company = await tx.company.findUniqueOrThrow({ where: { id: actor.companyId }, select: { isPkp: true } });
+        if (!company.isPkp) throw new BadRequestException('The company is no longer a PKP; documents with tax cannot be posted');
+      }
 
       // Re-validate every cross-document rule under lock
       if (inv.salesOrderId || inv.purchaseOrderId) await this.quantities.assertPostable(tx, actor, inv);
@@ -172,7 +211,6 @@ export class InvoicesService {
         await this.hooks.run('vendor-bill.before-post', tx, { tenantId: actor.tenantId, companyId: actor.companyId, documentId: inv.id });
       }
 
-      await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
       const { entryLines, lineAccounts } = await this.buildEntryLines(tx, actor.companyId, inv);
       const journal = await this.ledger.journalByCode(tx, actor.companyId, meta.journalCode);
       const documentNumber = await this.repo.generateNumber(tx, actor.tenantId, actor.companyId, meta.sequenceType, inv.isDownPayment ? 'DP' : meta.prefix, inv.invoiceDate);
@@ -194,9 +232,22 @@ export class InvoicesService {
 
       const res = await tx.invoice.updateMany({
         where: { id, version, status: 'DRAFT' },
-        data: { status: 'POSTED', documentNumber, postedAt: new Date(), updatedById: actor.userId, version: { increment: 1 } },
+        data: {
+          status: 'POSTED',
+          documentNumber,
+          postedAt: new Date(),
+          // Tax identity as of posting (the legal moment), frozen afterwards; credit notes keep the original's
+          ...(meta.isCreditNote ? {} : taxSnapshot(partner)),
+          updatedById: actor.userId,
+          version: { increment: 1 },
+        },
       });
       if (res.count === 0) throw new ConflictException(CONCURRENCY_MESSAGE);
+
+      // Generate Bukti Potong certificates for regular invoices/bills that carry PPh withholding (Phase 18.4a)
+      if (!meta.isCreditNote) {
+        await this.generateWithholdingCertificates(tx, actor, inv, documentNumber, partner);
+      }
 
       let applied = ZERO;
       if (meta.isCreditNote && inv.reversedInvoiceId) applied = await this.applyCreditNote(tx, actor, inv.id, inv.reversedInvoiceId, inv.totalAmount);
@@ -211,20 +262,20 @@ export class InvoicesService {
     const reason = dto.reason.trim();
     const documentNumber = await this.prisma.$transaction(async (tx) => {
       const head = await tx.invoice.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, select: { reversedInvoiceId: true } });
-      if (!head) throw new NotFoundException('Dokumen tidak ditemukan');
+      if (!head) throw new NotFoundException('Document not found');
       await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, [id, ...(head.reversedInvoiceId ? [head.reversedInvoiceId] : [])]);
       const inv = await tx.invoice.findUniqueOrThrow({ where: { id } });
-      if (inv.status === 'CANCELLED') throw new ConflictException('Dokumen sudah dibatalkan');
+      if (inv.status === 'CANCELLED') throw new ConflictException('The document is already cancelled');
       if (inv.version !== dto.version) throw new ConflictException(CONCURRENCY_MESSAGE);
 
       if (inv.status === 'POSTED') {
         const payments = await tx.documentAllocation.count({ where: { invoiceId: id, status: 'ACTIVE', paymentId: { not: null } } });
-        if (payments > 0) throw new BadRequestException('Dokumen memiliki pembayaran aktif. Batalkan pembayaran terlebih dahulu.');
+        if (payments > 0) throw new BadRequestException('The document has active payments. Cancel the payments first.');
         const creditsApplied = await tx.documentAllocation.count({ where: { invoiceId: id, status: 'ACTIVE', creditNoteId: { not: null } } });
-        if (creditsApplied > 0) throw new BadRequestException('Dokumen telah dikreditkan oleh nota kredit. Batalkan nota kredit terlebih dahulu.');
+        if (creditsApplied > 0) throw new BadRequestException('The document was credited by a credit note. Cancel the credit note first.');
         if (inv.isDownPayment) {
           const deducted = await tx.invoiceLine.count({ where: { downPaymentInvoiceId: id, invoice: { status: { not: 'CANCELLED' } } } });
-          if (deducted > 0) throw new BadRequestException('Uang muka ini sudah dipotong pada faktur lain. Batalkan faktur tersebut terlebih dahulu.');
+          if (deducted > 0) throw new BadRequestException('This down payment was already deducted on another invoice. Cancel that invoice first.');
         }
         // A cancelled credit note gives back what it had settled on the original document
         const ownApplications = await tx.documentAllocation.findMany({ where: { creditNoteId: id, status: 'ACTIVE' } });
@@ -237,6 +288,12 @@ export class InvoicesService {
           reason,
           createdById: actor.userId,
           date: new Date(),
+        });
+
+        // Cancel any Bukti Potong certificates generated for this invoice/bill
+        await tx.withholdingCertificate.updateMany({
+          where: { invoiceId: id, status: { not: 'CANCELLED' } },
+          data: { status: 'CANCELLED' },
         });
       }
 
@@ -262,16 +319,16 @@ export class InvoicesService {
       where: { id: originalId, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { lines: { orderBy: { sequence: 'asc' } } },
     });
-    if (!original) throw new NotFoundException('Dokumen asal tidak ditemukan');
-    if (original.status !== 'POSTED') throw new BadRequestException('Nota kredit hanya dapat dibuat untuk dokumen yang sudah diposting');
-    if (DOCUMENT_TYPES[original.documentType].isCreditNote) throw new BadRequestException('Nota kredit tidak dapat dibuat dari nota kredit');
+    if (!original) throw new NotFoundException('Origin document not found');
+    if (original.status !== 'POSTED') throw new BadRequestException('A credit note can only be created for a posted document');
+    if (DOCUMENT_TYPES[original.documentType].isCreditNote) throw new BadRequestException('A credit note cannot be created from a credit note');
 
     const draft = await this.prisma.invoice.findFirst({ where: { reversedInvoiceId: originalId, status: 'DRAFT' }, select: invoiceRefSelect });
     if (draft) return { invoice: toRef(draft), created: false };
 
     const credited = await this.prisma.invoice.aggregate({ where: { reversedInvoiceId: originalId, status: 'POSTED' }, _sum: { totalAmount: true } });
     if ((credited._sum.totalAmount ?? ZERO).gte(original.totalAmount)) {
-      throw new BadRequestException('Seluruh nilai dokumen ini sudah dikreditkan');
+      throw new BadRequestException('The full amount of this document is already credited');
     }
 
     const lines: LineCreate[] = original.lines.map((l, i) => ({
@@ -295,6 +352,21 @@ export class InvoicesService {
       salesOrderLineId: l.salesOrderLineId,
       purchaseOrderLineId: l.purchaseOrderLineId,
       downPaymentInvoiceId: l.downPaymentInvoiceId,
+      // A credit note reverses the original's tax & withholding exactly as charged (snapshot, not the current code)
+      taxCodeId: l.taxCodeId,
+      taxNameSnapshot: l.taxNameSnapshot,
+      taxRate: l.taxRate,
+      taxDppNumerator: l.taxDppNumerator,
+      taxDppDenominator: l.taxDppDenominator,
+      taxPriceIncluded: l.taxPriceIncluded,
+      taxBase: l.taxBase,
+      taxAmount: l.taxAmount,
+      withholdingTaxCodeId: l.withholdingTaxCodeId,
+      withholdingTaxNameSnapshot: l.withholdingTaxNameSnapshot,
+      withholdingTaxType: l.withholdingTaxType,
+      withholdingTaxObjectCode: l.withholdingTaxObjectCode,
+      withholdingTaxRate: l.withholdingTaxRate,
+      withholdingTaxAmount: l.withholdingTaxAmount,
     }));
     const created = await this.prisma.invoice.create({
       data: {
@@ -305,6 +377,9 @@ export class InvoicesService {
         partnerId: original.partnerId,
         partnerNameSnapshot: original.partnerNameSnapshot,
         partnerAddressSnapshot: original.partnerAddressSnapshot,
+        partnerTaxIdTypeSnapshot: original.partnerTaxIdTypeSnapshot,
+        partnerTaxIdSnapshot: original.partnerTaxIdSnapshot,
+        partnerNitkuSnapshot: original.partnerNitkuSnapshot,
         currencyCode: original.currencyCode,
         salesOrderId: original.salesOrderId,
         purchaseOrderId: original.purchaseOrderId,
@@ -324,19 +399,22 @@ export class InvoicesService {
   // HELPERS
   // -------------------------------------------------------------
 
-  async resolvePartner(actor: InvoicingActor, partnerId: string, side: 'CUSTOMER' | 'VENDOR') {
+  async resolvePartner(actor: InvoicingActor, partnerId: string, side: 'CUSTOMER' | 'VENDOR'): Promise<InvoicePartner> {
     const contact = await this.prisma.contact.findFirst({
       where: { id: partnerId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true },
       include: { addresses: { where: { isPrimary: true }, take: 1 } },
     });
-    if (!contact) throw new BadRequestException('Mitra tidak ditemukan, tidak aktif, atau milik perusahaan lain');
-    if (side === 'CUSTOMER' && !contact.isCustomer) throw new BadRequestException(`Kontak "${contact.name}" tidak ditandai sebagai pelanggan`);
-    if (side === 'VENDOR' && !contact.isVendor) throw new BadRequestException(`Kontak "${contact.name}" tidak ditandai sebagai vendor`);
+    if (!contact) throw new BadRequestException('Partner not found, inactive, or belongs to another company');
+    if (side === 'CUSTOMER' && !contact.isCustomer) throw new BadRequestException(`Contact "${contact.name}" is not marked as a customer`);
+    if (side === 'VENDOR' && !contact.isVendor) throw new BadRequestException(`Contact "${contact.name}" is not marked as a vendor`);
     const a = contact.addresses[0];
     return {
       id: contact.id,
       name: contact.name,
       address: a ? [a.street, a.street2, a.city, a.province, a.postalCode].filter(Boolean).join(', ') : null,
+      taxIdType: contact.taxIdType,
+      taxIdNumber: contact.taxIdNumber,
+      nitku: contact.nitku,
     };
   }
 
@@ -354,14 +432,26 @@ export class InvoicesService {
       select: { documentNumber: true },
     });
     if (clash) {
-      throw new ConflictException(`Referensi tagihan vendor "${reference}" sudah digunakan pada ${clash.documentNumber ?? 'draf tagihan lain'} untuk vendor ini`);
+      throw new ConflictException(`Vendor bill reference "${reference}" is already used on ${clash.documentNumber ?? 'another draft bill'} for this vendor`);
     }
   }
 
-  private async buildManualLines(actor: InvoicingActor, input: InvoiceLineDto[]): Promise<LineCreate[]> {
+  /** Tax codes of the lines (SALE for the customer side, PURCHASE for the vendor side), validated once per request. */
+  private resolveLineTaxes(actor: InvoicingActor, input: InvoiceLineDto[], side: 'CUSTOMER' | 'VENDOR') {
+    const scope = side === 'CUSTOMER' ? 'SALE' : 'PURCHASE';
+    const taxIds = input.map((l) => l.taxCodeId).filter((v): v is string => Boolean(v));
+    const whtIds = input.map((l) => l.withholdingTaxCodeId).filter((v): v is string => Boolean(v));
+    return Promise.all([
+      this.taxes.resolveForLines(this.prisma, actor.tenantId, actor.companyId, taxIds, scope),
+      this.taxes.resolveWithholdingForLines(this.prisma, actor.tenantId, actor.companyId, whtIds, scope),
+    ]);
+  }
+
+  private async buildManualLines(actor: InvoicingActor, input: InvoiceLineDto[], side: 'CUSTOMER' | 'VENDOR'): Promise<LineCreate[]> {
     const productIds = input.map((l) => l.productId).filter((v): v is string => Boolean(v));
     const uomIds = input.map((l) => l.uomId).filter((v): v is string => Boolean(v));
-    const [products, uoms] = await Promise.all([
+    const [[taxCodes, whtCodes], products, uoms] = await Promise.all([
+      this.resolveLineTaxes(actor, input, side),
       this.prisma.product.findMany({
         where: { id: { in: productIds }, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true },
         include: { baseUom: true },
@@ -370,16 +460,20 @@ export class InvoicesService {
     ]);
     return input.map((l, i) => {
       const product = l.productId ? products.find((p) => p.id === l.productId) : undefined;
-      if (l.productId && !product) throw new BadRequestException('Produk tidak ditemukan, tidak aktif, atau milik perusahaan lain');
+      if (l.productId && !product) throw new BadRequestException('Product not found, inactive, or belongs to another company');
       const uom = l.uomId ? uoms.find((u) => u.id === l.uomId) : product?.baseUom;
-      if (l.uomId && !uom) throw new BadRequestException('Satuan ukuran tidak ditemukan atau tidak aktif');
+      if (l.uomId && !uom) throw new BadRequestException('Unit of measure not found or inactive');
       if (product && uom && uom.categoryId !== product.baseUom.categoryId) {
-        throw new BadRequestException(`Satuan "${uom.name}" tidak sesuai dengan kategori satuan produk "${product.name}"`);
+        throw new BadRequestException(`Unit "${uom.name}" does not match the unit category of product "${product.name}"`);
       }
-      if (!product && !l.description?.trim()) throw new BadRequestException('Baris tanpa produk wajib memiliki deskripsi');
+      if (!product && !l.description?.trim()) throw new BadRequestException('A line without a product needs a description');
       const quantity = new Prisma.Decimal(l.quantity);
       const unitPrice = new Prisma.Decimal(l.unitPrice);
       const discountPercent = new Prisma.Decimal(l.discountPercent ?? 0);
+      const tax = taxSnapshotOf(
+        l.taxCodeId ? taxCodes.get(l.taxCodeId)! : null,
+        l.withholdingTaxCodeId ? whtCodes.get(l.withholdingTaxCodeId)! : null,
+      );
       return {
         tenantId: actor.tenantId,
         companyId: actor.companyId,
@@ -395,7 +489,8 @@ export class InvoicesService {
         uomNameSnapshot: uom?.name ?? null,
         unitPrice,
         discountPercent,
-        ...computeLineAmounts(quantity, unitPrice, discountPercent),
+        ...tax,
+        ...taxedLineAmounts(quantity, unitPrice, discountPercent, taxRuleOfLine(tax), withholdingRuleOfLine(tax)),
       };
     });
   }
@@ -404,10 +499,28 @@ export class InvoicesService {
    * Generated documents keep their product, unit and source links; only quantity, price,
    * discount and description may change. Down-payment deductions are server-controlled.
    */
-  private applyLinkedLineEdits(actor: InvoicingActor, existing: InvoiceLine[], input: InvoiceLineDto[]): LineCreate[] {
+  private async applyLinkedLineEdits(actor: InvoicingActor, existing: InvoiceLine[], input: InvoiceLineDto[], side: 'CUSTOMER' | 'VENDOR'): Promise<LineCreate[]> {
     if (input.length !== existing.length) {
-      throw new BadRequestException('Baris dokumen yang berasal dari pesanan atau faktur asal tidak dapat ditambah atau dihapus');
+      throw new BadRequestException('Lines of a document created from an order or an origin invoice cannot be added or removed');
     }
+    const scope = side === 'CUSTOMER' ? 'SALE' : 'PURCHASE';
+    // An unchanged code keeps the line's snapshot (credit notes reverse the original tax even if the code is archived)
+    // Down-payment and deduction lines keep the tax the server set (input ignored)
+    const wantedTax = (i: number) => (existing[i]!.lineKind === 'PRODUCT' ? input[i]!.taxCodeId ?? null : existing[i]!.taxCodeId);
+    const changedTax = existing.flatMap((l, i) => (wantedTax(i) && wantedTax(i) !== l.taxCodeId ? [wantedTax(i)!] : []));
+    const wantedWht = (i: number) =>
+      existing[i]!.lineKind === 'PRODUCT'
+        ? input[i]!.withholdingTaxCodeId !== undefined
+          ? input[i]!.withholdingTaxCodeId
+          : existing[i]!.withholdingTaxCodeId
+        : existing[i]!.withholdingTaxCodeId;
+    const changedWht = existing.flatMap((l, i) => (wantedWht(i) && wantedWht(i) !== l.withholdingTaxCodeId ? [wantedWht(i)!] : []));
+
+    const [taxCodes, whtCodes] = await Promise.all([
+      this.taxes.resolveForLines(this.prisma, actor.tenantId, actor.companyId, changedTax, scope),
+      this.taxes.resolveWithholdingForLines(this.prisma, actor.tenantId, actor.companyId, changedWht, scope),
+    ]);
+
     return existing.map((line, i) => {
       const edit = input[i]!;
       const keep = line.lineKind === 'DOWN_PAYMENT_DEDUCTION';
@@ -415,6 +528,37 @@ export class InvoicesService {
       const unitPrice = keep ? line.unitPrice : new Prisma.Decimal(edit.unitPrice);
       const discountPercent = keep ? line.discountPercent : new Prisma.Decimal(edit.discountPercent ?? 0);
       const { id: _id, invoiceId: _inv, accountId: _acc, ...rest } = line;
+      const wantT = wantedTax(i);
+      const wantW = wantedWht(i);
+      const ppnPart = wantT === line.taxCodeId
+        ? {
+            taxCodeId: line.taxCodeId,
+            taxNameSnapshot: line.taxNameSnapshot,
+            taxRate: line.taxRate,
+            taxDppNumerator: line.taxDppNumerator,
+            taxDppDenominator: line.taxDppDenominator,
+            taxPriceIncluded: line.taxPriceIncluded,
+          }
+        : taxSnapshotOf(wantT ? taxCodes.get(wantT)! : null, null);
+      const whtPart = wantW === line.withholdingTaxCodeId
+        ? {
+            withholdingTaxCodeId: line.withholdingTaxCodeId,
+            withholdingTaxNameSnapshot: line.withholdingTaxNameSnapshot,
+            withholdingTaxType: line.withholdingTaxType,
+            withholdingTaxObjectCode: line.withholdingTaxObjectCode,
+            withholdingTaxRate: line.withholdingTaxRate,
+          }
+        : (() => {
+            const s = taxSnapshotOf(null, wantW ? whtCodes.get(wantW)! : null);
+            return {
+              withholdingTaxCodeId: s.withholdingTaxCodeId,
+              withholdingTaxNameSnapshot: s.withholdingTaxNameSnapshot,
+              withholdingTaxType: s.withholdingTaxType,
+              withholdingTaxObjectCode: s.withholdingTaxObjectCode,
+              withholdingTaxRate: s.withholdingTaxRate,
+            };
+          })();
+      const tax = { ...ppnPart, ...whtPart };
       return {
         ...rest,
         tenantId: actor.tenantId,
@@ -423,18 +567,38 @@ export class InvoicesService {
         quantity,
         unitPrice,
         discountPercent,
-        ...computeLineAmounts(quantity, unitPrice, discountPercent),
+        ...tax,
+        ...taxedLineAmounts(quantity, unitPrice, discountPercent, taxRuleOfLine(tax), withholdingRuleOfLine(tax)),
       };
     });
   }
 
-  /** Account per line follows docs/phase-11-invoicing-plan.md §4; the partner line carries the document total. */
+  /** Account per line follows docs/phase-11-invoicing-plan.md §4; the partner line carries the net document total. */
   private async buildEntryLines(tx: Prisma.TransactionClient, companyId: string, inv: Invoice & { lines: InvoiceLine[] }) {
     const meta = DOCUMENT_TYPES[inv.documentType];
     const roleFor = (line: InvoiceLine): AccountRole => {
       if (meta.side === 'CUSTOMER') return line.lineKind === 'PRODUCT' ? 'SALES_REVENUE' : 'CUSTOMER_DOWN_PAYMENT';
       return line.productTypeSnapshot === 'GOODS' ? 'STOCK_PURCHASE_CLEARING' : 'PURCHASE_EXPENSE';
     };
+    const whtRoleFor = (type: WithholdingTaxType): AccountRole => {
+      if (meta.side === 'VENDOR') {
+        if (type === 'PPH_23') return 'WITHHOLDING_PAYABLE_23';
+        if (type === 'PPH_4_2') return 'WITHHOLDING_PAYABLE_4_2';
+        if (type === 'PPH_21') return 'WITHHOLDING_PAYABLE_21';
+        return 'WITHHOLDING_PAYABLE_22';
+      }
+      if (type === 'PPH_23') return 'PREPAID_TAX_23';
+      if (type === 'PPH_4_2') return 'PREPAID_TAX_4_2';
+      return 'PREPAID_TAX_22';
+    };
+    const whtLabelFor = (type: WithholdingTaxType): string => {
+      const prefix = meta.side === 'VENDOR' ? 'Utang' : 'Pajak Dibayar di Muka';
+      if (type === 'PPH_23') return `${prefix} PPh Pasal 23`;
+      if (type === 'PPH_4_2') return `${prefix} PPh Final Pasal 4(2)`;
+      if (type === 'PPH_21') return `${prefix} PPh Pasal 21`;
+      return `${prefix} PPh Pasal 22`;
+    };
+
     const accounts = new Map<AccountRole, string>();
     const accountId = async (role: AccountRole) => {
       if (!accounts.has(role)) accounts.set(role, (await this.ledger.accountByRole(tx, companyId, role)).id);
@@ -445,13 +609,39 @@ export class InvoicesService {
     const lineOnCredit = (meta.side === 'CUSTOMER') !== meta.isCreditNote;
     const entryLines: PostingLine[] = [];
     const lineAccounts = new Map<string, string>();
+    const push = (account: string, label: string, amount: Prisma.Decimal) => {
+      if (amount.isZero()) return;
+      const credit = amount.gte(0) === lineOnCredit;
+      entryLines.push({ accountId: account, partnerId: inv.partnerId, label, ...(credit ? { credit: amount.abs() } : { debit: amount.abs() }) });
+    };
     for (const line of inv.lines) {
       const id = await accountId(roleFor(line));
       lineAccounts.set(line.id, id);
-      const amount = line.totalAmount;
-      const credit = amount.gte(0) === lineOnCredit;
-      entryLines.push({ accountId: id, partnerId: inv.partnerId, label: line.productNameSnapshot, ...(credit ? { credit: amount.abs() } : { debit: amount.abs() }) });
+      push(id, line.productNameSnapshot, lineUntaxed(line));
     }
+    // PPN: output tax on the customer side, creditable input tax on the vendor side
+    const taxTotal = sum(inv.lines.map((l) => l.taxAmount));
+    if (!taxTotal.isZero()) {
+      push(await accountId(meta.side === 'CUSTOMER' ? 'VAT_OUTPUT' : 'VAT_INPUT'), meta.side === 'CUSTOMER' ? 'PPN Keluaran' : 'PPN Masukan', taxTotal);
+    }
+    // PPh Withholding (Phase 18.4a): sits on the SAME side as the partner receivable/payable (opposite to lineOnCredit),
+    // reducing the net receivable/payable while keeping the gross revenue/expense intact.
+    const whtByType = new Map<WithholdingTaxType, Prisma.Decimal>();
+    for (const line of inv.lines) {
+      if (!line.withholdingTaxType || line.withholdingTaxAmount.isZero()) continue;
+      whtByType.set(line.withholdingTaxType, (whtByType.get(line.withholdingTaxType) ?? ZERO).add(line.withholdingTaxAmount));
+    }
+    for (const [type, amount] of whtByType) {
+      if (amount.isZero()) continue;
+      const acc = await accountId(whtRoleFor(type));
+      entryLines.push({
+        accountId: acc,
+        partnerId: inv.partnerId,
+        label: whtLabelFor(type),
+        ...(lineOnCredit ? { debit: amount } : { credit: amount }),
+      });
+    }
+
     const partnerAccount = await accountId(meta.side === 'CUSTOMER' ? 'RECEIVABLE' : 'PAYABLE');
     entryLines.push({
       accountId: partnerAccount,
@@ -462,14 +652,101 @@ export class InvoicesService {
     return { entryLines, lineAccounts };
   }
 
+  /**
+   * Generates Bukti Potong (`WithholdingCertificate`) rows when a regular invoice or bill with PPh withholding is posted.
+   * Groups lines by withholding tax code so one Bukti Potong is issued per tax object on the document.
+   */
+  private async generateWithholdingCertificates(
+    tx: Prisma.TransactionClient,
+    actor: InvoicingActor,
+    inv: Invoice & { lines: InvoiceLine[] },
+    documentNumber: string,
+    partner: { taxIdType: TaxIdType | null; taxIdNumber: string | null; nitku: string | null },
+  ) {
+    const groups = new Map<
+      string,
+      {
+        withholdingTaxCodeId: string;
+        taxType: WithholdingTaxType;
+        taxObjectCode: string;
+        taxNameSnapshot: string;
+        taxRate: Prisma.Decimal;
+        grossAmount: Prisma.Decimal;
+        taxAmount: Prisma.Decimal;
+      }
+    >();
+
+    for (const line of inv.lines) {
+      if (!line.withholdingTaxCodeId || !line.withholdingTaxType || line.withholdingTaxAmount.lte(0)) continue;
+      const key = `${line.withholdingTaxCodeId ?? ''}|${line.withholdingTaxType}|${line.withholdingTaxObjectCode ?? ''}|${line.withholdingTaxRate.toFixed(2)}`;
+      const gross = lineUntaxed(line);
+      const existing = groups.get(key);
+      if (existing) {
+        existing.grossAmount = existing.grossAmount.add(gross);
+        existing.taxAmount = existing.taxAmount.add(line.withholdingTaxAmount);
+      } else {
+        groups.set(key, {
+          withholdingTaxCodeId: line.withholdingTaxCodeId,
+          taxType: line.withholdingTaxType,
+          taxObjectCode: line.withholdingTaxObjectCode ?? '24-104-01',
+          taxNameSnapshot: line.withholdingTaxNameSnapshot ?? line.withholdingTaxType,
+          taxRate: line.withholdingTaxRate,
+          grossAmount: gross,
+          taxAmount: line.withholdingTaxAmount,
+        });
+      }
+    }
+
+    if (groups.size === 0) return;
+    const direction = inv.documentType === 'VENDOR_BILL' ? 'OUTBOUND_VENDOR' : 'INBOUND_CUSTOMER';
+    const reportedPeriod = inv.invoiceDate.toISOString().slice(0, 7); // YYYY-MM
+
+    for (const g of groups.values()) {
+      const certificateNumber = await this.repo.generateNumber(
+        tx,
+        actor.tenantId,
+        actor.companyId,
+        'WITHHOLDING_CERTIFICATE',
+        'BUPOT',
+        inv.invoiceDate,
+      );
+      await tx.withholdingCertificate.create({
+        data: {
+          tenantId: actor.tenantId,
+          companyId: actor.companyId,
+          invoiceId: inv.id,
+          invoiceNumberSnapshot: documentNumber,
+          direction,
+          status: 'POSTED',
+          certificateNumber,
+          certificateDate: inv.invoiceDate,
+          withholdingTaxCodeId: g.withholdingTaxCodeId,
+          taxType: g.taxType,
+          taxObjectCode: g.taxObjectCode,
+          taxNameSnapshot: g.taxNameSnapshot,
+          partnerId: inv.partnerId,
+          partnerNameSnapshot: inv.partnerNameSnapshot,
+          partnerTaxIdTypeSnapshot: partner.taxIdType,
+          partnerTaxIdSnapshot: partner.taxIdNumber,
+          partnerNitkuSnapshot: partner.nitku,
+          grossAmount: g.grossAmount,
+          taxRate: g.taxRate,
+          taxAmount: g.taxAmount,
+          reportedPeriod,
+          createdById: actor.userId,
+        },
+      });
+    }
+  }
+
   private async assertCreditNoteWithinOriginal(tx: Prisma.TransactionClient, cn: Invoice) {
     if (!cn.reversedInvoiceId) return;
     const original = await tx.invoice.findUniqueOrThrow({ where: { id: cn.reversedInvoiceId } });
-    if (original.status !== 'POSTED') throw new BadRequestException('Dokumen asal nota kredit tidak lagi berstatus POSTED');
+    if (original.status !== 'POSTED') throw new BadRequestException('The origin document of the credit note is no longer POSTED');
     const credited = await tx.invoice.aggregate({ where: { reversedInvoiceId: original.id, status: 'POSTED' }, _sum: { totalAmount: true } });
     const remaining = original.totalAmount.sub(credited._sum.totalAmount ?? ZERO);
     if (cn.totalAmount.gt(remaining)) {
-      throw new BadRequestException(`Nilai nota kredit ${formatIdr(cn.totalAmount)} melebihi sisa nilai yang dapat dikreditkan ${formatIdr(remaining)}`);
+      throw new BadRequestException(`The credit note amount ${formatIdr(cn.totalAmount)} exceeds the remaining creditable amount ${formatIdr(remaining)}`);
     }
   }
 
@@ -497,7 +774,7 @@ export class InvoicesService {
   async adjustPaid(tx: Prisma.TransactionClient, invoiceId: string, delta: Prisma.Decimal) {
     const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { totalAmount: true, amountPaid: true } });
     const paid = inv.amountPaid.add(delta);
-    if (paid.isNegative() || paid.gt(inv.totalAmount)) throw new ConflictException('Alokasi melebihi nilai dokumen');
+    if (paid.isNegative() || paid.gt(inv.totalAmount)) throw new ConflictException('The allocations exceed the document amount');
     await tx.invoice.update({ where: { id: invoiceId }, data: { amountPaid: paid, paymentState: paymentStateFor(inv.totalAmount, paid) } });
   }
 
@@ -505,3 +782,26 @@ export class InvoicesService {
     await this.audit.log({ tenantId: actor.tenantId, companyId: actor.companyId, userId: actor.userId, action, entity: 'Invoice', entityId, payload });
   }
 }
+
+export interface InvoicePartner {
+  id: string;
+  name: string;
+  address: string | null;
+  taxIdType: TaxIdType | null;
+  taxIdNumber: string | null;
+  nitku: string | null;
+}
+
+const taxSnapshot = (p: { taxIdType: TaxIdType | null; taxIdNumber: string | null; nitku: string | null }) => ({
+  partnerTaxIdTypeSnapshot: p.taxIdType,
+  partnerTaxIdSnapshot: p.taxIdNumber,
+  partnerNitkuSnapshot: p.nitku,
+});
+
+/** Partner fields copied onto a document; documents render from these, never from the live contact. */
+export const partnerSnapshot = (p: InvoicePartner) => ({
+  partnerId: p.id,
+  partnerNameSnapshot: p.name,
+  partnerAddressSnapshot: p.address,
+  ...taxSnapshot(p),
+});

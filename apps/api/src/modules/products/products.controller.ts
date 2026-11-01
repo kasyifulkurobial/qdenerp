@@ -29,7 +29,7 @@ export class ProductsController {
   private getActiveCompanyId(user: any): string {
     const companyId = user?.activeCompanyId || user?.companyId;
     if (!companyId) {
-      throw new BadRequestException('Konteks perusahaan aktif tidak ditemukan dalam sesi login Anda.');
+      throw new BadRequestException('No active company found in your session.');
     }
     return companyId;
   }

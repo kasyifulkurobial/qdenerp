@@ -4,12 +4,13 @@ import { useRouter } from 'vue-router';
 import type { ProductAttributeDto, UomDto } from '@nusa-erp/core-manifest';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
-import { useTabNavigation } from '@/composables/useTabNavigation';
+import { useTabBack, useTabNavigation } from '@/composables/useTabNavigation';
 import { productsApiService } from '@/features/products/products.service';
 import { variantsApi } from '@/features/products/variants.service';
 
 const router = useRouter();
 const open = useTabNavigation('products');
+const tabBack = useTabBack();
 const attributes = ref<ProductAttributeDto[]>([]);
 const uoms = ref<UomDto[]>([]);
 const categories = ref<Array<{ id: string; name: string }>>([]);
@@ -34,17 +35,17 @@ onMounted(async () => {
     categories.value = (c as Array<{ id: string; name: string }>) ?? [];
     baseUomId.value = u.find((x) => x.symbol === 'pcs')?.id ?? u[0]?.id ?? null;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat data formulir';
+    error.value = err instanceof Error ? err.message : 'Could not load the form data';
   } finally {
     loading.value = false;
   }
 });
 
 const problem = computed(() => {
-  if (name.value.trim().length < 2) return 'Isi nama template';
-  if (!/^[A-Za-z0-9]{2,20}$/.test(skuPrefix.value)) return 'Prefiks SKU 2–20 huruf/angka';
-  if (!baseUomId.value) return 'Pilih satuan dasar';
-  if (attributeIds.value.length < 1 || attributeIds.value.length > 3) return 'Pilih 1–3 atribut varian';
+  if (name.value.trim().length < 2) return 'Enter the template name';
+  if (!/^[A-Za-z0-9]{2,20}$/.test(skuPrefix.value)) return 'SKU prefix: 2–20 letters or digits';
+  if (!baseUomId.value) return 'Select the base unit';
+  if (attributeIds.value.length < 1 || attributeIds.value.length > 3) return 'Select 1–3 variant attributes';
   return null;
 });
 
@@ -65,7 +66,7 @@ async function save() {
     });
     open(`/products/templates/${t.id}`, t.name, 'mdi-shape-plus-outline', 'template', t.id);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membuat template';
+    error.value = err instanceof Error ? err.message : 'Could not create the template';
   } finally {
     saving.value = false;
   }
@@ -74,10 +75,10 @@ async function save() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Template Varian Baru" subtitle="Template menyimpan nama, satuan, kategori, dan harga dasar. Varian dibuat setelahnya dengan memilih nilai atribut secara eksplisit.">
+    <PageHeader title="New variant template" subtitle="A template holds the name, unit, category and base prices. Variants are created afterwards by selecting attribute values explicitly.">
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="router.push('/products/templates')">Batal</v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading" @click="save">Simpan</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="saving" @click="tabBack(() => router.push('/products/templates'))">Discard</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading" @click="save">Save</v-btn>
       </template>
     </PageHeader>
     <LoadingState v-if="loading" :rows="3" :columns="3" />
@@ -85,18 +86,18 @@ async function save() {
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
       <section class="wp-card mb-4" aria-label="Template">
         <div class="wp-form-grid">
-          <v-text-field v-model="name" label="Nama *" placeholder="Kaos Polo" density="comfortable" variant="outlined" maxlength="200" />
-          <v-text-field v-model="skuPrefix" label="Prefiks SKU *" placeholder="KPOLO" hint="SKU varian: PREFIKS-KODE-KODE" persistent-hint density="comfortable" variant="outlined" maxlength="20" />
-          <v-select v-model="productType" :items="[{ value: 'GOODS', title: 'Barang (berstok)' }, { value: 'SERVICE', title: 'Jasa' }]" label="Tipe *" density="comfortable" variant="outlined" />
-          <v-select v-model="baseUomId" :items="uoms.filter((u) => u.isActive).map((u) => ({ value: u.id, title: `${u.name} (${u.symbol})` }))" label="Satuan dasar *" density="comfortable" variant="outlined" />
-          <v-select v-model="categoryId" :items="categories.map((c) => ({ value: c.id, title: c.name }))" label="Kategori" clearable density="comfortable" variant="outlined" />
-          <v-text-field v-model.number="salePrice" type="number" min="0" step="0.01" label="Harga jual dasar" density="comfortable" variant="outlined" />
-          <v-text-field v-model.number="purchasePrice" type="number" min="0" step="0.01" label="Harga beli dasar" density="comfortable" variant="outlined" />
+          <v-text-field v-model="name" label="Name *" placeholder="Polo shirt" density="comfortable" variant="outlined" maxlength="200" />
+          <v-text-field v-model="skuPrefix" label="SKU prefix *" placeholder="POLO" hint="Variant SKU: PREFIX-CODE-CODE" persistent-hint density="comfortable" variant="outlined" maxlength="20" />
+          <v-select v-model="productType" :items="[{ value: 'GOODS', title: 'Goods (stocked)' }, { value: 'SERVICE', title: 'Service' }]" label="Type *" density="comfortable" variant="outlined" />
+          <v-select v-model="baseUomId" :items="uoms.filter((u) => u.isActive).map((u) => ({ value: u.id, title: `${u.name} (${u.symbol})` }))" label="Base unit *" density="comfortable" variant="outlined" />
+          <v-select v-model="categoryId" :items="categories.map((c) => ({ value: c.id, title: c.name }))" label="Category" clearable density="comfortable" variant="outlined" />
+          <v-text-field v-model.number="salePrice" type="number" min="0" step="0.01" label="Base sales price" density="comfortable" variant="outlined" />
+          <v-text-field v-model.number="purchasePrice" type="number" min="0" step="0.01" label="Base purchase price" density="comfortable" variant="outlined" />
         </div>
       </section>
-      <section class="wp-card" aria-label="Atribut varian">
-        <h2 class="wp-section-title">Atribut varian (1–3)</h2>
-        <p v-if="attributes.length === 0" class="wp-hint">Belum ada atribut. Buat dulu di halaman Atribut Varian.</p>
+      <section class="wp-card" aria-label="Variant attributes">
+        <h2 class="wp-section-title">Variant attributes (1–3)</h2>
+        <p v-if="attributes.length === 0" class="wp-hint">No attributes yet. Create them first on the Variant Attributes page.</p>
         <v-checkbox
           v-for="a in attributes"
           :key="a.id"

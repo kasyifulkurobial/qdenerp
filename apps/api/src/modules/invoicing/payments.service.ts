@@ -24,7 +24,7 @@ export class PaymentsService {
 
   async get(actor: InvoicingActor, id: string): Promise<PaymentDetailDto> {
     const p = await this.repo.findPayment(this.prisma, actor.tenantId, actor.companyId, id);
-    if (!p) throw new NotFoundException('Pembayaran tidak ditemukan');
+    if (!p) throw new NotFoundException('Payment not found');
     return p;
   }
 
@@ -41,7 +41,7 @@ export class PaymentsService {
     if (replay) return replay;
 
     const ids = dto.allocations.map((a) => a.invoiceId);
-    if (new Set(ids).size !== ids.length) throw new BadRequestException('Setiap dokumen hanya boleh dialokasikan sekali per pembayaran');
+    if (new Set(ids).size !== ids.length) throw new BadRequestException('Each document can be allocated only once per payment');
     await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
 
     let paymentId: string;
@@ -50,10 +50,10 @@ export class PaymentsService {
         const journal = await tx.financialJournal.findFirst({
           where: { id: dto.journalId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, type: { in: ['CASH', 'BANK'] } },
         });
-        if (!journal?.defaultAccountId) throw new BadRequestException('Jurnal pembayaran harus berupa jurnal kas/bank aktif milik perusahaan ini');
+        if (!journal?.defaultAccountId) throw new BadRequestException('The payment journal must be an active cash or bank journal of this company');
 
         if ((await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, ids)) !== ids.length) {
-          throw new BadRequestException('Dokumen tidak ditemukan atau milik perusahaan lain');
+          throw new BadRequestException('Document not found or belongs to another company');
         }
         // A concurrent retry with the same key may have committed while this request waited on the lock
         const duplicate = await tx.payment.findUnique({
@@ -67,18 +67,18 @@ export class PaymentsService {
 
         const allocations = dto.allocations.map((a) => {
           const doc = docs.find((d) => d.id === a.invoiceId)!;
-          const label = doc.documentNumber ?? 'draf';
-          if (doc.status !== 'POSTED') throw new BadRequestException(`Dokumen ${label} belum diposting atau sudah dibatalkan`);
-          if (doc.partnerId !== first.partnerId) throw new BadRequestException('Semua dokumen dalam satu pembayaran harus milik mitra yang sama');
+          const label = doc.documentNumber ?? 'draft';
+          if (doc.status !== 'POSTED') throw new BadRequestException(`Document ${label} is not posted or is cancelled`);
+          if (doc.partnerId !== first.partnerId) throw new BadRequestException('All documents in one payment must belong to the same partner');
           const docMeta = DOCUMENT_TYPES[doc.documentType];
           if (docMeta.side !== meta.side || docMeta.settlementDirection !== meta.settlementDirection) {
-            throw new BadRequestException('Dokumen dengan arah pembayaran berbeda tidak dapat digabung dalam satu pembayaran');
+            throw new BadRequestException('Documents with different payment directions cannot be combined in one payment');
           }
-          if (doc.currencyCode !== PAYMENT_CURRENCY) throw new BadRequestException('Mata uang dokumen tidak didukung untuk pembayaran ini');
+          if (doc.currencyCode !== PAYMENT_CURRENCY) throw new BadRequestException('The document currency is not supported for this payment');
           const amount = money(a.amount);
           const due = doc.totalAmount.sub(doc.amountPaid);
           if (amount.gt(due)) {
-            throw new BadRequestException(`Alokasi ${formatIdr(amount)} melebihi sisa tagihan ${label} sebesar ${formatIdr(due)}`);
+            throw new BadRequestException(`The allocation ${formatIdr(amount)} exceeds the amount due on ${label} of ${formatIdr(due)}`);
           }
           return { doc, amount };
         });
@@ -152,9 +152,9 @@ export class PaymentsService {
     const paymentNumber = await this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM mod_invoicing_payments WHERE id = ${id} AND "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-      if (rows.length === 0) throw new NotFoundException('Pembayaran tidak ditemukan');
+      if (rows.length === 0) throw new NotFoundException('Payment not found');
       const payment = await tx.payment.findUniqueOrThrow({ where: { id }, include: { allocations: { where: { status: 'ACTIVE' } } } });
-      if (payment.status !== 'POSTED') throw new ConflictException('Pembayaran sudah dibatalkan');
+      if (payment.status !== 'POSTED') throw new ConflictException('The payment is already cancelled');
       if (payment.version !== dto.version) throw new ConflictException(CONCURRENCY_MESSAGE);
 
       await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, payment.allocations.map((a) => a.invoiceId));

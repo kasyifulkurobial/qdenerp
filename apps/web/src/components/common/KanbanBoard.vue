@@ -74,7 +74,7 @@ function onDrop(column: string) {
         >
           <slot name="card" :item="item" />
         </article>
-        <p v-if="cardsOf(col.key).length === 0" class="empty">Kosong</p>
+        <p v-if="cardsOf(col.key).length === 0" class="empty">Empty</p>
       </div>
     </section>
   </div>

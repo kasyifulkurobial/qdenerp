@@ -75,3 +75,8 @@ export class AuditService {
     }
   }
 }
+
+/** Names of the DTO fields the request actually sent (class fields the client left out are undefined). */
+export function providedFields(dto: object): string[] {
+  return Object.entries(dto).filter(([, v]) => v !== undefined).map(([k]) => k);
+}

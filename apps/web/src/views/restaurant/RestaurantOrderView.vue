@@ -5,15 +5,15 @@ import type { PosCheckoutPaymentPayload, PosPaymentMethodDto, ProductListItemDto
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
-import PageHeader from '@/components/common/PageHeader.vue';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import RecordHeader, { type RecordAction, type RecordStep } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import ToneChip from '@/components/common/ToneChip.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { productsApiService } from '@/features/products/products.service';
 import { restaurantApi } from '@/features/restaurant/restaurant.service';
-import { ORDER_STATUS, TICKET_STATUS } from '@/features/restaurant/restaurant.meta';
+import { TICKET_STATUS } from '@/features/restaurant/restaurant.meta';
 import PosPaymentDialog from '@/features/pos/components/PosPaymentDialog.vue';
 import { posApi } from '@/features/pos/api/pos.service';
 import { formatIdr } from '@/features/invoicing/invoicing.meta';
@@ -56,7 +56,7 @@ async function load() {
     set(await restaurantApi.getOrder(route.params.id as string));
     error.value = null;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat pesanan';
+    error.value = err instanceof Error ? err.message : 'The order could not be loaded';
   } finally {
     loading.value = false;
   }
@@ -84,7 +84,7 @@ async function run(action: () => Promise<RestaurantOrderDetailDto>) {
     set(await action());
     return true;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Aksi gagal diproses';
+    error.value = err instanceof Error ? err.message : 'The action could not be completed';
     return false;
   } finally {
     busy.value = false;
@@ -107,6 +107,8 @@ const unsentCount = computed(() => lines.value.reduce((s, l) => s + Math.max(0, 
 const payOpen = ref(false);
 const methods = ref<PosPaymentMethodDto[]>([]);
 const sessionId = ref<string | null>(null);
+/** The register's cash rounding (Phase 17.2c), applied by the POS checkout to all-cash payments */
+const cashRoundingStep = ref(0);
 const payProblem = ref<string | null>(null);
 async function openPay() {
   if (dirty.value && !(await saveLines())) return;
@@ -114,10 +116,11 @@ async function openPay() {
   try {
     const [register, m] = await Promise.all([posApi.getRegister(order.value!.registerId), posApi.getPaymentMethods()]);
     methods.value = m;
+    cashRoundingStep.value = register.cashRoundingStep;
     sessionId.value = register.activeSession?.status === 'OPEN' ? register.activeSession.id : null;
-    if (!sessionId.value) payProblem.value = `Kasir ${register.name} belum membuka sesi. Buka sesi di POS terlebih dahulu.`;
+    if (!sessionId.value) payProblem.value = `Register ${register.name} has no open session. Open a session in Point of Sale first.`;
   } catch (err) {
-    payProblem.value = err instanceof Error ? err.message : 'Kasir tidak dapat dimuat';
+    payProblem.value = err instanceof Error ? err.message : 'The register could not be loaded';
   }
   payOpen.value = true;
 }
@@ -137,91 +140,103 @@ const totalCents = computed(() => Math.round(Number(order.value?.estimatedTotal 
 const smartButtons = computed<SmartButtonItem[]>(() => {
   const o = order.value;
   if (!o) return [];
-  return [
-    { id: `rst-tickets-${o.id}`, icon: 'mdi-chef-hat', label: 'Tiket Dapur', count: o.tickets.length, to: '/restaurant/kitchen', module: 'restaurant', permission: 'restaurant.read' },
-    {
-      id: `rst-pos-${o.id}`,
-      icon: 'mdi-cash-register',
-      label: 'Transaksi POS',
-      count: o.posOrderNumber ?? (o.posOrderId ? 'menunggu' : 0),
-      disabled: !o.posOrderId,
-      disabledTooltip: 'Belum ditagih',
-      to: o.posOrderId ? `/pos/orders/${o.posOrderId}` : undefined,
-      module: 'pos',
-      permission: 'pos.read',
-    },
+  const items: SmartButtonItem[] = [
+    { id: `rst-tickets-${o.id}`, icon: 'mdi-chef-hat', label: 'Kitchen Tickets', count: o.tickets.length, to: '/restaurant/kitchen', module: 'restaurant', permission: 'restaurant.read' },
   ];
+  // The POS order exists only once the order has been charged
+  if (o.posOrderId) {
+    items.push({ id: `rst-pos-${o.id}`, icon: 'mdi-cash-register', label: 'POS Order', count: o.posOrderNumber ?? 'pending', to: `/pos/orders/${o.posOrderId}`, module: 'pos', permission: 'pos.read' });
+  }
+  return items;
+});
+
+const CANCELLED_TONE = { label: 'Cancelled', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
+const STEPS: RecordStep[] = [
+  { key: 'OPEN', label: 'Open' },
+  { key: 'PAID', label: 'Paid' },
+];
+
+/** Next step: send new items to the kitchen, then charge; once charged in POS, check the payment. */
+const actions = computed<RecordAction[]>(() => {
+  const o = order.value;
+  if (!o || o.status !== 'OPEN' || !canManage.value) return [];
+  const list: RecordAction[] = [
+    { id: 'send', label: `Send to kitchen (${formatQty(unsentCount.value)})`, icon: 'mdi-chef-hat', primary: unsentCount.value > 0 && !o.posOrderId, loading: busy.value, disabled: unsentCount.value === 0 || Boolean(o.posOrderId), onClick: sendToKitchen },
+  ];
+  if (!o.posOrderId) {
+    list.push({ id: 'charge', label: 'Charge', icon: 'mdi-cash-register', primary: unsentCount.value === 0, disabled: busy.value || lines.value.length === 0 || !auth.hasPermission('pos.sell'), onClick: openPay });
+    list.push({ id: 'cancel', label: 'Cancel order', icon: 'mdi-cancel', danger: true, disabled: busy.value, onClick: () => (cancelOpen.value = true) });
+  } else {
+    list.push({ id: 'settle', label: 'Check payment', icon: 'mdi-refresh', primary: true, loading: busy.value, onClick: () => run(() => restaurantApi.settle(o.id)) });
+  }
+  return list;
 });
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
     <LoadingState v-if="loading && !order" :rows="4" :columns="3" />
-    <EmptyState v-else-if="error && !order" icon="mdi-alert-circle-outline" title="Pesanan tidak dapat dimuat" :description="error" />
+    <EmptyState v-else-if="error && !order" icon="mdi-alert-circle-outline" title="The order could not be loaded" :description="error" />
     <template v-else-if="order">
-      <PageHeader :title="order.orderNumber" :subtitle="order.type === 'DINE_IN' ? `Meja ${order.tableName}, ${order.guestCount} tamu, ${order.registerName}` : `Bawa pulang${order.customerName ? `, ${order.customerName}` : ''}, ${order.registerName}`">
-        <template #actions>
-          <template v-if="order.status === 'OPEN' && canManage">
-            <v-btn variant="outlined" color="primary" class="text-none" prepend-icon="mdi-chef-hat" :loading="busy" :disabled="unsentCount === 0 || Boolean(order.posOrderId)" @click="sendToKitchen">Kirim ke dapur ({{ formatQty(unsentCount) }})</v-btn>
-            <v-btn v-if="!order.posOrderId" color="primary" elevation="0" class="text-none" prepend-icon="mdi-cash-register" :disabled="busy || lines.length === 0 || !auth.hasPermission('pos.sell')" @click="openPay">Tagih</v-btn>
-            <v-btn v-else color="primary" elevation="0" class="text-none" prepend-icon="mdi-refresh" :loading="busy" @click="run(() => restaurantApi.settle(order!.id))">Periksa pembayaran</v-btn>
-            <v-btn v-if="!order.posOrderId" variant="text" color="error" class="text-none" :disabled="busy" @click="cancelOpen = true">Batalkan</v-btn>
-          </template>
-        </template>
-      </PageHeader>
-      <div class="mb-4"><ToneChip :tone="ORDER_STATUS[order.status]" /></div>
+      <RecordHeader
+        :title="order.orderNumber"
+        :subtitle="order.type === 'DINE_IN' ? `Table ${order.tableName}, ${order.guestCount} guests, ${order.registerName}` : `Takeaway${order.customerName ? `, ${order.customerName}` : ''}, ${order.registerName}`"
+        :status="order.status === 'CANCELLED' ? CANCELLED_TONE : null"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+        :steps="order.status === 'CANCELLED' ? [] : STEPS"
+        :current-step="order.status"
+      />
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
       <v-alert v-if="order.posOrderId && order.status === 'OPEN'" type="warning" variant="tonal" density="compact" class="mb-4">
-        Ditagih di POS ({{ order.posOrderNumber ?? 'menunggu verifikasi transfer/QRIS' }}). Pesanan selesai setelah transaksi POS selesai; klik Periksa pembayaran setelah dana dikonfirmasi.
+        Charged in Point of Sale ({{ order.posOrderNumber ?? 'awaiting bank transfer/QRIS confirmation' }}). The order is done once the POS order is completed; click Check payment after the money is confirmed.
       </v-alert>
-      <v-alert v-if="order.status === 'CANCELLED'" type="info" variant="tonal" density="compact" class="mb-4">Dibatalkan: {{ order.cancelReason }}</v-alert>
-
-      <section class="wp-card mb-4"><RecordSmartButtons :items="smartButtons" /></section>
+      <v-alert v-if="order.status === 'CANCELLED'" type="info" variant="tonal" density="compact" class="mb-4">Cancelled: {{ order.cancelReason }}</v-alert>
 
       <div class="workspace">
         <section v-if="editable" class="wp-card" aria-label="Menu">
           <h2 class="wp-section-title">Menu</h2>
-          <SearchField v-model="search" placeholder="Cari menu…" />
+          <SearchField v-model="search" placeholder="Search menu…" />
           <div class="menu mt-3">
             <button v-for="p in menu" :key="p.id" type="button" class="menu-item" @click="add(p)">
               <span class="wp-strong">{{ p.name }}</span>
-              <span class="wp-muted">{{ formatIdr(p.salePrice) }}{{ p.productType === 'SERVICE' ? '' : ', barang' }}</span>
+              <span class="wp-muted">{{ formatIdr(p.salePrice) }}{{ p.productType === 'SERVICE' ? '' : ', goods' }}</span>
             </button>
           </div>
         </section>
 
-        <section class="wp-card" aria-label="Pesanan">
-          <h2 class="wp-section-title">Pesanan (perkiraan {{ formatIdr(order.estimatedTotal) }})</h2>
-          <p v-if="lines.length === 0" class="wp-hint">Pilih menu untuk mulai.</p>
+        <section class="wp-card" aria-label="Order">
+          <h2 class="wp-section-title">Order (estimate {{ formatIdr(order.estimatedTotal) }})</h2>
+          <p v-if="lines.length === 0" class="wp-hint">Choose menu items to start.</p>
           <table v-else class="wp-table">
-            <thead><tr><th>Menu</th><th class="wp-num" style="width: 120px">Jumlah</th><th style="width: 30%">Catatan</th><th class="wp-num">Dikirim</th><th /></tr></thead>
+            <thead><tr><th>Menu</th><th class="wp-num" style="width: 120px">Quantity</th><th style="width: 30%">Note</th><th class="wp-num">Sent</th><th /></tr></thead>
             <tbody>
               <tr v-for="(l, i) in lines" :key="l.id ?? `new-${i}`">
                 <td class="wp-strong">{{ l.productName }}</td>
                 <td class="wp-num">
-                  <input v-if="editable" v-model.number="l.quantity" class="qty" type="number" :min="l.sent || 0" step="1" :aria-label="`Jumlah ${l.productName}`" @input="dirty = true" />
+                  <input v-if="editable" v-model.number="l.quantity" class="qty" type="number" :min="l.sent || 0" step="1" :aria-label="`Quantity ${l.productName}`" @input="dirty = true" />
                   <span v-else>{{ formatQty(l.quantity) }}</span>
                 </td>
                 <td>
-                  <input v-if="editable && l.sent === 0" v-model="l.note" class="note" maxlength="200" placeholder="mis. tidak pedas" :aria-label="`Catatan ${l.productName}`" @input="dirty = true" />
+                  <input v-if="editable && l.sent === 0" v-model="l.note" class="note" maxlength="200" placeholder="e.g. not spicy" :aria-label="`Note ${l.productName}`" @input="dirty = true" />
                   <span v-else class="wp-muted">{{ l.note || '—' }}</span>
                 </td>
                 <td class="wp-num wp-muted">{{ formatQty(l.sent) }}</td>
-                <td><v-btn v-if="editable && l.sent === 0" icon="mdi-close" size="small" variant="text" :aria-label="`Hapus ${l.productName}`" @click="lines.splice(i, 1); dirty = true" /></td>
+                <td><v-btn v-if="editable && l.sent === 0" icon="mdi-close" size="small" variant="text" :aria-label="`Remove ${l.productName}`" @click="lines.splice(i, 1); dirty = true" /></td>
               </tr>
             </tbody>
           </table>
           <div v-if="editable && dirty" class="wp-toolbar mt-3">
-            <span class="wp-muted">Perubahan belum disimpan</span>
+            <span class="wp-muted">Unsaved changes</span>
             <v-spacer />
-            <v-btn size="small" color="primary" elevation="0" class="text-none" :loading="busy" @click="saveLines">Simpan pesanan</v-btn>
+            <v-btn size="small" color="primary" elevation="0" class="text-none" :loading="busy" @click="saveLines">Save order</v-btn>
           </div>
-          <p class="wp-hint mt-2">Item yang sudah dikirim ke dapur tidak dapat dikurangi; batalkan tiketnya dari layar dapur bila perlu.</p>
+          <p class="wp-hint mt-2">Items already sent to the kitchen cannot be reduced; cancel their ticket from the kitchen screen if needed.</p>
         </section>
       </div>
 
-      <section v-if="order.tickets.length" class="wp-card mt-4" aria-label="Tiket dapur">
-        <h2 class="wp-section-title">Tiket dapur</h2>
+      <section v-if="order.tickets.length" class="wp-card mt-4" aria-label="Kitchen tickets">
+        <h2 class="wp-section-title">Kitchen tickets</h2>
         <div v-for="t in order.tickets" :key="t.id" class="ticket">
           <span class="wp-code">{{ t.ticketNumber }}</span>
           <ToneChip :tone="TICKET_STATUS[t.status]" />
@@ -232,6 +247,7 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
       <PosPaymentDialog
         v-model="payOpen"
         :total-cents="totalCents"
+        :cash-rounding-step="cashRoundingStep"
         :methods="methods"
         :can-verify="auth.hasPermission('pos.payments.verify')"
         :busy="busy"
@@ -239,8 +255,8 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
         :disabled-reason="payProblem"
         @submit="pay"
       />
-      <ConfirmDialog v-model="cancelOpen" title="Batalkan pesanan?" message="Tiket dapur yang belum disajikan ikut dibatalkan dan meja dikosongkan." confirm-text="Batalkan pesanan" color="error" icon="mdi-cancel" :loading="busy" @confirm="cancel">
-        <v-textarea v-model="reason" label="Alasan *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" />
+      <ConfirmDialog v-model="cancelOpen" title="Cancel this order?" message="Kitchen tickets that are not served yet are cancelled too and the table is freed." confirm-text="Cancel order" cancel-text="Back" color="error" icon="mdi-cancel" :loading="busy" @confirm="cancel">
+        <v-textarea v-model="reason" label="Reason *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" />
       </ConfirmDialog>
     </template>
   </div>

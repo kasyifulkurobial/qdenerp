@@ -16,6 +16,7 @@ import {
   CancelSalesOrderDto,
   QuerySalesOrderDto,
   CreateSalesOrderLineDto,
+  SendOrderEmailDto,
 } from './dto/sales.dto';
 import {
   SalesOrderDetailDto,
@@ -25,7 +26,12 @@ import {
 } from '@nusa-erp/core-manifest';
 
 import { PdfService } from '../../common/pdf/pdf.service.js';
+import { MailService } from '../../common/mail/mail.service.js';
+import { CompanyProfileService } from '../../core/companies/company-profile.service.js';
 import { DomainEventsService } from '../../core/events/domain-events.service';
+import { TaxesService } from '../../core/taxes/taxes.service';
+import { documentTotals, taxFieldsOf, taxedLine } from '../../core/taxes/tax-amounts';
+import { taxRowsFor } from '../../common/pdf/pdf.service.js';
 
 @Injectable()
 export class SalesService {
@@ -36,7 +42,10 @@ export class SalesService {
     private readonly auditService: AuditService,
     private readonly salesRepository: SalesRepository,
     private readonly pdfService: PdfService,
+    private readonly mailService: MailService,
     private readonly domainEvents: DomainEventsService,
+    private readonly companyProfile: CompanyProfileService,
+    private readonly taxes: TaxesService,
   ) {}
 
   // -------------------------------------------------------------
@@ -48,7 +57,7 @@ export class SalesService {
     });
     if (!install) {
       throw new ForbiddenException(
-        'Modul Sales belum dipasang atau sedang dinonaktifkan pada perusahaan ini.',
+        'The Sales module is not installed or is disabled for this company',
       );
     }
   }
@@ -90,7 +99,7 @@ export class SalesService {
     const order = await this.salesRepository.findById(tenantId, companyId, id);
     if (!order) {
       throw new NotFoundException(
-        `Dokumen penjualan dengan ID "${id}" tidak ditemukan dalam perusahaan aktif.`,
+        `Sales document "${id}" not found in the active company`,
       );
     }
     return order;
@@ -116,8 +125,46 @@ export class SalesService {
   ): Promise<SalesOrderDetailDto> {
     await this.assertModuleActive(tenantId);
 
-    if (!dto.lines || dto.lines.length === 0) {
-      throw new BadRequestException('Dokumen penjualan harus memiliki minimal 1 item produk.');
+    let lines = [...dto.lines];
+    let expirationDate = dto.expirationDate ? new Date(dto.expirationDate) : null;
+    let termsAndConditions = dto.termsAndConditions || null;
+    let notes = dto.notes || null;
+
+    if (dto.templateId) {
+      const template = await this.prisma.quotationTemplate.findFirst({
+        where: { id: dto.templateId, tenantId, companyId },
+        include: { lines: { orderBy: { sequence: 'asc' } } },
+      });
+      if (template) {
+        if (lines.length === 0 && template.lines.length > 0) {
+          lines = template.lines.map((tl) => ({
+            sequence: tl.sequence,
+            lineType: tl.lineType as any,
+            isOptional: tl.isOptional,
+            productId: tl.productId,
+            name: tl.name,
+            productNameSnapshot: tl.name,
+            quantity: Number(tl.quantity) || 1,
+            uomId: tl.uomId,
+            unitPrice: tl.unitPrice ? Number(tl.unitPrice) : undefined,
+            discountPercent: Number(tl.discountPercent) || 0,
+          }));
+        }
+        if (!expirationDate && template.validityDays > 0) {
+          const baseDate = dto.quotationDate ? new Date(dto.quotationDate) : new Date();
+          expirationDate = new Date(baseDate.getTime() + template.validityDays * 86400000);
+        }
+        if (!termsAndConditions && template.termsAndConditions) {
+          termsAndConditions = template.termsAndConditions;
+        }
+        if (!notes && template.notes) {
+          notes = template.notes;
+        }
+      }
+    }
+
+    if (!lines || lines.length === 0) {
+      throw new BadRequestException('A sales document needs at least one product line');
     }
 
     // 1. Validate Customer
@@ -132,7 +179,7 @@ export class SalesService {
     });
     if (!customer) {
       throw new BadRequestException(
-        'Kontak pelanggan tidak valid, tidak aktif, atau tidak terdaftar dalam perusahaan ini.',
+        'The customer is invalid, inactive or not registered in this company',
       );
     }
 
@@ -153,14 +200,14 @@ export class SalesService {
       });
       if (!opp) {
         throw new BadRequestException(
-          'Peluang CRM yang ditautkan tidak ditemukan dalam perusahaan aktif.',
+          'The linked CRM opportunity was not found in the active company',
         );
       }
     }
 
     // 3. Compute and Validate Order Lines
-    const { computedLines, docSubtotal, docDiscountTotal, docTotalAmount } =
-      await this.computeOrderLines(tenantId, companyId, dto.lines);
+    const { computedLines, docSubtotal, docDiscountTotal, docTaxTotal, docTotalAmount } =
+      await this.computeOrderLines(tenantId, companyId, lines, dto.priceListId);
 
     // 4. Atomic Execution inside Transaction
     const currentYear = dto.quotationDate
@@ -182,9 +229,25 @@ export class SalesService {
           documentNumber,
           customerId: customer.id,
           opportunityId: dto.opportunityId || null,
+          templateId: dto.templateId || null,
+          salespersonId: dto.salespersonId || null,
+          teamId: dto.teamId || null,
+          customerReference: dto.customerReference || null,
+          invoiceAddressSnapshot: dto.invoiceAddressSnapshot || customerAddressSnapshot,
+          deliveryAddressSnapshot: dto.deliveryAddressSnapshot || customerAddressSnapshot,
+          paymentTermId: dto.paymentTermId || null,
+          priceListId: dto.priceListId || null,
+          warehouseId: dto.warehouseId || null,
+          deliveryDate: dto.deliveryDate ? new Date(dto.deliveryDate) : null,
+          sourceDocument: dto.sourceDocument || null,
+          utmCampaignId: dto.utmCampaignId || null,
+          utmMediumId: dto.utmMediumId || null,
+          utmSourceId: dto.utmSourceId || null,
           status: 'DRAFT',
+          invoiceStatus: 'NOTHING',
+          isLocked: false,
           quotationDate: dto.quotationDate ? new Date(dto.quotationDate) : new Date(),
-          expirationDate: dto.expirationDate ? new Date(dto.expirationDate) : null,
+          expirationDate,
           currencyCode: dto.currencyCode || 'IDR',
           customerNameSnapshot: customer.name,
           customerAddressSnapshot,
@@ -192,15 +255,18 @@ export class SalesService {
           customerEmailSnapshot: customer.email || null,
           subtotal: docSubtotal,
           discountTotal: docDiscountTotal,
+          taxTotal: docTaxTotal,
           totalAmount: docTotalAmount,
-          notes: dto.notes || null,
-          termsAndConditions: dto.termsAndConditions || null,
+          notes,
+          termsAndConditions,
           createdById: userId,
           lines: {
             create: computedLines.map((line, idx) => ({
               tenantId,
               companyId,
               sequence: line.sequence ?? (idx + 1) * 10,
+              lineType: line.lineType || 'PRODUCT',
+              isOptional: line.isOptional ?? false,
               productId: line.productId,
               productNameSnapshot: line.productNameSnapshot,
               productSkuSnapshot: line.productSkuSnapshot,
@@ -213,8 +279,18 @@ export class SalesService {
               subtotal: line.subtotal,
               discountAmount: line.discountAmount,
               totalAmount: line.totalAmount,
+              ...taxFieldsOf(line),
             })),
           },
+          ...(dto.tagIds && dto.tagIds.length > 0
+            ? {
+                tags: {
+                  create: dto.tagIds.map((tagId) => ({
+                    tagId,
+                  })),
+                },
+              }
+            : {}),
         },
       });
 
@@ -257,13 +333,19 @@ export class SalesService {
     });
     if (!existing) {
       throw new NotFoundException(
-        `Dokumen penjualan dengan ID "${id}" tidak ditemukan.`,
+        `Sales document "${id}" not found`,
+      );
+    }
+
+    if (existing.isLocked) {
+      throw new BadRequestException(
+        'Sales order is locked and cannot be edited. Please unlock it first.',
       );
     }
 
     if (existing.status !== 'DRAFT' && existing.status !== 'SENT') {
       throw new BadRequestException(
-        'Hanya penawaran dengan status DRAFT atau SENT yang dapat diubah.',
+        'Only DRAFT or SENT quotations can be edited',
       );
     }
 
@@ -279,7 +361,7 @@ export class SalesService {
         include: { addresses: { where: { isPrimary: true }, take: 1 } },
       });
       if (!customer) {
-        throw new BadRequestException('Kontak pelanggan tidak valid atau tidak aktif.');
+        throw new BadRequestException('The customer is invalid or inactive');
       }
       customerNameSnapshot = customer.name;
       const addr = customer.addresses[0];
@@ -296,7 +378,7 @@ export class SalesService {
         where: { id: dto.opportunityId, tenantId, companyId, recordType: 'OPPORTUNITY' },
       });
       if (!opp) {
-        throw new BadRequestException('Peluang CRM tidak valid.');
+        throw new BadRequestException('Invalid CRM opportunity');
       }
     }
 
@@ -305,15 +387,19 @@ export class SalesService {
       let docSubtotal = existing.subtotal;
       let docDiscountTotal = existing.discountTotal;
       let docTotalAmount = existing.totalAmount;
+      let docTaxTotal = existing.taxTotal;
+
+      const priceListIdToUse = dto.priceListId !== undefined ? dto.priceListId : existing.priceListId;
 
       if (dto.lines) {
         if (dto.lines.length === 0) {
-          throw new BadRequestException('Dokumen penjualan harus memiliki minimal 1 item.');
+          throw new BadRequestException('A sales document needs at least one line');
         }
 
-        const comp = await this.computeOrderLines(tenantId, companyId, dto.lines);
+        const comp = await this.computeOrderLines(tenantId, companyId, dto.lines, priceListIdToUse);
         docSubtotal = comp.docSubtotal;
         docDiscountTotal = comp.docDiscountTotal;
+        docTaxTotal = comp.docTaxTotal;
         docTotalAmount = comp.docTotalAmount;
 
         // Delete previous lines and recreate
@@ -327,6 +413,8 @@ export class SalesService {
             companyId,
             salesOrderId: id,
             sequence: line.sequence ?? (idx + 1) * 10,
+            lineType: line.lineType || 'PRODUCT',
+            isOptional: line.isOptional ?? false,
             productId: line.productId,
             productNameSnapshot: line.productNameSnapshot,
             productSkuSnapshot: line.productSkuSnapshot,
@@ -339,8 +427,18 @@ export class SalesService {
             subtotal: line.subtotal,
             discountAmount: line.discountAmount,
             totalAmount: line.totalAmount,
+            ...taxFieldsOf(line),
           })),
         });
+      }
+
+      if (dto.tagIds !== undefined) {
+        await tx.salesOrderTag.deleteMany({ where: { salesOrderId: id } });
+        if (dto.tagIds.length > 0) {
+          await tx.salesOrderTag.createMany({
+            data: dto.tagIds.map((tagId) => ({ salesOrderId: id, tagId })),
+          });
+        }
       }
 
       await tx.salesOrder.update({
@@ -348,6 +446,19 @@ export class SalesService {
         data: {
           customerId: dto.customerId ?? existing.customerId,
           opportunityId: dto.opportunityId !== undefined ? dto.opportunityId : existing.opportunityId,
+          salespersonId: dto.salespersonId !== undefined ? dto.salespersonId : existing.salespersonId,
+          teamId: dto.teamId !== undefined ? dto.teamId : existing.teamId,
+          customerReference: dto.customerReference !== undefined ? dto.customerReference : existing.customerReference,
+          invoiceAddressSnapshot: dto.invoiceAddressSnapshot !== undefined ? dto.invoiceAddressSnapshot : existing.invoiceAddressSnapshot,
+          deliveryAddressSnapshot: dto.deliveryAddressSnapshot !== undefined ? dto.deliveryAddressSnapshot : existing.deliveryAddressSnapshot,
+          paymentTermId: dto.paymentTermId !== undefined ? dto.paymentTermId : existing.paymentTermId,
+          priceListId: dto.priceListId !== undefined ? dto.priceListId : existing.priceListId,
+          warehouseId: dto.warehouseId !== undefined ? dto.warehouseId : existing.warehouseId,
+          deliveryDate: dto.deliveryDate !== undefined ? (dto.deliveryDate ? new Date(dto.deliveryDate) : null) : existing.deliveryDate,
+          sourceDocument: dto.sourceDocument !== undefined ? dto.sourceDocument : existing.sourceDocument,
+          utmCampaignId: dto.utmCampaignId !== undefined ? dto.utmCampaignId : existing.utmCampaignId,
+          utmMediumId: dto.utmMediumId !== undefined ? dto.utmMediumId : existing.utmMediumId,
+          utmSourceId: dto.utmSourceId !== undefined ? dto.utmSourceId : existing.utmSourceId,
           quotationDate: dto.quotationDate ? new Date(dto.quotationDate) : existing.quotationDate,
           expirationDate: dto.expirationDate !== undefined ? (dto.expirationDate ? new Date(dto.expirationDate) : null) : existing.expirationDate,
           currencyCode: dto.currencyCode ?? existing.currencyCode,
@@ -357,7 +468,9 @@ export class SalesService {
           customerEmailSnapshot,
           subtotal: docSubtotal,
           discountTotal: docDiscountTotal,
+          taxTotal: docTaxTotal,
           totalAmount: docTotalAmount,
+          templateId: dto.templateId !== undefined ? (dto.templateId || null) : existing.templateId,
           notes: dto.notes !== undefined ? dto.notes : existing.notes,
           termsAndConditions: dto.termsAndConditions !== undefined ? dto.termsAndConditions : existing.termsAndConditions,
           updatedById: userId,
@@ -397,12 +510,12 @@ export class SalesService {
       where: { id, tenantId, companyId },
     });
     if (!existing) {
-      throw new NotFoundException(`Dokumen penjualan tidak ditemukan.`);
+      throw new NotFoundException(`Sales document not found`);
     }
 
     if (existing.status !== 'DRAFT') {
       throw new BadRequestException(
-        `Hanya dokumen berstatus DRAFT yang dapat ditandai telah dikirim. Status saat ini: ${existing.status}`,
+        `Only DRAFT documents can be marked as sent. Current status: ${existing.status}`,
       );
     }
 
@@ -441,17 +554,17 @@ export class SalesService {
       include: { lines: true },
     });
     if (!existing) {
-      throw new NotFoundException(`Dokumen penjualan tidak ditemukan.`);
+      throw new NotFoundException(`Sales document not found`);
     }
 
     if (existing.status !== 'DRAFT' && existing.status !== 'SENT') {
       throw new BadRequestException(
-        `Hanya penawaran DRAFT atau SENT yang dapat dikonfirmasi menjadi pesanan penjualan. Status saat ini: ${existing.status}`,
+        `Only DRAFT or SENT quotations can be confirmed as sales orders. Current status: ${existing.status}`,
       );
     }
 
     if (existing.lines.length === 0) {
-      throw new BadRequestException('Pesanan tidak dapat dikonfirmasi tanpa item produk.');
+      throw new BadRequestException('An order cannot be confirmed without product lines');
     }
 
     // Atomic update with optimistic concurrency control
@@ -465,6 +578,7 @@ export class SalesService {
       data: {
         status: 'CONFIRMED',
         confirmedAt: new Date(),
+        invoiceStatus: 'TO_INVOICE',
         updatedById: userId,
         version: { increment: 1 },
       },
@@ -472,7 +586,7 @@ export class SalesService {
 
     if (updated.count === 0) {
       throw new ConflictException(
-        'Konflik konkurensi: Dokumen telah diubah oleh pengguna lain. Silakan muat ulang data.',
+        'This document was changed by another user. Reload and try again',
       );
     }
 
@@ -507,11 +621,11 @@ export class SalesService {
       where: { id, tenantId, companyId },
     });
     if (!existing) {
-      throw new NotFoundException(`Dokumen penjualan tidak ditemukan.`);
+      throw new NotFoundException(`Sales document not found`);
     }
 
     if (existing.status === 'CANCELLED') {
-      throw new BadRequestException('Dokumen penjualan ini sudah dibatalkan sebelumnya.');
+      throw new BadRequestException('This sales document is already cancelled');
     }
 
     await this.prisma.salesOrder.update({
@@ -520,6 +634,8 @@ export class SalesService {
         status: 'CANCELLED',
         cancelledAt: new Date(),
         cancelReason: dto.reason,
+        invoiceStatus: 'NOTHING',
+        isLocked: false,
         updatedById: userId,
         version: { increment: 1 },
       },
@@ -551,16 +667,70 @@ export class SalesService {
     tenantId: string,
     companyId: string,
     lines: CreateSalesOrderLineDto[],
+    priceListId?: string | null,
   ) {
-    let docSubtotal = new Prisma.Decimal(0);
-    let docDiscountTotal = new Prisma.Decimal(0);
+    const taxCodes = await this.taxes.resolveForLines(
+      this.prisma,
+      tenantId,
+      companyId,
+      lines.map((l) => l.taxCodeId).filter((v): v is string => Boolean(v)),
+      'SALE',
+    );
+
+    let priceListItems: any[] = [];
+    if (priceListId) {
+      priceListItems = await this.prisma.priceListItem.findMany({
+        where: { priceListId },
+      });
+    }
 
     const computedLines = [];
 
     for (const line of lines) {
-      let productName = 'Item Layanan Kustom';
+      const lineType = line.lineType || 'PRODUCT';
+      const isOptional = Boolean(line.isOptional);
+
+      if (lineType === 'SECTION' || lineType === 'NOTE') {
+        const title = line.productNameSnapshot || line.description || (lineType === 'SECTION' ? 'Section' : 'Note');
+        computedLines.push({
+          sequence: line.sequence,
+          lineType,
+          isOptional: false,
+          productId: null,
+          productNameSnapshot: title,
+          productSkuSnapshot: null,
+          description: line.description || null,
+          quantity: new Prisma.Decimal(0),
+          uomId: null,
+          uomNameSnapshot: null,
+          unitPrice: new Prisma.Decimal(0),
+          discountPercent: new Prisma.Decimal(0),
+          subtotal: new Prisma.Decimal(0),
+          discountAmount: new Prisma.Decimal(0),
+          totalAmount: new Prisma.Decimal(0),
+          taxCodeId: null,
+          taxNameSnapshot: null,
+          taxRate: new Prisma.Decimal(0),
+          taxDppNumerator: 1,
+          taxDppDenominator: 1,
+          taxPriceIncluded: false,
+          taxBase: new Prisma.Decimal(0),
+          taxAmount: new Prisma.Decimal(0),
+        });
+        continue;
+      }
+
+      let productName = line.productNameSnapshot || 'Item Layanan Kustom';
       let productSku: string | null = null;
       let uomName = 'Unit';
+      let resolvedUomId = line.uomId || null;
+
+      let resolvedPrice: Prisma.Decimal | null =
+        line.unitPrice !== undefined && line.unitPrice !== null ? new Prisma.Decimal(line.unitPrice) : null;
+      let resolvedDiscount: Prisma.Decimal =
+        line.discountPercent !== undefined && line.discountPercent !== null
+          ? new Prisma.Decimal(line.discountPercent)
+          : new Prisma.Decimal(0);
 
       // 1. Validate Product if specified
       if (line.productId) {
@@ -577,27 +747,60 @@ export class SalesService {
         });
         if (!product) {
           throw new BadRequestException(
-            `Produk dengan ID "${line.productId}" tidak ditemukan atau tidak aktif.`,
+            `Product "${line.productId}" not found or inactive`,
           );
         }
 
         if (!product.canBeSold) {
           throw new BadRequestException(
-            `Produk "${product.name}" tidak dikonfigurasi untuk dapat dijual (canBeSold = false).`,
+            `Product "${product.name}" cannot be sold (canBeSold = false)`,
           );
         }
 
+        // Check pricelist item matching quantity >= minQuantity
+        const matchingItems = priceListItems.filter(
+          (i) =>
+            (i.productId === line.productId ||
+              (product.templateId && i.templateId === product.templateId)) &&
+            Number(line.quantity || 1) >= Number(i.minQuantity || 1),
+        );
+        matchingItems.sort((a, b) => {
+          const aProd = a.productId ? 1 : 0;
+          const bProd = b.productId ? 1 : 0;
+          if (aProd !== bProd) return bProd - aProd;
+          return Number(b.minQuantity || 1) - Number(a.minQuantity || 1);
+        });
+        const pli = matchingItems[0];
+        if (pli) {
+          if (pli.fixedPrice !== null && (line.unitPrice === undefined || line.unitPrice === null)) {
+            resolvedPrice = new Prisma.Decimal(pli.fixedPrice);
+          } else if (pli.discountPercent !== null) {
+            if (line.unitPrice === undefined || line.unitPrice === null) {
+              resolvedPrice = new Prisma.Decimal(product.salePrice);
+            }
+            if (line.discountPercent === undefined || line.discountPercent === null) {
+              resolvedDiscount = new Prisma.Decimal(pli.discountPercent);
+            }
+          }
+        }
+
+        if (resolvedPrice === null) {
+          resolvedPrice = new Prisma.Decimal(product.salePrice);
+        }
+
+        resolvedUomId = line.uomId || product.baseUomId;
+
         // Validate UoM Category compatibility
         const selectedUom = await this.prisma.uom.findFirst({
-          where: { id: line.uomId, tenantId, isActive: true },
+          where: { id: resolvedUomId, tenantId, isActive: true },
         });
         if (!selectedUom) {
-          throw new BadRequestException('Satuan ukuran (UoM) tidak valid atau tidak aktif.');
+          throw new BadRequestException('The unit of measure is invalid or inactive');
         }
 
         if (selectedUom.categoryId !== product.baseUom.categoryId) {
           throw new BadRequestException(
-            `Satuan "${selectedUom.name}" tidak kompatibel dengan kategori satuan produk "${product.name}".`,
+            `Unit "${selectedUom.name}" is not compatible with the unit category of product "${product.name}"`,
           );
         }
 
@@ -606,76 +809,67 @@ export class SalesService {
         uomName = selectedUom.name;
       } else {
         // Free-text service line
+        if (!resolvedUomId) {
+          throw new BadRequestException('The unit of measure is required for product lines');
+        }
         const selectedUom = await this.prisma.uom.findFirst({
-          where: { id: line.uomId, tenantId, isActive: true },
+          where: { id: resolvedUomId, tenantId, isActive: true },
         });
         if (!selectedUom) {
-          throw new BadRequestException('Satuan ukuran (UoM) tidak valid.');
+          throw new BadRequestException('Invalid unit of measure');
         }
-        productName = line.description || 'Layanan Non-Master';
+        productName = line.productNameSnapshot || line.description || 'Layanan Non-Master';
         uomName = selectedUom.name;
+        if (resolvedPrice === null) {
+          resolvedPrice = new Prisma.Decimal(0);
+        }
       }
 
       // Calculations with explicit Decimal precision
-      const qty = new Prisma.Decimal(line.quantity);
-      const unitPrice = new Prisma.Decimal(line.unitPrice);
-      const discountPercent = new Prisma.Decimal(line.discountPercent || 0);
+      const qty = new Prisma.Decimal(line.quantity ?? 1);
+      const unitPrice = resolvedPrice;
+      const discountPercent = resolvedDiscount;
 
       if (qty.lte(0)) {
-        throw new BadRequestException('Kuantitas item harus lebih besar dari 0.');
+        throw new BadRequestException('Quantity must be greater than 0');
       }
       if (unitPrice.lt(0)) {
-        throw new BadRequestException('Harga satuan tidak boleh negatif.');
+        throw new BadRequestException('Unit price cannot be negative');
       }
       if (discountPercent.lt(0) || discountPercent.gt(100)) {
-        throw new BadRequestException('Persentase diskon harus di antara 0% dan 100%.');
+        throw new BadRequestException('Discount must be between 0% and 100%');
       }
 
-      // Gross Line Subtotal = Qty * Price
-      const lineSubtotal = qty
-        .mul(unitPrice)
-        .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-
-      // Line Discount = Subtotal * (DiscountPercent / 100)
-      const lineDiscount = lineSubtotal
-        .mul(discountPercent)
-        .div(100)
-        .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-
-      // Line Net Total = Subtotal - Discount
-      const lineTotal = lineSubtotal
-        .sub(lineDiscount)
-        .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-
-      docSubtotal = docSubtotal.add(lineSubtotal);
-      docDiscountTotal = docDiscountTotal.add(lineDiscount);
+      // Amounts and PPN from the shared calculator (2-decimal lines, whole-Rupiah tax)
+      const amounts = taxedLine(qty, unitPrice, discountPercent, line.taxCodeId ? taxCodes.get(line.taxCodeId)! : null);
 
       computedLines.push({
         sequence: line.sequence,
+        lineType,
+        isOptional,
         productId: line.productId || null,
         productNameSnapshot: productName,
         productSkuSnapshot: productSku,
         description: line.description || null,
         quantity: qty,
-        uomId: line.uomId,
+        uomId: resolvedUomId,
         uomNameSnapshot: uomName,
         unitPrice,
         discountPercent,
-        subtotal: lineSubtotal,
-        discountAmount: lineDiscount,
-        totalAmount: lineTotal,
+        ...amounts,
       });
     }
 
-    const docTotalAmount = docSubtotal
-      .sub(docDiscountTotal)
-      .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-
+    const billableLines = computedLines.filter(
+      (l) => !l.isOptional && l.lineType !== 'SECTION' && l.lineType !== 'NOTE',
+    );
+    const totals = documentTotals(billableLines);
     return {
       computedLines,
-      docSubtotal,
-      docDiscountTotal,
-      docTotalAmount,
+      docSubtotal: totals.subtotal,
+      docDiscountTotal: totals.discountTotal,
+      docTaxTotal: totals.taxTotal,
+      docTotalAmount: totals.totalAmount,
     };
   }
 
@@ -688,15 +882,10 @@ export class SalesService {
     await this.assertModuleActive(tenantId);
     const order = await this.salesRepository.findById(tenantId, companyId, id);
     if (!order) {
-      throw new NotFoundException('Dokumen penjualan tidak ditemukan');
+      throw new NotFoundException('Sales document not found');
     }
 
-    const company = await this.prisma.company.findFirst({
-      where: { id: companyId, tenantId },
-    });
-    if (!company) {
-      throw new NotFoundException('Entitas perusahaan tidak ditemukan');
-    }
+    const company = await this.companyProfile.documentHeader(tenantId, companyId);
 
     const isQuotation = type === 'quotation' || order.status === 'DRAFT' || order.status === 'SENT';
 
@@ -722,9 +911,11 @@ export class SalesService {
       company: {
         name: company.name,
         code: company.code,
-        address: 'Jl. Jenderal Sudirman Kav. 52-53, Jakarta Selatan',
-        phone: '+62 21 555-0100',
-        email: 'sales@nusa.co.id',
+        address: company.address,
+        phone: company.phone,
+        email: company.email,
+        npwp: company.npwp,
+        logo: company.logo,
       },
       partner: {
         label: 'Pelanggan',
@@ -737,15 +928,16 @@ export class SalesService {
       currencyCode: order.currencyCode,
       lines: order.lines.map((l) => ({
         sequence: l.sequence,
-        productName: l.productNameSnapshot,
-        sku: l.productSkuSnapshot,
+        productName: l.lineType === 'SECTION' ? `[ ${l.productNameSnapshot} ]` : l.productNameSnapshot,
+        sku: l.lineType === 'SECTION' || l.lineType === 'NOTE' ? '' : (l.productSkuSnapshot || ''),
         description: l.description,
         quantity: Number(l.quantity),
-        uom: l.uomNameSnapshot,
+        uom: l.uomNameSnapshot || '',
         unitPrice: Number(l.unitPrice),
         discountPercent: Number(l.discountPercent),
         totalAmount: Number(l.totalAmount),
       })),
+      taxRows: taxRowsFor(order.lines, order.untaxedTotal),
       subtotal: Number(order.subtotal),
       discountTotal: Number(order.discountTotal),
       totalAmount: Number(order.totalAmount),
@@ -753,4 +945,266 @@ export class SalesService {
       termsAndConditions: order.termsAndConditions,
     });
   }
+
+  // -------------------------------------------------------------
+  // LOCK / UNLOCK / SET TO QUOTATION (Phase 18.2)
+  // -------------------------------------------------------------
+
+  async lockOrder(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Promise<SalesOrderDetailDto> {
+    await this.assertModuleActive(tenantId);
+    const existing = await this.prisma.salesOrder.findFirst({
+      where: { id, tenantId, companyId },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Sales document not found`);
+    }
+    if (existing.status !== 'CONFIRMED') {
+      throw new BadRequestException('Only confirmed orders can be locked');
+    }
+    if (existing.isLocked) {
+      return this.findById(tenantId, companyId, id);
+    }
+    await this.prisma.salesOrder.update({
+      where: { id },
+      data: {
+        isLocked: true,
+        lockedAt: new Date(),
+        lockedById: userId,
+        updatedById: userId,
+        version: { increment: 1 },
+      },
+    });
+    await this.auditService.log({
+      tenantId,
+      companyId,
+      userId,
+      action: 'sales.order.locked',
+      entity: 'SalesOrder',
+      entityId: id,
+      payload: { documentNumber: existing.documentNumber },
+    });
+    return this.findById(tenantId, companyId, id);
+  }
+
+  async unlockOrder(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Promise<SalesOrderDetailDto> {
+    await this.assertModuleActive(tenantId);
+    const existing = await this.prisma.salesOrder.findFirst({
+      where: { id, tenantId, companyId },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Sales document not found`);
+    }
+    if (!existing.isLocked) {
+      return this.findById(tenantId, companyId, id);
+    }
+    await this.prisma.salesOrder.update({
+      where: { id },
+      data: {
+        isLocked: false,
+        lockedAt: null,
+        lockedById: null,
+        updatedById: userId,
+        version: { increment: 1 },
+      },
+    });
+    await this.auditService.log({
+      tenantId,
+      companyId,
+      userId,
+      action: 'sales.order.unlocked',
+      entity: 'SalesOrder',
+      entityId: id,
+      payload: { documentNumber: existing.documentNumber },
+    });
+    return this.findById(tenantId, companyId, id);
+  }
+
+  async setToQuotation(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Promise<SalesOrderDetailDto> {
+    await this.assertModuleActive(tenantId);
+    const existing = await this.prisma.salesOrder.findFirst({
+      where: { id, tenantId, companyId },
+      include: {
+        invoices: {
+          where: { status: { not: 'CANCELLED' } },
+        },
+        stockOperations: {
+          where: { status: 'DONE' },
+        },
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Sales document not found`);
+    }
+    if (existing.status !== 'CONFIRMED' && existing.status !== 'CANCELLED') {
+      throw new BadRequestException('Only confirmed or cancelled orders can be set back to quotation');
+    }
+    if (existing.invoices.length > 0) {
+      throw new BadRequestException(
+        `Cannot set order ${existing.documentNumber} to quotation because ${existing.invoices.length} active invoice(s) exist. Please cancel the invoices first.`,
+      );
+    }
+    if (existing.stockOperations.length > 0) {
+      throw new BadRequestException(
+        `Cannot set order ${existing.documentNumber} to quotation because completed delivery operations exist.`,
+      );
+    }
+
+    // Cancel any waiting or draft delivery operations
+    await this.prisma.stockOperation.updateMany({
+      where: {
+        salesOrderId: id,
+        status: { in: ['DRAFT', 'READY'] },
+      },
+      data: {
+        status: 'CANCELLED',
+      },
+    });
+
+    await this.prisma.salesOrder.update({
+      where: { id },
+      data: {
+        status: 'DRAFT',
+        confirmedAt: null,
+        cancelledAt: null,
+        cancelReason: null,
+        invoiceStatus: 'NOTHING',
+        isLocked: false,
+        lockedAt: null,
+        lockedById: null,
+        updatedById: userId,
+        version: { increment: 1 },
+      },
+    });
+
+    await this.auditService.log({
+      tenantId,
+      companyId,
+      userId,
+      action: 'sales.order.reset_to_quotation',
+      entity: 'SalesOrder',
+      entityId: id,
+      payload: { documentNumber: existing.documentNumber },
+    });
+
+    return this.findById(tenantId, companyId, id);
+  }
+
+  // -------------------------------------------------------------
+  // EMAIL DISPATCH & WHATSAPP SHARE (Phase 18.2)
+  // -------------------------------------------------------------
+
+  async sendOrderEmail(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+    dto: SendOrderEmailDto,
+  ) {
+    await this.assertModuleActive(tenantId);
+    const order = await this.findById(tenantId, companyId, id);
+    if (!order) {
+      throw new NotFoundException('Sales document not found');
+    }
+
+    let attachment: { buffer: Buffer; filename: string } | null = null;
+    if (dto.attachPdf !== false) {
+      const docType = order.status === 'CONFIRMED' ? 'order' : 'quotation';
+      const pdfBuffer = await this.generateOrderPdf(tenantId, companyId, id, docType);
+      attachment = {
+        buffer: pdfBuffer,
+        filename: `${order.documentNumber.replace(/\//g, '-')}.pdf`,
+      };
+    }
+
+    const result = await this.mailService.sendDocumentEmail(
+      { tenantId, companyId, userId },
+      {
+        recipientEmail: dto.recipientEmail,
+        recipientName: dto.recipientName || order.customerName,
+        subject: dto.subject,
+        bodyText: dto.bodyText,
+        documentType: 'SALES_ORDER',
+        documentId: id,
+        documentNumber: order.documentNumber,
+        attachment,
+      },
+    );
+
+    // Advance DRAFT quotation to SENT
+    if (order.status === 'DRAFT') {
+      await this.prisma.salesOrder.update({
+        where: { id },
+        data: {
+          status: 'SENT',
+          updatedById: userId,
+          version: { increment: 1 },
+        },
+      });
+    }
+
+    return {
+      success: true,
+      mailLogId: result.id,
+      message: `Email successfully dispatched to ${dto.recipientEmail}`,
+      sentAt: result.sentAt,
+    };
+  }
+
+  async getWhatsAppShare(
+    tenantId: string,
+    companyId: string,
+    id: string,
+  ) {
+    await this.assertModuleActive(tenantId);
+    const order = await this.findById(tenantId, companyId, id);
+    if (!order) {
+      throw new NotFoundException('Sales document not found');
+    }
+
+    const phone = order.customerPhoneSnapshot || order.customer?.phone || '';
+    let cleanPhone = phone.replace(/[^0-9]/g, '');
+    if (cleanPhone.startsWith('0')) {
+      cleanPhone = '62' + cleanPhone.slice(1);
+    }
+
+    const header = await this.companyProfile.documentHeader(tenantId, companyId);
+    const companyName = header?.name || 'Perusahaan Kami';
+
+    const formattedTotal = new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(parseFloat(order.totalAmount) || 0);
+
+    const docType = order.status === 'CONFIRMED' ? 'Pesanan Penjualan (Sales Order)' : 'Surat Penawaran Harga (Quotation)';
+
+    const messageText = `Yth. Bapak/Ibu ${order.customerName},\n\nTerima kasih atas kepercayaannya. Berikut kami sampaikan rincian ${docType}:\n• No. Dokumen: ${order.documentNumber}\n• Tanggal: ${new Date(order.quotationDate).toLocaleDateString('id-ID')}\n• Total Nilai: ${formattedTotal}\n\nSilakan konfirmasi pesanan atau hubungi kami apabila memerlukan penyesuaian.\n\nSalam hormat,\n${companyName}`;
+
+    const whatsappUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`;
+
+    return {
+      customerPhone: phone || null,
+      customerName: order.customerName,
+      documentNumber: order.documentNumber,
+      totalAmount: order.totalAmount,
+      messageText,
+      whatsappUrl,
+    };
+  }
 }
+

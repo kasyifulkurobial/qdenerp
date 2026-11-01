@@ -35,7 +35,7 @@ export class PermissionsGuard implements CanActivate {
     const { user } = context.switchToHttp().getRequest();
 
     if (!user) {
-      throw new ForbiddenException('Akses ditolak: Autentikasi diperlukan');
+      throw new ForbiddenException('Access denied: authentication required');
     }
 
     // System administrators bypass all permission checks
@@ -51,7 +51,7 @@ export class PermissionsGuard implements CanActivate {
     if (!hasAll) {
       const missing = requiredPermissions.filter((p) => !userPermissions.includes(p));
       throw new ForbiddenException(
-        `Akses ditolak: Anda tidak memiliki izin [${missing.join(', ')}]`,
+        `Access denied: you lack the permission [${missing.join(', ')}]`,
       );
     }
 

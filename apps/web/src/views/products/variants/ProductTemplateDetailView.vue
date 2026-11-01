@@ -6,8 +6,8 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
-import PageHeader from '@/components/common/PageHeader.vue';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import RecordHeader from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -36,7 +36,7 @@ async function load() {
     workspace.updateTabTitle(`products:template:${t.value.id}`, t.value.name);
     for (const a of t.value.attributes) selected.value[a.id] ??= [];
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat template';
+    error.value = err instanceof Error ? err.message : 'Could not load the template';
   } finally {
     loading.value = false;
   }
@@ -60,10 +60,10 @@ async function generate() {
   try {
     const res = await variantsApi.generateVariants(t.value.id, { selections: t.value.attributes.map((a) => ({ attributeId: a.id, valueIds: selected.value[a.id] ?? [] })) });
     t.value = res.template;
-    notice.value = `${res.created} varian dibuat${res.skipped ? `, ${res.skipped} kombinasi sudah ada dan dilewati` : ''}.`;
+    notice.value = `${res.created} variants created${res.skipped ? `, ${res.skipped} existing combinations skipped` : ''}.`;
     for (const a of t.value.attributes) selected.value[a.id] = [];
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membuat varian';
+    error.value = err instanceof Error ? err.message : 'Could not create the variants';
   } finally {
     busy.value = false;
     confirmOpen.value = false;
@@ -74,38 +74,50 @@ const columns = computed<DataTableColumn[]>(() => [
   { key: 'sku', label: 'SKU', width: '200px' },
   ...(t.value?.attributes ?? []).map((a) => ({ key: `attr:${a.id}`, label: a.name, width: '140px' })),
   { key: 'barcode', label: 'Barcode', width: '160px' },
-  { key: 'salePrice', label: 'Harga jual', width: '150px' },
+  { key: 'salePrice', label: 'Sales price', width: '150px' },
 ]);
 const rows = computed(() => (t.value?.variants ?? []).map((v) => ({ ...v, id: v.productId })));
 const valueOf = (v: VariantDto, attributeId: string) => v.values.find((x) => x.attributeId === attributeId)?.valueName ?? '—';
 const openVariant = (v: VariantDto) => open(`/products/${v.productId}`, v.name, 'mdi-package-variant-closed', 'rel-variant', v.productId);
 
-const smartButtons = computed<SmartButtonItem[]>(() =>
-  t.value
-    ? [
-        { id: `tpl-retail-${t.value.id}`, icon: 'mdi-view-grid-outline', label: 'Stok & harga (Retail)', count: t.value.variantCount, to: { path: '/retail/catalog', query: { templateId: t.value.id } }, module: 'retail', permission: 'retail.read' },
-        { id: `tpl-garment-${t.value.id}`, icon: 'mdi-tshirt-crew-outline', label: 'Model garmen', count: null, to: '/garment/models', module: 'garment', permission: 'garment.read' },
-      ]
-    : [],
-);
+// Stock and prices of the variants in Retail (inert when Retail is not installed)
+const openRetail = useTabNavigation('retail');
+const smartButtons = computed<SmartButtonItem[]>(() => {
+  const tpl = t.value;
+  if (!tpl) return [];
+  return [
+    {
+      id: `tpl-retail-${tpl.id}`,
+      icon: 'mdi-view-grid-outline',
+      label: 'Stock and prices',
+      count: tpl.variantCount,
+      module: 'retail',
+      permission: 'retail.read',
+      onClick: () => openRetail(`/retail/catalog?templateId=${tpl.id}`, 'Catalog', 'mdi-view-grid-outline', 'catalog', `templateId=${tpl.id}`),
+    },
+  ];
+});
+const ACTIVE_TONE = { label: 'Active', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' };
+const ARCHIVED_TONE = { label: 'Archived', color: 'var(--erp-text-secondary)', bg: 'var(--erp-disabled-bg)' };
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
     <LoadingState v-if="loading && !t" :rows="4" :columns="4" />
-    <EmptyState v-else-if="error && !t" icon="mdi-alert-circle-outline" title="Template tidak dapat dimuat" :description="error" />
+    <EmptyState v-else-if="error && !t" icon="mdi-alert-circle-outline" title="The template could not be loaded" :description="error" />
     <template v-else-if="t">
-      <PageHeader :title="t.name" :subtitle="`${t.skuPrefix}, ${t.attributeNames.join(' × ')}, harga dasar ${formatIdr(t.salePrice)}, ${t.baseUomName}`" />
+      <RecordHeader
+        :title="t.name"
+        :subtitle="`${t.skuPrefix}, ${t.attributeNames.join(' × ')}, base price ${formatIdr(t.salePrice)}, ${t.baseUomName}`"
+        :status="t.isActive ? ACTIVE_TONE : ARCHIVED_TONE"
+        :smart-buttons="smartButtons"
+      />
       <v-alert v-if="notice" type="success" variant="tonal" density="compact" class="mb-4" closable @click:close="notice = null">{{ notice }}</v-alert>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
 
-      <section class="wp-card mb-4">
-        <RecordSmartButtons :items="smartButtons" />
-      </section>
-
-      <section v-if="auth.hasPermission('products.create') && t.isActive" class="wp-card mb-4" aria-label="Buat varian">
-        <h2 class="wp-section-title">Buat varian</h2>
-        <p class="wp-hint mb-3">Pilih nilai yang benar-benar dijual. Kombinasi yang sudah ada dilewati; maksimal {{ MAX_PER_RUN }} kombinasi per proses.</p>
+      <section v-if="auth.hasPermission('products.create') && t.isActive" class="wp-card mb-4" aria-label="Create variants">
+        <h2 class="wp-section-title">Create variants</h2>
+        <p class="wp-hint mb-3">Select only the values you actually sell. Existing combinations are skipped; at most {{ MAX_PER_RUN }} combinations per run.</p>
         <div v-for="a in t.attributes" :key="a.id" class="axis">
           <span class="axis-name">{{ a.name }}</span>
           <div class="axis-values">
@@ -113,33 +125,33 @@ const smartButtons = computed<SmartButtonItem[]>(() =>
               <input v-model="selected[a.id]" type="checkbox" :value="v.id" />
               {{ v.name }}
             </label>
-            <button type="button" class="link-btn" @click="selected[a.id] = a.values.map((v) => v.id)">semua</button>
-            <button type="button" class="link-btn" @click="selected[a.id] = []">kosongkan</button>
+            <button type="button" class="link-btn" @click="selected[a.id] = a.values.map((v) => v.id)">all</button>
+            <button type="button" class="link-btn" @click="selected[a.id] = []">clear</button>
           </div>
         </div>
         <div class="wp-toolbar mt-3">
           <span :class="combinations > MAX_PER_RUN ? 'wp-negative' : 'wp-muted'">
-            {{ combinations > MAX_PER_RUN ? `${combinations} kombinasi melebihi batas ${MAX_PER_RUN}` : `${combinations} kombinasi, ${newCount} varian baru` }}
+            {{ combinations > MAX_PER_RUN ? `${combinations} combinations exceed the limit of ${MAX_PER_RUN}` : `${combinations} combinations, ${newCount} new variants` }}
           </span>
           <v-spacer />
-          <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-shape-plus-outline" :disabled="newCount === 0 || combinations > MAX_PER_RUN" @click="confirmOpen = true">Buat {{ newCount }} varian</v-btn>
+          <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-shape-plus-outline" :disabled="newCount === 0 || combinations > MAX_PER_RUN" @click="confirmOpen = true">Create {{ newCount }} variants</v-btn>
         </div>
       </section>
 
-      <h2 class="wp-section-title">Varian ({{ t.variantCount }})</h2>
-      <DataTable :columns="columns" :rows="rows" hide-pagination empty-icon="mdi-shape-outline" empty-title="Belum ada varian" empty-description="Pilih nilai atribut di atas lalu buat varian." @row-click="openVariant">
-        <template #cell:sku="{ item }"><span class="wp-code">{{ item.sku ?? '—' }}</span><span v-if="!item.isActive" class="wp-muted">, nonaktif</span></template>
+      <h2 class="wp-section-title">Variants ({{ t.variantCount }})</h2>
+      <DataTable :columns="columns" :rows="rows" hide-pagination empty-icon="mdi-shape-outline" empty-title="No variants yet" empty-description="Select attribute values above, then create the variants." @row-click="openVariant">
+        <template #cell:sku="{ item }"><span class="wp-code">{{ item.sku ?? '—' }}</span><span v-if="!item.isActive" class="wp-muted">, archived</span></template>
         <template v-for="a in t.attributes" :key="a.id" #[`cell:attr:${a.id}`]="{ item }">{{ valueOf(item, a.id) }}</template>
-        <template #cell:barcode="{ item }"><span class="wp-muted">{{ item.barcode ?? 'Atur di produk' }}</span></template>
+        <template #cell:barcode="{ item }"><span class="wp-muted">{{ item.barcode ?? 'Set on the product' }}</span></template>
         <template #cell:salePrice="{ item }"><span class="wp-num">{{ formatIdr(item.salePrice) }}</span></template>
       </DataTable>
-      <p class="wp-hint mt-2">Klik varian untuk mengubah barcode, harga, atau status di halaman produk.</p>
+      <p class="wp-hint mt-2">Open a variant to change its barcode, price or status on the product page.</p>
 
       <ConfirmDialog
         v-model="confirmOpen"
-        :title="`Buat ${newCount} varian?`"
-        message="Setiap varian menjadi produk tersendiri dengan SKU dari prefiks dan kode nilai. Varian tidak dihapus otomatis; arsipkan di halaman produk bila tidak dipakai."
-        confirm-text="Buat varian"
+        :title="`Create ${newCount} variants?`"
+        message="Each variant becomes its own product with a SKU built from the prefix and the value codes. Variants are never deleted automatically; archive unused ones on the product page."
+        confirm-text="Create variants"
         icon="mdi-shape-plus-outline"
         :loading="busy"
         @confirm="generate"

@@ -19,18 +19,18 @@ export const DEFAULT_GROUP: Record<FinancialAccountType, string> = {
 };
 
 export const GROUP_LABELS: Record<string, string> = {
-  CURRENT_ASSET: 'Aset Lancar',
-  FIXED_ASSET: 'Aset Tetap',
-  OTHER_ASSET: 'Aset Lainnya',
-  CURRENT_LIABILITY: 'Liabilitas Jangka Pendek',
-  LONG_TERM_LIABILITY: 'Liabilitas Jangka Panjang',
-  EQUITY: 'Ekuitas',
-  RETAINED_EARNINGS: 'Saldo Laba',
-  OPERATING_REVENUE: 'Pendapatan Usaha',
-  OTHER_INCOME: 'Pendapatan Lain-lain',
-  COST_OF_SALES: 'Beban Pokok / Pembelian',
-  OPERATING_EXPENSE: 'Beban Operasional',
-  OTHER_EXPENSE: 'Beban Lain-lain',
+  CURRENT_ASSET: 'Current assets',
+  FIXED_ASSET: 'Fixed assets',
+  OTHER_ASSET: 'Other assets',
+  CURRENT_LIABILITY: 'Current liabilities',
+  LONG_TERM_LIABILITY: 'Long-term liabilities',
+  EQUITY: 'Equity',
+  RETAINED_EARNINGS: 'Retained earnings',
+  OPERATING_REVENUE: 'Operating revenue',
+  OTHER_INCOME: 'Other income',
+  COST_OF_SALES: 'Cost of sales / purchases',
+  OPERATING_EXPENSE: 'Operating expenses',
+  OTHER_EXPENSE: 'Other expenses',
 };
 
 /**

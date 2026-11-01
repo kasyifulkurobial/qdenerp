@@ -1,3 +1,4 @@
+import type { TaxRule, TaxedDocumentFields, TaxedLineFields } from './tax-calc.js';
 // =============================================================
 // POINT OF SALE CONTRACTS (Phase 13)
 // Amounts are decimal strings (IDR, 2 decimals), quantities decimal strings (4 decimals).
@@ -26,6 +27,8 @@ export interface PosRegisterDto {
   differenceAccountId: string | null;
   differenceAccountCode: string | null;
   maxDiscountPercent: string;
+  /** 0 = no cash rounding; else all-cash totals round to this step (Rupiah) */
+  cashRoundingStep: number;
   isActive: boolean;
   activeSession: { id: string; sessionNumber: string; status: PosSessionStatus; openedByName: string | null; openedById: string | null } | null;
 }
@@ -39,6 +42,7 @@ export interface PosRegisterPayload {
   defaultCustomerId?: string | null;
   differenceAccountId?: string | null;
   maxDiscountPercent: number;
+  cashRoundingStep?: number;
   isActive?: boolean;
 }
 
@@ -118,6 +122,8 @@ export interface PosCatalogItemDto {
   priceListName: string | null;
   /** Base-unit quantity available at the register location (on hand − reservations); null for services. */
   available: string | null;
+  /** PPN the checkout applies (PKP companies, the product's sale tax); null = untaxed */
+  tax: { name: string; rule: TaxRule } | null;
 }
 
 export interface PosCatalogDto {
@@ -149,7 +155,7 @@ export interface PosCheckoutPayload {
   payments: PosCheckoutPaymentPayload[];
 }
 
-export interface PosOrderLineDto {
+export interface PosOrderLineDto extends TaxedLineFields {
   id: string;
   sequence: number;
   productId: string;
@@ -189,6 +195,8 @@ export interface PosRefundLineDto {
   productName: string;
   quantity: string;
   amount: string;
+  /** PPN part of amount */
+  taxAmount: string;
   restock: boolean;
 }
 
@@ -199,7 +207,11 @@ export interface PosRefundDto {
   orderNumber: string | null;
   methodName: string;
   methodType: PosPaymentType;
+  /** Goods value returned (incl. PPN) */
   amount: string;
+  taxAmount: string;
+  /** Cash rounding of the payout; paid back = amount + roundingAmount */
+  roundingAmount: string;
   reason: string;
   reference: string | null;
   sessionNumber: string | null;
@@ -217,6 +229,7 @@ export interface PosOrderListItemDto {
   status: PosOrderStatus;
   registerName: string;
   sessionNumber: string;
+  customerId?: string | null;
   customerName: string | null;
   cashierName: string | null;
   totalAmount: string;
@@ -225,7 +238,9 @@ export interface PosOrderListItemDto {
   completedAt: string | null;
 }
 
-export interface PosOrderDetailDto extends PosOrderListItemDto {
+/** totalAmount = untaxedTotal + taxTotal; the customer pays totalAmount + roundingAmount (paidAmount). */
+export interface PosOrderDetailDto extends PosOrderListItemDto, TaxedDocumentFields {
+  roundingAmount: string;
   registerId: string;
   registerCode: string;
   sessionId: string;
@@ -242,6 +257,15 @@ export interface PosOrderDetailDto extends PosOrderListItemDto {
   stockOperationId: string | null;
   stockOperationNumber: string | null;
   companyName: string;
+  /** Seller block of the printed receipt, from the company profile at print time; NPWP only for PKP companies */
+  receiptProfile: {
+    name: string;
+    address: string | null;
+    phone: string | null;
+    npwp: string | null;
+    header: string | null;
+    footer: string | null;
+  };
   lines: PosOrderLineDto[];
   payments: PosPaymentDto[];
   refunds: PosRefundDto[];
@@ -275,10 +299,12 @@ export interface PosReportDto {
     /** Line subtotals before discount. */
     grossSales: string;
     discounts: string;
-    /** grossSales − discounts: the amount charged on completed orders. */
+    /** Charged on completed orders, excluding PPN (Phase 17.2) */
     netSales: string;
+    /** PPN collected, net of refunds */
+    taxes: string;
     refunds: string;
-    /** netSales − refunds. */
+    /** netSales − refunds (both without PPN). */
     netAfterRefunds: string;
   };
   byDay: Array<{ day: string; orderCount: number; netSales: string; refunds: string }>;

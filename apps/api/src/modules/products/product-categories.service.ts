@@ -35,7 +35,7 @@ export class ProductCategoriesService {
 
     if (!installation || installation.status !== 'INSTALLED') {
       throw new ForbiddenException(
-        'Modul Products belum dipasang atau sedang dinonaktifkan pada perusahaan ini.',
+        'The Products module is not installed or is disabled for this company.',
       );
     }
   }
@@ -61,6 +61,8 @@ export class ProductCategoriesService {
       code: c.code,
       parentId: c.parentId,
       parentName: c.parent?.name || null,
+      costingMethod: c.costingMethod,
+      valuationMode: c.valuationMode,
       isActive: c.isActive,
       productCount: c._count.products,
       createdAt: c.createdAt.toISOString(),
@@ -82,7 +84,7 @@ export class ProductCategoriesService {
     });
 
     if (!category) {
-      throw new NotFoundException('Kategori produk tidak ditemukan.');
+      throw new NotFoundException('Product category not found.');
     }
 
     return {
@@ -92,6 +94,8 @@ export class ProductCategoriesService {
       code: category.code,
       parentId: category.parentId,
       parentName: category.parent?.name || null,
+      costingMethod: category.costingMethod,
+      valuationMode: category.valuationMode,
       isActive: category.isActive,
       productCount: category._count.products,
       createdAt: category.createdAt.toISOString(),
@@ -109,7 +113,7 @@ export class ProductCategoriesService {
     currentCategoryId?: string,
   ): Promise<void> {
     if (currentCategoryId && parentCategoryId === currentCategoryId) {
-      throw new BadRequestException('Kategori tidak dapat menjadi induk bagi dirinya sendiri.');
+      throw new BadRequestException('A category cannot be its own parent.');
     }
 
     const parent = await this.prisma.productCategory.findFirst({
@@ -117,7 +121,7 @@ export class ProductCategoriesService {
     });
 
     if (!parent) {
-      throw new BadRequestException('Kategori induk tidak ditemukan dalam lingkup perusahaan yang sama.');
+      throw new BadRequestException('The parent category was not found in this company.');
     }
 
     // Traverse upwards to detect circular relationships (e.g. A -> B -> A)
@@ -127,7 +131,7 @@ export class ProductCategoriesService {
 
       while (currentParentId) {
         if (currentParentId === currentCategoryId) {
-          throw new BadRequestException('Terdeteksi hubungan siklus sirkular dalam hierarki kategori.');
+          throw new BadRequestException('Circular reference in the category hierarchy.');
         }
         if (visited.has(currentParentId)) {
           break;
@@ -159,7 +163,7 @@ export class ProductCategoriesService {
       where: { companyId, name: dto.name },
     });
     if (dup) {
-      throw new BadRequestException(`Kategori dengan nama "${dto.name}" sudah ada pada perusahaan ini.`);
+      throw new BadRequestException(`A category named "${dto.name}" already exists in this company.`);
     }
 
     if (dto.parentId) {
@@ -173,6 +177,8 @@ export class ProductCategoriesService {
         name: dto.name,
         code: dto.code || null,
         parentId: dto.parentId || null,
+        costingMethod: dto.costingMethod || 'AVCO',
+        valuationMode: dto.valuationMode || 'AUTOMATED',
         isActive: true,
       },
       include: {
@@ -197,6 +203,8 @@ export class ProductCategoriesService {
       code: created.code,
       parentId: created.parentId,
       parentName: created.parent?.name || null,
+      costingMethod: created.costingMethod,
+      valuationMode: created.valuationMode,
       isActive: created.isActive,
       productCount: 0,
       createdAt: created.createdAt.toISOString(),
@@ -220,7 +228,7 @@ export class ProductCategoriesService {
     });
 
     if (!existing) {
-      throw new NotFoundException('Kategori produk tidak ditemukan.');
+      throw new NotFoundException('Product category not found.');
     }
 
     if (dto.name && dto.name !== existing.name) {
@@ -228,7 +236,7 @@ export class ProductCategoriesService {
         where: { companyId, name: dto.name, id: { not: id } },
       });
       if (dup) {
-        throw new BadRequestException(`Kategori dengan nama "${dto.name}" sudah digunakan.`);
+        throw new BadRequestException(`A category named "${dto.name}" already exists.`);
       }
     }
 
@@ -241,6 +249,8 @@ export class ProductCategoriesService {
     if (dto.code !== undefined) updateData.code = dto.code;
     if (dto.parentId !== undefined) updateData.parent = dto.parentId ? { connect: { id: dto.parentId } } : { disconnect: true };
     if (dto.isActive !== undefined) updateData.isActive = dto.isActive;
+    if (dto.costingMethod !== undefined) updateData.costingMethod = dto.costingMethod;
+    if (dto.valuationMode !== undefined) updateData.valuationMode = dto.valuationMode;
 
     const updated = await this.prisma.productCategory.update({
       where: { id },
@@ -268,6 +278,8 @@ export class ProductCategoriesService {
       code: updated.code,
       parentId: updated.parentId,
       parentName: updated.parent?.name || null,
+      costingMethod: updated.costingMethod,
+      valuationMode: updated.valuationMode,
       isActive: updated.isActive,
       productCount: updated._count.products,
       createdAt: updated.createdAt.toISOString(),
@@ -288,18 +300,18 @@ export class ProductCategoriesService {
     });
 
     if (!category) {
-      throw new NotFoundException('Kategori produk tidak ditemukan.');
+      throw new NotFoundException('Product category not found.');
     }
 
     if (category._count.products > 0) {
       throw new BadRequestException(
-        `Kategori "${category.name}" tidak dapat dihapus karena masih digunakan oleh ${category._count.products} produk. Ubah kategori produk terlebih dahulu.`,
+        `Category "${category.name}" cannot be deleted because ${category._count.products} product(s) still use it. Change their category first.`,
       );
     }
 
     if (category._count.children > 0) {
       throw new BadRequestException(
-        `Kategori "${category.name}" memiliki ${category._count.children} sub-kategori. Hapus atau pindahkan sub-kategori terlebih dahulu.`,
+        `Category "${category.name}" has ${category._count.children} subcategories. Delete or move them first.`,
       );
     }
 
@@ -317,7 +329,7 @@ export class ProductCategoriesService {
 
     return {
       success: true,
-      message: `Kategori "${category.name}" berhasil dihapus.`,
+      message: `Category "${category.name}" deleted.`,
     };
   }
 }

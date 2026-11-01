@@ -46,7 +46,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       kpis.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat ringkasan KPI pembelian.';
+      error.value = err.message || 'The purchase overview could not be loaded.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -67,7 +67,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       };
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat daftar pesanan pembelian.';
+      error.value = err.message || 'The purchase orders could not be loaded.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -82,7 +82,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       currentOrder.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat detail pesanan pembelian.';
+      error.value = err.message || 'The purchase order could not be loaded.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -97,7 +97,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       currentOrder.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat pesanan pembelian baru.';
+      error.value = err.message || 'The purchase order could not be created.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -112,7 +112,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       currentOrder.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui pesanan pembelian.';
+      error.value = err.message || 'The purchase order could not be updated.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -127,7 +127,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       orders.value = orders.value.filter((o) => o.id !== id);
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal menghapus pesanan pembelian.';
+      error.value = err.message || 'The purchase order could not be deleted.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -144,7 +144,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal menandai RFQ telah dikirim.';
+      error.value = err.message || 'The RFQ could not be marked as sent.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -161,7 +161,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal mengonfirmasi pesanan pembelian.';
+      error.value = err.message || 'The purchase order could not be confirmed.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -178,7 +178,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       }
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membatalkan pesanan pembelian.';
+      error.value = err.message || 'The purchase order could not be cancelled.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -193,7 +193,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       pricelists.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat daftar harga vendor.';
+      error.value = err.message || 'The vendor pricelists could not be loaded.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -208,7 +208,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       pricelists.value.unshift(res);
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal menambahkan aturan harga vendor.';
+      error.value = err.message || 'The vendor price could not be added.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -224,7 +224,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       if (idx !== -1) pricelists.value[idx] = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memperbarui harga vendor.';
+      error.value = err.message || 'The vendor price could not be updated.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -238,7 +238,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       await purchaseApiService.deletePricelist(id);
       pricelists.value = pricelists.value.filter((p) => p.id !== id);
     } catch (err: any) {
-      error.value = err.message || 'Gagal menghapus aturan harga vendor.';
+      error.value = err.message || 'The vendor price could not be deleted.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -252,7 +252,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       const res = await purchaseApiService.createAlternative(payload);
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal membuat penawaran alternatif.';
+      error.value = err.message || 'The alternative RFQ could not be created.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -267,7 +267,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
       currentComparison.value = res;
       return res;
     } catch (err: any) {
-      error.value = err.message || 'Gagal memuat perbandingan harga penawaran.';
+      error.value = err.message || 'The price comparison could not be loaded.';
       throw err;
     } finally {
       isLoading.value = false;

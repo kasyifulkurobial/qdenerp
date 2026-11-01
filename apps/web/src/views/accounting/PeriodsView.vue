@@ -16,16 +16,16 @@ const periods = useRequest(() => accountingApi.getPeriods());
 onMounted(() => periods.run());
 
 const STATUS = {
-  OPEN: { label: 'Terbuka', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' },
-  LOCKED: { label: 'Terkunci', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' },
+  OPEN: { label: 'Open', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' },
+  LOCKED: { label: 'Locked', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' },
 };
 
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Periode' },
-  { key: 'range', label: 'Rentang', width: '240px' },
-  { key: 'entryCount', label: 'Jurnal', width: '100px' },
+  { key: 'name', label: 'Period' },
+  { key: 'range', label: 'Range', width: '240px' },
+  { key: 'entryCount', label: 'Entries', width: '100px' },
   { key: 'status', label: 'Status', width: '120px' },
-  { key: 'lockedAt', label: 'Dikunci', width: '220px' },
+  { key: 'lockedAt', label: 'Locked', width: '220px' },
   { key: 'actions', label: '', width: '150px' },
 ];
 
@@ -33,7 +33,7 @@ const columns: DataTableColumn[] = [
 const now = new Date();
 const pad = (n: number) => String(n).padStart(2, '0');
 const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-const name = ref(now.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }));
+const name = ref(now.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }));
 const startDate = ref(`${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`);
 const endDate = ref(`${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(lastDay)}`);
 const saving = ref(false);
@@ -42,14 +42,14 @@ const error = ref<string | null>(null);
 async function create() {
   error.value = null;
   if (name.value.trim().length < 2 || !startDate.value || !endDate.value || endDate.value < startDate.value) {
-    error.value = 'Isi nama periode serta tanggal mulai dan akhir (akhir tidak boleh sebelum mulai).';
+    error.value = 'Enter the period name and the start and end dates (the end cannot be before the start).';
     return;
   }
   saving.value = true;
   try {
     periods.data.value = await accountingApi.createPeriod({ name: name.value.trim(), startDate: startDate.value, endDate: endDate.value });
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membuat periode';
+    error.value = err instanceof Error ? err.message : 'The period could not be created';
   } finally {
     saving.value = false;
   }
@@ -68,7 +68,7 @@ async function toggle() {
     periods.data.value = p.status === 'OPEN' ? await accountingApi.lockPeriod(p.id) : await accountingApi.unlockPeriod(p.id, reason.value.trim());
     reason.value = '';
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal mengubah status periode';
+    error.value = err instanceof Error ? err.message : 'The period status could not be changed';
   } finally {
     busy.value = false;
     target.value = null;
@@ -78,17 +78,17 @@ async function toggle() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Periode Akuntansi" subtitle="Periode terkunci menolak posting, pembalikan, pembayaran, dan pembatalan bertanggal di dalamnya, dari modul mana pun. Tanggal di luar periode yang didefinisikan tetap terbuka." />
+    <PageHeader title="Accounting Periods" subtitle="A locked period rejects postings, reversals, payments and cancellations dated inside it, from any module. Dates outside the defined periods stay open." />
 
     <v-alert v-if="error || periods.error.value" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error || periods.error.value }}</v-alert>
 
-    <section v-if="canManage" class="wp-card mb-4" aria-label="Periode baru">
-      <h2 class="wp-section-title">Periode baru</h2>
+    <section v-if="canManage" class="wp-card mb-4" aria-label="New period">
+      <h2 class="wp-section-title">New period</h2>
       <div class="wp-toolbar">
-        <v-text-field v-model="name" label="Nama *" density="compact" variant="outlined" hide-details class="wp-grow" maxlength="60" />
-        <v-text-field v-model="startDate" type="date" label="Mulai *" density="compact" variant="outlined" hide-details />
-        <v-text-field v-model="endDate" type="date" label="Akhir *" density="compact" variant="outlined" hide-details />
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" :loading="saving" @click="create">Tambah periode</v-btn>
+        <v-text-field v-model="name" label="Name *" density="compact" variant="outlined" hide-details class="wp-grow" maxlength="60" />
+        <v-text-field v-model="startDate" type="date" label="Start *" density="compact" variant="outlined" hide-details />
+        <v-text-field v-model="endDate" type="date" label="End *" density="compact" variant="outlined" hide-details />
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" :loading="saving" @click="create">Add period</v-btn>
       </div>
     </section>
 
@@ -99,8 +99,8 @@ async function toggle() {
       hide-pagination
       :clickable-rows="false"
       empty-icon="mdi-calendar-lock-outline"
-      empty-title="Belum ada periode"
-      empty-description="Buat periode (misalnya bulanan) agar bulan yang sudah ditutup dapat dikunci dari posting."
+      empty-title="No periods yet"
+      empty-description="Create periods (for example monthly) so that closed months can be locked against posting."
     >
       <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
       <template #cell:range="{ item }">{{ formatDate(item.startDate) }} – {{ formatDate(item.endDate) }}</template>
@@ -117,25 +117,25 @@ async function toggle() {
           :prepend-icon="item.status === 'OPEN' ? 'mdi-lock-outline' : 'mdi-lock-open-variant-outline'"
           @click="target = item"
         >
-          {{ item.status === 'OPEN' ? 'Kunci' : 'Buka kunci' }}
+          {{ item.status === 'OPEN' ? 'Lock' : 'Unlock' }}
         </v-btn>
       </template>
     </DataTable>
 
     <ConfirmDialog
       :model-value="target !== null"
-      :title="target?.status === 'OPEN' ? `Kunci ${target?.name}?` : `Buka kunci ${target?.name}?`"
+      :title="target?.status === 'OPEN' ? `Lock ${target?.name}?` : `Unlock ${target?.name}?`"
       :message="target?.status === 'OPEN'
-        ? 'Setelah dikunci, tidak ada dokumen atau jurnal yang dapat diposting, dibalik, atau dibatalkan dengan tanggal di periode ini.'
-        : 'Membuka kunci memungkinkan perubahan pada periode yang mungkin sudah dilaporkan. Alasan dicatat di jejak audit.'"
-      :confirm-text="target?.status === 'OPEN' ? 'Kunci periode' : 'Buka kunci'"
-      :color="target?.status === 'OPEN' ? '#C65E5E' : undefined"
+        ? 'Once locked, no document or journal entry dated in this period can be posted, reversed or cancelled.'
+        : 'Unlocking allows changes to a period that may already be reported. The reason is recorded in the audit trail.'"
+      :confirm-text="target?.status === 'OPEN' ? 'Lock period' : 'Unlock'"
+      :color="target?.status === 'OPEN' ? 'error' : undefined"
       :icon="target?.status === 'OPEN' ? 'mdi-lock-outline' : 'mdi-lock-open-variant-outline'"
       :loading="busy"
       @update:model-value="(v: boolean) => !v && (target = null)"
       @confirm="toggle"
     >
-      <v-textarea v-if="target?.status === 'LOCKED'" v-model="reason" label="Alasan membuka kunci *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="reason.trim().length < 5 ? 'Minimal 5 karakter' : ''" persistent-hint />
+      <v-textarea v-if="target?.status === 'LOCKED'" v-model="reason" label="Reason for unlocking *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="reason.trim().length < 5 ? 'At least 5 characters' : ''" persistent-hint />
     </ConfirmDialog>
   </div>
 </template>

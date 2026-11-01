@@ -5,10 +5,10 @@ import type { StockBalanceRowDto, StockLocationDto, WarehouseDto } from '@nusa-e
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
-import PageHeader from '@/components/common/PageHeader.vue';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
 import { LOCATION_TYPE_LABELS, formatQty } from '@/features/inventory/inventory.meta';
@@ -23,6 +23,7 @@ const locations = ref<StockLocationDto[]>([]);
 const stock = ref<StockBalanceRowDto[]>([]);
 const stockTotal = ref(0);
 const stockPage = ref(1);
+const movementCount = ref<number | null>(null);
 const loading = ref(true);
 const error = ref<string | null>(null);
 
@@ -35,9 +36,10 @@ async function load() {
     warehouse.value = w;
     locations.value = l;
     workspace.updateTabTitle(`inventory:warehouse:${w.id}`, w.code);
+    void loadMovementCount(w.id);
     await loadStock();
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat gudang';
+    error.value = err instanceof Error ? err.message : 'Could not load the warehouse';
   } finally {
     loading.value = false;
   }
@@ -50,6 +52,15 @@ async function loadStock() {
   stockTotal.value = res.total;
 }
 
+async function loadMovementCount(id: string) {
+  movementCount.value = null;
+  try {
+    movementCount.value = (await inventoryApi.getMovements({ warehouseId: id, limit: 1 })).total;
+  } catch {
+    movementCount.value = null;
+  }
+}
+
 watch(() => route.params.id, (id) => id && route.name === 'inventory-warehouse-detail' && load(), { immediate: true });
 watch(stockPage, loadStock);
 
@@ -59,15 +70,15 @@ const smartButtons = computed<SmartButtonItem[]>(() =>
         {
           id: `wh-moves-${warehouse.value.id}`,
           icon: 'mdi-history',
-          label: 'Mutasi Stok',
-          count: 'Lihat',
+          label: 'Stock Moves',
+          count: movementCount.value,
           to: { path: '/inventory/movements', query: { warehouseId: warehouse.value.id } },
           module: 'inventory',
         },
         {
           id: `wh-locs-${warehouse.value.id}`,
           icon: 'mdi-map-marker-radius-outline',
-          label: 'Lokasi',
+          label: 'Locations',
           count: locations.value.length,
           to: { path: '/inventory/locations', query: { warehouseId: warehouse.value.id } },
           module: 'inventory',
@@ -77,58 +88,65 @@ const smartButtons = computed<SmartButtonItem[]>(() =>
 );
 
 const locationColumns: DataTableColumn[] = [
-  { key: 'code', label: 'Kode' },
-  { key: 'name', label: 'Nama' },
-  { key: 'type', label: 'Tipe', width: '140px' },
+  { key: 'code', label: 'Code' },
+  { key: 'name', label: 'Name' },
+  { key: 'type', label: 'Type', width: '140px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 const stockColumns: DataTableColumn[] = [
-  { key: 'locationCode', label: 'Lokasi', width: '200px' },
-  { key: 'productName', label: 'Produk' },
-  { key: 'onHand', label: 'Stok', width: '130px' },
-  { key: 'reserved', label: 'Dicadangkan', width: '130px' },
-  { key: 'available', label: 'Tersedia', width: '130px' },
+  { key: 'locationCode', label: 'Location', width: '200px' },
+  { key: 'productName', label: 'Product' },
+  { key: 'onHand', label: 'On hand', width: '130px' },
+  { key: 'reserved', label: 'Reserved', width: '130px' },
+  { key: 'available', label: 'Available', width: '130px' },
 ];
+
+const ARCHIVED_TONE = { label: 'Archived', color: 'var(--erp-text-secondary)', bg: 'var(--erp-disabled-bg)' };
+
+const actions = computed<RecordAction[]>(() => {
+  const w = warehouse.value;
+  if (!w || !auth.hasPermission('inventory.warehouses.manage')) return [];
+  return [
+    {
+      id: 'edit',
+      label: 'Edit',
+      icon: 'mdi-pencil-outline',
+      onClick: () => nav.open(`/inventory/warehouses/${w.id}/edit`, `Edit ${w.code}`, 'mdi-pencil-outline', 'warehouse-edit', w.id),
+    },
+  ];
+});
 </script>
 
 <template>
   <div class="inv-page pa-4 pa-md-6">
     <LoadingState v-if="loading && !warehouse" :rows="4" :columns="3" />
-    <EmptyState v-else-if="error && !warehouse" icon="mdi-alert-circle-outline" title="Gudang tidak dapat dimuat" :description="error" />
+    <EmptyState v-else-if="error && !warehouse" icon="mdi-alert-circle-outline" title="The warehouse could not be loaded" :description="error" />
 
     <template v-else-if="warehouse">
-      <PageHeader :title="warehouse.name" :subtitle="`Kode ${warehouse.code}${warehouse.isActive ? '' : ', Diarsipkan'}`">
-        <template #actions>
-          <v-btn
-            v-if="auth.hasPermission('inventory.warehouses.manage')"
-            variant="outlined"
-            color="primary"
-            class="text-none"
-            prepend-icon="mdi-pencil-outline"
-            @click="nav.open(`/inventory/warehouses/${warehouse.id}/edit`, `Edit ${warehouse.code}`, 'mdi-pencil-outline', 'warehouse-edit', warehouse.id)"
-          >
-            Ubah
-          </v-btn>
-        </template>
-      </PageHeader>
+      <RecordHeader
+        :title="warehouse.name"
+        :subtitle="`Code ${warehouse.code}`"
+        :status="warehouse.isActive ? null : ARCHIVED_TONE"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+      />
 
       <section class="doc-card mb-4">
-        <RecordSmartButtons :items="smartButtons" />
         <dl class="facts">
-          <div><dt>Lokasi stok utama</dt><dd>{{ warehouse.stockLocationCode || '—' }}</dd></div>
-          <div><dt>Alamat</dt><dd>{{ warehouse.address || '—' }}</dd></div>
+          <div><dt>Main stock location</dt><dd>{{ warehouse.stockLocationCode || '—' }}</dd></div>
+          <div><dt>Address</dt><dd>{{ warehouse.address || '—' }}</dd></div>
         </dl>
       </section>
 
-      <h2 class="section-title">Lokasi</h2>
-      <DataTable :columns="locationColumns" :rows="locations" hide-pagination :clickable-rows="false" class="mb-6" empty-title="Belum ada lokasi">
+      <h2 class="section-title">Locations</h2>
+      <DataTable :columns="locationColumns" :rows="locations" hide-pagination :clickable-rows="false" class="mb-6" empty-title="No locations yet">
         <template #cell:code="{ item }"><span class="code">{{ item.code }}</span></template>
         <template #cell:type="{ item }">{{ LOCATION_TYPE_LABELS[item.type as keyof typeof LOCATION_TYPE_LABELS] }}</template>
-        <template #cell:isActive="{ item }">{{ item.isActive ? 'Aktif' : 'Arsip' }}</template>
+        <template #cell:isActive="{ item }">{{ item.isActive ? 'Active' : 'Archived' }}</template>
       </DataTable>
 
       <template v-if="auth.hasPermission('inventory.reports.read')">
-        <h2 class="section-title">Stok di gudang ini</h2>
+        <h2 class="section-title">Stock in this warehouse</h2>
         <DataTable
           :columns="stockColumns"
           :rows="stock"
@@ -137,8 +155,8 @@ const stockColumns: DataTableColumn[] = [
           :limit="20"
           :clickable-rows="false"
           empty-icon="mdi-package-variant"
-          empty-title="Belum ada stok"
-          empty-description="Stok bertambah setelah penerimaan atau penyesuaian divalidasi ke lokasi gudang ini."
+          empty-title="No stock yet"
+          empty-description="Stock increases once a receipt or inventory adjustment into this warehouse is validated."
           @update:page="stockPage = $event"
         >
           <template #cell:locationCode="{ item }"><span class="code">{{ item.locationCode }}</span></template>

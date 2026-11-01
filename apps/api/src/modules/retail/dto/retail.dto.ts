@@ -14,21 +14,27 @@ export class PriceListItemInputDto {
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Harga tetap harus berupa angka (maks. 2 desimal)' })
-  @Min(0, { message: 'Harga tetap tidak boleh negatif' })
+  @IsNumber({}, { message: 'The minimum quantity must be a number' })
+  @Min(0.0001, { message: 'The minimum quantity must be greater than 0' })
+  minQuantity?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber(MONEY, { message: 'The fixed price must be a number (max. 2 decimals)' })
+  @Min(0, { message: 'The fixed price cannot be negative' })
   fixedPrice?: number | null;
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Diskon harus berupa angka (maks. 2 desimal)' })
-  @Min(0.01, { message: 'Diskon harus lebih dari 0%' })
-  @Max(100, { message: 'Diskon maksimal 100%' })
+  @IsNumber(MONEY, { message: 'The discount must be a number (max. 2 decimals)' })
+  @Min(0.01, { message: 'The discount must be greater than 0%' })
+  @Max(100, { message: 'The discount can be at most 100%' })
   discountPercent?: number | null;
 }
 
 export class PriceListDto {
   @IsString()
-  @MinLength(2, { message: 'Nama daftar harga minimal 2 karakter' })
+  @MinLength(2, { message: 'The price list name needs at least 2 characters' })
   @MaxLength(120)
   name: string;
 
@@ -37,17 +43,17 @@ export class PriceListDto {
   registerId?: string | null;
 
   @Type(() => Number)
-  @IsInt({ message: 'Prioritas harus bilangan bulat' })
+  @IsInt({ message: 'The priority must be a whole number' })
   @Min(0)
   @Max(999)
   priority: number;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Tanggal mulai tidak valid' })
+  @IsDateString({}, { message: 'Invalid start date' })
   startDate?: string | null;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Tanggal akhir tidak valid' })
+  @IsDateString({}, { message: 'Invalid end date' })
   endDate?: string | null;
 
   @IsBoolean()

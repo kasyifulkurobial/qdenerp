@@ -50,17 +50,17 @@ watch(
 );
 
 // The initial filter comes from the URL (tab identity); later changes stay local so the tab is not re-keyed
-const accountOptions = computed(() => accounts.value.map((a) => ({ value: a.id, title: `${a.code} ${a.name}${a.isActive ? '' : ' (diarsipkan)'}` })));
+const accountOptions = computed(() => accounts.value.map((a) => ({ value: a.id, title: `${a.code} ${a.name}${a.isActive ? '' : ' (archived)'}` })));
 const journalOptions = computed(() => journals.value.map((j) => ({ value: j.id, title: `${j.code}, ${j.name}` })));
 
 const columns: DataTableColumn[] = [
-  { key: 'date', label: 'Tanggal', width: '110px' },
-  { key: 'entryNumber', label: 'Nomor', width: '160px' },
-  { key: 'journalCode', label: 'Jurnal', width: '80px' },
-  { key: 'label', label: 'Keterangan' },
+  { key: 'date', label: 'Date', width: '110px' },
+  { key: 'entryNumber', label: 'Number', width: '160px' },
+  { key: 'journalCode', label: 'Journal', width: '80px' },
+  { key: 'label', label: 'Label' },
   { key: 'debit', label: 'Debit', width: '150px' },
-  { key: 'credit', label: 'Kredit', width: '150px' },
-  { key: 'runningBalance', label: 'Saldo', width: '160px' },
+  { key: 'credit', label: 'Credit', width: '150px' },
+  { key: 'runningBalance', label: 'Balance', width: '160px' },
 ];
 
 function openSource(l: LedgerLineDto) {
@@ -74,26 +74,26 @@ function openSource(l: LedgerLineDto) {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Buku Besar" subtitle="Mutasi per akun dari jurnal yang diposting, dengan saldo awal, saldo berjalan, dan saldo akhir. Klik baris untuk membuka dokumen sumber." />
+    <PageHeader title="General Ledger" subtitle="Movements per account from posted journal entries, with opening, running and closing balance. Click a line to open its source document." />
 
-    <section class="wp-card mb-4" aria-label="Filter buku besar">
+    <section class="wp-card mb-4" aria-label="General Ledger filters">
       <div class="wp-toolbar">
-        <v-autocomplete v-model="accountId" :items="accountOptions" label="Akun *" density="compact" variant="outlined" hide-details class="wp-grow" />
-        <v-select v-model="journalId" :items="journalOptions" label="Jurnal" clearable density="compact" variant="outlined" hide-details />
-        <v-text-field v-model="dateFrom" type="date" label="Dari" density="compact" variant="outlined" hide-details />
-        <v-text-field v-model="dateTo" type="date" label="Sampai" density="compact" variant="outlined" hide-details />
+        <v-autocomplete v-model="accountId" :items="accountOptions" label="Account *" density="compact" variant="outlined" hide-details class="wp-grow" />
+        <v-select v-model="journalId" :items="journalOptions" label="Journal" clearable density="compact" variant="outlined" hide-details />
+        <v-text-field v-model="dateFrom" type="date" label="From" density="compact" variant="outlined" hide-details />
+        <v-text-field v-model="dateTo" type="date" label="To" density="compact" variant="outlined" hide-details />
       </div>
     </section>
 
-    <EmptyState v-if="!accountId" icon="mdi-book-open-page-variant-outline" title="Pilih akun" description="Pilih akun untuk melihat saldo awal, mutasi periode, dan saldo akhirnya." />
+    <EmptyState v-if="!accountId" icon="mdi-book-open-page-variant-outline" title="Select an account" description="Select an account to see its opening balance, period movements and closing balance." />
     <template v-else>
       <v-alert v-if="ledger.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ ledger.error.value }}</v-alert>
 
       <div v-if="ledger.data.value" class="wp-stat-strip summary mb-4">
-        <div class="wp-stat"><span class="wp-stat-value">{{ formatIdr(ledger.data.value.openingBalance) }}</span><span class="wp-stat-label">Saldo awal</span><span class="wp-stat-hint">{{ ledger.data.value.dateFrom ? `Sebelum ${formatDate(ledger.data.value.dateFrom)}` : 'Tanpa batas awal' }}</span></div>
-        <div class="wp-stat"><span class="wp-stat-value">{{ formatIdr(ledger.data.value.periodDebit) }}</span><span class="wp-stat-label">Debit periode</span></div>
-        <div class="wp-stat"><span class="wp-stat-value">{{ formatIdr(ledger.data.value.periodCredit) }}</span><span class="wp-stat-label">Kredit periode</span></div>
-        <div class="wp-stat"><span class="wp-stat-value">{{ formatIdr(ledger.data.value.closingBalance) }}</span><span class="wp-stat-label">Saldo akhir</span><span class="wp-stat-hint">Per {{ formatDate(ledger.data.value.dateTo) }}, debit − kredit</span></div>
+        <div class="wp-stat"><span class="wp-stat-value">{{ formatIdr(ledger.data.value.openingBalance) }}</span><span class="wp-stat-label">Opening balance</span><span class="wp-stat-hint">{{ ledger.data.value.dateFrom ? `Before ${formatDate(ledger.data.value.dateFrom)}` : 'No start date' }}</span></div>
+        <div class="wp-stat"><span class="wp-stat-value">{{ formatIdr(ledger.data.value.periodDebit) }}</span><span class="wp-stat-label">Period debit</span></div>
+        <div class="wp-stat"><span class="wp-stat-value">{{ formatIdr(ledger.data.value.periodCredit) }}</span><span class="wp-stat-label">Period credit</span></div>
+        <div class="wp-stat"><span class="wp-stat-value">{{ formatIdr(ledger.data.value.closingBalance) }}</span><span class="wp-stat-label">Closing balance</span><span class="wp-stat-hint">As of {{ formatDate(ledger.data.value.dateTo) }}, debit − credit</span></div>
       </div>
 
       <DataTable
@@ -104,8 +104,8 @@ function openSource(l: LedgerLineDto) {
         :page="page"
         :limit="limit"
         empty-icon="mdi-book-open-page-variant-outline"
-        empty-title="Tidak ada mutasi"
-        empty-description="Tidak ada jurnal yang diposting ke akun ini pada rentang tanggal terpilih."
+        empty-title="No movements"
+        empty-description="No journal entries were posted to this account in the selected date range."
         @update:page="page = $event"
         @update:limit="limit = $event"
         @row-click="openSource"

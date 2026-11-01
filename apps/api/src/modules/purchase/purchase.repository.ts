@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
 import { PrismaService } from '../../core/prisma/prisma.service.js';
 import { Prisma, PurchaseOrderStatus } from '@prisma/client';
 import type {
@@ -58,6 +59,16 @@ export class PurchaseRepository {
       include: {
         lines: {
           orderBy: { sequence: 'asc' },
+          include: {
+            product: {
+              select: {
+                productType: true,
+                purchasePolicy: true,
+                baseUom: { select: { conversionFactor: true } },
+              },
+            },
+            uom: { select: { conversionFactor: true } },
+          },
         },
         createdBy: {
           select: { fullName: true },
@@ -66,6 +77,76 @@ export class PurchaseRepository {
     });
 
     if (!order) return null;
+
+    const lineIds = order.lines.map((l) => l.id);
+    const receivedMap = new Map<string, Prisma.Decimal>();
+    const billedMap = new Map<string, Prisma.Decimal>();
+
+    if (lineIds.length > 0) {
+      const goodsLines = order.lines.filter(
+        (l) => l.product?.productType === 'GOODS' && l.product?.baseUom && l.uom,
+      );
+      if (goodsLines.length > 0) {
+        const moveRows = await this.prisma.$queryRaw<
+          Array<{ lineId: string; qty: Prisma.Decimal }>
+        >`
+          SELECT l."purchaseOrderLineId" AS "lineId", SUM(m."baseQuantity") AS qty
+          FROM mod_inventory_movements m
+          JOIN mod_inventory_operation_lines l ON l.id = m."operationLineId"
+          WHERE l."purchaseOrderLineId" IN (${Prisma.join(goodsLines.map((g) => g.id))})
+          GROUP BY l."purchaseOrderLineId"
+        `;
+        for (const r of moveRows) {
+          const line = goodsLines.find((g) => g.id === r.lineId);
+          if (line && line.product?.baseUom && line.uom) {
+            const converted = new Prisma.Decimal(r.qty)
+              .mul(line.product.baseUom.conversionFactor)
+              .div(line.uom.conversionFactor)
+              .toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+            receivedMap.set(r.lineId, converted);
+          }
+        }
+      }
+
+      const billRows = await this.prisma.invoiceLine.findMany({
+        where: {
+          purchaseOrderLineId: { in: lineIds },
+          lineKind: 'PRODUCT',
+          OR: [
+            {
+              invoice: {
+                documentType: 'VENDOR_BILL',
+                isDownPayment: false,
+                status: { in: ['DRAFT', 'POSTED'] },
+              },
+            },
+            {
+              invoice: {
+                documentType: 'VENDOR_CREDIT_NOTE',
+                isDownPayment: false,
+                status: 'POSTED',
+              },
+            },
+          ],
+        },
+        select: {
+          purchaseOrderLineId: true,
+          quantity: true,
+          invoice: { select: { documentType: true } },
+        },
+      });
+      for (const b of billRows) {
+        if (!b.purchaseOrderLineId) continue;
+        const signed =
+          b.invoice.documentType === 'VENDOR_CREDIT_NOTE'
+            ? b.quantity.neg()
+            : b.quantity;
+        billedMap.set(
+          b.purchaseOrderLineId,
+          (billedMap.get(b.purchaseOrderLineId) ?? new Prisma.Decimal(0)).add(signed),
+        );
+      }
+    }
 
     return {
       id: order.id,
@@ -87,6 +168,7 @@ export class PurchaseRepository {
       subtotal: order.subtotal.toString(),
       discountTotal: order.discountTotal.toString(),
       totalAmount: order.totalAmount.toString(),
+      ...taxedDocumentDto(order),
       notes: order.notes,
       termsAndConditions: order.termsAndConditions,
       alternativeGroupId: order.alternativeGroupId,
@@ -112,7 +194,11 @@ export class PurchaseRepository {
         subtotal: l.subtotal.toString(),
         discountAmount: l.discountAmount.toString(),
         totalAmount: l.totalAmount.toString(),
+        ...taxedLineDto(l),
         leadTimeDays: l.leadTimeDays,
+        receivedQuantity: (receivedMap.get(l.id) ?? new Prisma.Decimal(0)).toString(),
+        billedQuantity: (billedMap.get(l.id) ?? new Prisma.Decimal(0)).toString(),
+        purchasePolicy: (l.product?.purchasePolicy ?? 'ORDERED') as 'ORDERED' | 'RECEIVED',
         createdAt: l.createdAt.toISOString(),
         updatedAt: l.updatedAt.toISOString(),
       })),
@@ -306,7 +392,7 @@ export class PurchaseRepository {
         }),
         this.prisma.purchaseOrder.aggregate({
           where: { tenantId, companyId, status: 'CONFIRMED' },
-          _sum: { totalAmount: true },
+          _sum: { totalAmount: true, taxTotal: true },
         }),
         this.prisma.purchaseOrder.findMany({
           where: { tenantId, companyId },
@@ -323,7 +409,8 @@ export class PurchaseRepository {
       rfqSentCount,
       confirmedCount,
       cancelledCount,
-      totalConfirmedAmount: (confirmedAgg._sum.totalAmount || 0).toString(),
+      // Purchase value excludes creditable PPN Masukan
+      totalConfirmedAmount: new Prisma.Decimal(confirmedAgg._sum.totalAmount || 0).sub(confirmedAgg._sum.taxTotal || 0).toString(),
       recentOrders: recent.map((o) => ({
         id: o.id,
         documentNumber: o.documentNumber,

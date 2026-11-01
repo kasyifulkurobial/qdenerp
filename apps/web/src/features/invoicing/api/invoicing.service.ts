@@ -1,5 +1,6 @@
 import { apiClient } from '@/lib/api-client';
 import type {
+  AgedPartnerBalanceDto,
   CancelInvoicePayload,
   CancelPaymentPayload,
   ContactInvoicingSummaryDto,
@@ -7,6 +8,9 @@ import type {
   CreateInvoiceFromSalesOrderPayload,
   CreateInvoicePayload,
   CreatePaymentJournalPayload,
+  EfakturExportResult,
+  EfakturListDto,
+  EfakturRowDto,
   FinancialAccountDto,
   FinancialJournalDto,
   GeneratedInvoiceResult,
@@ -19,12 +23,20 @@ import type {
   OrderInvoicingSummaryDto,
   PaginatedResult,
   PartnerBalanceRowDto,
+  PartnerLedgerDto,
   PaymentDetailDto,
   PaymentDirection,
   PaymentListItemDto,
   PaymentStatus,
   RegisterPaymentPayload,
+  TaxPeriodSummaryDto,
+  UpdateEfakturPayload,
   UpdateInvoicePayload,
+  UpdateWithholdingCertificatePayload,
+  WithholdingCertificateDirection,
+  WithholdingCertificateDto,
+  WithholdingCertificateStatus,
+  WithholdingTaxType,
 } from '@nusa-erp/core-manifest';
 
 function qs(params: Record<string, string | number | boolean | undefined | null>): string {
@@ -61,11 +73,38 @@ export interface PaymentQuery {
   limit?: number;
 }
 
+export interface WithholdingCertificateQuery {
+  direction?: WithholdingCertificateDirection;
+  taxType?: WithholdingTaxType;
+  status?: WithholdingCertificateStatus;
+  from?: string;
+  to?: string;
+  search?: string;
+}
+
 const apiBase = (import.meta.env.VITE_API_BASE_URL as string) || 'http://localhost:4000/api/v1';
 
 export const invoicingApi = {
+  // e-Faktur Coretax (Phase 17.3)
+  getEfaktur: (from?: string, to?: string) => apiClient.get<EfakturListDto>(`/invoicing/efaktur${qs({ from, to })}`),
+  exportEfaktur: (invoiceIds: string[]) => apiClient.post<EfakturExportResult>('/invoicing/efaktur/export', { invoiceIds }),
+  updateEfaktur: (id: string, payload: UpdateEfakturPayload) => apiClient.patch<EfakturRowDto>(`/invoicing/invoices/${id}/efaktur`, payload),
+
+  // Register Bukti Potong & SPT Masa PPh/PPN Summary (Phase 18.4a)
+  getWithholdingCertificates: (params: WithholdingCertificateQuery = {}) =>
+    apiClient.get<WithholdingCertificateDto[]>(`/invoicing/withholding-certificates${qs({ ...params })}`),
+  getWithholdingSummary: (from?: string, to?: string) =>
+    apiClient.get<TaxPeriodSummaryDto>(`/invoicing/withholding-certificates/summary${qs({ from, to })}`),
+  updateWithholdingCertificate: (id: string, payload: UpdateWithholdingCertificatePayload) =>
+    apiClient.patch<WithholdingCertificateDto>(`/invoicing/withholding-certificates/${id}`, payload),
+
   getOverview: () => apiClient.get<InvoicingOverviewDto>('/invoicing/overview'),
-  getPartnerBalances: (side: 'CUSTOMER' | 'VENDOR') => apiClient.get<PartnerBalanceRowDto[]>(`/invoicing/reports/partner-balances${qs({ side })}`),
+  getPartnerBalances: (side: 'CUSTOMER' | 'VENDOR', asOf?: string) =>
+    apiClient.get<PartnerBalanceRowDto[]>(`/invoicing/reports/partner-balances${qs({ side, asOf })}`),
+  getAgedBalances: (side: 'CUSTOMER' | 'VENDOR', asOf?: string) =>
+    apiClient.get<AgedPartnerBalanceDto>(`/invoicing/reports/aged-balances${qs({ side, asOf })}`),
+  getPartnerLedger: (params: { side?: 'CUSTOMER' | 'VENDOR' | 'ALL'; partnerId?: string; dateFrom?: string; dateTo?: string } = {}) =>
+    apiClient.get<PartnerLedgerDto>(`/invoicing/reports/partner-ledger${qs({ ...params })}`),
 
   getInvoices: (params: InvoiceQuery = {}) => apiClient.get<PaginatedResult<InvoiceListItemDto>>(`/invoicing/invoices${qs({ ...params })}`),
   getInvoice: (id: string) => apiClient.get<InvoiceDetailDto>(`/invoicing/invoices/${id}`),

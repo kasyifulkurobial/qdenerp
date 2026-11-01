@@ -9,8 +9,8 @@ withDefaults(
   }>(),
   {
     icon: 'mdi-folder-open-outline',
-    title: 'Tidak Ada Data',
-    description: 'Belum ada data yang tersedia untuk ditampilkan.',
+    title: 'No records',
+    description: 'There is nothing to show yet.',
     actionLabel: undefined,
     actionIcon: 'mdi-plus',
   },

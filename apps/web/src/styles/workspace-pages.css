@@ -312,3 +312,56 @@
   line-height: 1.25 !important;
   color: var(--erp-text-primary);
 }
+
+/* Global: Outlined buttons throughout all modules use Sage border instead of black */
+.v-btn--variant-outlined:not(.v-btn--color-error):not(.v-btn--color-warning):not(.v-btn--color-success):not(.v-btn--color-info) {
+  border: 1.5px solid #79A88B !important;
+  color: var(--erp-text-primary, #1F2926) !important;
+  background-color: var(--erp-surface, #FFFFFF) !important;
+}
+
+.v-btn--variant-outlined:not(.v-btn--color-error):not(.v-btn--color-warning):not(.v-btn--color-success):not(.v-btn--color-info) .v-btn__overlay,
+.v-btn--variant-outlined:not(.v-btn--color-error):not(.v-btn--color-warning):not(.v-btn--color-success):not(.v-btn--color-info) .v-btn__border {
+  border: none !important;
+  border-color: transparent !important;
+  opacity: 0 !important;
+}
+
+.v-btn--variant-outlined:not(.v-btn--color-error):not(.v-btn--color-warning):not(.v-btn--color-success):not(.v-btn--color-info):hover {
+  background-color: var(--erp-primary-soft, #EFF4F1) !important;
+  border-color: #516E5F !important;
+  color: #344C40 !important;
+}
+
+/* Global master data link button for clickable Contacts and Products */
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--erp-link, #567564);
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: color 0.15s ease;
+}
+
+.link-btn:hover {
+  color: var(--erp-primary-hover, #4A6658);
+}
+
+.link-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring, #79A88B);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.product-link-btn {
+  flex-shrink: 0;
+}
+

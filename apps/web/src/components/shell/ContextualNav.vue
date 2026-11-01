@@ -5,8 +5,9 @@ import { useModuleRegistryStore, type ContextualMenuItem } from '@/stores/module
 import { useWorkspaceStore } from '@/stores/workspace';
 
 /**
- * The active module's menu, inline in the topbar. Items that do not fit move into a "Lainnya" menu;
+ * The active module's menu, inline in the topbar. Items that do not fit move into a "More" menu;
  * when nothing fits (narrow screens) that menu is labelled with the current page.
+ * Supports dropdown groups when items specify children.
  */
 const registry = useModuleRegistryStore();
 const workspace = useWorkspaceStore();
@@ -19,22 +20,48 @@ const measurer = ref<HTMLElement | null>(null);
 const visibleCount = ref(Number.POSITIVE_INFINITY);
 const MORE_WIDTH = 104;
 
-/** Longest matching menu path wins; items with a query only match that exact query. */
+function flattenItems(list: ContextualMenuItem[]): ContextualMenuItem[] {
+  const result: ContextualMenuItem[] = [];
+  for (const item of list) {
+    result.push(item);
+    if (item.children?.length) {
+      result.push(...flattenItems(item.children));
+    }
+  }
+  return result;
+}
+
+/**
+ * Longest matching menu path wins; items with a query only match that exact query. A tab that drilled into other
+ * records (breadcrumb) keeps the menu item it started from.
+ */
 const activeId = computed(() => {
+  const fullPath = workspace.getActiveTab().trail[0]?.path ?? route.fullPath;
+  const current = fullPath.split('?')[0]!;
   let best: ContextualMenuItem | null = null;
-  for (const item of items.value) {
+  const allItems = flattenItems(items.value);
+
+  for (const item of allItems) {
+    if (!item.path) continue;
     const [path, query] = item.path.split('?');
-    const exact = route.fullPath === item.path;
-    const prefix = !query && (route.path === path || route.path.startsWith(`${path}/`));
+    const exact = fullPath === item.path;
+    const prefix = !query && (current === path || current.startsWith(`${path}/`));
     if (exact) return item.id;
     if (prefix && (!best || path!.length > best.path.split('?')[0]!.length)) best = item;
   }
   return best?.id ?? null;
 });
+
+function isItemActive(item: ContextualMenuItem): boolean {
+  if (item.id === activeId.value) return true;
+  if (item.children?.some((c) => isItemActive(c))) return true;
+  return false;
+}
+
 const visible = computed(() => items.value.slice(0, visibleCount.value));
 const overflow = computed(() => items.value.slice(visibleCount.value));
-const overflowActive = computed(() => overflow.value.find((i) => i.id === activeId.value));
-const moreLabel = computed(() => (visible.value.length === 0 ? (overflowActive.value?.label ?? 'Menu') : 'Lainnya'));
+const overflowActive = computed(() => overflow.value.find((i) => isItemActive(i)));
+const moreLabel = computed(() => (visible.value.length === 0 ? (overflowActive.value?.label ?? 'Menu') : 'More'));
 
 function layout() {
   const box = container.value;
@@ -67,54 +94,105 @@ onBeforeUnmount(() => observer?.disconnect());
 watch(items, () => nextTick(layout));
 
 function go(item: ContextualMenuItem) {
+  if (!item.path) return;
   workspace.openTab({
     moduleId: registry.activeModuleId,
     viewId: item.id.replace(`${registry.activeModuleId}-`, ''),
     title: item.label,
     icon: item.icon,
     path: item.path,
-  });
+  }, { root: true });
   router.push(item.path);
 }
 </script>
 
 <template>
-  <nav ref="container" class="module-nav" :aria-label="`Menu ${registry.activeModule.name}`">
+  <nav ref="container" class="module-nav" :aria-label="`${registry.activeModule.name} menu`">
     <!-- Off-screen copy used only to measure item widths -->
     <div ref="measurer" class="measure" aria-hidden="true">
-      <span v-for="item in items" :key="item.id" class="nav-item">{{ item.label }}</span>
+      <span v-for="item in items" :key="item.id" class="nav-item">
+        {{ item.label }}
+        <v-icon v-if="item.children?.length" icon="mdi-chevron-down" size="14" class="ml-1" />
+      </span>
     </div>
 
-    <button
-      v-for="item in visible"
-      :key="item.id"
-      type="button"
-      class="nav-item"
-      :class="{ active: activeId === item.id }"
-      :aria-current="activeId === item.id ? 'page' : undefined"
-      @click="go(item)"
-    >
-      {{ item.label }}
-    </button>
+    <template v-for="item in visible" :key="item.id">
+      <!-- Grouped Dropdown Menu -->
+      <v-menu v-if="item.children?.length" location="bottom start">
+        <template #activator="{ props }">
+          <button
+            v-bind="props"
+            type="button"
+            class="nav-item"
+            :class="{ active: isItemActive(item) }"
+            :aria-current="isItemActive(item) ? 'page' : undefined"
+          >
+            <span>{{ item.label }}</span>
+            <v-icon icon="mdi-chevron-down" size="14" class="ml-1" />
+          </button>
+        </template>
+        <v-list density="compact" class="py-1" min-width="190">
+          <v-list-item
+            v-for="child in item.children"
+            :key="child.id"
+            :active="activeId === child.id"
+            :prepend-icon="child.icon"
+            color="primary"
+            @click="go(child)"
+          >
+            <v-list-item-title>{{ child.label }}</v-list-item-title>
+          </v-list-item>
+        </v-list>
+      </v-menu>
 
+      <!-- Single Action Button -->
+      <button
+        v-else
+        type="button"
+        class="nav-item"
+        :class="{ active: activeId === item.id }"
+        :aria-current="activeId === item.id ? 'page' : undefined"
+        @click="go(item)"
+      >
+        {{ item.label }}
+      </button>
+    </template>
+
+    <!-- Overflow More Menu -->
     <v-menu v-if="overflow.length" location="bottom start">
       <template #activator="{ props }">
-        <button v-bind="props" type="button" class="nav-item more" :class="{ active: Boolean(overflowActive) }" :aria-label="`Menu lainnya: ${overflow.length} item`">
+        <button v-bind="props" type="button" class="nav-item more" :class="{ active: Boolean(overflowActive) }" :aria-label="`More menu items: ${overflow.length}`">
           <span class="more-label">{{ moreLabel }}</span>
           <v-icon icon="mdi-chevron-down" size="16" />
         </button>
       </template>
       <v-list density="compact" class="py-1" min-width="220">
-        <v-list-item
-          v-for="item in overflow"
-          :key="item.id"
-          :active="activeId === item.id"
-          :prepend-icon="item.icon"
-          color="primary"
-          @click="go(item)"
-        >
-          <v-list-item-title>{{ item.label }}</v-list-item-title>
-        </v-list-item>
+        <template v-for="item in overflow" :key="item.id">
+          <template v-if="item.children?.length">
+            <v-list-subheader class="text-uppercase text-caption font-weight-bold px-3 pt-2">
+              {{ item.label }}
+            </v-list-subheader>
+            <v-list-item
+              v-for="child in item.children"
+              :key="child.id"
+              :active="activeId === child.id"
+              :prepend-icon="child.icon"
+              color="primary"
+              @click="go(child)"
+            >
+              <v-list-item-title>{{ child.label }}</v-list-item-title>
+            </v-list-item>
+          </template>
+          <v-list-item
+            v-else
+            :active="activeId === item.id"
+            :prepend-icon="item.icon"
+            color="primary"
+            @click="go(item)"
+          >
+            <v-list-item-title>{{ item.label }}</v-list-item-title>
+          </v-list-item>
+        </template>
       </v-list>
     </v-menu>
   </nav>

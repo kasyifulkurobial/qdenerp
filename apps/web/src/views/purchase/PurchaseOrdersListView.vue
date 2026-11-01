@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
-import { useRouter, useRoute } from 'vue-router';
+import { useRoute } from 'vue-router';
 import type { PurchaseOrderListItemDto, PurchaseOrderStatus } from '@nusa-erp/core-manifest';
 import { usePurchaseStore } from '@/stores/purchase';
-import { useWorkspaceStore } from '@/stores/workspace';
 import { useAuthStore } from '@/stores/auth';
+import { useTabNavigation } from '@/composables/useTabNavigation';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import KanbanBoard from '@/components/common/KanbanBoard.vue';
@@ -15,10 +16,10 @@ import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterT
 import PaginationControl from '@/components/fragments/PaginationControl.vue';
 import CancelPurchaseOrderModal from './CancelPurchaseOrderModal.vue';
 
-const router = useRouter();
 const route = useRoute();
 const purchaseStore = usePurchaseStore();
-const workspaceStore = useWorkspaceStore();
+const open = useTabNavigation('purchase');
+const { openContact } = useMasterDataNavigation();
 const authStore = useAuthStore();
 
 const currentViewMode = ref<ViewMode>('list');
@@ -27,15 +28,17 @@ type FilterPreset = 'all' | 'rfq' | 'orders' | 'DRAFT' | 'RFQ_SENT' | 'CONFIRMED
 const presetFromRoute = (): FilterPreset => (route.path.includes('/rfqs') ? 'rfq' : route.path.includes('/orders') ? 'orders' : 'all');
 const activePreset = ref<FilterPreset>(presetFromRoute());
 
-// "Pesanan pembelian" is the confirmed status; a separate "Dikonfirmasi" option would run the same query
+// "Purchase order" is the confirmed status; a separate "Confirmed" option would run the same query
 const filterOptions: FilterOption[] = [
-  { id: 'all', label: 'Semua' },
+  { id: 'all', label: 'All' },
   { id: 'rfq', label: 'RFQ' },
-  { id: 'orders', label: 'Pesanan pembelian' },
-  { id: 'CANCELLED', label: 'Dibatalkan' },
+  { id: 'orders', label: 'Purchase order' },
+  { id: 'CANCELLED', label: 'Cancelled' },
 ];
 
 const searchQuery = ref('');
+// Smart buttons elsewhere (vendor contact) open this list filtered to one vendor: /purchase/orders?vendorId=…
+const vendorIdFilter = computed(() => (typeof route.query.vendorId === 'string' && route.query.vendorId) || undefined);
 const sortBy = ref<string>('createdAt');
 const sortOrder = ref<'asc' | 'desc'>('desc');
 const currentPage = ref(1);
@@ -48,11 +51,11 @@ const canCreate = computed(() => authStore.hasPermission('purchase.create'));
 const canCancel = computed(() => authStore.hasPermission('purchase.cancel'));
 
 const columns: DataTableColumn[] = [
-  { key: 'documentNumber', label: 'Nomor', sortable: true, width: '160px' },
+  { key: 'documentNumber', label: 'Number', sortable: true, width: '160px' },
   { key: 'vendorName', label: 'Vendor', sortable: true },
-  { key: 'vendorReference', label: 'Ref. vendor', width: '140px' },
-  { key: 'orderDate', label: 'Tanggal', width: '130px', sortable: true },
-  { key: 'expectedArrivalDate', label: 'Perkiraan tiba', width: '140px' },
+  { key: 'vendorReference', label: 'Vendor reference', width: '140px' },
+  { key: 'orderDate', label: 'Date', width: '130px', sortable: true },
+  { key: 'expectedArrivalDate', label: 'Expected arrival', width: '140px' },
   { key: 'totalAmount', label: 'Total', sortable: true, width: '160px' },
   { key: 'status', label: 'Status', width: '150px' },
 ];
@@ -60,6 +63,7 @@ const columns: DataTableColumn[] = [
 function buildQueryParams() {
   const params: any = {
     search: searchQuery.value.trim() || undefined,
+    vendorId: vendorIdFilter.value,
     sortBy: sortBy.value,
     sortOrder: sortOrder.value,
     page: currentPage.value,
@@ -78,7 +82,7 @@ function buildQueryParams() {
 }
 
 const pageTitle = computed(() =>
-  activePreset.value === 'rfq' ? 'Permintaan Penawaran (RFQ)' : activePreset.value === 'orders' ? 'Pesanan Pembelian' : 'Dokumen Pembelian',
+  activePreset.value === 'rfq' ? 'Requests for Quotation' : activePreset.value === 'orders' ? 'Purchase Orders' : 'Purchase Documents',
 );
 
 async function loadData() {
@@ -97,6 +101,13 @@ watch(
     loadData();
   },
 );
+
+// The same list reached again with another vendor filter (smart button of a different vendor)
+watch(vendorIdFilter, (v, old) => {
+  if (v === old || !/^\/purchase\/(rfqs|orders)\/?$/.test(route.path)) return;
+  currentPage.value = 1;
+  loadData();
+});
 
 function handlePresetChange() {
   currentPage.value = 1;
@@ -137,46 +148,29 @@ function formatIdr(amount: string | number | undefined | null): string {
 
 function formatDate(dateStr: string | undefined | null): string {
   if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleDateString('id-ID', { year: 'numeric', month: 'short', day: 'numeric' });
+  return new Date(dateStr).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 function getStatusLabel(status: PurchaseOrderStatus): string {
   switch (status) {
     case 'CONFIRMED':
-      return 'Pesanan pembelian';
+      return 'Purchase order';
     case 'RFQ_SENT':
-      return 'RFQ terkirim';
+      return 'RFQ sent';
     case 'CANCELLED':
-      return 'Dibatalkan';
+      return 'Cancelled';
     case 'DRAFT':
     default:
-      return 'Draf RFQ';
+      return 'Draft RFQ';
   }
 }
 
 function openDetail(item: PurchaseOrderListItemDto) {
-  workspaceStore.openTab({
-    moduleId: 'purchase',
-    viewId: 'order-detail',
-    recordId: item.id,
-    title: item.documentNumber,
-    icon: 'mdi-file-document-outline',
-    path: `/purchase/orders/${item.id}`,
-    closable: true,
-  });
-  router.push(`/purchase/orders/${item.id}`);
+  open(`/purchase/orders/${item.id}`, item.documentNumber, 'mdi-file-document-outline', 'order-detail', item.id);
 }
 
 function openCreateForm() {
-  workspaceStore.openTab({
-    moduleId: 'purchase',
-    viewId: 'order-new',
-    title: 'RFQ Baru',
-    icon: 'mdi-plus-box',
-    path: '/purchase/orders/new',
-    closable: true,
-  });
-  router.push('/purchase/orders/new');
+  open('/purchase/orders/new', 'New RFQ', 'mdi-plus-box', 'order-new');
 }
 
 function openCancelDialog(item: PurchaseOrderListItemDto) {
@@ -198,27 +192,27 @@ async function handleConfirmCancel(reason: string) {
 
 // Kanban columns by status (the current page of results); read-only, status changes happen on the document
 const kanbanColumns = [
-  { key: 'DRAFT', label: 'Draf RFQ', tone: 'var(--erp-text-secondary)' },
-  { key: 'RFQ_SENT', label: 'RFQ terkirim', tone: 'var(--erp-status-info)' },
-  { key: 'CONFIRMED', label: 'Pesanan pembelian', tone: 'var(--erp-status-success)' },
-  { key: 'CANCELLED', label: 'Dibatalkan', tone: 'var(--erp-status-error)' },
+  { key: 'DRAFT', label: 'Draft RFQ', tone: 'var(--erp-text-secondary)' },
+  { key: 'RFQ_SENT', label: 'RFQ sent', tone: 'var(--erp-status-info)' },
+  { key: 'CONFIRMED', label: 'Purchase order', tone: 'var(--erp-status-success)' },
+  { key: 'CANCELLED', label: 'Cancelled', tone: 'var(--erp-status-error)' },
 ];
 const columnOf = (o: PurchaseOrderListItemDto) => o.status;
 
-const hasFilter = computed(() => Boolean(searchQuery.value) || activePreset.value !== 'all');
+const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdFilter.value) || activePreset.value !== 'all');
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader :title="pageTitle" subtitle="Permintaan penawaran ke vendor dan pesanan pembelian yang sudah dikonfirmasi.">
+    <PageHeader :title="pageTitle" subtitle="Requests for quotation sent to vendors and confirmed purchase orders.">
       <template #actions>
-        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openCreateForm">RFQ Baru</v-btn>
+        <v-btn v-if="canCreate" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="openCreateForm">New RFQ</v-btn>
       </template>
     </PageHeader>
 
     <FilterToolbar v-model="activePreset" :options="filterOptions" class="mb-4" @change="handlePresetChange">
       <template #append>
-        <SearchField v-model="searchQuery" placeholder="Cari nomor, vendor, atau referensi…" @search="handleSearch" />
+        <SearchField v-model="searchQuery" placeholder="Search number, vendor or reference…" @search="handleSearch" />
         <ViewSwitcher v-model="currentViewMode" :available-views="['list', 'kanban']" />
       </template>
     </FilterToolbar>
@@ -236,9 +230,9 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || activePreset.valu
       :sort-by="sortBy"
       :sort-order="sortOrder"
       empty-icon="mdi-cart-outline"
-      :empty-title="hasFilter ? 'Tidak ada dokumen yang cocok' : 'Belum ada dokumen pembelian'"
-      :empty-description="hasFilter ? 'Ubah filter atau kata pencarian.' : 'Buat RFQ untuk meminta penawaran harga dari vendor.'"
-      :empty-action-label="canCreate && !hasFilter ? 'Buat RFQ' : undefined"
+      :empty-title="hasFilter ? 'No matching documents' : 'No purchase documents yet'"
+      :empty-description="hasFilter ? 'Change the filter or search term.' : 'Create an RFQ to request prices from a vendor.'"
+      :empty-action-label="canCreate && !hasFilter ? 'New RFQ' : undefined"
       @empty-action="openCreateForm"
       @update:page="handlePageChange"
       @update:limit="handleLimitChange"
@@ -247,6 +241,17 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || activePreset.valu
     >
       <template #cell:documentNumber="{ item }">
         <span class="wp-code">{{ item.documentNumber }}</span>
+      </template>
+      <template #cell:vendorName="{ item }">
+        <button
+          v-if="item.vendorId"
+          type="button"
+          class="link-btn"
+          @click.stop="openContact(item.vendorId, item.vendorName)"
+        >
+          {{ item.vendorName }}
+        </button>
+        <span v-else>{{ item.vendorName }}</span>
       </template>
       <template #cell:orderDate="{ item }">{{ formatDate(item.orderDate) }}</template>
       <template #cell:expectedArrivalDate="{ item }">{{ formatDate(item.expectedArrivalDate) }}</template>
@@ -257,9 +262,9 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || activePreset.valu
         <ErpStatusChip :status="item.status" :label="getStatusLabel(item.status)" />
       </template>
       <template #actions="{ item }">
-        <v-tooltip v-if="canCancel && item.status !== 'CANCELLED'" text="Batalkan dokumen" location="top">
+        <v-tooltip v-if="canCancel && item.status !== 'CANCELLED'" text="Cancel document" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-cancel" variant="text" size="small" color="error" aria-label="Batalkan dokumen" @click.stop="openCancelDialog(item)" />
+            <v-btn v-bind="tip" icon="mdi-cancel" variant="text" size="small" color="error" aria-label="Cancel document" @click.stop="openCancelDialog(item)" />
           </template>
         </v-tooltip>
       </template>
@@ -275,7 +280,7 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || activePreset.valu
             </div>
             <div class="kcard-vendor">{{ item.vendorName }}</div>
             <div class="kcard-row">
-              <span class="wp-muted">{{ item.lineCount || 0 }} baris</span>
+              <span class="wp-muted">{{ item.lineCount || 0 }} lines</span>
               <span class="wp-num wp-strong">{{ formatIdr(item.totalAmount) }}</span>
             </div>
           </div>

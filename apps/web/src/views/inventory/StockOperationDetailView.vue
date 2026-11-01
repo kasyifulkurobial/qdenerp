@@ -5,20 +5,23 @@ import type { LinkedOperationRef, StockOperationDetailDto } from '@nusa-erp/core
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
-import RecordStatusBar, { type WorkflowStep } from '@/components/common/RecordStatusBar.vue';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import ReturnPickingModal from './ReturnPickingModal.vue';
+import RecordHeader, { type RecordAction, type RecordStep } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useOrderInvoiceButtons } from '@/features/invoicing/composables/useInvoicingSmartButtons';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
-import PageHeader from '@/components/common/PageHeader.vue';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
-import { ADJUSTMENT_REASON_LABELS, OPERATION_TYPE_META, formatDate, formatQty } from '@/features/inventory/inventory.meta';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
+import { ADJUSTMENT_REASON_LABELS, OPERATION_TYPE_META, STATUS_META, formatDate, formatQty } from '@/features/inventory/inventory.meta';
+import { formatIdr } from '@/features/invoicing/invoicing.meta';
 
 const route = useRoute();
 const auth = useAuthStore();
 const workspace = useWorkspaceStore();
 const nav = useInventoryNavigation();
+const { openContact, openProduct } = useMasterDataNavigation();
 
 const op = ref<StockOperationDetailDto | null>(null);
 const loading = ref(true);
@@ -26,10 +29,18 @@ const loadError = ref<string | null>(null);
 const actionError = ref<string | null>(null);
 const busy = ref(false);
 const done = ref<Record<string, number | null>>({});
+const lineLots = ref<Record<string, string>>({});
+const lineExpDates = ref<Record<string, string>>({});
 const createBackorder = ref(true);
 const validateOpen = ref(false);
 const cancelOpen = ref(false);
 const cancelReason = ref('');
+const isReturnModalOpen = ref(false);
+
+function onReturned(newOp: StockOperationDetailDto) {
+  load();
+  nav.openOperation(newOp);
+}
 const lastBackorder = ref<LinkedOperationRef | null>(null);
 
 const meta = computed(() => (op.value ? OPERATION_TYPE_META[op.value.type] : null));
@@ -41,10 +52,10 @@ const canValidate = computed(() => Boolean(meta.value && auth.hasPermission(meta
 const canCancel = computed(() => auth.hasPermission('inventory.manage'));
 const editableDone = computed(() => isOpen.value && !isAdjustment.value && canValidate.value);
 
-const steps: WorkflowStep[] = [
-  { key: 'DRAFT', label: 'Draf', icon: 'mdi-file-edit-outline' },
-  { key: 'READY', label: 'Siap', icon: 'mdi-package-variant' },
-  { key: 'DONE', label: 'Selesai', icon: 'mdi-check-decagram-outline' },
+const steps: RecordStep[] = [
+  { key: 'DRAFT', label: 'Draft' },
+  { key: 'READY', label: 'Ready' },
+  { key: 'DONE', label: 'Done' },
 ];
 
 async function load() {
@@ -54,7 +65,7 @@ async function load() {
     const res = await inventoryApi.getOperation(route.params.id as string);
     setOperation(res);
   } catch (err) {
-    loadError.value = err instanceof Error ? err.message : 'Gagal memuat operasi stok';
+    loadError.value = err instanceof Error ? err.message : 'Could not load the stock operation';
   } finally {
     loading.value = false;
   }
@@ -63,6 +74,7 @@ async function load() {
 function setOperation(res: StockOperationDetailDto) {
   op.value = res;
   done.value = Object.fromEntries(res.lines.map((l) => [l.id, Number(l.doneQuantity)]));
+  lineLots.value = Object.fromEntries(res.lines.map((l) => [l.id, l.lotNumberSnapshot || '']));
   workspace.updateTabTitle(`inventory:operation:${res.id}`, res.documentNumber);
 }
 
@@ -90,7 +102,7 @@ async function run(action: () => Promise<StockOperationDetailDto>) {
     setOperation(await action());
     return true;
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : 'Aksi gagal diproses';
+    actionError.value = err instanceof Error ? err.message : 'The action could not be completed';
     return false;
   } finally {
     busy.value = false;
@@ -105,7 +117,14 @@ async function validate() {
   const ok = await run(async () => {
     const res = await inventoryApi.validate(current.id, {
       version: current.version,
-      lines: isAdjustment.value ? undefined : current.lines.map((l) => ({ lineId: l.id, doneQuantity: done.value[l.id] ?? 0 })),
+      lines: isAdjustment.value
+        ? undefined
+        : current.lines.map((l) => ({
+            lineId: l.id,
+            doneQuantity: done.value[l.id] ?? 0,
+            lotNumber: lineLots.value[l.id]?.trim() || undefined,
+            expirationDate: lineExpDates.value[l.id] || undefined,
+          })),
       createBackorder: createBackorder.value,
     });
     lastBackorder.value = res.backorder;
@@ -125,11 +144,11 @@ async function cancelOperation() {
 const validateMessage = computed(() => {
   if (!op.value) return '';
   if (isAdjustment.value) {
-    return 'Sistem akan membandingkan hasil hitung dengan stok saat ini di lokasi dan memposting selisihnya. Mutasi stok yang sudah diposting tidak dapat diubah.';
+    return 'The counted quantities are compared with the current stock at the location and the difference is posted. Posted stock moves cannot be changed.';
   }
   return remainingLines.value > 0
-    ? `Sebagian kuantitas belum diproses pada ${remainingLines.value} baris. Hanya kuantitas yang diisi yang akan diposting ke stok.`
-    : 'Seluruh kuantitas akan diposting ke stok. Mutasi stok yang sudah diposting tidak dapat diubah.';
+    ? `${remainingLines.value} ${remainingLines.value === 1 ? 'line is' : 'lines are'} not fully processed. Only the entered quantities are posted to stock.`
+    : 'All quantities are posted to stock. Posted stock moves cannot be changed.';
 });
 
 // Receipt → vendor bills of the same purchase order (Invoicing; inert when not installed)
@@ -147,17 +166,39 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
     items.push({
       id: `movements-${op.value.id}`,
       icon: 'mdi-history',
-      label: 'Mutasi Stok',
+      label: 'Stock Moves',
       count: posted,
       to: { path: '/inventory/movements', query: { operationId: op.value.id } },
       module: 'inventory',
     });
+    if (op.value.type !== 'INTERNAL_TRANSFER' && op.value.totalValuation && Number(op.value.totalValuation) > 0) {
+      items.push({
+        id: `valuation-${op.value.id}`,
+        icon: 'mdi-calculator-variant-outline',
+        label: 'Valuation',
+        count: formatIdr(op.value.totalValuation),
+        to: { path: '/inventory/valuation', query: { operationId: op.value.id, tab: 'layers' } },
+        module: 'inventory',
+        permission: 'inventory.reports.read',
+      });
+    }
+    if (op.value.journalEntryId) {
+      items.push({
+        id: `je-${op.value.journalEntryId}`,
+        icon: 'mdi-book-open-variant',
+        label: 'Journal Entry',
+        count: op.value.journalEntryNumber ?? 'STK',
+        to: `/accounting/entries/${op.value.journalEntryId}`,
+        module: 'accounting',
+        permission: 'accounting.read',
+      });
+    }
   }
   if (op.value.salesOrderId) {
     items.push({
       id: `so-${op.value.salesOrderId}`,
       icon: 'mdi-cart-outline',
-      label: 'Pesanan Penjualan',
+      label: 'Sales Order',
       count: op.value.originDocumentNumber,
       to: `/sales/orders/${op.value.salesOrderId}`,
       module: 'sales',
@@ -168,7 +209,7 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
     items.push({
       id: `po-${op.value.purchaseOrderId}`,
       icon: 'mdi-shopping-outline',
-      label: 'Pesanan Pembelian',
+      label: 'Purchase Order',
       count: op.value.originDocumentNumber,
       to: `/purchase/orders/${op.value.purchaseOrderId}`,
       module: 'purchase',
@@ -177,7 +218,7 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
   }
   if (op.value.backorderOf) {
     const ref = op.value.backorderOf;
-    items.push({ id: `bo-of-${ref.id}`, icon: 'mdi-file-undo-outline', label: 'Dokumen Asal', count: ref.documentNumber, onClick: () => nav.openOperation(ref) });
+    items.push({ id: `bo-of-${ref.id}`, icon: 'mdi-file-undo-outline', label: 'Source Document', count: ref.documentNumber, onClick: () => nav.openOperation(ref) });
   }
   if (op.value.backorders.length > 0) {
     const first = op.value.backorders[0]!;
@@ -189,101 +230,217 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
       onClick: () => nav.openOperation(first),
     });
   }
+  if (op.value.returns && op.value.returns.length > 0) {
+    const returnsList = op.value.returns;
+    const firstReturn = returnsList[0];
+    if (firstReturn) {
+      items.push({
+        id: `returns-${op.value.id}`,
+        icon: 'mdi-keyboard-return',
+        label: 'Returns',
+        count: returnsList.length === 1 ? firstReturn.documentNumber : returnsList.length,
+        onClick: () => {
+          if (returnsList.length === 1) {
+            nav.openOperation(firstReturn);
+          } else if (op.value) {
+            nav.open(`/inventory/operations?returnOfId=${op.value.id}`, 'Returns', 'mdi-keyboard-return', 'operations');
+          }
+        },
+      });
+    }
+  }
+  if (op.value.returnOf) {
+    items.push({
+      id: `return-of-${op.value.returnOf.id}`,
+      icon: 'mdi-arrow-u-left-top',
+      label: 'Original Transfer',
+      count: op.value.returnOf.documentNumber,
+      onClick: () => nav.openOperation(op.value!.returnOf!),
+    });
+  }
   items.push(...bills.buttons.value);
   return items;
+});
+
+/** Draft → Ready → Done: reserving (or marking ready) is the next step of a draft, validating that of a ready operation. */
+const actions = computed<RecordAction[]>(() => {
+  const o = op.value;
+  if (!o) return [];
+  const list: RecordAction[] = [];
+  const draftEditable = o.status === 'DRAFT' && canEdit.value;
+  if (draftEditable) {
+    list.push({
+      id: 'ready',
+      label: isOutgoing.value ? 'Reserve stock' : 'Mark as ready',
+      icon: isOutgoing.value ? 'mdi-lock-outline' : 'mdi-package-variant',
+      primary: true,
+      loading: busy.value,
+      onClick: markReady,
+    });
+  }
+  if (o.status === 'READY' && canEdit.value) {
+    list.push({
+      id: 'unreserve',
+      label: o.isReserved ? 'Unreserve' : 'Back to draft',
+      icon: 'mdi-lock-open-variant-outline',
+      loading: busy.value,
+      onClick: unreserve,
+    });
+  }
+  if (isOpen.value && canValidate.value) {
+    list.push({
+      id: 'validate',
+      label: 'Validate',
+      icon: 'mdi-check-decagram-outline',
+      primary: o.status === 'READY' || !draftEditable,
+      disabled: busy.value || (!isAdjustment.value && !hasDone.value),
+      onClick: () => (validateOpen.value = true),
+    });
+  }
+  if (o.status === 'DONE' && o.type !== 'ADJUSTMENT' && canValidate.value) {
+    list.push({
+      id: 'return',
+      label: 'Return',
+      icon: 'mdi-keyboard-return',
+      onClick: () => (isReturnModalOpen.value = true),
+    });
+  }
+  if (draftEditable) {
+    list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', disabled: busy.value, onClick: () => nav.editOperation(o) });
+  }
+  if (isOpen.value && canCancel.value) {
+    list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, disabled: busy.value, onClick: () => (cancelOpen.value = true) });
+  }
+  return list;
 });
 </script>
 
 <template>
   <div class="inv-page pa-4 pa-md-6">
     <LoadingState v-if="loading && !op" :rows="5" :columns="4" />
-    <EmptyState v-else-if="loadError && !op" icon="mdi-alert-circle-outline" title="Operasi tidak dapat dimuat" :description="loadError" />
+    <EmptyState v-else-if="loadError && !op" icon="mdi-alert-circle-outline" title="The operation could not be loaded" :description="loadError" />
 
     <template v-else-if="op && meta">
-      <PageHeader :title="op.documentNumber" :subtitle="meta.title">
-        <template #actions>
-          <template v-if="op.status === 'DRAFT' && canEdit">
-            <v-btn variant="outlined" color="primary" class="text-none" prepend-icon="mdi-pencil-outline" :disabled="busy" @click="nav.editOperation(op)">
-              Ubah
-            </v-btn>
-            <v-btn variant="tonal" color="primary" class="text-none" :prepend-icon="isOutgoing ? 'mdi-lock-outline' : 'mdi-package-variant'" :loading="busy" @click="markReady">
-              {{ isOutgoing ? 'Cadangkan Stok' : 'Tandai Siap' }}
-            </v-btn>
-          </template>
-          <v-btn v-if="op.status === 'READY' && canEdit" variant="text" color="primary" class="text-none" prepend-icon="mdi-lock-open-variant-outline" :loading="busy" @click="unreserve">
-            {{ op.isReserved ? 'Lepas Reservasi' : 'Kembali ke Draf' }}
-          </v-btn>
-          <v-btn
-            v-if="isOpen && canValidate"
-            color="primary"
-            elevation="0"
-            class="text-none"
-            prepend-icon="mdi-check-decagram-outline"
-            :disabled="busy || (!isAdjustment && !hasDone)"
-            @click="validateOpen = true"
-          >
-            Validasi
-          </v-btn>
-          <v-btn v-if="isOpen && canCancel" variant="text" color="error" class="text-none" prepend-icon="mdi-cancel" :disabled="busy" @click="cancelOpen = true">
-            Batalkan
-          </v-btn>
-        </template>
-      </PageHeader>
+      <RecordHeader
+        :title="op.documentNumber"
+        :subtitle="op.origin ? `${meta.singular} · ${op.origin}` : meta.singular"
+        :status="op.status === 'CANCELLED' ? STATUS_META.CANCELLED : null"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+        :steps="op.status === 'CANCELLED' ? [] : steps"
+        :current-step="op.status"
+      />
 
-      <div class="status-row mb-4">
-        <RecordStatusBar :status="op.status" :steps="steps" :cancel-reason="op.cancelReason" cancelled-title="OPERASI STOK DIBATALKAN" />
-      </div>
-
+      <v-alert v-if="op.status === 'CANCELLED'" type="error" variant="tonal" density="compact" class="mb-4">
+        This stock operation was cancelled{{ op.cancelReason ? `: ${op.cancelReason}` : '.' }}
+      </v-alert>
       <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">
         {{ actionError }}
       </v-alert>
       <v-alert v-if="lastBackorder" type="info" variant="tonal" density="compact" class="mb-4">
-        Sisa kuantitas dipindahkan ke backorder
+        The remaining quantities were moved to backorder
         <button type="button" class="inline-link" @click="nav.openOperation(lastBackorder)">{{ lastBackorder.documentNumber }}</button>.
       </v-alert>
 
       <section class="doc-card mb-4">
-        <RecordSmartButtons :items="smartButtons" />
         <dl class="facts">
-          <div><dt>{{ isAdjustment ? 'Lokasi dihitung' : 'Asal' }}</dt><dd>{{ isAdjustment ? op.destinationLocationCode : op.sourceLocationCode }}</dd></div>
-          <div v-if="!isAdjustment"><dt>Tujuan</dt><dd>{{ op.destinationLocationCode }}</dd></div>
-          <div v-if="op.partnerName"><dt>{{ op.type === 'RECEIPT' ? 'Pemasok' : 'Pelanggan' }}</dt><dd>{{ op.partnerName }}</dd></div>
-          <div v-if="op.adjustmentReason"><dt>Alasan</dt><dd>{{ ADJUSTMENT_REASON_LABELS[op.adjustmentReason] }}</dd></div>
-          <div><dt>Jadwal</dt><dd>{{ formatDate(op.scheduledDate) }}</dd></div>
-          <div><dt>Dibuat oleh</dt><dd>{{ op.createdByName || 'Sistem' }}</dd></div>
-          <div v-if="op.validatedAt"><dt>Divalidasi</dt><dd>{{ formatDate(op.validatedAt, true) }}, {{ op.validatedByName || '—' }}</dd></div>
-          <div v-if="op.cancelledAt"><dt>Dibatalkan</dt><dd>{{ formatDate(op.cancelledAt, true) }}</dd></div>
+          <div><dt>{{ isAdjustment ? 'Counted location' : 'Source' }}</dt><dd>{{ isAdjustment ? op.destinationLocationCode : op.sourceLocationCode }}</dd></div>
+          <div v-if="!isAdjustment"><dt>Destination</dt><dd>{{ op.destinationLocationCode }}</dd></div>
+          <div v-if="op.partnerName">
+            <dt>{{ op.type === 'RECEIPT' ? 'Vendor' : 'Customer' }}</dt>
+            <dd>
+              <div class="d-flex align-center gap-1">
+                <button
+                  v-if="op.partnerId"
+                  type="button"
+                  class="link-btn"
+                  @click="openContact(op.partnerId, op.partnerName)"
+                >
+                  {{ op.partnerName }}
+                </button>
+                <template v-else>{{ op.partnerName }}</template>
+                <v-tooltip v-if="op.partnerId" :text="op.type === 'RECEIPT' ? 'Open master vendor' : 'Open master customer'" location="top">
+                  <template #activator="{ props: tip }">
+                    <v-btn
+                      v-bind="tip"
+                      icon="mdi-arrow-top-right"
+                      variant="text"
+                      size="x-small"
+                      color="primary"
+                      class="product-link-btn"
+                      :aria-label="op.type === 'RECEIPT' ? 'Open master vendor' : 'Open master customer'"
+                      @click="openContact(op.partnerId, op.partnerName)"
+                    />
+                  </template>
+                </v-tooltip>
+              </div>
+            </dd>
+          </div>
+          <div v-if="op.adjustmentReason"><dt>Reason</dt><dd>{{ ADJUSTMENT_REASON_LABELS[op.adjustmentReason] }}</dd></div>
+          <div><dt>Scheduled</dt><dd>{{ formatDate(op.scheduledDate) }}</dd></div>
+          <div><dt>Created by</dt><dd>{{ op.createdByName || 'System' }}</dd></div>
+          <div v-if="op.validatedAt"><dt>Validated</dt><dd>{{ formatDate(op.validatedAt, true) }}, {{ op.validatedByName || '—' }}</dd></div>
+          <div v-if="op.cancelledAt"><dt>Cancelled</dt><dd>{{ formatDate(op.cancelledAt, true) }}</dd></div>
         </dl>
         <p v-if="op.notes" class="notes">{{ op.notes }}</p>
       </section>
 
       <section class="doc-card">
         <div class="lines-header">
-          <h2 class="section-title">Produk</h2>
+          <h2 class="section-title">Products</h2>
           <v-btn v-if="editableDone" variant="text" size="small" color="primary" class="text-none" prepend-icon="mdi-check-all" @click="fillPlanned">
-            Isi sesuai rencana
+            Set done to planned
           </v-btn>
         </div>
         <div class="table-scroll">
           <table class="lines-table">
             <thead>
               <tr>
-                <th>Produk</th>
+                <th>Product</th>
                 <template v-if="isAdjustment">
-                  <th class="num">Hasil hitung</th>
-                  <th class="num">Selisih diposting</th>
+                  <th class="num">Counted</th>
+                  <th class="num">Posted difference</th>
                 </template>
                 <template v-else>
-                  <th class="num">Rencana</th>
-                  <th v-if="op.isReserved" class="num">Dicadangkan</th>
-                  <th class="num">Diproses</th>
+                  <th class="num">Planned</th>
+                  <th v-if="op.isReserved" class="num">Reserved</th>
+                  <th class="num">Done</th>
+                  <th>Lot / Serial</th>
+                </template>
+                <template v-if="op.status === 'DONE' && op.type !== 'INTERNAL_TRANSFER'">
+                  <th class="num">Unit cost</th>
+                  <th class="num">Valuation</th>
                 </template>
               </tr>
             </thead>
             <tbody>
               <tr v-for="line in op.lines" :key="line.id">
                 <td>
-                  <span class="product-name">{{ line.productName }}</span>
+                  <div class="d-flex align-center gap-1">
+                    <button
+                      v-if="line.productId"
+                      type="button"
+                      class="link-btn product-name"
+                      @click="openProduct(line.productId, line.productName)"
+                    >
+                      {{ line.productName }}
+                    </button>
+                    <span v-else class="product-name">{{ line.productName }}</span>
+                    <v-tooltip v-if="line.productId" text="Open master product" location="top">
+                      <template #activator="{ props: tip }">
+                        <v-btn
+                          v-bind="tip"
+                          icon="mdi-arrow-top-right"
+                          variant="text"
+                          size="x-small"
+                          color="primary"
+                          class="product-link-btn"
+                          aria-label="Open master product"
+                          @click="openProduct(line.productId, line.productName)"
+                        />
+                      </template>
+                    </v-tooltip>
+                  </div>
                   <span v-if="line.productSku" class="sku">{{ line.productSku }}</span>
                 </td>
                 <template v-if="isAdjustment">
@@ -293,7 +450,7 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
                       {{ Number(line.postedBaseQuantity ?? 0) > 0 ? '+' : '' }}{{ formatQty(line.postedBaseQuantity ?? '0') }}
                       <span class="uom">{{ line.baseUomSymbol }}</span>
                     </template>
-                    <span v-else class="muted">Dihitung saat validasi</span>
+                    <span v-else class="muted">Calculated on validation</span>
                   </td>
                 </template>
                 <template v-else>
@@ -311,11 +468,33 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
                       hide-details
                       class="qty-input"
                       :suffix="line.uomSymbol"
-                      :aria-label="`Kuantitas diproses ${line.productName}`"
+                      :aria-label="`Done quantity for ${line.productName}`"
                       @update:model-value="(v: string) => onDoneInput(line.id, v)"
                     />
                     <template v-else>{{ formatQty(line.doneQuantity) }} <span class="uom">{{ line.uomSymbol }}</span></template>
                   </td>
+                  <td>
+                    <v-text-field
+                      v-if="editableDone"
+                      v-model="lineLots[line.id]"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      placeholder="Lot/Serial #"
+                      class="qty-input"
+                      style="min-width: 140px;"
+                    />
+                    <template v-else>
+                      <v-chip v-if="line.lotNumberSnapshot" size="small" variant="tonal" color="primary">
+                        {{ line.lotNumberSnapshot }}
+                      </v-chip>
+                      <span v-else class="text-medium-emphasis">—</span>
+                    </template>
+                  </td>
+                </template>
+                <template v-if="op.status === 'DONE' && op.type !== 'INTERNAL_TRANSFER'">
+                  <td class="num">{{ line.unitCost ? formatIdr(line.unitCost) : '—' }}</td>
+                  <td class="num">{{ line.totalValue ? formatIdr(line.totalValue) : '—' }}</td>
                 </template>
               </tr>
             </tbody>
@@ -325,9 +504,9 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
 
       <ConfirmDialog
         v-model="validateOpen"
-        :title="isAdjustment ? 'Posting penyesuaian stok?' : `Validasi ${meta.singular.toLowerCase()}?`"
+        :title="isAdjustment ? 'Post the inventory adjustment?' : `Validate this ${meta.singular.toLowerCase()}?`"
         :message="validateMessage"
-        :confirm-text="isAdjustment ? 'Ya, posting penyesuaian' : 'Validasi & posting stok'"
+        :confirm-text="isAdjustment ? 'Post adjustment' : 'Validate and post stock'"
         icon="mdi-check-decagram-outline"
         :loading="busy"
         @confirm="validate"
@@ -335,19 +514,25 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
         <v-checkbox
           v-if="!isAdjustment && remainingLines > 0"
           v-model="createBackorder"
-          label="Buat backorder untuk sisa kuantitas"
+          label="Create a backorder for the remaining quantities"
           density="compact"
           hide-details
           class="mt-3"
         />
       </ConfirmDialog>
 
+      <ReturnPickingModal
+        v-model="isReturnModalOpen"
+        :operation="op"
+        @returned="onReturned"
+      />
+
       <ConfirmDialog
         v-model="cancelOpen"
-        title="Batalkan operasi stok?"
-        message="Reservasi akan dilepas. Operasi yang dibatalkan tidak dapat divalidasi."
-        confirm-text="Batalkan operasi"
-        cancel-text="Kembali"
+        title="Cancel this stock operation?"
+        message="Reservations are released. A cancelled operation cannot be validated."
+        confirm-text="Cancel operation"
+        cancel-text="Back"
         color="error"
         icon="mdi-cancel"
         :loading="busy"
@@ -355,13 +540,13 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
       >
         <v-textarea
           v-model="cancelReason"
-          label="Alasan pembatalan *"
+          label="Cancellation reason *"
           rows="2"
           auto-grow
           density="compact"
           variant="outlined"
           class="mt-3"
-          :hint="cancelReason.trim().length < 3 ? 'Minimal 3 karakter' : ''"
+          :hint="cancelReason.trim().length < 3 ? 'At least 3 characters' : ''"
           persistent-hint
         />
       </ConfirmDialog>
@@ -373,10 +558,6 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
 .inv-page {
   background-color: var(--erp-background);
   min-height: 100%;
-}
-
-.status-row {
-  overflow-x: auto;
 }
 
 .doc-card {

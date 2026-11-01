@@ -32,7 +32,7 @@ export class InventoryIntegrationListener implements OnModuleInit {
     } catch (err) {
       // Typically "no active warehouse": the order stays confirmed and the user can generate the document later
       if (err instanceof HttpException) {
-        this.logger.warn(`Dokumen stok untuk ${kind} order ${e.orderId} tidak dibuat: ${err.message}`);
+        this.logger.warn(`Stock document for ${kind} order ${e.orderId} was not created: ${err.message}`);
         return;
       }
       throw err;

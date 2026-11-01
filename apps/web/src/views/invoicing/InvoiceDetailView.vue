@@ -5,24 +5,34 @@ import type { AllocationDto, InvoiceDetailDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
-import PageHeader from '@/components/common/PageHeader.vue';
-import RecordStatusBar, { type WorkflowStep } from '@/components/common/RecordStatusBar.vue';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import RecordHeader, { type RecordAction, type RecordStep } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
-import InvoiceStateChips from '@/features/invoicing/components/InvoiceStateChips.vue';
 import JournalEntriesPanel from '@/features/invoicing/components/JournalEntriesPanel.vue';
+import RecordChatter from '@/components/common/RecordChatter.vue';
+import EfakturPanel from '@/features/invoicing/components/EfakturPanel.vue';
 import RegisterPaymentDialog from '@/features/invoicing/components/RegisterPaymentDialog.vue';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { useOrderStockButtons } from '@/features/inventory/composables/useInventorySmartButtons';
 import { useBillMatchButtons } from '@/features/accounting/composables/useAccountingSmartButtons';
-import { DOCUMENT_META, formatDate, formatIdr, isOverdue } from '@/features/invoicing/invoicing.meta';
+import {
+  DOCUMENT_META,
+  PAYMENT_STATE_META,
+  WITHHOLDING_STATUS_META,
+  WITHHOLDING_TYPE_LABELS,
+  formatDate,
+  formatIdr,
+  isOverdue,
+} from '@/features/invoicing/invoicing.meta';
 
 const route = useRoute();
 const auth = useAuthStore();
 const workspace = useWorkspaceStore();
 const nav = useInvoicingNavigation();
+const { openContact, openProduct } = useMasterDataNavigation();
 
 const inv = ref<InvoiceDetailDto | null>(null);
 const loading = ref(true);
@@ -50,13 +60,14 @@ const billMatch = useBillMatchButtons(
 const isCredit = computed(() => Boolean(inv.value?.documentType.endsWith('CREDIT_NOTE')));
 const title = computed(() => {
   if (!inv.value || !meta.value) return '';
-  if (inv.value.isDownPayment && !isCredit.value) return 'Faktur Uang Muka';
+  if (inv.value.isDownPayment && !isCredit.value) return 'Down payment invoice';
   return meta.value.label;
 });
-const steps: WorkflowStep[] = [
-  { key: 'DRAFT', label: 'Draf', icon: 'mdi-file-edit-outline' },
-  { key: 'POSTED', label: 'Diposting', icon: 'mdi-check-decagram-outline' },
+const steps: RecordStep[] = [
+  { key: 'DRAFT', label: 'Draft' },
+  { key: 'POSTED', label: 'Posted' },
 ];
+const CANCELLED_TONE = { label: 'Cancelled', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
 
 async function load() {
   loading.value = true;
@@ -64,7 +75,7 @@ async function load() {
   try {
     set(await invoicingApi.getInvoice(route.params.id as string));
   } catch (err) {
-    loadError.value = err instanceof Error ? err.message : 'Gagal memuat dokumen';
+    loadError.value = err instanceof Error ? err.message : 'The document could not be loaded';
   } finally {
     loading.value = false;
   }
@@ -72,7 +83,7 @@ async function load() {
 
 function set(res: InvoiceDetailDto) {
   inv.value = res;
-  workspace.updateTabTitle(`invoicing:invoice:${res.id}`, res.documentNumber ?? 'Draf');
+  workspace.updateTabTitle(`invoicing:invoice:${res.id}`, res.documentNumber ?? 'Draft');
 }
 
 watch(() => route.params.id, (id) => id && route.name === 'invoicing-invoice-detail' && load(), { immediate: true });
@@ -84,7 +95,7 @@ async function run(action: () => Promise<InvoiceDetailDto>) {
     set(await action());
     return true;
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : 'Aksi gagal diproses';
+    actionError.value = err instanceof Error ? err.message : 'The action could not be completed';
     return false;
   } finally {
     busy.value = false;
@@ -110,7 +121,7 @@ async function createCreditNote() {
     const res = await invoicingApi.createCreditNote(inv.value!.id);
     nav.editInvoice(res.invoice);
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : 'Gagal membuat nota kredit';
+    actionError.value = err instanceof Error ? err.message : 'The credit note could not be created';
   } finally {
     busy.value = false;
   }
@@ -129,40 +140,38 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
   if (!d) return [];
   const items: SmartButtonItem[] = [];
   if (d.salesOrderId) {
-    items.push({ id: `so-${d.salesOrderId}`, icon: 'mdi-cart-outline', label: 'Pesanan Penjualan', count: d.originDocumentNumber, to: `/sales/orders/${d.salesOrderId}`, module: 'sales', permission: 'sales.read' });
+    items.push({ id: `so-${d.salesOrderId}`, icon: 'mdi-cart-outline', label: 'Sales Order', count: d.originDocumentNumber, to: `/sales/orders/${d.salesOrderId}`, module: 'sales', permission: 'sales.read' });
   }
   if (d.purchaseOrderId) {
-    items.push({ id: `po-${d.purchaseOrderId}`, icon: 'mdi-shopping-outline', label: 'Pesanan Pembelian', count: d.originDocumentNumber, to: `/purchase/orders/${d.purchaseOrderId}`, module: 'purchase', permission: 'purchase.read' });
+    items.push({ id: `po-${d.purchaseOrderId}`, icon: 'mdi-shopping-outline', label: 'Purchase Order', count: d.originDocumentNumber, to: `/purchase/orders/${d.purchaseOrderId}`, module: 'purchase', permission: 'purchase.read' });
   }
   items.push(...receipts.buttons.value, ...billMatch.buttons.value);
   if (d.reversedInvoice) {
     const r = d.reversedInvoice;
-    items.push({ id: `orig-${r.id}`, icon: 'mdi-file-document-outline', label: 'Dokumen Asal', count: r.documentNumber, onClick: () => nav.openInvoice(r) });
+    items.push({ id: `orig-${r.id}`, icon: 'mdi-file-document-outline', label: 'Origin Document', count: r.documentNumber, onClick: () => nav.openInvoice(r) });
   }
   const activePayments = payments.value.filter((a) => a.status === 'ACTIVE');
   items.push({
     id: `payments-${d.id}`,
     icon: 'mdi-cash-multiple',
-    label: 'Pembayaran',
+    label: 'Payments',
     count: activePayments.length,
     permission: 'invoicing.payments.read',
     onClick: () =>
       activePayments.length === 1
         ? nav.openPayment({ id: activePayments[0]!.paymentId!, paymentNumber: activePayments[0]!.paymentNumber! })
-        : nav.open(`/invoicing/payments?invoiceId=${d.id}`, `Pembayaran ${d.documentNumber ?? ''}`, 'mdi-cash-multiple', 'payments', `invoiceId=${d.id}`),
+        : nav.open(`/invoicing/payments?invoiceId=${d.id}`, `Payments ${d.documentNumber ?? ''}`.trim(), 'mdi-cash-multiple', 'payments', `invoiceId=${d.id}`),
   });
   if (!isCredit.value) {
     items.push({
       id: `credit-${d.id}`,
       icon: 'mdi-file-undo-outline',
-      label: 'Nota Kredit',
+      label: 'Credit Notes',
       count: d.creditNotes.length,
-      disabled: d.creditNotes.length === 0,
-      disabledTooltip: 'Belum ada nota kredit',
       onClick: () =>
         d.creditNotes.length === 1
           ? nav.openInvoice(d.creditNotes[0]!)
-          : nav.open(`/invoicing/credit-notes?originInvoiceId=${d.id}`, `Nota Kredit ${d.documentNumber ?? ''}`, 'mdi-file-undo-outline', 'credit-notes', `originInvoiceId=${d.id}`),
+          : nav.open(`/invoicing/credit-notes?originInvoiceId=${d.id}`, `Credit notes ${d.documentNumber ?? ''}`.trim(), 'mdi-file-undo-outline', 'credit-notes', `originInvoiceId=${d.id}`),
     });
   }
   return items;
@@ -176,82 +185,160 @@ function openAllocation(a: AllocationDto) {
     nav.openInvoice({ id: target, documentNumber: number, documentType: inv.value!.documentType });
   }
 }
+const hasTax = computed(() => Boolean(inv.value?.lines.some((l) => l.taxCodeId)));
+const hasWithholding = computed(() => Boolean(inv.value?.lines.some((l) => l.withholdingTaxCodeId || Number(l.withholdingTaxAmount) > 0)));
+// e-Faktur applies to posted customer invoices that carry PPN (Phase 17.3)
+const showEfaktur = computed(() => inv.value?.documentType === 'CUSTOMER_INVOICE' && inv.value.status === 'POSTED' && Number(inv.value.taxTotal) > 0);
+function openEfakturList() {
+  nav.open('/invoicing/efaktur', 'e-Faktur', 'mdi-file-certificate-outline', 'efaktur');
+}
+function openBuktiPotongList() {
+  nav.open('/invoicing/bukti-potong', 'Bukti Potong (PPh)', 'mdi-file-percent-outline', 'bukti-potong');
+}
+
+/** Paid / partially paid / not paid once posted (overdue shown in the error colour); cancelled documents get the cancelled tone. */
+const statusTone = computed(() => {
+  const d = inv.value;
+  if (!d) return null;
+  if (d.status === 'CANCELLED') return CANCELLED_TONE;
+  if (d.status !== 'POSTED') return null;
+  const tone = PAYMENT_STATE_META[d.paymentState];
+  if (isOverdue(d.dueDate, d.amountDue)) return { label: `${tone.label}, overdue`, color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
+  return tone;
+});
+
+/** The next step is the filled button: post a draft, register a payment on a posted document with an amount due. */
+const actions = computed<RecordAction[]>(() => {
+  const d = inv.value;
+  if (!d) return [];
+  const list: RecordAction[] = [];
+  if (d.status === 'DRAFT') {
+    if (auth.hasPermission('invoicing.post')) list.push({ id: 'post', label: 'Post', icon: 'mdi-check-decagram-outline', primary: true, disabled: busy.value, onClick: () => (postOpen.value = true) });
+    if (auth.hasPermission('invoicing.update')) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', disabled: busy.value, onClick: () => nav.editInvoice(d) });
+  }
+  if (canPay.value) list.push({ id: 'pay', label: 'Register payment', icon: 'mdi-cash-plus', primary: true, disabled: busy.value, onClick: () => (payOpen.value = true) });
+  if (d.status === 'POSTED' && !isCredit.value && auth.hasPermission('invoicing.create')) {
+    list.push({ id: 'credit-note', label: 'Create credit note', icon: 'mdi-file-undo-outline', loading: busy.value, onClick: createCreditNote });
+  }
+  list.push({ id: 'pdf', label: 'PDF', icon: 'mdi-printer-outline', secondary: true, onClick: openPdf });
+  if (d.status !== 'CANCELLED' && auth.hasPermission('invoicing.cancel')) {
+    list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, disabled: busy.value, onClick: () => (cancelOpen.value = true) });
+  }
+  return list;
+});
 </script>
 
 <template>
   <div class="fin-page pa-4 pa-md-6">
     <LoadingState v-if="loading && !inv" :rows="5" :columns="4" />
-    <EmptyState v-else-if="loadError && !inv" icon="mdi-alert-circle-outline" title="Dokumen tidak dapat dimuat" :description="loadError" />
+    <EmptyState v-else-if="loadError && !inv" icon="mdi-alert-circle-outline" title="The document could not be loaded" :description="loadError" />
 
     <template v-else-if="inv && meta">
-      <PageHeader :title="inv.documentNumber ?? `Draf ${title}`" :subtitle="title">
-        <template #actions>
-          <template v-if="inv.status === 'DRAFT'">
-            <v-btn v-if="auth.hasPermission('invoicing.update')" variant="outlined" color="primary" class="text-none" prepend-icon="mdi-pencil-outline" :disabled="busy" @click="nav.editInvoice(inv)">Ubah</v-btn>
-            <v-btn v-if="auth.hasPermission('invoicing.post')" color="primary" elevation="0" class="text-none" prepend-icon="mdi-check-decagram-outline" :disabled="busy" @click="postOpen = true">Posting</v-btn>
-          </template>
-          <v-btn v-if="canPay" color="primary" elevation="0" class="text-none" prepend-icon="mdi-cash-plus" :disabled="busy" @click="payOpen = true">Catat Pembayaran</v-btn>
-          <v-btn
-            v-if="inv.status === 'POSTED' && !isCredit && auth.hasPermission('invoicing.create')"
-            variant="outlined"
-            color="primary"
-            class="text-none"
-            prepend-icon="mdi-file-undo-outline"
-            :loading="busy"
-            @click="createCreditNote"
-          >
-            Buat Nota Kredit
-          </v-btn>
-          <v-btn variant="text" color="primary" class="text-none" prepend-icon="mdi-printer-outline" @click="openPdf">PDF</v-btn>
-          <v-btn v-if="inv.status !== 'CANCELLED' && auth.hasPermission('invoicing.cancel')" variant="text" color="error" class="text-none" prepend-icon="mdi-cancel" :disabled="busy" @click="cancelOpen = true">Batalkan</v-btn>
-        </template>
-      </PageHeader>
+      <RecordHeader
+        :title="inv.documentNumber ?? `Draft ${title.toLowerCase()}`"
+        :subtitle="title"
+        :status="statusTone"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+        :steps="inv.status === 'CANCELLED' ? [] : steps"
+        :current-step="inv.status"
+      />
 
-      <div class="status-row mb-4">
-        <RecordStatusBar :status="inv.status" :steps="steps" :cancel-reason="inv.cancelReason" cancelled-title="DOKUMEN DIBATALKAN (JURNAL DIBALIK)" />
-        <InvoiceStateChips v-if="inv.status === 'POSTED'" :status="inv.status" :payment-state="inv.paymentState" :overdue="isOverdue(inv.dueDate, inv.amountDue)" />
-      </div>
-
+      <v-alert v-if="inv.status === 'CANCELLED'" type="error" variant="tonal" density="compact" class="mb-4">
+        This document was cancelled{{ inv.postedAt ? ' and its journal entry reversed' : '' }}{{ inv.cancelReason ? `: ${inv.cancelReason}` : '.' }}
+      </v-alert>
       <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">{{ actionError }}</v-alert>
 
       <section class="card mb-4">
-        <RecordSmartButtons :items="smartButtons" />
         <dl class="facts">
-          <div><dt>{{ meta.side === 'VENDOR' ? 'Vendor' : 'Pelanggan' }}</dt><dd>{{ inv.partnerName }}</dd></div>
-          <div v-if="inv.partnerAddressSnapshot"><dt>Alamat</dt><dd>{{ inv.partnerAddressSnapshot }}</dd></div>
-          <div v-if="inv.vendorReference"><dt>Ref. vendor</dt><dd>{{ inv.vendorReference }}</dd></div>
-          <div><dt>Tanggal</dt><dd>{{ formatDate(inv.invoiceDate) }}</dd></div>
-          <div><dt>Jatuh tempo</dt><dd :class="{ overdue: isOverdue(inv.dueDate, inv.amountDue) }">{{ formatDate(inv.dueDate) }}</dd></div>
-          <div v-if="inv.invoicingBasis"><dt>Dasar penagihan</dt><dd>{{ inv.invoicingBasis === 'ORDERED' ? 'Kuantitas dipesan' : inv.invoicingBasis === 'DELIVERED' ? 'Kuantitas terkirim' : 'Kuantitas diterima' }}</dd></div>
-          <div><dt>Dibuat oleh</dt><dd>{{ inv.createdByName || 'Sistem' }}</dd></div>
-          <div v-if="inv.postedAt"><dt>Diposting</dt><dd>{{ formatDate(inv.postedAt) }}</dd></div>
+          <div>
+            <dt>{{ meta.side === 'VENDOR' ? 'Vendor' : 'Customer' }}</dt>
+            <dd>
+              <button
+                v-if="inv.partnerId"
+                type="button"
+                class="link-btn"
+                @click="openContact(inv.partnerId, inv.partnerName)"
+              >
+                {{ inv.partnerName }}
+              </button>
+              <template v-else>{{ inv.partnerName }}</template>
+            </dd>
+          </div>
+          <div v-if="inv.partnerAddressSnapshot"><dt>Address</dt><dd>{{ inv.partnerAddressSnapshot }}</dd></div>
+          <div v-if="inv.vendorReference"><dt>Vendor reference</dt><dd>{{ inv.vendorReference }}</dd></div>
+          <div><dt>Date</dt><dd>{{ formatDate(inv.invoiceDate) }}</dd></div>
+          <div><dt>Due date</dt><dd :class="{ overdue: isOverdue(inv.dueDate, inv.amountDue) }">{{ formatDate(inv.dueDate) }}</dd></div>
+          <div v-if="inv.invoicingBasis"><dt>Invoicing basis</dt><dd>{{ inv.invoicingBasis === 'ORDERED' ? 'Ordered quantity' : inv.invoicingBasis === 'DELIVERED' ? 'Delivered quantity' : 'Received quantity' }}</dd></div>
+          <div><dt>Created by</dt><dd>{{ inv.createdByName || 'System' }}</dd></div>
+          <div v-if="inv.postedAt"><dt>Posted</dt><dd>{{ formatDate(inv.postedAt) }}</dd></div>
         </dl>
         <p v-if="inv.notes" class="notes">{{ inv.notes }}</p>
       </section>
 
       <section class="card mb-4">
-        <h2 class="section-title">Baris</h2>
+        <h2 class="section-title">Lines</h2>
         <div class="table-scroll">
           <table class="lines">
             <thead>
               <tr>
-                <th>Deskripsi</th>
-                <th class="num">Kuantitas</th>
-                <th class="num">Harga</th>
-                <th class="num">Diskon</th>
-                <th class="num">Jumlah</th>
+                <th>Description</th>
+                <th class="num">Quantity</th>
+                <th class="num">Unit price</th>
+                <th class="num">Discount</th>
+                <th v-if="hasTax">Tax (PPN)</th>
+                <th v-if="hasWithholding">Withholding (PPh)</th>
+                <th class="num">Amount</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="l in inv.lines" :key="l.id" :class="{ deduction: l.lineKind === 'DOWN_PAYMENT_DEDUCTION' }">
                 <td>
-                  <span class="strong">{{ l.productNameSnapshot }}</span>
+                  <div class="d-flex align-center gap-1">
+                    <button
+                      v-if="l.productId"
+                      type="button"
+                      class="link-btn strong"
+                      @click="openProduct(l.productId, l.productNameSnapshot)"
+                    >
+                      {{ l.productNameSnapshot }}
+                    </button>
+                    <span v-else class="strong">{{ l.productNameSnapshot }}</span>
+                    <v-tooltip v-if="l.productId" text="Open master product" location="top">
+                      <template #activator="{ props: tip }">
+                        <v-btn
+                          v-bind="tip"
+                          icon="mdi-arrow-top-right"
+                          variant="text"
+                          size="x-small"
+                          color="primary"
+                          class="product-link-btn"
+                          aria-label="Open master product"
+                          @click="openProduct(l.productId, l.productNameSnapshot)"
+                        />
+                      </template>
+                    </v-tooltip>
+                  </div>
                   <span v-if="l.productSkuSnapshot" class="muted">, {{ l.productSkuSnapshot }}</span>
-                  <div v-if="l.description" class="muted">{{ l.description }}</div>
+                  <div v-if="l.description && l.description !== l.productNameSnapshot" class="muted">{{ l.description }}</div>
                 </td>
                 <td class="num">{{ Number(l.quantity).toLocaleString('id-ID') }} <span class="muted">{{ l.uomNameSnapshot ?? '' }}</span></td>
                 <td class="num">{{ formatIdr(l.unitPrice) }}</td>
                 <td class="num">{{ Number(l.discountPercent) ? `${Number(l.discountPercent)}%` : '—' }}</td>
+                <td v-if="hasTax">
+                  <template v-if="l.taxCodeId">
+                    {{ l.taxName }}
+                    <div class="muted num">DPP {{ formatIdr(l.taxBase) }}, PPN {{ formatIdr(l.taxAmount) }}</div>
+                  </template>
+                  <span v-else class="muted">—</span>
+                </td>
+                <td v-if="hasWithholding">
+                  <template v-if="l.withholdingTaxCodeId || Number(l.withholdingTaxAmount) > 0">
+                    {{ l.withholdingTaxName ?? l.withholdingTaxType }}
+                    <div class="muted num">− {{ formatIdr(l.withholdingTaxAmount) }} ({{ Number(l.withholdingTaxRate) }}%)</div>
+                  </template>
+                  <span v-else class="muted">—</span>
+                </td>
                 <td class="num strong">{{ formatIdr(l.totalAmount) }}</td>
               </tr>
             </tbody>
@@ -259,58 +346,109 @@ function openAllocation(a: AllocationDto) {
         </div>
         <dl class="totals">
           <div><dt>Subtotal</dt><dd>{{ formatIdr(inv.subtotal) }}</dd></div>
-          <div v-if="Number(inv.discountTotal)"><dt>Diskon</dt><dd>− {{ formatIdr(inv.discountTotal) }}</dd></div>
+          <div v-if="Number(inv.discountTotal)"><dt>Discount</dt><dd>− {{ formatIdr(inv.discountTotal) }}</dd></div>
+          <div v-if="Number(inv.taxTotal) || Number(inv.withholdingTaxTotal)"><dt>Untaxed amount</dt><dd>{{ formatIdr(inv.untaxedTotal) }}</dd></div>
+          <div v-if="Number(inv.taxTotal)"><dt>VAT (PPN)</dt><dd>{{ formatIdr(inv.taxTotal) }}</dd></div>
+          <div v-if="Number(inv.withholdingTaxTotal)"><dt>Withholding Tax (PPh)</dt><dd>− {{ formatIdr(inv.withholdingTaxTotal) }}</dd></div>
           <div class="grand"><dt>Total</dt><dd>{{ formatIdr(inv.totalAmount) }}</dd></div>
           <template v-if="inv.status === 'POSTED'">
-            <div><dt>Dibayar / dikreditkan</dt><dd>{{ formatIdr(inv.amountPaid) }}</dd></div>
-            <div class="grand"><dt>Sisa</dt><dd>{{ formatIdr(inv.amountDue) }}</dd></div>
+            <div><dt>Paid / credited</dt><dd>{{ formatIdr(inv.amountPaid) }}</dd></div>
+            <div class="grand"><dt>Amount due</dt><dd>{{ formatIdr(inv.amountDue) }}</dd></div>
           </template>
         </dl>
       </section>
 
-      <section v-if="payments.length || credits.length || inv.appliedTo.length" class="card mb-4">
-        <h2 class="section-title">Pelunasan</h2>
+      <section v-if="inv.withholdingCertificates?.length" class="card mb-4">
+        <div class="d-flex align-center justify-space-between mb-3">
+          <h2 class="section-title mb-0">Bukti Potong (PPh)</h2>
+          <v-btn size="small" variant="text" color="primary" class="text-none" append-icon="mdi-arrow-right" @click="openBuktiPotongList">
+            Open Bukti Potong register
+          </v-btn>
+        </div>
         <div class="table-scroll">
           <table class="lines">
             <thead>
-              <tr><th>Dokumen</th><th>Jenis</th><th>Tanggal</th><th class="num">Nominal</th><th>Status</th></tr>
+              <tr>
+                <th>Bukti Potong No.</th>
+                <th>Pasal PPh</th>
+                <th>Kode Objek Pajak</th>
+                <th class="num">Penghasilan Bruto</th>
+                <th class="num">PPh Dipotong</th>
+                <th>NTPN</th>
+                <th>Status</th>
+              </tr>
             </thead>
             <tbody>
-              <tr v-for="a in [...payments, ...credits, ...inv.appliedTo]" :key="a.id" class="clickable" tabindex="0" @click="openAllocation(a)" @keydown.enter="openAllocation(a)">
-                <td class="strong">{{ a.paymentNumber ?? (a.creditNoteId === inv.id ? a.invoiceNumber : a.creditNoteNumber) }}</td>
-                <td>{{ a.paymentId ? 'Pembayaran' : a.creditNoteId === inv.id ? 'Diterapkan ke dokumen' : 'Nota kredit' }}</td>
-                <td>{{ formatDate(a.createdAt) }}</td>
-                <td class="num">{{ formatIdr(a.amount) }}</td>
-                <td><span :class="a.status === 'ACTIVE' ? 'ok' : 'muted'">{{ a.status === 'ACTIVE' ? 'Aktif' : 'Dibatalkan' }}</span></td>
+              <tr v-for="c in inv.withholdingCertificates" :key="c.id">
+                <td class="strong num">{{ c.certificateNumber }}</td>
+                <td>{{ WITHHOLDING_TYPE_LABELS[c.taxType] ?? c.taxType }}</td>
+                <td class="num">{{ c.taxObjectCode }} — {{ c.taxNameSnapshot }}</td>
+                <td class="num">{{ formatIdr(c.grossAmount) }}</td>
+                <td class="num strong">{{ formatIdr(c.taxAmount) }} ({{ Number(c.taxRate) }}%)</td>
+                <td class="num">{{ c.ntpn ?? '—' }}</td>
+                <td>
+                  <span class="status-chip" :style="{ color: WITHHOLDING_STATUS_META[c.status].color, backgroundColor: WITHHOLDING_STATUS_META[c.status].bg }">
+                    {{ WITHHOLDING_STATUS_META[c.status].label }}
+                  </span>
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
 
+      <section v-if="payments.length || credits.length || inv.appliedTo.length" class="card mb-4">
+        <h2 class="section-title">Settlements</h2>
+        <div class="table-scroll">
+          <table class="lines">
+            <thead>
+              <tr><th>Document</th><th>Type</th><th>Date</th><th class="num">Amount</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="a in [...payments, ...credits, ...inv.appliedTo]" :key="a.id" class="clickable" tabindex="0" @click="openAllocation(a)" @keydown.enter="openAllocation(a)">
+                <td class="strong">{{ a.paymentNumber ?? (a.creditNoteId === inv.id ? a.invoiceNumber : a.creditNoteNumber) }}</td>
+                <td>{{ a.paymentId ? 'Payment' : a.creditNoteId === inv.id ? 'Applied to document' : 'Credit note' }}</td>
+                <td>{{ formatDate(a.createdAt) }}</td>
+                <td class="num">{{ formatIdr(a.amount) }}</td>
+                <td><span :class="a.status === 'ACTIVE' ? 'ok' : 'muted'">{{ a.status === 'ACTIVE' ? 'Active' : 'Cancelled' }}</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <EfakturPanel v-if="showEfaktur" :invoice="inv" :can-edit="auth.hasPermission('invoicing.post')" @updated="load" @open-list="openEfakturList" />
+
       <JournalEntriesPanel :entries="inv.journalEntries" />
+
+      <RecordChatter
+        :document-type="inv.documentType === 'CUSTOMER_INVOICE' || inv.documentType === 'CUSTOMER_CREDIT_NOTE' ? 'INVOICE' : 'VENDOR_BILL'"
+        :document-id="inv.id"
+        :document-number="inv.documentNumber ?? undefined"
+        class="mt-4 mb-4"
+      />
 
       <ConfirmDialog
         v-model="postOpen"
-        :title="`Posting ${title.toLowerCase()}?`"
-        :message="`Jurnal seimbang sebesar ${formatIdr(inv.totalAmount)} akan dibuat dan dokumen tidak dapat diubah lagi. Koreksi selanjutnya melalui nota kredit atau pembatalan dengan jurnal pembalik.`"
-        confirm-text="Ya, posting"
+        :title="`Post ${title.toLowerCase()}?`"
+        :message="`A balanced journal entry of ${formatIdr(inv.totalAmount)} will be created and the document can no longer be edited. Later corrections go through a credit note or a cancellation with a reversing entry.`"
+        confirm-text="Post"
         icon="mdi-check-decagram-outline"
         :loading="busy"
         @confirm="postDocument"
       />
       <ConfirmDialog
         v-model="cancelOpen"
-        title="Batalkan dokumen?"
-        :message="inv.status === 'POSTED' ? 'Jurnal pembalik akan diposting. Dokumen dengan pembayaran aktif harus dibatalkan pembayarannya terlebih dahulu.' : 'Draf akan dibatalkan tanpa dampak jurnal.'"
-        confirm-text="Batalkan dokumen"
-        cancel-text="Kembali"
+        title="Cancel document?"
+        :message="inv.status === 'POSTED' ? 'A reversing journal entry will be posted. Active payments on this document must be cancelled first.' : 'The draft will be cancelled without any journal impact.'"
+        confirm-text="Cancel document"
+        cancel-text="Back"
         color="error"
         icon="mdi-cancel"
         :loading="busy"
         @confirm="cancelDocument"
       >
-        <v-textarea v-model="cancelReason" label="Alasan pembatalan *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="cancelReason.trim().length < 3 ? 'Minimal 3 karakter' : ''" persistent-hint />
+        <v-textarea v-model="cancelReason" label="Cancellation reason *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="cancelReason.trim().length < 3 ? 'At least 3 characters' : ''" persistent-hint />
       </ConfirmDialog>
       <RegisterPaymentDialog v-model="payOpen" :document="inv" @registered="load" />
     </template>
@@ -321,14 +459,6 @@ function openAllocation(a: AllocationDto) {
 .fin-page {
   background-color: var(--erp-background);
   min-height: 100%;
-}
-
-.status-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  overflow-x: auto;
 }
 
 .card {
@@ -425,6 +555,14 @@ function openAllocation(a: AllocationDto) {
 
 .ok {
   color: var(--erp-status-success);
+  font-weight: 600;
+}
+
+.status-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
   font-weight: 600;
 }
 

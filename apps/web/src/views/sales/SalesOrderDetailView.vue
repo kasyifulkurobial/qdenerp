@@ -4,19 +4,21 @@ import { useRoute, useRouter } from 'vue-router';
 import { useSalesStore } from '@/stores/sales';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useAuthStore } from '@/stores/auth';
-import RecordStatusBar from '@/components/common/RecordStatusBar.vue';
 import SalesOrderLines, { type EditableOrderLine } from './SalesOrderLines.vue';
 import CancelOrderModal from './CancelOrderModal.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
-import PageHeader from '@/components/common/PageHeader.vue';
-import RecordSmartButtons from '@/components/common/RecordSmartButtons.vue';
+import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useOrderStockButtons } from '@/features/inventory/composables/useInventorySmartButtons';
 import { useOrderInvoiceButtons } from '@/features/invoicing/composables/useInvoicingSmartButtons';
 import { useRelatedButtons } from '@/composables/useRelatedButtons';
 import { garmentApi } from '@/features/garment/garment.service';
+import { salesApiService } from '@/features/sales/api/sales.service';
 import CreateOrderInvoiceDialog from '@/features/invoicing/components/CreateOrderInvoiceDialog.vue';
+import RecordChatter from '@/components/common/RecordChatter.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -26,6 +28,9 @@ const authStore = useAuthStore();
 
 const orderId = computed(() => route.params.id as string);
 const order = computed(() => salesStore.currentOrder);
+
+// Active Tab
+const activeTab = ref<'lines' | 'other' | 'notes'>('lines');
 
 // Delivery Smart Button (inert when Inventory is not installed)
 const stock = useOrderStockButtons(
@@ -43,14 +48,45 @@ const billing = useOrderInvoiceButtons(
 const invoiceDialogOpen = ref(false);
 // Garment production for this order (inert when Garment is not installed)
 const garment = useRelatedButtons('garment', 'garment.read', computed(() => order.value?.id), (id) => garmentApi.forSalesOrder(id), (d, id) => [
-  { id: `so-wo-${id}`, icon: 'mdi-factory', label: 'Perintah Produksi', count: d?.workOrderCount ?? null, to: { path: '/garment/work-orders', query: { salesOrderId: id } } },
-  ...(d?.model ? [{ id: `so-model-${id}`, icon: 'mdi-tshirt-crew-outline', label: 'Model Garmen', count: d.model.name, to: `/garment/models/${d.model.id}` }] : []),
+  { id: `so-wo-${id}`, icon: 'mdi-factory', label: 'Work Orders', count: d?.workOrderCount ?? null, to: { path: '/garment/work-orders', query: { salesOrderId: id } } },
+  ...(d?.model ? [{ id: `so-model-${id}`, icon: 'mdi-tshirt-crew-outline', label: 'Garment Model', count: d.model.name, to: `/garment/models/${d.model.id}` }] : []),
 ]);
-const smartButtons = computed(() => [...stock.buttons.value, ...billing.buttons.value, ...garment.value]);
+// Related documents; a button appears only when the document exists (no delivery before the order is confirmed)
+const smartButtons = computed<SmartButtonItem[]>(() => {
+  const o = order.value;
+  if (!o) return [];
+  const items: SmartButtonItem[] = [...stock.buttons.value, ...billing.buttons.value, ...garment.value];
+  if (o.opportunityId) {
+    items.push({ id: `so-opp-${o.opportunityId}`, icon: 'mdi-handshake-outline', label: 'Opportunity', module: 'crm', permission: 'crm.read', onClick: openOpportunity });
+  }
+  return items;
+});
 
 // Dialogs
 const isConfirmDialogOpen = ref(false);
 const isCancelModalOpen = ref(false);
+const isEmailDialogOpen = ref(false);
+const isWhatsAppDialogOpen = ref(false);
+const isSetToQuotationDialogOpen = ref(false);
+
+// Outbound Email state
+const emailRecipient = ref('');
+const emailRecipientName = ref('');
+const emailSubject = ref('');
+const emailBody = ref('');
+const emailAttachPdf = ref(true);
+const isSendingEmail = ref(false);
+const emailError = ref<string | null>(null);
+
+// WhatsApp state
+const waRecipientPhone = ref('');
+const waMessage = ref('');
+const waShareUrl = ref('');
+const isLoadingWhatsApp = ref(false);
+const isCopiedWhatsApp = ref(false);
+
+// Set to quotation state
+const isSettingToQuotation = ref(false);
 
 // Permissions
 const canUpdate = computed(() => authStore.hasPermission('sales.update'));
@@ -64,18 +100,7 @@ onMounted(async () => {
 async function loadOrder() {
   if (orderId.value) {
     const res = await salesStore.fetchOrderById(orderId.value);
-    if (res) {
-      // Ensure tab title matches document number
-      workspaceStore.openTab({
-        moduleId: 'sales',
-        viewId: 'order-detail',
-        recordId: res.id,
-        title: res.documentNumber,
-        icon: 'mdi-file-document-outline',
-        path: `/sales/orders/${res.id}`,
-        closable: true,
-      });
-    }
+    if (res) workspaceStore.updateTabTitle(`sales:order-detail:${res.id}`, res.documentNumber);
   }
 }
 
@@ -83,15 +108,20 @@ const readonlyLines = computed<EditableOrderLine[]>(() => {
   if (!order.value?.lines) return [];
   return order.value.lines.map((l) => ({
     id: l.id,
+    lineType: l.lineType || 'PRODUCT',
+    isOptional: Boolean(l.isOptional),
     productId: l.productId,
     productNameSnapshot: l.productNameSnapshot,
     productSkuSnapshot: l.productSkuSnapshot,
     description: l.description || '',
     quantity: Number(l.quantity),
-    uomId: l.uomId,
+    uomId: l.uomId || '',
     uomNameSnapshot: l.uomNameSnapshot,
     unitPrice: Number(l.unitPrice),
     discountPercent: Number(l.discountPercent),
+    taxCodeId: l.taxCodeId,
+    taxName: l.taxName,
+    taxAmount: l.taxAmount,
   }));
 });
 
@@ -106,7 +136,7 @@ function formatIdr(amount: string | number | undefined | null): string {
 
 function formatDate(dateStr: string | undefined | null): string {
   if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleDateString('id-ID', {
+  return new Date(dateStr).toLocaleDateString('en-GB', {
     year: 'numeric',
     month: 'long',
     day: 'numeric',
@@ -115,7 +145,7 @@ function formatDate(dateStr: string | undefined | null): string {
 
 function formatDateTime(dateStr: string | undefined | null): string {
   if (!dateStr) return '—';
-  return new Date(dateStr).toLocaleString('id-ID', {
+  return new Date(dateStr).toLocaleString('en-GB', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -124,46 +154,24 @@ function formatDateTime(dateStr: string | undefined | null): string {
   });
 }
 
+const openSales = useTabNavigation('sales');
+const openContacts = useTabNavigation('contacts');
+const openCrm = useTabNavigation('crm');
+
 function navigateToEdit() {
   if (!order.value) return;
-  workspaceStore.openTab({
-    moduleId: 'sales',
-    viewId: 'order-edit',
-    recordId: order.value.id,
-    title: `Ubah ${order.value.documentNumber}`,
-    icon: 'mdi-file-edit-outline',
-    path: `/sales/orders/${order.value.id}/edit`,
-    closable: true,
-  });
-  router.push(`/sales/orders/${order.value.id}/edit`);
+  openSales(`/sales/orders/${order.value.id}/edit`, `Edit ${order.value.documentNumber}`, 'mdi-file-edit-outline', 'order-edit', order.value.id);
 }
 
 function openCustomerContact() {
   if (!order.value?.customerId) return;
-  workspaceStore.openTab({
-    moduleId: 'contacts',
-    viewId: 'contact-detail',
-    recordId: order.value.customerId,
-    title: `Kontak: ${order.value.customerName}`,
-    icon: 'mdi-card-account-phone-outline',
-    path: `/contacts/${order.value.customerId}`,
-    closable: true,
-  });
-  router.push(`/contacts/${order.value.customerId}`);
+  openContacts(`/contacts/${order.value.customerId}`, order.value.customerName, 'mdi-card-account-phone-outline', 'contact-detail', order.value.customerId);
 }
 
 function openOpportunity() {
   if (!order.value?.opportunityId) return;
-  workspaceStore.openTab({
-    moduleId: 'crm',
-    viewId: 'opportunity-detail',
-    recordId: order.value.opportunityId,
-    title: `Peluang: ${order.value.opportunityTitle || 'Detail'}`,
-    icon: 'mdi-handshake-outline',
-    path: `/crm/opportunities/${order.value.opportunityId}`,
-    closable: true,
-  });
-  router.push(`/crm/opportunities/${order.value.opportunityId}`);
+  const title = order.value.opportunityTitle || order.value.opportunity?.title || 'Opportunity';
+  openCrm(`/crm/opportunities/${order.value.opportunityId}`, title, 'mdi-handshake-outline', 'opportunity-detail', order.value.opportunityId);
 }
 
 async function handleMarkAsSent() {
@@ -194,18 +202,187 @@ async function executeCancelOrder(reason: string) {
   await loadOrder();
 }
 
+function openSendEmailDialog() {
+  if (!order.value) return;
+  emailRecipient.value = order.value.customerEmailSnapshot || '';
+  emailRecipientName.value = order.value.customerName || '';
+  emailSubject.value = `${isQuotation.value ? 'Quotation' : 'Sales Order'} - ${order.value.documentNumber}`;
+  emailBody.value = `Kepada Yth. Bapak/Ibu ${order.value.customerName},\n\nTerlampir kami sampaikan dokumen ${isQuotation.value ? 'penawaran harga' : 'pesanan penjualan'} nomor ${order.value.documentNumber}.\n\nSilakan tinjau rincian dokumen terlampir. Jika ada pertanyaan, jangan ragu untuk menghubungi kami.\n\nTerima kasih atas kerja sama Anda.\n\nSalam hormat,\nTim Penjualan`;
+  emailAttachPdf.value = true;
+  emailError.value = null;
+  isEmailDialogOpen.value = true;
+}
+
+async function executeSendEmail() {
+  if (!order.value) return;
+  if (!emailRecipient.value.trim()) {
+    emailError.value = 'Recipient email address is required.';
+    return;
+  }
+  isSendingEmail.value = true;
+  emailError.value = null;
+  try {
+    await salesApiService.sendOrderEmail(order.value.id, {
+      recipientEmail: emailRecipient.value.trim(),
+      recipientName: emailRecipientName.value.trim() || undefined,
+      subject: emailSubject.value.trim(),
+      bodyText: emailBody.value,
+      attachPdf: emailAttachPdf.value,
+    });
+    isEmailDialogOpen.value = false;
+    await loadOrder();
+  } catch (err: any) {
+    emailError.value = err.message || 'Failed to send email.';
+  } finally {
+    isSendingEmail.value = false;
+  }
+}
+
+async function openWhatsAppDialog() {
+  if (!order.value) return;
+  isLoadingWhatsApp.value = true;
+  isCopiedWhatsApp.value = false;
+  isWhatsAppDialogOpen.value = true;
+  try {
+    const res = await salesApiService.getWhatsAppShare(order.value.id);
+    waRecipientPhone.value = res.recipientPhone || order.value.customerPhoneSnapshot || '';
+    waMessage.value = res.message;
+    waShareUrl.value = res.shareUrl;
+  } catch (err: any) {
+    console.error('Failed to get WhatsApp share data:', err);
+  } finally {
+    isLoadingWhatsApp.value = false;
+  }
+}
+
+function openWhatsAppShareUrl() {
+  if (waShareUrl.value) {
+    window.open(waShareUrl.value, '_blank');
+  }
+}
+
+function copyWhatsAppMessage() {
+  if (waMessage.value) {
+    navigator.clipboard.writeText(waMessage.value);
+    isCopiedWhatsApp.value = true;
+    setTimeout(() => {
+      isCopiedWhatsApp.value = false;
+    }, 2000);
+  }
+}
+
+async function executeLockOrder() {
+  if (!order.value) return;
+  try {
+    await salesApiService.lockOrder(order.value.id);
+    await loadOrder();
+  } catch (err: any) {
+    console.error('Failed to lock order:', err);
+  }
+}
+
+async function executeUnlockOrder() {
+  if (!order.value) return;
+  try {
+    await salesApiService.unlockOrder(order.value.id);
+    await loadOrder();
+  } catch (err: any) {
+    console.error('Failed to unlock order:', err);
+  }
+}
+
+function promptSetToQuotation() {
+  isSetToQuotationDialogOpen.value = true;
+}
+
+async function executeSetToQuotation() {
+  if (!order.value) return;
+  isSettingToQuotation.value = true;
+  try {
+    await salesApiService.setToQuotation(order.value.id);
+    isSetToQuotationDialogOpen.value = false;
+    await loadOrder();
+  } catch (err: any) {
+    console.error('Failed to set order to quotation:', err);
+    salesStore.error = err.message || 'Failed to revert order to quotation';
+  } finally {
+    isSettingToQuotation.value = false;
+  }
+}
+
 const isQuotation = computed(() => order.value?.status === 'DRAFT' || order.value?.status === 'SENT');
 const headerSubtitle = computed(() =>
-  order.value
-    ? `${isQuotation.value ? 'Penawaran' : 'Pesanan penjualan'} untuk ${order.value.customerName}, dibuat ${formatDate(order.value.createdAt)} oleh ${order.value.creatorName || 'Sistem'}`
-    : '',
+  order.value ? `${isQuotation.value ? 'Quotation' : 'Sales order'} for ${order.value.customerName}` : '',
 );
 
 const SO_STEPS = [
-  { key: 'DRAFT', label: 'Draf penawaran', icon: 'mdi-file-edit-outline' },
-  { key: 'SENT', label: 'Penawaran terkirim', icon: 'mdi-send-check-outline' },
-  { key: 'CONFIRMED', label: 'Pesanan dikonfirmasi', icon: 'mdi-check-decagram-outline' },
+  { key: 'DRAFT', label: 'Quotation' },
+  { key: 'SENT', label: 'Quotation sent' },
+  { key: 'CONFIRMED', label: 'Sales order' },
 ];
+const CANCELLED_TONE = { label: 'Cancelled', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
+
+/** The next step of the workflow is the filled button: send a draft, confirm a sent quotation, invoice an order. */
+const actions = computed<RecordAction[]>(() => {
+  const o = order.value;
+  if (!o) return [];
+  const list: RecordAction[] = [];
+
+  // Outbound Email (Phase 18.2)
+  if (o.status !== 'CANCELLED') {
+    list.push({
+      id: 'email',
+      label: 'Send by email',
+      icon: 'mdi-email-outline',
+      onClick: openSendEmailDialog,
+    });
+  }
+
+  // WhatsApp Share (Phase 18.2)
+  if (o.status !== 'CANCELLED') {
+    list.push({
+      id: 'whatsapp',
+      label: 'Share via WhatsApp',
+      icon: 'mdi-whatsapp',
+      onClick: openWhatsAppDialog,
+    });
+  }
+
+  if (canUpdate.value && o.status === 'DRAFT') {
+    list.push({ id: 'sent', label: 'Mark as sent', icon: 'mdi-send-outline', primary: true, loading: salesStore.isLoading, onClick: handleMarkAsSent });
+  }
+  if (canConfirm.value && isQuotation.value) {
+    list.push({ id: 'confirm', label: 'Confirm', icon: 'mdi-check-decagram-outline', primary: o.status === 'SENT', onClick: promptConfirmOrder });
+  }
+  if (billing.canInvoice.value) list.push({ id: 'invoice', label: 'Create invoice', icon: 'mdi-receipt-text-plus-outline', primary: true, onClick: () => (invoiceDialogOpen.value = true) });
+  if (stock.canGenerate.value) {
+    list.push({ id: 'delivery', label: 'Create delivery', icon: 'mdi-truck-delivery-outline', loading: stock.generating.value, onClick: stock.generate });
+  }
+
+  // Lock / Unlock (Phase 18.2) - Moved to More dropdown
+  if (canConfirm.value && o.status === 'CONFIRMED') {
+    if (o.isLocked) {
+      list.push({ id: 'unlock', label: 'Unlock', icon: 'mdi-lock-open-variant-outline', secondary: true, onClick: executeUnlockOrder });
+    } else {
+      list.push({ id: 'lock', label: 'Lock', icon: 'mdi-lock-outline', secondary: true, onClick: executeLockOrder });
+    }
+  }
+
+  // Set to Quotation (Phase 18.2) - Moved to More dropdown
+  if (canUpdate.value && (o.status === 'CONFIRMED' || o.status === 'CANCELLED')) {
+    list.push({ id: 'set-to-quotation', label: 'Set to quotation', icon: 'mdi-undo-variant', secondary: true, onClick: promptSetToQuotation });
+  }
+
+  // Edit (only when not locked)
+  if (canUpdate.value && isQuotation.value && !o.isLocked) {
+    list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: navigateToEdit });
+  }
+
+  if (canCancel.value && o.status !== 'CANCELLED' && !o.isLocked) {
+    list.push({ id: 'cancel', label: 'Cancel order', icon: 'mdi-cancel', danger: true, onClick: promptCancelOrder });
+  }
+  return list;
+});
 </script>
 
 <template>
@@ -214,143 +391,240 @@ const SO_STEPS = [
     <EmptyState
       v-else-if="!order && salesStore.error"
       icon="mdi-alert-circle-outline"
-      title="Dokumen tidak dapat dimuat"
+      title="The document could not be loaded"
       :description="salesStore.error"
     />
 
     <template v-else-if="order">
-      <PageHeader :title="order.documentNumber" :subtitle="headerSubtitle">
-        <template #actions>
-          <v-btn
-            v-if="canUpdate && isQuotation"
-            variant="outlined"
-            color="primary"
-            prepend-icon="mdi-pencil-outline"
-            class="text-none"
-            @click="navigateToEdit"
-          >
-            Ubah
-          </v-btn>
-          <v-btn
-            v-if="canUpdate && order.status === 'DRAFT'"
-            variant="outlined"
-            color="primary"
-            prepend-icon="mdi-send-outline"
-            class="text-none"
-            :loading="salesStore.isLoading"
-            @click="handleMarkAsSent"
-          >
-            Tandai terkirim
-          </v-btn>
-          <v-btn
-            v-if="canConfirm && isQuotation"
-            color="primary"
-            elevation="0"
-            prepend-icon="mdi-check-decagram-outline"
-            class="text-none"
-            :loading="salesStore.isLoading"
-            @click="promptConfirmOrder"
-          >
-            Konfirmasi pesanan
-          </v-btn>
-          <v-btn
-            v-if="billing.canInvoice.value"
-            color="primary"
-            elevation="0"
-            prepend-icon="mdi-receipt-text-plus-outline"
-            class="text-none"
-            @click="invoiceDialogOpen = true"
-          >
-            Buat faktur
-          </v-btn>
-          <v-btn
-            v-if="stock.canGenerate.value"
-            variant="outlined"
-            color="primary"
-            prepend-icon="mdi-truck-delivery-outline"
-            class="text-none"
-            :loading="stock.generating.value"
-            @click="stock.generate"
-          >
-            Buat pengiriman
-          </v-btn>
-          <v-btn
-            v-if="canCancel && order.status !== 'CANCELLED'"
-            variant="text"
-            color="error"
-            prepend-icon="mdi-cancel"
-            class="text-none"
-            @click="promptCancelOrder"
-          >
-            Batalkan
-          </v-btn>
-        </template>
-      </PageHeader>
+      <RecordHeader
+        :title="order.documentNumber"
+        :subtitle="headerSubtitle"
+        :status="order.status === 'CANCELLED' ? CANCELLED_TONE : null"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+        :steps="order.status === 'CANCELLED' ? [] : SO_STEPS"
+        :current-step="order.status"
+      />
 
-      <div class="status-row mb-4">
-        <RecordStatusBar :status="order.status" :steps="SO_STEPS" :cancel-reason="order.cancelReason" cancelled-title="Dokumen penjualan ini dibatalkan" />
-      </div>
-
+      <v-alert v-if="order.status === 'CANCELLED'" type="error" variant="tonal" density="compact" class="mb-4">
+        This document was cancelled{{ order.cancelReason ? `: ${order.cancelReason}` : '.' }}
+      </v-alert>
       <v-alert v-if="salesStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ salesStore.error }}</v-alert>
       <v-alert v-if="stock.error.value" type="warning" variant="tonal" density="compact" class="mb-4">{{ stock.error.value }}</v-alert>
 
-      <RecordSmartButtons :items="smartButtons" />
-
       <div class="wp-card">
-        <section class="wp-doc-section" aria-label="Informasi dokumen">
+        <!-- Top Facts Section -->
+        <section class="wp-doc-section" aria-label="Document information">
           <dl class="wp-facts">
             <div>
-              <dt>Pelanggan</dt>
+              <dt>Customer</dt>
               <dd>
                 <button v-if="order.customerId" type="button" class="link link-btn" @click="openCustomerContact">{{ order.customerName }}</button>
                 <template v-else>{{ order.customerName }}</template>
               </dd>
             </div>
             <div><dt>Email</dt><dd>{{ order.customerEmailSnapshot || '—' }}</dd></div>
-            <div><dt>Telepon</dt><dd>{{ order.customerPhoneSnapshot || '—' }}</dd></div>
-            <div class="span-2"><dt>Alamat penagihan dan pengiriman</dt><dd class="pre">{{ order.customerAddressSnapshot || '—' }}</dd></div>
+            <div><dt>Phone</dt><dd>{{ order.customerPhoneSnapshot || '—' }}</dd></div>
             <div v-if="order.opportunityId">
-              <dt>Peluang CRM</dt>
+              <dt>Opportunity</dt>
               <dd>
-                <button type="button" class="link link-btn" @click="openOpportunity">{{ order.opportunityTitle || order.opportunity?.title || 'Peluang CRM' }}</button>
+                <button type="button" class="link link-btn" @click="openOpportunity">{{ order.opportunityTitle || order.opportunity?.title || 'Opportunity' }}</button>
               </dd>
             </div>
-            <div><dt>Tanggal penawaran</dt><dd>{{ formatDate(order.quotationDate) }}</dd></div>
-            <div><dt>Berlaku sampai</dt><dd>{{ formatDate(order.expirationDate) }}</dd></div>
-            <div><dt>Mata uang</dt><dd>{{ order.currencyCode }}</dd></div>
-            <div v-if="order.confirmedAt"><dt>Dikonfirmasi</dt><dd>{{ formatDateTime(order.confirmedAt) }}</dd></div>
-            <div v-if="order.cancelledAt"><dt>Dibatalkan</dt><dd>{{ formatDateTime(order.cancelledAt) }}</dd></div>
+            <div><dt>Quotation date</dt><dd>{{ formatDate(order.quotationDate) }}</dd></div>
+            <div><dt>Expiration</dt><dd>{{ formatDate(order.expirationDate) }}</dd></div>
+            <div v-if="order.priceListName || order.priceList?.name">
+              <dt>Pricelist</dt>
+              <dd>{{ order.priceList?.name || order.priceListName }}</dd>
+            </div>
+            <div><dt>Currency</dt><dd>{{ order.currencyCode }}</dd></div>
+            <div v-if="order.confirmedAt"><dt>Confirmed</dt><dd>{{ formatDateTime(order.confirmedAt) }}</dd></div>
+            <div v-if="order.cancelledAt"><dt>Cancelled</dt><dd>{{ formatDateTime(order.cancelledAt) }}</dd></div>
+            <div>
+              <dt>Invoice status</dt>
+              <dd>
+                <v-chip v-if="order.invoiceStatus === 'TO_INVOICE'" size="small" color="warning" variant="flat" prepend-icon="mdi-receipt-text-outline">
+                  To Invoice
+                </v-chip>
+                <v-chip v-else-if="order.invoiceStatus === 'INVOICED'" size="small" color="success" variant="flat" prepend-icon="mdi-check-circle-outline">
+                  Invoiced
+                </v-chip>
+                <v-chip v-else-if="order.invoiceStatus === 'UPSELLING'" size="small" color="info" variant="flat">
+                  Upselling
+                </v-chip>
+                <span v-else class="text-caption text-muted">Nothing to invoice</span>
+              </dd>
+            </div>
+            <div v-if="order.isLocked">
+              <dt>Order lock</dt>
+              <dd>
+                <v-chip size="small" color="grey-darken-1" variant="flat" prepend-icon="mdi-lock">
+                  Locked {{ order.lockedBy ? `by ${order.lockedBy.fullName}` : '' }}
+                </v-chip>
+              </dd>
+            </div>
+            <div v-if="order.template || (order as any).templateId">
+              <dt>Quotation template</dt>
+              <dd>{{ order.template?.name || 'Applied template' }}</dd>
+            </div>
           </dl>
         </section>
 
-        <section class="wp-doc-section" aria-labelledby="so-lines">
-          <h2 id="so-lines" class="wp-doc-section-title">Barang dan layanan</h2>
-          <SalesOrderLines :model-value="readonlyLines" readonly />
-          <dl class="doc-totals">
-            <div><dt>Subtotal</dt><dd>{{ formatIdr(order.subtotal) }}</dd></div>
-            <div><dt>Diskon</dt><dd>− {{ formatIdr(order.discountTotal) }}</dd></div>
-            <div class="grand"><dt>Total</dt><dd>{{ formatIdr(order.totalAmount) }}</dd></div>
-          </dl>
-        </section>
+        <!-- Tab Navigation -->
+        <div class="px-4 pt-2">
+          <v-tabs v-model="activeTab" density="compact" color="primary">
+            <v-tab value="lines" prepend-icon="mdi-format-list-bulleted">
+              Order Lines ({{ readonlyLines.length }})
+            </v-tab>
+            <v-tab value="other" prepend-icon="mdi-information-outline">
+              Other Info
+            </v-tab>
+            <v-tab value="notes" prepend-icon="mdi-text-box-outline">
+              Notes & Terms
+            </v-tab>
+          </v-tabs>
+        </div>
 
-        <section class="wp-doc-section" aria-labelledby="so-notes">
-          <h2 id="so-notes" class="wp-doc-section-title">Catatan dan syarat</h2>
-          <div class="notes-grid">
-            <div class="info-group">
-              <span class="info-label">Catatan</span>
-              <p class="info-value pre mb-0">{{ order.notes || '—' }}</p>
-            </div>
-            <div class="info-group">
-              <span class="info-label">Syarat dan ketentuan</span>
-              <p class="info-value pre mb-0">{{ order.termsAndConditions || '—' }}</p>
-            </div>
-          </div>
-        </section>
+        <v-divider />
 
-        <section class="wp-doc-section">
-          <p class="wp-hint">Versi {{ order.version }}. Terakhir diperbarui {{ formatDateTime(order.updatedAt) }}.</p>
-        </section>
+        <v-window v-model="activeTab">
+          <!-- Tab 1: Order Lines -->
+          <v-window-item value="lines">
+            <section class="wp-doc-section" aria-labelledby="so-lines">
+              <SalesOrderLines :model-value="readonlyLines" readonly />
+              <dl class="doc-totals">
+                <div><dt>Subtotal</dt><dd>{{ formatIdr(order.subtotal) }}</dd></div>
+                <div v-if="Number(order.discountTotal)"><dt>Discount</dt><dd>− {{ formatIdr(order.discountTotal) }}</dd></div>
+                <template v-if="Number(order.taxTotal)">
+                  <div><dt>Untaxed amount</dt><dd>{{ formatIdr(order.untaxedTotal) }}</dd></div>
+                  <div><dt>VAT</dt><dd>{{ formatIdr(order.taxTotal) }}</dd></div>
+                </template>
+                <div class="grand"><dt>Total</dt><dd>{{ formatIdr(order.totalAmount) }}</dd></div>
+              </dl>
+            </section>
+          </v-window-item>
+
+          <!-- Tab 2: Other Info -->
+          <v-window-item value="other">
+            <div class="pa-4">
+              <!-- Sales Information -->
+              <section class="wp-doc-section mb-6">
+                <h2 class="wp-doc-section-title">Sales Information</h2>
+                <dl class="wp-facts">
+                  <div>
+                    <dt>Salesperson</dt>
+                    <dd>{{ order.salesperson?.fullName || order.salespersonName || order.creatorName || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Sales Team</dt>
+                    <dd>{{ order.team?.name || order.teamName || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Customer Reference</dt>
+                    <dd>{{ order.customerReference || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Tags</dt>
+                    <dd>
+                      <div v-if="order.tags && order.tags.length > 0" class="d-flex flex-wrap gap-1">
+                        <v-chip
+                          v-for="t in order.tags"
+                          :key="t.id"
+                          size="small"
+                          :style="t.colorHex ? { backgroundColor: t.colorHex + '22', color: t.colorHex, borderColor: t.colorHex } : undefined"
+                        >
+                          {{ t.name }}
+                        </v-chip>
+                      </div>
+                      <span v-else>—</span>
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+
+              <!-- Invoicing & Delivery -->
+              <section class="wp-doc-section mb-6">
+                <h2 class="wp-doc-section-title">Invoicing & Delivery</h2>
+                <dl class="wp-facts">
+                  <div>
+                    <dt>Payment Terms</dt>
+                    <dd>{{ order.paymentTerm?.name || order.paymentTermName || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Pricelist</dt>
+                    <dd>{{ order.priceList?.name || order.priceListName || 'Standard catalog' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Warehouse</dt>
+                    <dd>{{ order.warehouse?.name || order.warehouseName || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Expected Delivery Date</dt>
+                    <dd>{{ formatDate(order.deliveryDate) }}</dd>
+                  </div>
+                  <div class="span-2">
+                    <dt>Invoice Address</dt>
+                    <dd class="pre">{{ order.invoiceAddressSnapshot || order.customerAddressSnapshot || '—' }}</dd>
+                  </div>
+                  <div class="span-2">
+                    <dt>Delivery Address</dt>
+                    <dd class="pre">{{ order.deliveryAddressSnapshot || order.customerAddressSnapshot || '—' }}</dd>
+                  </div>
+                </dl>
+              </section>
+
+              <!-- Tracking & UTM -->
+              <section class="wp-doc-section">
+                <h2 class="wp-doc-section-title">Tracking & UTM</h2>
+                <dl class="wp-facts">
+                  <div>
+                    <dt>Source Document</dt>
+                    <dd>{{ order.sourceDocument || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Campaign</dt>
+                    <dd>{{ order.utmCampaign?.name || order.utmCampaignName || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Medium</dt>
+                    <dd>{{ order.utmMedium?.name || order.utmMediumName || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>Source</dt>
+                    <dd>{{ order.utmSource?.name || order.utmSourceName || '—' }}</dd>
+                  </div>
+                </dl>
+              </section>
+            </div>
+          </v-window-item>
+
+          <!-- Tab 3: Notes & Terms -->
+          <v-window-item value="notes">
+            <section class="wp-doc-section" aria-labelledby="so-notes">
+              <h2 id="so-notes" class="wp-doc-section-title">Notes and terms</h2>
+              <div class="notes-grid">
+                <div class="info-group">
+                  <span class="info-label">Notes</span>
+                  <p class="info-value pre mb-0">{{ order.notes || '—' }}</p>
+                </div>
+                <div class="info-group">
+                  <span class="info-label">Terms and conditions</span>
+                  <p class="info-value pre mb-0">{{ order.termsAndConditions || '—' }}</p>
+                </div>
+              </div>
+            </section>
+          </v-window-item>
+        </v-window>
+
       </div>
+
+      <!-- Universal Collaboration: Activities & Chatter -->
+      <RecordChatter
+        document-type="SALES_ORDER"
+        :document-id="order.id"
+        :document-number="order.documentNumber"
+        class="mt-4"
+      />
 
       <CreateOrderInvoiceDialog
         v-model="invoiceDialogOpen"
@@ -362,9 +636,9 @@ const SO_STEPS = [
 
       <ConfirmDialog
         v-model="isConfirmDialogOpen"
-        title="Konfirmasi pesanan penjualan?"
-        :message="`Dokumen ${order.documentNumber} menjadi pesanan penjualan. Kuantitas dan harga terkunci setelah dikonfirmasi.`"
-        confirm-text="Konfirmasi pesanan"
+        title="Confirm this quotation?"
+        :message="`${order.documentNumber} becomes a sales order. Quantities and prices are locked once it is confirmed.`"
+        confirm-text="Confirm"
         icon="mdi-check-decagram-outline"
         :loading="salesStore.isLoading"
         @confirm="executeConfirmOrder"
@@ -376,15 +650,182 @@ const SO_STEPS = [
         :loading="salesStore.isLoading"
         @confirm="executeCancelOrder"
       />
+
+      <!-- Send by Email Dialog -->
+      <v-dialog v-model="isEmailDialogOpen" max-width="640">
+        <v-card class="pa-4">
+          <v-card-title class="d-flex align-center gap-2">
+            <v-icon icon="mdi-email-outline" color="primary" />
+            <span>Send {{ isQuotation ? 'Quotation' : 'Sales Order' }} by Email</span>
+          </v-card-title>
+          <v-card-subtitle class="text-wrap">
+            Send an official email to the customer with the document details and optional attached PDF.
+          </v-card-subtitle>
+
+          <v-alert v-if="emailError" type="error" variant="tonal" density="compact" class="my-3">
+            {{ emailError }}
+          </v-alert>
+
+          <v-card-text class="pt-2">
+            <div class="mb-3">
+              <label class="wp-label required">Recipient Email</label>
+              <v-text-field
+                v-model="emailRecipient"
+                placeholder="customer@example.com"
+                variant="outlined"
+                density="compact"
+                hide-details="auto"
+              />
+            </div>
+            <div class="mb-3">
+              <label class="wp-label">Recipient Name</label>
+              <v-text-field
+                v-model="emailRecipientName"
+                placeholder="Customer Name"
+                variant="outlined"
+                density="compact"
+                hide-details="auto"
+              />
+            </div>
+            <div class="mb-3">
+              <label class="wp-label required">Subject</label>
+              <v-text-field
+                v-model="emailSubject"
+                placeholder="Email Subject"
+                variant="outlined"
+                density="compact"
+                hide-details="auto"
+              />
+            </div>
+            <div class="mb-3">
+              <label class="wp-label">Message Body</label>
+              <v-textarea
+                v-model="emailBody"
+                rows="6"
+                variant="outlined"
+                density="compact"
+                hide-details="auto"
+              />
+            </div>
+            <div class="d-flex align-center">
+              <v-checkbox
+                v-model="emailAttachPdf"
+                label="Attach PDF Document"
+                color="primary"
+                hide-details
+                density="compact"
+              />
+            </div>
+          </v-card-text>
+
+          <v-card-actions class="d-flex justify-end gap-2 pt-2">
+            <v-btn
+              variant="text"
+              class="text-none"
+              :disabled="isSendingEmail"
+              @click="isEmailDialogOpen = false"
+            >
+              Cancel
+            </v-btn>
+            <v-btn
+              color="primary"
+              elevation="0"
+              class="text-none"
+              prepend-icon="mdi-send"
+              :loading="isSendingEmail"
+              @click="executeSendEmail"
+            >
+              Send Email
+            </v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <!-- WhatsApp Share Dialog -->
+      <v-dialog v-model="isWhatsAppDialogOpen" max-width="580">
+        <v-card class="pa-4">
+          <v-card-title class="d-flex align-center gap-2">
+            <v-icon icon="mdi-whatsapp" color="success" />
+            <span>Share via WhatsApp</span>
+          </v-card-title>
+          <v-card-subtitle class="text-wrap">
+            Generate a polite Indonesian message summary with direct wa.me link for mobile or web chat.
+          </v-card-subtitle>
+
+          <v-card-text class="pt-3">
+            <div class="mb-3">
+              <label class="wp-label">Customer Phone</label>
+              <v-text-field
+                v-model="waRecipientPhone"
+                placeholder="e.g. 08123456789"
+                variant="outlined"
+                density="compact"
+                hide-details="auto"
+                prepend-inner-icon="mdi-phone"
+              />
+            </div>
+
+            <div class="mb-3">
+              <label class="wp-label">Message Preview</label>
+              <v-textarea
+                v-model="waMessage"
+                rows="7"
+                variant="outlined"
+                density="compact"
+                hide-details="auto"
+                readonly
+              />
+            </div>
+          </v-card-text>
+
+          <v-card-actions class="d-flex justify-between gap-2 pt-2">
+            <v-btn
+              variant="tonal"
+              color="grey-darken-1"
+              class="text-none"
+              :prepend-icon="isCopiedWhatsApp ? 'mdi-check' : 'mdi-content-copy'"
+              @click="copyWhatsAppMessage"
+            >
+              {{ isCopiedWhatsApp ? 'Copied!' : 'Copy Text' }}
+            </v-btn>
+            <div class="d-flex gap-2">
+              <v-btn
+                variant="text"
+                class="text-none"
+                @click="isWhatsAppDialogOpen = false"
+              >
+                Close
+              </v-btn>
+              <v-btn
+                color="success"
+                elevation="0"
+                class="text-none"
+                prepend-icon="mdi-whatsapp"
+                @click="openWhatsAppShareUrl"
+              >
+                Open WhatsApp
+              </v-btn>
+            </div>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <!-- Set to Quotation Confirm Dialog -->
+      <ConfirmDialog
+        v-model="isSetToQuotationDialogOpen"
+        title="Revert to Quotation?"
+        :message="`Are you sure you want to revert order ${order.documentNumber} back to a Draft quotation? Any draft or pending delivery operations will be cancelled, and the order will become editable again.`"
+        confirm-text="Revert to Quotation"
+        confirm-color="warning"
+        icon="mdi-undo-variant"
+        :loading="isSettingToQuotation"
+        @confirm="executeSetToQuotation"
+      />
     </template>
   </div>
 </template>
 
 <style scoped>
-.status-row {
-  overflow-x: auto;
-}
-
 .span-2 {
   grid-column: span 2;
 }
@@ -446,5 +887,26 @@ const SO_STEPS = [
   padding-top: 8px;
   font-size: 14px;
   font-weight: 700;
+}
+
+.wp-label {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--v-theme-on-surface);
+  margin-bottom: 6px;
+}
+
+.wp-label.required::after {
+  content: ' *';
+  color: rgb(var(--v-theme-error));
+}
+
+.gap-2 {
+  gap: 8px;
+}
+
+.justify-between {
+  justify-content: space-between;
 }
 </style>

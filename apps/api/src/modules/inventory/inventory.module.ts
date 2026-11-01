@@ -1,5 +1,13 @@
 import { Module } from '@nestjs/common';
 import { InventoryController } from './inventory.controller';
+import { LotsController } from './lots.controller';
+import { LotsService } from './lots.service';
+import { ReorderingRulesController } from './reordering-rules.controller';
+import { ReorderingRulesService } from './reordering-rules.service';
+import { ScrapController } from './scrap.controller';
+import { ScrapService } from './scrap.service';
+import { OperationTypesController } from './operation-types.controller';
+import { OperationTypesService } from './operation-types.service';
 import { InventoryActiveGuard } from './inventory-access';
 import { WarehousesService } from './warehouses.service';
 import { StockOperationsService } from './stock-operations.service';
@@ -7,20 +15,29 @@ import { StockOperationsRepository } from './stock-operations.repository';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import { InventoryReportsService } from './inventory-reports.service';
 import { InventoryIntegrationListener } from './inventory-integration.listener';
+import { InventoryValuationService } from './inventory-valuation.service';
+import { InvoicingModule } from '../invoicing/invoicing.module';
+import { PurchaseModule } from '../purchase/purchase.module';
 
 // PrismaModule, AuditModule and DomainEventsModule are global
 @Module({
-  controllers: [InventoryController],
+  imports: [InvoicingModule, PurchaseModule],
+  controllers: [InventoryController, LotsController, ReorderingRulesController, ScrapController, OperationTypesController],
   providers: [
     InventoryActiveGuard,
+    LotsService,
+    ReorderingRulesService,
+    ScrapService,
+    OperationTypesService,
     WarehousesService,
     StockOperationsService,
     StockOperationsRepository,
     StockLedgerRepository,
     InventoryReportsService,
+    InventoryValuationService,
     InventoryIntegrationListener,
   ],
   // Other modules post stock only through these services (POS: postImmediate, availability)
-  exports: [StockOperationsService, StockLedgerRepository],
+  exports: [StockOperationsService, StockLedgerRepository, LotsService, ReorderingRulesService, ScrapService, OperationTypesService],
 })
 export class InventoryModule {}

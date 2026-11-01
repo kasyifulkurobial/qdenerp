@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import type { CostingMethod, ValuationMode } from '@nusa-erp/core-manifest';
 import { useProductsStore } from '@/stores/products';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
-import { useTabNavigation } from '@/composables/useTabNavigation';
+import { useTabBack, useTabNavigation } from '@/composables/useTabNavigation';
 import PageHeader from '@/components/common/PageHeader.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
@@ -20,6 +21,19 @@ const isEdit = computed(() => Boolean(categoryId.value));
 const name = ref('');
 const code = ref('');
 const parentId = ref<string | null>(null);
+const costingMethod = ref<CostingMethod>('AVCO');
+const valuationMode = ref<ValuationMode>('AUTOMATED');
+
+const costingMethodOptions = [
+  { value: 'AVCO', title: 'Average Cost (AVCO) — Weighted average recalculated on goods receipt' },
+  { value: 'FIFO', title: 'First-In, First-Out (FIFO) — Consumes earliest cost layers first' },
+  { value: 'STANDARD', title: 'Standard Price — Fixed cost based on product cost price' },
+];
+
+const valuationModeOptions = [
+  { value: 'AUTOMATED', title: 'Automated (Perpetual) — Posts STK journal entries automatically' },
+  { value: 'MANUAL', title: 'Manual (Periodic) — Tracks cost layers without automatic GL entries' },
+];
 const loadedName = ref('');
 const loading = ref(false);
 const notFound = ref(false);
@@ -46,8 +60,10 @@ onMounted(async () => {
       name.value = cat.name;
       code.value = cat.code || '';
       parentId.value = cat.parentId || null;
+      costingMethod.value = cat.costingMethod || 'AVCO';
+      valuationMode.value = cat.valuationMode || 'AUTOMATED';
       loadedName.value = cat.name;
-      workspace.updateTabTitle(`products:category-edit:${cat.id}`, `Ubah ${cat.name}`);
+      workspace.updateTabTitle(`products:category-edit:${cat.id}`, `Edit ${cat.name}`);
     } else {
       notFound.value = true;
     }
@@ -56,16 +72,22 @@ onMounted(async () => {
   setTimeout(() => (isDirty.value = false));
 });
 
-watch([name, code, parentId], () => (isDirty.value = true));
+watch([name, code, parentId, costingMethod, valuationMode], () => (isDirty.value = true));
 
 function back() {
-  open('/products/categories', 'Kategori Produk', 'mdi-shape-outline', 'categories');
+  open('/products/categories', 'Product Categories', 'mdi-shape-outline', 'categories');
+}
+
+// Discard returns where the form was opened from; otherwise to the category list
+const tabBack = useTabBack();
+function leave() {
+  tabBack(back);
 }
 
 async function save() {
   errors.value = {};
   error.value = null;
-  if (!name.value.trim()) errors.value.name = 'Nama kategori wajib diisi';
+  if (!name.value.trim()) errors.value.name = 'Enter the category name';
   if (Object.keys(errors.value).length) return;
 
   const saved = isEdit.value
@@ -73,15 +95,19 @@ async function save() {
         name: name.value.trim(),
         code: code.value.trim() || undefined,
         parentId: parentId.value || null,
+        costingMethod: costingMethod.value,
+        valuationMode: valuationMode.value,
       })
     : await productsStore.createCategory({
         name: name.value.trim(),
         code: code.value.trim() || undefined,
         parentId: parentId.value || undefined,
+        costingMethod: costingMethod.value,
+        valuationMode: valuationMode.value,
       });
 
   if (!saved) {
-    error.value = productsStore.error || 'Gagal menyimpan kategori';
+    error.value = productsStore.error || 'Could not save the category';
     return;
   }
   isDirty.value = false;
@@ -90,22 +116,22 @@ async function save() {
 
 function discard() {
   if (isDirty.value) discardOpen.value = true;
-  else back();
+  else leave();
 }
 
 function confirmDiscard() {
   if (leaveGuard.leave()) return;
   isDirty.value = false;
   discardOpen.value = false;
-  back();
+  leave();
 }
 </script>
 
 <template>
   <div class="wp-page category-form">
-    <PageHeader :title="isEdit ? `Ubah kategori ${loadedName}`.trim() : 'Kategori baru'" subtitle="Kategori dapat memiliki induk untuk membentuk struktur bertingkat.">
+    <PageHeader :title="isEdit ? `Edit category ${loadedName}`.trim() : 'New category'" subtitle="A category can have a parent to build a nested structure.">
       <template #actions>
-        <v-btn variant="outlined" class="text-none" :disabled="productsStore.isSaving" @click="discard">Batal</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="productsStore.isSaving" @click="discard">Discard</v-btn>
         <v-btn
           color="primary"
           variant="flat"
@@ -115,39 +141,59 @@ function confirmDiscard() {
           :disabled="loading || notFound"
           @click="save"
         >
-          Simpan
+          Save
         </v-btn>
       </template>
     </PageHeader>
 
-    <v-alert v-if="notFound" type="error" variant="tonal" density="compact" class="mb-4">Kategori ini tidak ditemukan atau sudah dihapus.</v-alert>
+    <v-alert v-if="notFound" type="error" variant="tonal" density="compact" class="mb-4">This category was not found or was deleted.</v-alert>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
 
     <LoadingState v-if="loading" :rows="3" :columns="2" />
     <form v-else-if="!notFound" class="wp-card" @submit.prevent="save">
       <div class="wp-form-grid">
-        <v-text-field v-model="name" label="Nama kategori *" :error-messages="errors.name" maxlength="120" />
-        <v-text-field v-model="code" label="Kode" hint="Opsional, misalnya FURN atau ELEC" persistent-hint />
+        <v-text-field v-model="name" label="Category name *" :error-messages="errors.name" maxlength="120" />
+        <v-text-field v-model="code" label="Code" hint="Optional, for example FURN or ELEC" persistent-hint />
       </div>
       <v-select
         v-model="parentId"
         :items="parentOptions"
         item-title="title"
         item-value="id"
-        label="Kategori induk"
-        hint="Kosongkan untuk menjadikan kategori utama"
+        label="Parent category"
+        hint="Leave empty for a top-level category"
         persistent-hint
         clearable
         class="mt-2"
       />
+      <div class="wp-form-grid mt-4">
+        <v-select
+          v-model="costingMethod"
+          :items="costingMethodOptions"
+          item-title="title"
+          item-value="value"
+          label="Costing method"
+          hint="Determines how unit cost and COGS are calculated when stock moves"
+          persistent-hint
+        />
+        <v-select
+          v-model="valuationMode"
+          :items="valuationModeOptions"
+          item-title="title"
+          item-value="value"
+          label="Inventory valuation"
+          hint="Automated mode posts perpetual inventory & COGS entries to journal STK"
+          persistent-hint
+        />
+      </div>
     </form>
 
     <ConfirmDialog
       v-model="discardOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada kategori ini belum disimpan."
-      confirm-text="Buang perubahan"
-      cancel-text="Lanjutkan mengubah"
+      title="Discard changes?"
+      message="Changes to this category are not saved and will be lost."
+      confirm-text="Discard changes"
+      cancel-text="Keep editing"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"
@@ -161,6 +207,6 @@ function confirmDiscard() {
 }
 
 .category-form > * {
-  max-width: 880px;
+  width: 100%;
 }
 </style>

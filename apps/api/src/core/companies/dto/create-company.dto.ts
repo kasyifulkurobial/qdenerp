@@ -8,27 +8,27 @@ import {
 } from 'class-validator';
 
 export class CreateCompanyDto {
-  @IsString({ message: 'Kode perusahaan harus berupa teks' })
-  @IsNotEmpty({ message: 'Kode perusahaan wajib diisi' })
-  @MinLength(2, { message: 'Kode perusahaan minimal 2 karakter' })
-  @MaxLength(10, { message: 'Kode perusahaan maksimal 10 karakter' })
+  @IsString({ message: 'Company code must be text' })
+  @IsNotEmpty({ message: 'Company code is required' })
+  @MinLength(2, { message: 'Company code must be at least 2 characters' })
+  @MaxLength(10, { message: 'Company code can be at most 10 characters' })
   @Matches(/^[A-Z0-9_-]+$/, {
-    message: 'Kode perusahaan hanya boleh berisi huruf besar, angka, strip, dan underscore',
+    message: 'Company code may contain only uppercase letters, digits, hyphens and underscores',
   })
   code!: string;
 
-  @IsString({ message: 'Nama perusahaan harus berupa teks' })
-  @IsNotEmpty({ message: 'Nama perusahaan wajib diisi' })
-  @MinLength(2, { message: 'Nama perusahaan minimal 2 karakter' })
+  @IsString({ message: 'Company name must be text' })
+  @IsNotEmpty({ message: 'Company name is required' })
+  @MinLength(2, { message: 'Company name must be at least 2 characters' })
   name!: string;
 
   @IsOptional()
-  @IsString({ message: 'Mata uang harus berupa teks' })
-  @MaxLength(3, { message: 'Kode mata uang maksimal 3 karakter' })
+  @IsString({ message: 'Currency must be text' })
+  @MaxLength(3, { message: 'Currency code can be at most 3 characters' })
   currency?: string;
 
   @IsOptional()
-  @IsString({ message: 'Kode negara harus berupa teks' })
-  @MaxLength(2, { message: 'Kode negara maksimal 2 karakter' })
+  @IsString({ message: 'Country code must be text' })
+  @MaxLength(2, { message: 'Country code can be at most 2 characters' })
   country?: string;
 }

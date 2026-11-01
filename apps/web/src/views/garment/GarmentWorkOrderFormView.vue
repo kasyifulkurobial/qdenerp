@@ -3,12 +3,14 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { CompanyUserDto, GarmentModelDetailDto, GarmentModelListItemDto } from '@nusa-erp/core-manifest';
 import PageHeader from '@/components/common/PageHeader.vue';
-import { useTabNavigation } from '@/composables/useTabNavigation';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
+import { useTabBack, useTabNavigation } from '@/composables/useTabNavigation';
 import { garmentApi } from '@/features/garment/garment.service';
 
 const route = useRoute();
 const router = useRouter();
 const open = useTabNavigation('garment');
+const tabBack = useTabBack();
 const models = ref<GarmentModelListItemDto[]>([]);
 const users = ref<CompanyUserDto[]>([]);
 const model = ref<GarmentModelDetailDto | null>(null);
@@ -45,7 +47,7 @@ async function save() {
   error.value = null;
   const lines = Object.entries(planned.value).filter(([, n]) => n > 0).map(([productId, n]) => ({ productId, plannedQuantity: Math.floor(n) }));
   if (!modelId.value || lines.length === 0) {
-    error.value = 'Pilih model dan isi kuantitas rencana minimal satu varian';
+    error.value = 'Select a model and enter a planned quantity for at least one variant';
     return;
   }
   saving.value = true;
@@ -53,7 +55,7 @@ async function save() {
     const w = await garmentApi.createWorkOrder({ modelId: modelId.value, salesOrderId: salesOrderId.value, responsibleId: responsibleId.value, dueDate: dueDate.value || null, notes: notes.value.trim() || null, lines });
     open(`/garment/work-orders/${w.id}`, w.number, 'mdi-factory', 'work-order', w.id);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membuat perintah produksi';
+    error.value = err instanceof Error ? err.message : 'The work order could not be created';
   } finally {
     saving.value = false;
   }
@@ -62,31 +64,31 @@ async function save() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Perintah Produksi Baru" subtitle="Rencana jumlah per varian, opsional ditautkan ke pesanan penjualan yang dibuat dari matriks model ini.">
+    <PageHeader title="New work order" subtitle="Planned quantity per variant, optionally linked to a sales order created from this model's matrix.">
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="router.push('/garment/work-orders')">Batal</v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" @click="save">Simpan ({{ total }} pcs)</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="saving" @click="tabBack(() => router.push('/garment/work-orders'))">Discard</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" @click="save">Save ({{ total }} pcs)</v-btn>
       </template>
     </PageHeader>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
     <section class="wp-card mb-4">
       <div class="wp-form-grid">
         <v-select v-model="modelId" :items="models.map((m) => ({ value: m.id, title: `${m.code}, ${m.name}` }))" label="Model *" density="comfortable" variant="outlined" />
-        <v-select v-model="salesOrderId" :items="(model?.salesOrders ?? []).map((o) => ({ value: o.id, title: o.documentNumber ?? o.id }))" label="Pesanan penjualan" clearable no-data-text="Belum ada pesanan dari matriks model ini" :disabled="!model" density="comfortable" variant="outlined" />
-        <v-select v-model="responsibleId" :items="users.map((u) => ({ value: u.id, title: u.fullName }))" label="Penanggung jawab" clearable density="comfortable" variant="outlined" />
-        <v-text-field v-model="dueDate" type="date" label="Tenggat" density="comfortable" variant="outlined" />
+        <v-select v-model="salesOrderId" :items="(model?.salesOrders ?? []).map((o) => ({ value: o.id, title: o.documentNumber ?? o.id }))" label="Sales order" clearable no-data-text="No orders from this model's matrix yet" :disabled="!model" density="comfortable" variant="outlined" />
+        <v-select v-model="responsibleId" :items="users.map((u) => ({ value: u.id, title: u.fullName }))" label="Responsible" clearable density="comfortable" variant="outlined" />
+        <AppDatePicker v-model="dueDate" label="Due date" />
       </div>
-      <v-textarea v-model="notes" label="Catatan" rows="2" auto-grow density="comfortable" variant="outlined" maxlength="2000" />
+      <v-textarea v-model="notes" label="Notes" rows="2" auto-grow density="comfortable" variant="outlined" maxlength="2000" />
     </section>
-    <section v-if="model" class="wp-card" aria-label="Rencana per varian">
-      <h2 class="wp-section-title">Rencana per varian</h2>
+    <section v-if="model" class="wp-card" aria-label="Plan per variant">
+      <h2 class="wp-section-title">Plan per variant</h2>
       <table class="wp-table">
-        <thead><tr><th>Varian</th><th>SKU</th><th class="wp-num" style="width: 160px">Rencana (pcs)</th></tr></thead>
+        <thead><tr><th>Variant</th><th>SKU</th><th class="wp-num" style="width: 160px">Planned (pcs)</th></tr></thead>
         <tbody>
           <tr v-for="v in variants" :key="v.productId">
             <td class="wp-strong">{{ v.label }}</td>
             <td class="wp-muted">{{ v.sku }}</td>
-            <td class="wp-num"><input v-model.number="planned[v.productId]" class="qty" type="number" min="0" step="1" :aria-label="`Rencana ${v.label}`" /></td>
+            <td class="wp-num"><input v-model.number="planned[v.productId]" class="qty" type="number" min="0" step="1" :aria-label="`Planned ${v.label}`" /></td>
           </tr>
         </tbody>
       </table>

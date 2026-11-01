@@ -160,7 +160,7 @@ test('Phase 15 — Enterprise licensing E2E', async (t) => {
     const install = await call('POST', '/modules/analytics/install', { cookie: admin });
     assert.equal(install.status, 403);
     assert.equal(install.body.error.code, 'LICENSE_REQUIRED');
-    assert.match(install.body.message, /memerlukan edisi Enterprise/);
+    assert.match(install.body.message, /requires the Enterprise edition/);
   });
 
   await t.test('3–9. Forged, tampered, unknown-key, unsupported, foreign and out-of-date licenses are rejected', async () => {

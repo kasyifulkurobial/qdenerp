@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computeTaxedLine, sumLineAmounts } from '@nusa-erp/core-manifest';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type {
@@ -36,6 +37,8 @@ interface CartLine {
   available: string | null;
   quantity: number;
   discountPercent: number;
+  /** PPN the checkout applies (from the catalog); older saved carts have none */
+  tax?: PosCatalogItemDto['tax'];
 }
 
 const route = useRoute();
@@ -68,7 +71,7 @@ async function load() {
     // Customers are optional on a sale; a missing Contacts permission must not block the till
     contactsApiService.getContacts({ isActive: true, isCustomer: true, limit: 100 }).then((c) => (customers.value = c.data)).catch(() => (customers.value = []));
   } catch (err) {
-    loadError.value = err instanceof Error ? err.message : 'Gagal memuat kasir';
+    loadError.value = err instanceof Error ? err.message : 'The register could not be loaded';
   } finally {
     loading.value = false;
   }
@@ -89,7 +92,7 @@ async function openSession() {
     register.value = await posApi.getRegister(registerId.value);
     await loadCatalog();
   } catch (err) {
-    openError.value = err instanceof Error ? err.message : 'Gagal membuka sesi';
+    openError.value = err instanceof Error ? err.message : 'The session could not be opened';
   } finally {
     opening.value = false;
   }
@@ -116,14 +119,14 @@ async function loadCatalog() {
     markOnline();
   } catch (err) {
     if (err instanceof ApiError && err.statusCode === 0) markOffline();
-    notice.value = err instanceof Error ? err.message : 'Gagal memuat produk';
+    notice.value = err instanceof Error ? err.message : 'The products could not be loaded';
   } finally {
     catalogLoading.value = false;
   }
 }
 watch(category, loadCatalog);
 
-const categoryOptions = computed<FilterOption[]>(() => [{ id: 'all', label: 'Semua' }, ...categories.value.map((c) => ({ id: c.id, label: c.name }))]);
+const categoryOptions = computed<FilterOption[]>(() => [{ id: 'all', label: 'All' }, ...categories.value.map((c) => ({ id: c.id, label: c.name }))]);
 
 /** Enter in the search box: an exact barcode/SKU (scanner) or the only remaining result goes into the cart. */
 async function onSubmitSearch(value: string) {
@@ -138,7 +141,7 @@ async function onSubmitSearch(value: string) {
       return;
     } catch (err) {
       if (!(err instanceof ApiError) || err.statusCode !== 404) {
-        notice.value = err instanceof Error ? err.message : 'Gagal mencari kode';
+        notice.value = err instanceof Error ? err.message : 'The code could not be looked up';
         return;
       }
     }
@@ -149,7 +152,7 @@ async function onSubmitSearch(value: string) {
     search.value = '';
     await loadCatalog();
   } else if (items.value.length === 0) {
-    notice.value = `Tidak ada produk untuk "${code}"`;
+    notice.value = `No product for "${code}"`;
   }
 }
 
@@ -189,12 +192,12 @@ function inCart(productId: string) {
 function add(item: PosCatalogItemDto) {
   if (locked.value) return;
   if (item.available !== null && inCart(item.id) + 1 > Number(item.available)) {
-    notice.value = `Stok "${item.name}" di lokasi kasir tinggal ${formatQty(item.available)}`;
+    notice.value = `Only ${formatQty(item.available)} of "${item.name}" left at the register location`;
     return;
   }
   const line = cart.value.find((l) => l.productId === item.id);
   if (line) line.quantity += 1;
-  else cart.value.push({ productId: item.id, name: item.name, sku: item.sku, productType: item.productType, uomName: item.uomName, unitPrice: item.salePrice, available: item.available, quantity: 1, discountPercent: 0 });
+  else cart.value.push({ productId: item.id, name: item.name, sku: item.sku, productType: item.productType, uomName: item.uomName, unitPrice: item.salePrice, available: item.available, quantity: 1, discountPercent: 0, tax: item.tax });
   notice.value = null;
 }
 
@@ -211,19 +214,19 @@ function remove(line: CartLine) {
 
 const maxDiscount = computed(() => Number(register.value?.maxDiscountPercent ?? 0));
 
-// Preview only, with the server's rounding (2 decimals, half-up); the server recomputes the final amount
-const cents = (v: number) => Math.round(v * 100);
-function lineCents(l: CartLine) {
-  const subtotal = Math.round(cents(Number(l.unitPrice)) * l.quantity);
-  const discount = Math.round((subtotal * Math.min(l.discountPercent, maxDiscount.value)) / 100);
-  return { subtotal, discount, total: subtotal - discount };
+// Preview with the server's own calculation (core-manifest tax-calc: 2-decimal lines, whole-Rupiah PPN)
+const cents = (v: string | number) => Math.round(Number(v) * 100);
+function lineAmounts(l: CartLine) {
+  return computeTaxedLine({ quantity: l.quantity, unitPrice: l.unitPrice, discountPercent: Math.min(l.discountPercent, maxDiscount.value), tax: l.tax?.rule ?? null });
 }
-const totals = computed(() =>
-  cart.value.reduce((acc, l) => {
-    const c = lineCents(l);
-    return { subtotal: acc.subtotal + c.subtotal, discount: acc.discount + c.discount, total: acc.total + c.total };
-  }, { subtotal: 0, discount: 0, total: 0 }),
-);
+/** Totals in cents: total = untaxed + PPN (what the customer owes before cash rounding). */
+const totals = computed(() => {
+  const amounts = cart.value.map(lineAmounts);
+  const t = sumLineAmounts(amounts);
+  // PPN added on top of shelf prices (codes that exclude it); included PPN is already inside the subtotal
+  const added = cart.value.reduce((acc, l, i) => acc + (l.tax && !l.tax.rule.priceIncluded ? cents(amounts[i]!.taxAmount) : 0), 0);
+  return { subtotal: cents(t.subtotal), discount: cents(t.discountTotal), tax: cents(t.taxTotal), taxAdded: added, total: cents(t.totalAmount) };
+});
 const itemCount = computed(() => cart.value.reduce((s, l) => s + l.quantity, 0));
 
 // -------------------------------------------------------------
@@ -242,8 +245,8 @@ const locked = computed(() => unknown.value !== null || busy.value);
 const receipt = ref<InstanceType<typeof PosReceipt> | null>(null);
 
 const checkoutBlocked = computed(() => {
-  if (!online.value) return 'Tidak ada koneksi. Transaksi tidak dapat dikirim sampai koneksi kembali.';
-  if (!selling.value) return 'Sesi kasir tidak sedang dibuka untuk penjualan.';
+  if (!online.value) return 'No connection. The order cannot be sent until the connection is back.';
+  if (!selling.value) return 'The session is not open for selling.';
   return null;
 });
 
@@ -282,7 +285,7 @@ async function send(body: PosCheckoutPayload) {
       payOpen.value = false;
     } else {
       clearPending();
-      payError.value = err instanceof Error ? err.message : 'Transaksi ditolak';
+      payError.value = err instanceof Error ? err.message : 'The order was rejected';
     }
   } finally {
     busy.value = false;
@@ -319,10 +322,10 @@ async function resolveUnknown() {
   } catch (err) {
     if (err instanceof ApiError && err.statusCode === 404) {
       markOnline();
-      resolveNote.value = 'Server belum mencatat transaksi ini. Aman untuk dikirim ulang dengan data yang sama.';
+      resolveNote.value = 'The server has not recorded this order. It is safe to send it again with the same data.';
     } else {
       if (err instanceof ApiError && err.statusCode === 0) markOffline();
-      resolveNote.value = err instanceof Error ? err.message : 'Status belum dapat diperiksa';
+      resolveNote.value = err instanceof Error ? err.message : 'The status could not be checked yet';
     }
   } finally {
     resolving.value = false;
@@ -375,7 +378,7 @@ async function showOrder(id: string) {
   try {
     result.value = await posApi.getOrder(id);
   } catch (err) {
-    notice.value = err instanceof Error ? err.message : 'Gagal memuat transaksi';
+    notice.value = err instanceof Error ? err.message : 'The order could not be loaded';
   }
 }
 
@@ -425,7 +428,7 @@ const backToErp = () => router.push('/pos/overview');
     <header class="bar">
       <v-btn variant="text" class="text-none bar-back" prepend-icon="mdi-arrow-left" @click="backToErp">ERP</v-btn>
       <div class="bar-title">
-        <span class="bar-name">{{ register?.name ?? 'Kasir' }}</span>
+        <span class="bar-name">{{ register?.name ?? 'Register' }}</span>
         <span v-if="session" class="bar-meta">{{ session.sessionNumber }}, {{ session.openedByName ?? '—' }}</span>
       </div>
       <v-spacer />
@@ -434,33 +437,33 @@ const backToErp = () => router.push('/pos/overview');
         {{ online ? 'Online' : 'Offline' }}
       </span>
       <template v-if="session">
-        <v-btn variant="text" class="text-none" prepend-icon="mdi-history" @click="toggleRecent">Transaksi sesi</v-btn>
-        <v-btn variant="text" class="text-none" prepend-icon="mdi-cash-lock" @click="nav.openSession(session)">Tutup sesi</v-btn>
+        <v-btn variant="text" class="text-none" prepend-icon="mdi-history" @click="toggleRecent">Session orders</v-btn>
+        <v-btn variant="text" class="text-none" prepend-icon="mdi-cash-lock" @click="nav.openSession(session)">Close session</v-btn>
       </template>
     </header>
 
     <LoadingState v-if="loading" :rows="6" :columns="3" class="pa-6" />
-    <EmptyState v-else-if="loadError" icon="mdi-alert-circle-outline" title="Kasir tidak dapat dimuat" :description="loadError" class="pa-6" />
+    <EmptyState v-else-if="loadError" icon="mdi-alert-circle-outline" title="The register could not be loaded" :description="loadError" class="pa-6" />
 
     <!-- No session yet: open one -->
-    <section v-else-if="!session" class="open-panel" aria-label="Buka sesi">
-      <h1 class="open-title">Buka sesi {{ register?.name }}</h1>
-      <p class="open-hint">Hitung uang di laci sebelum mulai. Kas awal tidak dijurnal karena sudah tercatat di akun kas.</p>
+    <section v-else-if="!session" class="open-panel" aria-label="Open session">
+      <h1 class="open-title">Open session {{ register?.name }}</h1>
+      <p class="open-hint">Count the money in the drawer before you start. The opening cash is not posted because it is already on the cash account.</p>
       <template v-if="auth.hasPermission('pos.sessions.open')">
-        <v-text-field v-model.number="openingCash" type="number" min="0" step="0.01" label="Kas awal di laci" variant="outlined" density="comfortable" autofocus class="open-input" @keydown.enter="openSession" />
+        <v-text-field v-model.number="openingCash" type="number" min="0" step="0.01" label="Opening cash in the drawer" variant="outlined" density="comfortable" autofocus class="open-input" @keydown.enter="openSession" />
         <v-alert v-if="openError" type="error" variant="tonal" density="compact" class="mb-3">{{ openError }}</v-alert>
-        <v-btn color="primary" variant="flat" size="large" class="text-none" prepend-icon="mdi-lock-open-variant-outline" :loading="opening" @click="openSession">Buka sesi</v-btn>
+        <v-btn color="primary" variant="flat" size="large" class="text-none" prepend-icon="mdi-lock-open-variant-outline" :loading="opening" @click="openSession">Open session</v-btn>
       </template>
-      <v-alert v-else type="info" variant="tonal" density="compact">Anda tidak memiliki izin membuka sesi kasir.</v-alert>
+      <v-alert v-else type="info" variant="tonal" density="compact">You do not have permission to open a session.</v-alert>
     </section>
 
     <!-- Selling workspace -->
     <div v-else class="work" :class="{ 'cart-open': cartOpen }">
-      <section class="products" aria-label="Produk">
-        <v-alert v-if="session.status === 'CLOSING'" type="warning" variant="tonal" density="compact" class="mb-3">Sesi sedang ditutup: penjualan baru dihentikan sementara.</v-alert>
-        <v-alert v-else-if="!ownSession" type="warning" variant="tonal" density="compact" class="mb-3">Sesi ini dibuka oleh {{ session.openedByName }}. Hanya kasir tersebut atau supervisor yang dapat berjualan.</v-alert>
+      <section class="products" aria-label="Products">
+        <v-alert v-if="session.status === 'CLOSING'" type="warning" variant="tonal" density="compact" class="mb-3">The session is closing: new sales are paused.</v-alert>
+        <v-alert v-else-if="!ownSession" type="warning" variant="tonal" density="compact" class="mb-3">This session was opened by {{ session.openedByName }}. Only that cashier or a supervisor can sell.</v-alert>
         <div class="search-row">
-          <SearchField ref="searchField" v-model="search" placeholder="Cari nama / SKU, atau pindai barcode lalu Enter  (F2)" :loading="catalogLoading" @search="loadCatalog" @submit="onSubmitSearch" />
+          <SearchField ref="searchField" v-model="search" placeholder="Search name / SKU, or scan a barcode and press Enter  (F2)" :loading="catalogLoading" @search="loadCatalog" @submit="onSubmitSearch" />
         </div>
         <FilterToolbar v-model="category" :options="categoryOptions" class="my-3" />
         <p v-if="notice" class="notice" role="alert">{{ notice }}</p>
@@ -477,23 +480,23 @@ const backToErp = () => router.push('/pos/overview');
             <span class="tile-sku">{{ p.sku ?? '' }}</span>
             <span class="tile-price">{{ formatIdr(p.salePrice) }}</span>
             <span class="tile-stock" :class="{ low: p.available !== null && Number(p.available) <= 0 }">
-              {{ p.available === null ? 'Jasa' : `Stok ${formatQty(p.available)} ${p.uomName}` }}
+              {{ p.available === null ? 'Service' : `Stock ${formatQty(p.available)} ${p.uomName}` }}
             </span>
           </button>
         </div>
-        <EmptyState v-else-if="!catalogLoading" icon="mdi-package-variant" title="Tidak ada produk" description="Ubah pencarian atau kategori. Hanya produk aktif yang dapat dijual yang tampil." />
+        <EmptyState v-else-if="!catalogLoading" icon="mdi-package-variant" title="No products" description="Change the search or category. Only active, sellable products are shown." />
       </section>
 
-      <aside class="cart" aria-label="Keranjang">
+      <aside class="cart" aria-label="Cart">
         <button type="button" class="cart-toggle" @click="cartOpen = !cartOpen">
           <v-icon :icon="cartOpen ? 'mdi-chevron-down' : 'mdi-chevron-up'" size="18" />
-          Keranjang, {{ formatQty(itemCount) }} item, {{ formatIdr(totals.total / 100) }}
+          Cart, {{ formatQty(itemCount) }} items, {{ formatIdr(totals.total / 100) }}
         </button>
         <div class="cart-body">
           <v-autocomplete
             v-model="customerId"
             :items="customerOptions"
-            label="Pelanggan (opsional)"
+            label="Customer (optional)"
             clearable
             density="compact"
             variant="outlined"
@@ -505,19 +508,19 @@ const backToErp = () => router.push('/pos/overview');
             <li v-for="l in cart" :key="l.productId" class="line">
               <div class="line-head">
                 <span class="line-name">{{ l.name }}</span>
-                <button type="button" class="icon-btn" :disabled="locked" :aria-label="`Hapus ${l.name}`" @click="remove(l)"><v-icon icon="mdi-close" size="16" /></button>
+                <button type="button" class="icon-btn" :disabled="locked" :aria-label="`Remove ${l.name}`" @click="remove(l)"><v-icon icon="mdi-close" size="16" /></button>
               </div>
               <div class="line-row">
                 <div class="qty">
-                  <button type="button" class="icon-btn" :disabled="locked" aria-label="Kurangi" @click="setQty(l, l.quantity - 1)"><v-icon icon="mdi-minus" size="16" /></button>
-                  <input class="qty-input" type="number" min="0" step="any" :value="l.quantity" :disabled="locked" :aria-label="`Kuantitas ${l.name}`" @change="setQty(l, Number(($event.target as HTMLInputElement).value))" />
-                  <button type="button" class="icon-btn" :disabled="locked || (l.available !== null && l.quantity + 1 > Number(l.available))" aria-label="Tambah" @click="setQty(l, l.quantity + 1)"><v-icon icon="mdi-plus" size="16" /></button>
+                  <button type="button" class="icon-btn" :disabled="locked" aria-label="Decrease" @click="setQty(l, l.quantity - 1)"><v-icon icon="mdi-minus" size="16" /></button>
+                  <input class="qty-input" type="number" min="0" step="any" :value="l.quantity" :disabled="locked" :aria-label="`Quantity ${l.name}`" @change="setQty(l, Number(($event.target as HTMLInputElement).value))" />
+                  <button type="button" class="icon-btn" :disabled="locked || (l.available !== null && l.quantity + 1 > Number(l.available))" aria-label="Increase" @click="setQty(l, l.quantity + 1)"><v-icon icon="mdi-plus" size="16" /></button>
                 </div>
                 <span class="line-price">× {{ formatIdr(l.unitPrice) }}</span>
-                <span class="line-total">{{ formatIdr(lineCents(l).total / 100) }}</span>
+                <span class="line-total">{{ formatIdr(lineAmounts(l).totalAmount) }}</span>
               </div>
               <label v-if="maxDiscount > 0" class="disc">
-                Diskon
+                Discount
                 <input
                   class="disc-input"
                   type="number"
@@ -526,32 +529,34 @@ const backToErp = () => router.push('/pos/overview');
                   step="0.5"
                   :value="l.discountPercent"
                   :disabled="locked"
-                  :aria-label="`Diskon ${l.name}`"
+                  :aria-label="`Discount ${l.name}`"
                   @change="l.discountPercent = Math.min(Math.max(Number(($event.target as HTMLInputElement).value) || 0, 0), maxDiscount)"
                 />
-                % <span class="disc-max">(maks. {{ maxDiscount }}%)</span>
+                % <span class="disc-max">(max. {{ maxDiscount }}%)</span>
               </label>
             </li>
           </ul>
-          <p v-else class="cart-empty">Pindai barcode atau pilih produk untuk mulai.</p>
+          <p v-else class="cart-empty">Scan a barcode or choose a product to start.</p>
         </div>
 
         <div class="cart-foot">
           <v-alert v-if="unknown" type="warning" variant="tonal" density="compact" class="mb-3">
-            <strong>Status transaksi belum diketahui.</strong> Koneksi terputus saat mengirim. Jangan ulangi manual dan jangan serahkan barang sebelum statusnya jelas.
+            <strong>The order status is unknown.</strong> The connection dropped while sending. Do not repeat it manually and do not hand over the goods until the status is clear.
             <div v-if="resolveNote" class="mt-1">{{ resolveNote }}</div>
             <div class="unknown-actions">
-              <v-btn size="small" variant="flat" color="primary" class="text-none" :loading="resolving" @click="resolveUnknown">Periksa status</v-btn>
-              <v-btn v-if="resolveNote && resolveNote.startsWith('Server belum')" size="small" variant="outlined" color="primary" class="text-none" :loading="busy" :disabled="!online" @click="retryUnknown">Kirim ulang</v-btn>
-              <v-btn v-if="resolveNote && resolveNote.startsWith('Server belum')" size="small" variant="text" class="text-none" @click="discardUnknown">Ubah keranjang</v-btn>
+              <v-btn size="small" variant="flat" color="primary" class="text-none" :loading="resolving" @click="resolveUnknown">Check status</v-btn>
+              <v-btn v-if="resolveNote && resolveNote.startsWith('The server has not')" size="small" variant="outlined" color="primary" class="text-none" :loading="busy" :disabled="!online" @click="retryUnknown">Send again</v-btn>
+              <v-btn v-if="resolveNote && resolveNote.startsWith('The server has not')" size="small" variant="text" class="text-none" @click="discardUnknown">Edit cart</v-btn>
             </div>
           </v-alert>
           <dl class="sum">
             <div><dt>Subtotal</dt><dd>{{ formatIdr(totals.subtotal / 100) }}</dd></div>
-            <div v-if="totals.discount"><dt>Diskon</dt><dd>−{{ formatIdr(totals.discount / 100) }}</dd></div>
+            <div v-if="totals.discount"><dt>Discount</dt><dd>−{{ formatIdr(totals.discount / 100) }}</dd></div>
+            <div v-if="totals.taxAdded"><dt>PPN added to prices</dt><dd>{{ formatIdr(totals.taxAdded / 100) }}</dd></div>
             <div class="grand"><dt>Total</dt><dd>{{ formatIdr(totals.total / 100) }}</dd></div>
+            <div v-if="totals.tax" class="tax-note"><dt>Includes PPN</dt><dd>{{ formatIdr(totals.tax / 100) }}</dd></div>
           </dl>
-          <p class="sum-hint">Perkiraan; harga dan total final dihitung server.</p>
+          <p class="sum-hint">Estimate; the final prices and total are calculated by the server.</p>
           <v-btn
             block
             color="primary"
@@ -563,7 +568,7 @@ const backToErp = () => router.push('/pos/overview');
             :title="checkoutBlocked ?? undefined"
             @click="openPayment"
           >
-            Bayar (F9)
+            Pay (F9)
           </v-btn>
           <p v-if="checkoutBlocked && cart.length" class="blocked">{{ checkoutBlocked }}</p>
         </div>
@@ -573,11 +578,11 @@ const backToErp = () => router.push('/pos/overview');
     <!-- Recent orders of the session -->
     <v-dialog v-model="recentOpen" max-width="520">
       <v-card rounded="lg">
-        <v-card-title class="pt-5 px-6">Transaksi sesi ini</v-card-title>
+        <v-card-title class="pt-5 px-6">Orders of this session</v-card-title>
         <v-card-text>
-          <p v-if="recent.length === 0" class="wp-hint">Belum ada transaksi.</p>
+          <p v-if="recent.length === 0" class="wp-hint">No orders yet.</p>
           <button v-for="o in recent" :key="o.id" type="button" class="recent" @click="showOrder(o.id)">
-            <span class="wp-strong">{{ o.orderNumber ?? 'Belum selesai' }}</span>
+            <span class="wp-strong">{{ o.orderNumber ?? 'Not completed' }}</span>
             <span class="wp-muted">{{ formatDateTime(o.completedAt ?? o.createdAt) }}, {{ ORDER_STATUS_META[o.status].label }}</span>
             <span class="wp-num">{{ formatIdr(o.totalAmount) }}</span>
           </button>
@@ -588,6 +593,7 @@ const backToErp = () => router.push('/pos/overview');
     <PosPaymentDialog
       v-model="payOpen"
       :total-cents="totals.total"
+      :cash-rounding-step="register?.cashRoundingStep ?? 0"
       :methods="methods"
       :can-verify="auth.hasPermission('pos.payments.verify')"
       :busy="busy"
@@ -601,22 +607,22 @@ const backToErp = () => router.push('/pos/overview');
       <v-card v-if="result" rounded="lg">
         <v-card-title class="pt-5 px-6 result-title">
           <v-icon :icon="result.status === 'DRAFT' ? 'mdi-timer-sand' : 'mdi-check-circle'" :color="result.status === 'DRAFT' ? 'warning' : 'success'" />
-          {{ result.status === 'DRAFT' ? 'Menunggu verifikasi pembayaran' : 'Transaksi selesai' }}
+          {{ result.status === 'DRAFT' ? 'Awaiting payment confirmation' : 'Order completed' }}
         </v-card-title>
         <v-card-text>
-          <p v-if="result.status === 'DRAFT'" class="wp-hint mb-3">Transfer/QRIS belum dikonfirmasi. Stok belum berkurang dan belum ada jurnal. Konfirmasi di halaman transaksi setelah dana diperiksa.</p>
-          <div v-if="result.status !== 'DRAFT' && Number(result.changeAmount)" class="change-big">Kembalian {{ formatIdr(result.changeAmount) }}</div>
+          <p v-if="result.status === 'DRAFT'" class="wp-hint mb-3">The bank transfer/QRIS is not confirmed yet. Stock has not been reduced and nothing is posted. Confirm it on the order page once the money has been checked.</p>
+          <div v-if="result.status !== 'DRAFT' && Number(result.changeAmount)" class="change-big">Change {{ formatIdr(result.changeAmount) }}</div>
           <div class="receipt-frame"><PosReceipt ref="receipt" :order="result" /></div>
         </v-card-text>
         <v-card-actions class="px-6 pb-5 flex-wrap ga-2">
           <template v-if="result.status !== 'DRAFT'">
-            <v-btn variant="outlined" color="primary" class="text-none" prepend-icon="mdi-printer-outline" @click="receipt?.print(80)">Cetak 80 mm</v-btn>
+            <v-btn variant="outlined" color="primary" class="text-none" prepend-icon="mdi-printer-outline" @click="receipt?.print(80)">Print 80 mm</v-btn>
             <v-btn variant="outlined" color="primary" class="text-none" @click="receipt?.print(58)">58 mm</v-btn>
             <v-btn variant="text" color="primary" class="text-none" @click="openPdf">PDF A4</v-btn>
           </template>
-          <v-btn v-else variant="outlined" color="primary" class="text-none" @click="nav.openOrder(result)">Buka transaksi</v-btn>
+          <v-btn v-else variant="outlined" color="primary" class="text-none" @click="nav.openOrder(result)">Open order</v-btn>
           <v-spacer />
-          <v-btn color="primary" variant="flat" class="text-none" autofocus @click="newSale">Transaksi baru</v-btn>
+          <v-btn color="primary" variant="flat" class="text-none" autofocus @click="newSale">New order</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -875,6 +881,11 @@ const backToErp = () => router.push('/pos/overview');
   font-size: 12px;
   color: var(--erp-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.sum .tax-note {
+  font-size: var(--erp-fs-meta);
+  color: var(--erp-text-secondary);
 }
 
 .line-total {

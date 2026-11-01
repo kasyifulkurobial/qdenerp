@@ -8,9 +8,11 @@ import { accountingApi } from '@/features/accounting/api/accounting.service';
 import { contactsApiService } from '@/features/contacts/contacts.service';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { posApi } from '@/features/pos/api/pos.service';
+import { useTabBack } from '@/composables/useTabNavigation';
 
 const route = useRoute();
 const router = useRouter();
+const tabBack = useTabBack();
 const id = computed(() => route.params.id as string | undefined);
 
 const existing = ref<PosRegisterDto | null>(null);
@@ -28,6 +30,14 @@ const cashJournalId = ref<string | null>(null);
 const defaultCustomerId = ref<string | null>(null);
 const differenceAccountId = ref<string | null>(null);
 const maxDiscountPercent = ref<number>(0);
+/** Cash rounding (Phase 17.2c): all-cash totals round to this step, the difference goes to account 4910 */
+const cashRoundingStep = ref<number>(0);
+const roundingItems = [
+  { value: 0, title: 'No rounding' },
+  { value: 100, title: 'To the nearest Rp100' },
+  { value: 500, title: 'To the nearest Rp500' },
+  { value: 1000, title: 'To the nearest Rp1.000' },
+];
 const isActive = ref(true);
 
 const loading = ref(true);
@@ -52,12 +62,13 @@ onMounted(async () => {
       defaultCustomerId.value = r.defaultCustomerId;
       differenceAccountId.value = r.differenceAccountId;
       maxDiscountPercent.value = Number(r.maxDiscountPercent);
+      cashRoundingStep.value = r.cashRoundingStep;
       isActive.value = r.isActive;
     } else {
       cashJournalId.value = j.find((x) => x.code === 'CSH' && x.isActive)?.id ?? null;
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat data formulir. Konfigurasi kasir memerlukan akses Inventory dan Accounting.';
+    error.value = err instanceof Error ? err.message : 'The form data could not be loaded. Register configuration needs access to Inventory and Accounting.';
   } finally {
     loading.value = false;
   }
@@ -84,17 +95,17 @@ const differenceOptions = computed(() =>
 const customerOptions = computed(() => {
   const options = customers.value.map((c) => ({ value: c.id, title: c.name }));
   if (existing.value?.defaultCustomerId && !options.some((o) => o.value === existing.value!.defaultCustomerId)) {
-    options.unshift({ value: existing.value.defaultCustomerId, title: existing.value.defaultCustomerName ?? 'Pelanggan' });
+    options.unshift({ value: existing.value.defaultCustomerId, title: existing.value.defaultCustomerName ?? 'Customer' });
   }
   return options;
 });
 
 const problem = computed(() => {
-  if (!/^[A-Za-z0-9]{2,10}$/.test(code.value)) return 'Kode kasir 2–10 huruf/angka';
-  if (name.value.trim().length < 2) return 'Isi nama kasir';
-  if (!warehouseId.value || !stockLocationId.value) return 'Pilih gudang dan lokasi stok';
-  if (!cashJournalId.value) return 'Pilih jurnal kas laci';
-  if (!(maxDiscountPercent.value >= 0 && maxDiscountPercent.value <= 100)) return 'Batas diskon 0–100%';
+  if (!/^[A-Za-z0-9]{2,10}$/.test(code.value)) return 'The register code has 2–10 letters/digits';
+  if (name.value.trim().length < 2) return 'Enter the register name';
+  if (!warehouseId.value || !stockLocationId.value) return 'Choose the warehouse and stock location';
+  if (!cashJournalId.value) return 'Choose the drawer cash journal';
+  if (!(maxDiscountPercent.value >= 0 && maxDiscountPercent.value <= 100)) return 'The discount limit is 0–100%';
   return null;
 });
 
@@ -114,6 +125,7 @@ async function save() {
     defaultCustomerId: defaultCustomerId.value,
     differenceAccountId: differenceAccountId.value,
     maxDiscountPercent: maxDiscountPercent.value,
+    cashRoundingStep: cashRoundingStep.value,
     isActive: isActive.value,
   };
   try {
@@ -121,7 +133,7 @@ async function save() {
     else await posApi.createRegister(payload);
     router.push('/pos/configuration');
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menyimpan kasir';
+    error.value = err instanceof Error ? err.message : 'The register could not be saved';
   } finally {
     saving.value = false;
   }
@@ -130,10 +142,10 @@ async function save() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader :title="existing ? `Ubah ${existing.name}` : 'Kasir Baru'" subtitle="Satu kasir = satu laci uang dan satu lokasi stok. Penjualan mengurangi stok di lokasi ini dan dijurnal ke akun kas laci.">
+    <PageHeader :title="existing ? `Edit ${existing.name}` : 'New register'" subtitle="One register = one cash drawer and one stock location. Sales reduce stock at this location and are posted to the drawer's cash account.">
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="router.push('/pos/configuration')">Batal</v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading" @click="save">Simpan</v-btn>
+        <v-btn variant="text" class="text-none" :disabled="saving" @click="tabBack(() => router.push('/pos/configuration'))">Discard</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading" @click="save">Save</v-btn>
       </template>
     </PageHeader>
 
@@ -141,42 +153,51 @@ async function save() {
     <template v-else>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
       <v-alert v-if="existing?.activeSession" type="info" variant="tonal" density="compact" class="mb-4">
-        Sesi {{ existing.activeSession.sessionNumber }} masih aktif: lokasi stok, jurnal kas, dan status aktif baru dapat diubah setelah sesi ditutup.
+        Session {{ existing.activeSession.sessionNumber }} is still active: the stock location, cash journal and active status can be changed only after the session is closed.
       </v-alert>
 
-      <section class="wp-card mb-4" aria-label="Identitas kasir">
-        <h2 class="wp-section-title">Kasir</h2>
+      <section class="wp-card mb-4" aria-label="Register identity">
+        <h2 class="wp-section-title">Register</h2>
         <div class="wp-form-grid">
-          <v-text-field v-model="code" label="Kode *" hint="Dipakai pada nomor sesi, mis. K01/SES/2026/000001" persistent-hint density="comfortable" variant="outlined" maxlength="10" />
-          <v-text-field v-model="name" label="Nama *" density="comfortable" variant="outlined" maxlength="120" />
-          <v-switch v-model="isActive" label="Aktif" color="primary" inset hide-details :disabled="Boolean(existing?.activeSession)" />
+          <v-text-field v-model="code" label="Code *" hint="Used in session numbers, e.g. K01/SES/2026/000001" persistent-hint density="comfortable" variant="outlined" maxlength="10" />
+          <v-text-field v-model="name" label="Name *" density="comfortable" variant="outlined" maxlength="120" />
+          <v-switch v-model="isActive" label="Active" color="primary" inset hide-details :disabled="Boolean(existing?.activeSession)" />
         </div>
       </section>
 
-      <section class="wp-card mb-4" aria-label="Stok">
-        <h2 class="wp-section-title">Stok</h2>
+      <section class="wp-card mb-4" aria-label="Stock">
+        <h2 class="wp-section-title">Stock</h2>
         <div class="wp-form-grid">
-          <v-select v-model="warehouseId" :items="warehouseOptions" label="Gudang / toko *" density="comfortable" variant="outlined" :disabled="Boolean(existing?.activeSession)" />
-          <v-select v-model="stockLocationId" :items="locationOptions" label="Lokasi stok *" hint="Barang terjual keluar dari lokasi internal ini" persistent-hint density="comfortable" variant="outlined" :disabled="!warehouseId || Boolean(existing?.activeSession)" />
+          <v-select v-model="warehouseId" :items="warehouseOptions" label="Warehouse / store *" density="comfortable" variant="outlined" :disabled="Boolean(existing?.activeSession)" />
+          <v-select v-model="stockLocationId" :items="locationOptions" label="Stock location *" hint="Sold items leave this internal location" persistent-hint density="comfortable" variant="outlined" :disabled="!warehouseId || Boolean(existing?.activeSession)" />
         </div>
       </section>
 
-      <section class="wp-card" aria-label="Keuangan">
-        <h2 class="wp-section-title">Keuangan</h2>
+      <section class="wp-card" aria-label="Accounting">
+        <h2 class="wp-section-title">Accounting</h2>
         <div class="wp-form-grid">
-          <v-select v-model="cashJournalId" :items="journalOptions" label="Jurnal kas laci *" no-data-text="Tidak ada jurnal Kas aktif dengan akun" density="comfortable" variant="outlined" :disabled="Boolean(existing?.activeSession)" />
+          <v-select v-model="cashJournalId" :items="journalOptions" label="Drawer cash journal *" no-data-text="No active cash journal with an account" density="comfortable" variant="outlined" :disabled="Boolean(existing?.activeSession)" />
           <v-autocomplete
             v-model="differenceAccountId"
             :items="differenceOptions"
-            label="Akun selisih kas"
+            label="Cash difference account"
             clearable
-            hint="Wajib bila sesi ditutup dengan selisih; akun beban/pendapatan non-sistem"
+            hint="Required when a session closes with a difference; a non-system expense/income account"
             persistent-hint
             density="comfortable"
             variant="outlined"
           />
-          <v-text-field v-model.number="maxDiscountPercent" type="number" min="0" max="100" step="0.5" suffix="%" label="Batas diskon per baris" hint="0 = kasir tidak dapat memberi diskon" persistent-hint density="comfortable" variant="outlined" />
-          <v-autocomplete v-model="defaultCustomerId" :items="customerOptions" label="Pelanggan default" clearable hint="Opsional, mis. 'Pelanggan Umum'" persistent-hint density="comfortable" variant="outlined" />
+          <v-text-field v-model.number="maxDiscountPercent" type="number" min="0" max="100" step="0.5" suffix="%" label="Discount limit per line" hint="0 = the cashier cannot give discounts" persistent-hint density="comfortable" variant="outlined" />
+          <v-select
+            v-model="cashRoundingStep"
+            :items="roundingItems"
+            label="Cash rounding"
+            hint="Only for payments made fully in cash; the difference is recorded on the cash rounding account (4910)"
+            persistent-hint
+            density="comfortable"
+            variant="outlined"
+          />
+          <v-autocomplete v-model="defaultCustomerId" :items="customerOptions" label="Default customer" clearable hint="Optional, e.g. a walk-in customer contact" persistent-hint density="comfortable" variant="outlined" />
         </div>
       </section>
     </template>

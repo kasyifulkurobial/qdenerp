@@ -32,11 +32,11 @@ function handleClose() {
 function handleConfirm() {
   const trimmed = reason.value.trim();
   if (!trimmed) {
-    errorMessage.value = 'Alasan pembatalan wajib diisi untuk catatan audit.';
+    errorMessage.value = 'A cancellation reason is required for the audit log.';
     return;
   }
   if (trimmed.length < 5) {
-    errorMessage.value = 'Alasan pembatalan minimal 5 karakter.';
+    errorMessage.value = 'The cancellation reason must be at least 5 characters.';
     return;
   }
   emit('confirm', trimmed);
@@ -57,23 +57,23 @@ function handleConfirm() {
         </div>
         <div>
           <h3 class="text-h6 font-weight-bold text-slate-800 mb-0">
-            Batalkan Dokumen Penjualan
+            Cancel sales document
           </h3>
           <p class="text-caption text-medium-emphasis mb-0">
-            Nomor: <span class="font-weight-medium">{{ documentNumber || '—' }}</span>
+            Number: <span class="font-weight-medium">{{ documentNumber || '—' }}</span>
           </p>
         </div>
       </div>
 
       <v-card-text class="pa-0 py-2">
         <p class="text-body-2 text-slate-600 mb-3">
-          Apakah Anda yakin ingin membatalkan dokumen ini? Dokumen yang dibatalkan tidak dapat dikonfirmasi atau diubah kembali.
+          Cancel this document? A cancelled document cannot be confirmed or edited again.
         </p>
 
         <v-textarea
           v-model="reason"
-          label="Alasan Pembatalan *"
-          placeholder="Contoh: Klien menolak penawaran harga karena melebihi anggaran / Pembatalan oleh pembeli..."
+          label="Cancellation reason *"
+          placeholder="For example: the customer declined the quotation because it exceeds their budget"
           variant="outlined"
           density="comfortable"
           rows="3"
@@ -94,7 +94,7 @@ function handleConfirm() {
           :disabled="loading"
           @click="handleClose"
         >
-          Kembali
+          Back
         </v-btn>
         <v-btn
           color="error"
@@ -103,7 +103,7 @@ function handleConfirm() {
           :loading="loading"
           @click="handleConfirm"
         >
-          Konfirmasi Pembatalan
+          Cancel document
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -128,10 +128,10 @@ function handleConfirm() {
 }
 
 .text-slate-800 {
-  color: #2D3748;
+  color: var(--erp-text-primary);
 }
 
 .text-slate-600 {
-  color: #4A5568;
+  color: var(--erp-text-secondary);
 }
 </style>

@@ -26,10 +26,12 @@ const isDeleteOpen = ref(false);
 const categoryToDelete = ref<ProductCategoryDto | null>(null);
 
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Nama kategori' },
-  { key: 'code', label: 'Kode', width: '140px' },
-  { key: 'parentName', label: 'Kategori induk' },
-  { key: 'productCount', label: 'Produk', width: '100px' },
+  { key: 'name', label: 'Category name' },
+  { key: 'code', label: 'Code', width: '140px' },
+  { key: 'parentName', label: 'Parent category' },
+  { key: 'costingMethod', label: 'Costing method', width: '160px' },
+  { key: 'valuationMode', label: 'Inventory valuation', width: '160px' },
+  { key: 'productCount', label: 'Products', width: '100px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 
@@ -45,11 +47,11 @@ const pageRows = computed(() => filtered.value.slice((page.value - 1) * limit.va
 watch(search, () => (page.value = 1));
 
 function openNew() {
-  open('/products/categories/new', 'Kategori Baru', 'mdi-shape-plus-outline', 'category-new');
+  open('/products/categories/new', 'New Category', 'mdi-shape-plus-outline', 'category-new');
 }
 
 function openEdit(cat: ProductCategoryDto) {
-  open(`/products/categories/${cat.id}/edit`, `Ubah ${cat.name}`, 'mdi-pencil-outline', 'category-edit', cat.id);
+  open(`/products/categories/${cat.id}/edit`, `Edit ${cat.name}`, 'mdi-pencil-outline', 'category-edit', cat.id);
 }
 
 function askDelete(cat: ProductCategoryDto) {
@@ -61,9 +63,9 @@ function askDelete(cat: ProductCategoryDto) {
 const deleteMessage = computed(() => {
   const cat = categoryToDelete.value;
   if (!cat) return '';
-  const base = `Kategori "${cat.name}" akan dihapus. Tindakan ini tidak dapat dibatalkan.`;
+  const base = `The category "${cat.name}" will be deleted. This cannot be undone.`;
   return cat.productCount
-    ? `${base} Kategori ini masih memiliki ${cat.productCount} produk; penghapusan akan ditolak sampai produk dipindahkan ke kategori lain.`
+    ? `${base} It still has ${cat.productCount} products; deletion is refused until they are moved to another category.`
     : base;
 });
 
@@ -71,7 +73,7 @@ async function confirmDelete() {
   if (!categoryToDelete.value) return;
   const ok = await productsStore.deleteCategory(categoryToDelete.value.id);
   isDeleteOpen.value = false;
-  if (!ok) actionError.value = productsStore.error || 'Gagal menghapus kategori';
+  if (!ok) actionError.value = productsStore.error || 'Could not delete the category';
   categoryToDelete.value = null;
 }
 
@@ -84,14 +86,14 @@ onMounted(async () => {
 
 <template>
   <div class="wp-page categories-page">
-    <PageHeader title="Kategori produk" subtitle="Pengelompokan produk bertingkat untuk pencarian dan laporan.">
+    <PageHeader title="Product Categories" subtitle="Nested product groups for search and reporting.">
       <template #actions>
-        <v-btn v-if="canManage" color="primary" variant="flat" class="text-none" prepend-icon="mdi-plus" @click="openNew">Kategori Baru</v-btn>
+        <v-btn v-if="canManage" color="primary" variant="flat" class="text-none" prepend-icon="mdi-plus" @click="openNew">New category</v-btn>
       </template>
     </PageHeader>
 
     <div class="wp-toolbar mb-4">
-      <SearchField v-model="search" placeholder="Cari nama, kode, atau induk…" />
+      <SearchField v-model="search" placeholder="Search name, code or parent…" />
     </div>
 
     <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">
@@ -107,9 +109,9 @@ onMounted(async () => {
       :limit="limit"
       :clickable-rows="canManage"
       empty-icon="mdi-shape-outline"
-      :empty-title="search ? 'Tidak ada kategori yang cocok' : 'Belum ada kategori produk'"
-      :empty-description="search ? 'Ubah kata kunci pencarian.' : 'Buat kategori untuk mengelompokkan produk, misalnya Furniture atau Layanan.'"
-      :empty-action-label="canManage && !search ? 'Buat Kategori' : undefined"
+      :empty-title="search ? 'No matching categories' : 'No product categories yet'"
+      :empty-description="search ? 'Change the search.' : 'Create categories to group products, for example Furniture or Services.'"
+      :empty-action-label="canManage && !search ? 'New category' : undefined"
       @empty-action="openNew"
       @update:page="page = $event"
       @update:limit="limit = $event; page = 1"
@@ -119,20 +121,30 @@ onMounted(async () => {
       <template #cell:code="{ item }"><span :class="item.code ? 'wp-code' : 'wp-muted'">{{ item.code || '—' }}</span></template>
       <template #cell:parentName="{ item }">
         <span v-if="item.parentName">{{ item.parentName }}</span>
-        <span v-else class="wp-muted">Kategori utama</span>
+        <span v-else class="wp-muted">Top level</span>
+      </template>
+      <template #cell:costingMethod="{ item }">
+        <v-chip size="x-small" variant="tonal" color="primary" class="font-weight-medium">
+          {{ item.costingMethod === 'FIFO' ? 'FIFO' : item.costingMethod === 'STANDARD' ? 'Standard Price' : 'Average Cost (AVCO)' }}
+        </v-chip>
+      </template>
+      <template #cell:valuationMode="{ item }">
+        <v-chip size="x-small" variant="tonal" :color="(item.valuationMode || 'AUTOMATED') === 'AUTOMATED' ? 'success' : 'secondary'">
+          {{ (item.valuationMode || 'AUTOMATED') === 'AUTOMATED' ? 'Automated (Perpetual)' : 'Manual (Periodic)' }}
+        </v-chip>
       </template>
       <template #cell:productCount="{ item }"><span class="wp-num">{{ item.productCount || 0 }}</span></template>
       <template #cell:isActive="{ item }"><ErpStatusChip :status="item.isActive ? 'active' : 'inactive'" /></template>
 
       <template v-if="canManage" #actions="{ item }">
-        <v-tooltip text="Ubah kategori" location="top">
+        <v-tooltip text="Edit category" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Ubah kategori" @click="openEdit(item)" />
+            <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Edit category" @click="openEdit(item)" />
           </template>
         </v-tooltip>
-        <v-tooltip :text="item.productCount ? 'Hapus kategori (masih memiliki produk)' : 'Hapus kategori'" location="top">
+        <v-tooltip :text="item.productCount ? 'Delete category (it still has products)' : 'Delete category'" location="top">
           <template #activator="{ props: tip }">
-            <v-btn v-bind="tip" icon="mdi-trash-can-outline" size="small" variant="text" color="error" aria-label="Hapus kategori" @click="askDelete(item)" />
+            <v-btn v-bind="tip" icon="mdi-trash-can-outline" size="small" variant="text" color="error" aria-label="Delete category" @click="askDelete(item)" />
           </template>
         </v-tooltip>
       </template>
@@ -140,9 +152,9 @@ onMounted(async () => {
 
     <ConfirmDialog
       v-model="isDeleteOpen"
-      title="Hapus kategori produk?"
+      title="Delete product category?"
       :message="deleteMessage"
-      confirm-text="Hapus kategori"
+      confirm-text="Delete category"
       color="error"
       icon="mdi-trash-can-outline"
       :loading="productsStore.isSaving"

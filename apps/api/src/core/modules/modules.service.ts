@@ -142,7 +142,7 @@ export class ModulesService implements OnModuleInit {
     const catalog = await this.getCatalog(tenantId);
     const item = catalog.find((c) => c.id === moduleId);
     if (!item) {
-      throw new NotFoundException(`Modul dengan ID "${moduleId}" tidak ditemukan dalam sistem.`);
+      throw new NotFoundException(`Module "${moduleId}" was not found.`);
     }
     return item;
   }
@@ -180,7 +180,7 @@ export class ModulesService implements OnModuleInit {
 
     if (!plan.isEntitled) {
       throw new ForbiddenException(
-        { message: plan.warnings?.[0] || 'Akses ditolak: Lisensi Enterprise diperlukan untuk mengaktifkan modul ini.', error: 'LICENSE_REQUIRED' },
+        { message: plan.warnings?.[0] || 'Access denied: an Enterprise license is required to enable this module.', error: 'LICENSE_REQUIRED' },
       );
     }
 
@@ -189,7 +189,7 @@ export class ModulesService implements OnModuleInit {
       return {
         success: true,
         installedModules: [],
-        message: `Modul "${plan.moduleName}" sudah terpasang dan aktif.`,
+        message: `The "${plan.moduleName}" module is already installed and active.`,
       };
     }
 
@@ -199,7 +199,7 @@ export class ModulesService implements OnModuleInit {
       for (const id of plan.dependenciesToInstall) {
         const manifest = this.catalog.get(id);
         if (!manifest) {
-          throw new BadRequestException(`Modul manifest "${id}" tidak ditemukan.`);
+          throw new BadRequestException(`Module manifest "${id}" was not found.`);
         }
 
         // Upsert installation record
@@ -261,8 +261,8 @@ export class ModulesService implements OnModuleInit {
       installedModules: installedIds,
       message:
         installedIds.length === 1
-          ? `Modul "${plan.moduleName}" berhasil dipasang.`
-          : `Modul "${plan.moduleName}" dan ${installedIds.length - 1} modul ketergantungan berhasil dipasang.`,
+          ? `The "${plan.moduleName}" module was installed.`
+          : `The "${plan.moduleName}" module and ${installedIds.length - 1} dependencies were installed.`,
     };
   }
 
@@ -276,11 +276,11 @@ export class ModulesService implements OnModuleInit {
   ): Promise<{ success: boolean; message: string }> {
     const manifest = this.catalog.get(moduleId);
     if (!manifest) {
-      throw new NotFoundException(`Modul dengan ID "${moduleId}" tidak ditemukan.`);
+      throw new NotFoundException(`Module "${moduleId}" was not found.`);
     }
 
     if (manifest.isCore) {
-      throw new BadRequestException(`Modul sistem "${manifest.name}" tidak dapat dinonaktifkan.`);
+      throw new BadRequestException(`The system module "${manifest.name}" cannot be disabled.`);
     }
 
     const currentInst = await this.prisma.moduleInstallation.findUnique({
@@ -290,7 +290,7 @@ export class ModulesService implements OnModuleInit {
     });
 
     if (!currentInst || currentInst.status !== 'INSTALLED') {
-      throw new BadRequestException(`Modul "${manifest.name}" tidak dalam status aktif.`);
+      throw new BadRequestException(`The "${manifest.name}" module is not active.`);
     }
 
     // Check reverse dependencies
@@ -304,7 +304,7 @@ export class ModulesService implements OnModuleInit {
     if (blockers.length > 0) {
       const names = blockers.map((b) => `"${b.name}"`).join(', ');
       throw new BadRequestException(
-        `Tidak dapat menonaktifkan modul "${manifest.name}" karena saat ini digunakan oleh modul aktif: ${names}. Nonaktifkan modul-modul tersebut terlebih dahulu.`,
+        `The "${manifest.name}" module cannot be disabled because these active modules use it: ${names}. Disable them first.`,
       );
     }
 
@@ -340,7 +340,7 @@ export class ModulesService implements OnModuleInit {
 
     return {
       success: true,
-      message: `Modul "${manifest.name}" berhasil dinonaktifkan. Data bisnis tetap tersimpan aman.`,
+      message: `The "${manifest.name}" module was disabled. Its business data is kept.`,
     };
   }
 
@@ -354,7 +354,7 @@ export class ModulesService implements OnModuleInit {
   ): Promise<{ success: boolean; message: string }> {
     const manifest = this.catalog.get(moduleId);
     if (!manifest) {
-      throw new NotFoundException(`Modul dengan ID "${moduleId}" tidak ditemukan.`);
+      throw new NotFoundException(`Module "${moduleId}" was not found.`);
     }
 
     const entitlement = await this.entitlements.moduleEntitlement(manifest);
@@ -369,7 +369,7 @@ export class ModulesService implements OnModuleInit {
     });
 
     if (!currentInst || currentInst.status !== 'DISABLED') {
-      throw new BadRequestException(`Modul "${manifest.name}" tidak dalam status nonaktif.`);
+      throw new BadRequestException(`The "${manifest.name}" module is not disabled.`);
     }
 
     // Verify all dependencies are currently active
@@ -389,7 +389,7 @@ export class ModulesService implements OnModuleInit {
 
     if (missingDependencies.length > 0) {
       throw new BadRequestException(
-        `Tidak dapat mengaktifkan modul "${manifest.name}" karena modul ketergantungan berikut belum aktif: ${missingDependencies.join(', ')}. Harap aktifkan terlebih dahulu.`,
+        `The "${manifest.name}" module cannot be enabled because these dependencies are not active: ${missingDependencies.join(', ')}. Enable them first.`,
       );
     }
 
@@ -425,7 +425,7 @@ export class ModulesService implements OnModuleInit {
 
     return {
       success: true,
-      message: `Modul "${manifest.name}" berhasil diaktifkan kembali.`,
+      message: `The "${manifest.name}" module was enabled again.`,
     };
   }
 

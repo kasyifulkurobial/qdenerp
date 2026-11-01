@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { documentTotals, taxedLine } from '../../core/taxes/tax-amounts';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import type { DiningAreaDto, KitchenTicketDto, PageResult, RestaurantOrderDetailDto, RestaurantOrderListItemDto, RestaurantTableDto } from '@nusa-erp/core-manifest';
@@ -11,7 +12,7 @@ import { PosOrdersService } from '../pos/pos-orders.service';
 import { TX, nextDocumentNumber } from '../pos/pos.constants';
 import { AreaDto, CancelRestaurantOrderDto, CreateOrderDto, OrderLinesDto, PayOrderDto, QueryRestaurantOrdersDto, SendToKitchenDto, TableDto, TicketStatusDto } from './dto/restaurant.dto';
 
-const CONCURRENCY = 'Pesanan telah diubah oleh pengguna lain. Muat ulang lalu coba lagi.';
+const CONCURRENCY = 'The order was changed by another user. Reload and try again.';
 
 /** Allowed kitchen transitions: one step forward at a time; cancellable until served. */
 const NEXT: Record<string, string[]> = {
@@ -70,7 +71,7 @@ export class RestaurantService {
       const a = await this.prisma.diningArea.create({ data: { tenantId: actor.tenantId, companyId: actor.companyId, name: dto.name.trim(), sequence: dto.sequence ?? 0 } });
       await this.log(actor, 'restaurant.area.created', a.id, { name: a.name }, 'DiningArea');
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Area "${dto.name.trim()}" sudah ada`);
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Area "${dto.name.trim()}" already exists`);
       throw err;
     }
     return this.areas(actor);
@@ -96,18 +97,18 @@ export class RestaurantService {
 
   async saveTable(actor: ModuleActor, id: string | null, dto: TableDto): Promise<RestaurantTableDto[]> {
     const area = await this.prisma.diningArea.findFirst({ where: { id: dto.areaId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true } });
-    if (!area) throw new BadRequestException('Area tidak ditemukan di perusahaan ini');
+    if (!area) throw new BadRequestException('The area was not found in this company');
     try {
       if (id) {
         const current = await this.prisma.restaurantTable.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
-        if (!current) throw new NotFoundException('Meja tidak ditemukan');
-        if (dto.isActive === false && current.activeOrderId) throw new BadRequestException('Meja sedang dipakai pesanan; selesaikan pesanan dulu');
+        if (!current) throw new NotFoundException('Table not found');
+        if (dto.isActive === false && current.activeOrderId) throw new BadRequestException('The table is in use by an order; finish the order first');
         await this.prisma.restaurantTable.update({ where: { id }, data: { areaId: dto.areaId, name: dto.name.trim(), capacity: dto.capacity, isActive: dto.isActive ?? current.isActive, version: { increment: 1 } } });
       } else {
         await this.prisma.restaurantTable.create({ data: { tenantId: actor.tenantId, companyId: actor.companyId, areaId: dto.areaId, name: dto.name.trim(), capacity: dto.capacity } });
       }
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Meja "${dto.name.trim()}" sudah ada`);
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Table "${dto.name.trim()}" already exists`);
       throw err;
     }
     await this.log(actor, id ? 'restaurant.table.updated' : 'restaurant.table.created', id, { name: dto.name.trim(), areaId: dto.areaId }, 'RestaurantTable');
@@ -126,8 +127,8 @@ export class RestaurantService {
       this.prisma.restaurantOrder.count({ where }),
       this.prisma.restaurantOrder.findMany({ where, include: this.orderInclude, orderBy: { createdAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
     ]);
-    const prices = await this.priceMap(actor, rows);
-    return { items: rows.map((o) => this.toListItem(o, prices)), total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
+    const [prices, isPkp] = await Promise.all([this.priceMap(actor, rows), this.isPkp(actor)]);
+    return { items: rows.map((o) => this.toListItem(o, prices, isPkp)), total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
   async get(actor: ModuleActor, id: string): Promise<RestaurantOrderDetailDto> {
@@ -135,10 +136,10 @@ export class RestaurantService {
       where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { ...this.orderInclude, posOrder: { select: { orderNumber: true, status: true } }, tickets: { include: ticketInclude, orderBy: { createdAt: 'asc' } } },
     });
-    if (!o) throw new NotFoundException('Pesanan restoran tidak ditemukan');
-    const prices = await this.priceMap(actor, [o]);
+    if (!o) throw new NotFoundException('Restaurant order not found');
+    const [prices, isPkp] = await Promise.all([this.priceMap(actor, [o]), this.isPkp(actor)]);
     return {
-      ...this.toListItem(o, prices),
+      ...this.toListItem(o, prices, isPkp),
       tableId: o.tableId,
       registerId: o.registerId,
       version: o.version,
@@ -164,7 +165,7 @@ export class RestaurantService {
   private readonly orderInclude = {
     table: { select: { name: true } },
     register: { select: { name: true } },
-    lines: { orderBy: { sequence: 'asc' }, include: { product: { select: { name: true, productType: true, salePrice: true } } } },
+    lines: { orderBy: { sequence: 'asc' }, include: { product: { select: { name: true, productType: true, salePrice: true, saleTaxCode: true } } } },
   } satisfies Prisma.RestaurantOrderInclude;
 
   /** Display estimate only; the POS checkout recomputes the authoritative amount. */
@@ -178,8 +179,19 @@ export class RestaurantService {
     return result;
   }
 
-  private toListItem(o: Prisma.RestaurantOrderGetPayload<{ include: RestaurantService['orderInclude'] }>, prices: Map<string, Prisma.Decimal>): RestaurantOrderListItemDto {
-    const total = sum(o.lines.map((l) => money((prices.get(`${o.registerId}:${l.productId}`) ?? l.product.salePrice).mul(l.quantity))));
+  private async isPkp(actor: ModuleActor): Promise<boolean> {
+    const c = await this.prisma.company.findFirst({ where: { id: actor.companyId, tenantId: actor.tenantId }, select: { isPkp: true } });
+    return Boolean(c?.isPkp);
+  }
+
+  /** Estimate with the PPN the POS checkout will apply (the product's sale tax for a PKP company). */
+  private toListItem(o: Prisma.RestaurantOrderGetPayload<{ include: RestaurantService['orderInclude'] }>, prices: Map<string, Prisma.Decimal>, isPkp: boolean): RestaurantOrderListItemDto {
+    const total = documentTotals(
+      o.lines.map((l) => {
+        const code = l.product.saleTaxCode;
+        return taxedLine(l.quantity, prices.get(`${o.registerId}:${l.productId}`) ?? l.product.salePrice, 0, isPkp && code?.isActive && code.scope === 'SALE' ? code : null);
+      }),
+    ).totalAmount;
     return {
       id: o.id,
       orderNumber: o.orderNumber,
@@ -196,9 +208,9 @@ export class RestaurantService {
 
   async create(actor: ModuleActor, dto: CreateOrderDto): Promise<RestaurantOrderDetailDto> {
     const register = await this.prisma.posRegister.findFirst({ where: { id: dto.registerId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true }, select: { id: true } });
-    if (!register) throw new BadRequestException('Kasir tidak ditemukan atau nonaktif');
-    if (dto.type === 'DINE_IN' && !dto.tableId) throw new BadRequestException('Pesanan makan di tempat memerlukan meja');
-    if (dto.type === 'TAKEAWAY' && dto.tableId) throw new BadRequestException('Pesanan bawa pulang tidak memakai meja');
+    if (!register) throw new BadRequestException('The register was not found or is inactive');
+    if (dto.type === 'DINE_IN' && !dto.tableId) throw new BadRequestException('A dine-in order needs a table');
+    if (dto.type === 'TAKEAWAY' && dto.tableId) throw new BadRequestException('A takeaway order does not use a table');
     let id: string;
     try {
       id = await this.prisma.$transaction(async (tx) => {
@@ -222,12 +234,12 @@ export class RestaurantService {
             where: { id: dto.tableId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, activeOrderId: null },
             data: { activeOrderId: order.id, version: { increment: 1 } },
           });
-          if (seated.count === 0) throw new ConflictException('Meja tidak tersedia: sudah dipakai pesanan lain atau tidak aktif');
+          if (seated.count === 0) throw new ConflictException('The table is not available: it is used by another order or inactive');
         }
         return order.id;
       }, TX);
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('Meja baru saja dipakai pesanan lain');
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('The table was just taken by another order');
       throw err;
     }
     await this.log(actor, 'restaurant.order.created', id, { type: dto.type, tableId: dto.tableId ?? null });
@@ -238,20 +250,20 @@ export class RestaurantService {
   async setLines(actor: ModuleActor, id: string, dto: OrderLinesDto): Promise<RestaurantOrderDetailDto> {
     const productIds = Array.from(new Set(dto.lines.map((l) => l.productId)));
     const products = await this.prisma.product.findMany({ where: { id: { in: productIds }, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, canBeSold: true }, select: { id: true } });
-    if (products.length !== productIds.length) throw new BadRequestException('Menu tidak ditemukan, tidak aktif, atau tidak dijual');
+    if (products.length !== productIds.length) throw new BadRequestException('The menu item was not found, is inactive, or is not sold');
     await this.prisma.$transaction(async (tx) => {
       const order = await this.lock(tx, actor, id);
-      if (order.status !== 'OPEN') throw new BadRequestException('Pesanan sudah ditutup');
+      if (order.status !== 'OPEN') throw new BadRequestException('The order is already closed');
       if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
-      if (order.posOrderId) throw new BadRequestException('Pembayaran sudah dimulai; isi pesanan tidak dapat diubah');
+      if (order.posOrderId) throw new BadRequestException('Payment has started; the order items cannot be changed');
       const existing = await tx.restaurantOrderLine.findMany({ where: { orderId: id } });
       for (const line of existing) {
         const next = dto.lines.find((l) => l.id === line.id);
         if (line.sentQuantity.gt(0) && (!next || new Prisma.Decimal(next.quantity).lt(line.sentQuantity) || next.productId !== line.productId)) {
-          throw new BadRequestException('Item yang sudah dikirim ke dapur tidak dapat dihapus atau dikurangi. Batalkan tiket dapurnya terlebih dahulu.');
+          throw new BadRequestException('Items already sent to the kitchen cannot be removed or reduced. Cancel their kitchen ticket first.');
         }
       }
-      for (const l of dto.lines) if (l.id && !existing.some((e) => e.id === l.id)) throw new BadRequestException('Baris pesanan tidak ditemukan');
+      for (const l of dto.lines) if (l.id && !existing.some((e) => e.id === l.id)) throw new BadRequestException('Order line not found');
       const keep = new Set(dto.lines.map((l) => l.id).filter(Boolean));
       await tx.restaurantOrderLine.deleteMany({ where: { orderId: id, id: { notIn: Array.from(keep) as string[] }, sentQuantity: 0 } });
       for (const [i, l] of dto.lines.entries()) {
@@ -268,18 +280,18 @@ export class RestaurantService {
   async send(actor: ModuleActor, id: string, dto: SendToKitchenDto): Promise<RestaurantOrderDetailDto> {
     const existing = await this.prisma.kitchenTicket.findUnique({ where: { companyId_sendKey: { companyId: actor.companyId, sendKey: dto.sendKey } }, select: { orderId: true } });
     if (existing) {
-      if (existing.orderId !== id) throw new ConflictException('Kunci pengiriman sudah dipakai pesanan lain');
+      if (existing.orderId !== id) throw new ConflictException('The send key was already used by another order');
       return this.get(actor, id);
     }
     let ticketId: string;
     try {
       ticketId = await this.prisma.$transaction(async (tx) => {
         const order = await this.lock(tx, actor, id);
-        if (order.status !== 'OPEN') throw new BadRequestException('Pesanan sudah ditutup');
+        if (order.status !== 'OPEN') throw new BadRequestException('The order is already closed');
         if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
         const lines = await tx.restaurantOrderLine.findMany({ where: { orderId: id }, orderBy: { sequence: 'asc' } });
         const pending = lines.filter((l) => l.quantity.gt(l.sentQuantity));
-        if (pending.length === 0) throw new BadRequestException('Tidak ada item baru untuk dikirim ke dapur');
+        if (pending.length === 0) throw new BadRequestException('There are no new items to send to the kitchen');
         const ticketNumber = await nextDocumentNumber(tx, actor.tenantId, actor.companyId, 'KITCHEN_TICKET', 'KOT');
         const ticket = await tx.kitchenTicket.create({
           data: {
@@ -321,12 +333,12 @@ export class RestaurantService {
 
   async setTicketStatus(actor: ModuleActor, ticketId: string, dto: TicketStatusDto): Promise<KitchenTicketDto> {
     const t = await this.prisma.kitchenTicket.findFirst({ where: { id: ticketId, tenantId: actor.tenantId, companyId: actor.companyId } });
-    if (!t) throw new NotFoundException('Tiket dapur tidak ditemukan');
-    if (!NEXT[t.status]!.includes(dto.status)) throw new BadRequestException(`Status tiket tidak dapat berubah dari ${t.status} ke ${dto.status}`);
-    if (dto.status === 'CANCELLED' && !actor.can('restaurant.orders.manage')) throw new ForbiddenException('Pembatalan tiket memerlukan izin kelola pesanan');
+    if (!t) throw new NotFoundException('Kitchen ticket not found');
+    if (!NEXT[t.status]!.includes(dto.status)) throw new BadRequestException(`The ticket status cannot change from ${t.status} to ${dto.status}`);
+    if (dto.status === 'CANCELLED' && !actor.can('restaurant.orders.manage')) throw new ForbiddenException('Cancelling a ticket needs the manage orders permission');
     await this.prisma.$transaction(async (tx) => {
       const res = await tx.kitchenTicket.updateMany({ where: { id: ticketId, version: dto.version, status: t.status }, data: { status: dto.status, version: { increment: 1 } } });
-      if (res.count === 0) throw new ConflictException('Tiket telah diubah oleh pengguna lain. Muat ulang layar dapur.');
+      if (res.count === 0) throw new ConflictException('The ticket was changed by another user. Reload the kitchen screen.');
       if (dto.status === 'CANCELLED') {
         // Cancelled quantities can be changed or sent again
         const lines = await tx.kitchenTicketLine.findMany({ where: { ticketId } });
@@ -343,14 +355,14 @@ export class RestaurantService {
   // -------------------------------------------------------------
 
   async pay(actor: ModuleActor, id: string, dto: PayOrderDto): Promise<RestaurantOrderDetailDto> {
-    if (!actor.can('pos.sell')) throw new ForbiddenException('Menagih pesanan memerlukan izin berjualan di kasir POS');
+    if (!actor.can('pos.sell')) throw new ForbiddenException('Charging an order needs the permission to sell on a POS register');
     const order = await this.prisma.restaurantOrder.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, include: { lines: true } });
-    if (!order) throw new NotFoundException('Pesanan restoran tidak ditemukan');
-    if (order.status !== 'OPEN') throw new BadRequestException('Pesanan sudah ditutup');
+    if (!order) throw new NotFoundException('Restaurant order not found');
+    if (order.status !== 'OPEN') throw new BadRequestException('The order is already closed');
     if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
-    if (order.lines.length === 0) throw new BadRequestException('Pesanan belum berisi menu');
+    if (order.lines.length === 0) throw new BadRequestException('The order has no menu items yet');
     const session = await this.prisma.posSession.findFirst({ where: { id: dto.sessionId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { registerId: true } });
-    if (!session || session.registerId !== order.registerId) throw new BadRequestException('Gunakan sesi kasir yang sedang dibuka pada kasir pesanan ini');
+    if (!session || session.registerId !== order.registerId) throw new BadRequestException('Use an open session of this order\'s register');
 
     // One idempotency key per order: every attempt reuses it, so the POS can never charge it twice
     let paymentKey = order.paymentKey;
@@ -390,9 +402,9 @@ export class RestaurantService {
   async cancel(actor: ModuleActor, id: string, dto: CancelRestaurantOrderDto): Promise<RestaurantOrderDetailDto> {
     await this.prisma.$transaction(async (tx) => {
       const order = await this.lock(tx, actor, id);
-      if (order.status !== 'OPEN') throw new BadRequestException('Pesanan sudah ditutup');
+      if (order.status !== 'OPEN') throw new BadRequestException('The order is already closed');
       if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
-      if (order.posOrderId) throw new BadRequestException('Pesanan sedang dibayar di POS. Batalkan transaksi POS-nya terlebih dahulu, lalu periksa pembayaran.');
+      if (order.posOrderId) throw new BadRequestException('The order is being paid in Point of Sale. Cancel its POS order first, then check the payment.');
       await tx.kitchenTicket.updateMany({ where: { orderId: id, status: { in: ['QUEUED', 'PREPARING', 'READY'] } }, data: { status: 'CANCELLED', version: { increment: 1 } } });
       await tx.restaurantOrder.update({ where: { id }, data: { status: 'CANCELLED', cancelReason: dto.reason.trim(), version: { increment: 1 } } });
       await tx.restaurantTable.updateMany({ where: { activeOrderId: id }, data: { activeOrderId: null, version: { increment: 1 } } });
@@ -410,7 +422,7 @@ export class RestaurantService {
   private async lock(tx: Prisma.TransactionClient, actor: ModuleActor, id: string) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM mod_restaurant_orders WHERE id = ${id} AND "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-    if (rows.length === 0) throw new NotFoundException('Pesanan restoran tidak ditemukan');
+    if (rows.length === 0) throw new NotFoundException('Restaurant order not found');
     return tx.restaurantOrder.findUniqueOrThrow({ where: { id } });
   }
 

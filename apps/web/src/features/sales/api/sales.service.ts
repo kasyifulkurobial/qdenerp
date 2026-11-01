@@ -13,6 +13,7 @@ export interface SalesQueryParams {
   search?: string;
   status?: string;
   customerId?: string;
+  opportunityId?: string;
   startDate?: string;
   endDate?: string;
   page?: number;
@@ -38,6 +39,7 @@ export const salesApiService = {
       if (params.search) query.append('search', params.search);
       if (params.status) query.append('status', params.status);
       if (params.customerId) query.append('customerId', params.customerId);
+      if (params.opportunityId) query.append('opportunityId', params.opportunityId);
       if (params.startDate) query.append('startDate', params.startDate);
       if (params.endDate) query.append('endDate', params.endDate);
       if (params.page) query.append('page', String(params.page));
@@ -58,6 +60,7 @@ export const salesApiService = {
       if (params.search) query.append('search', params.search);
       if (params.status) query.append('status', params.status);
       if (params.customerId) query.append('customerId', params.customerId);
+      if (params.opportunityId) query.append('opportunityId', params.opportunityId);
       if (params.startDate) query.append('startDate', params.startDate);
       if (params.endDate) query.append('endDate', params.endDate);
       if (params.page) query.append('page', String(params.page));
@@ -92,4 +95,65 @@ export const salesApiService = {
   async cancelOrder(id: string, payload: CancelSalesOrderInput): Promise<SalesOrderDetailDto> {
     return apiClient.post<SalesOrderDetailDto>(`/sales/orders/${id}/cancel`, payload);
   },
+
+  // -------------------------------------------------------------
+  // TO INVOICE & WORKFLOW (Phase 18.2)
+  // -------------------------------------------------------------
+  async getOrdersToInvoice(params?: SalesQueryParams): Promise<PaginatedSalesOrdersResponse> {
+    const query = new URLSearchParams();
+    if (params) {
+      if (params.search) query.append('search', params.search);
+      if (params.customerId) query.append('customerId', params.customerId);
+      if (params.page) query.append('page', String(params.page));
+      if (params.limit) query.append('limit', String(params.limit));
+      if (params.sortBy) query.append('sortBy', params.sortBy);
+      if (params.sortOrder) query.append('sortOrder', params.sortOrder);
+    }
+    const qs = query.toString();
+    return apiClient.get<PaginatedSalesOrdersResponse>(`/sales/orders/to-invoice${qs ? `?${qs}` : ''}`);
+  },
+
+  async lockOrder(id: string): Promise<SalesOrderDetailDto> {
+    return apiClient.post<SalesOrderDetailDto>(`/sales/orders/${id}/lock`);
+  },
+
+  async unlockOrder(id: string): Promise<SalesOrderDetailDto> {
+    return apiClient.post<SalesOrderDetailDto>(`/sales/orders/${id}/unlock`);
+  },
+
+  async setToQuotation(id: string): Promise<SalesOrderDetailDto> {
+    return apiClient.post<SalesOrderDetailDto>(`/sales/orders/${id}/set-to-quotation`);
+  },
+
+  async sendOrderEmail(id: string, payload: any): Promise<any> {
+    return apiClient.post<any>(`/sales/orders/${id}/send-email`, payload);
+  },
+
+  async getWhatsAppShare(id: string): Promise<any> {
+    return apiClient.get<any>(`/sales/orders/${id}/whatsapp-share`);
+  },
+
+  // -------------------------------------------------------------
+  // QUOTATION TEMPLATES (Phase 18.2)
+  // -------------------------------------------------------------
+  async getQuotationTemplates(): Promise<any[]> {
+    return apiClient.get<any[]>('/sales/quotation-templates');
+  },
+
+  async getQuotationTemplateById(id: string): Promise<any> {
+    return apiClient.get<any>(`/sales/quotation-templates/${id}`);
+  },
+
+  async createQuotationTemplate(payload: any): Promise<any> {
+    return apiClient.post<any>('/sales/quotation-templates', payload);
+  },
+
+  async updateQuotationTemplate(id: string, payload: any): Promise<any> {
+    return apiClient.put<any>(`/sales/quotation-templates/${id}`, payload);
+  },
+
+  async deleteQuotationTemplate(id: string): Promise<{ success: boolean; id: string }> {
+    return apiClient.delete<{ success: boolean; id: string }>(`/sales/quotation-templates/${id}`);
+  },
 };
+

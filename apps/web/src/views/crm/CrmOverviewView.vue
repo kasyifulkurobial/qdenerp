@@ -28,54 +28,54 @@ function formatIdr(amount: string | number | undefined | null): string {
   return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(num || 0);
 }
 
-const formatDue = (iso: string) => new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const formatDue = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 const stageColumns: DataTableColumn[] = [
-  { key: 'stageName', label: 'Tahapan' },
-  { key: 'count', label: 'Peluang', width: '120px' },
-  { key: 'totalRevenue', label: 'Estimasi nilai', width: '200px' },
+  { key: 'stageName', label: 'Stage' },
+  { key: 'count', label: 'Opportunities', width: '120px' },
+  { key: 'totalRevenue', label: 'Expected revenue', width: '200px' },
 ];
 
 const oppColumns: DataTableColumn[] = [
-  { key: 'title', label: 'Peluang' },
-  { key: 'stageName', label: 'Tahapan', width: '140px' },
-  { key: 'expectedRevenue', label: 'Nilai', width: '150px' },
+  { key: 'title', label: 'Opportunity' },
+  { key: 'stageName', label: 'Stage', width: '140px' },
+  { key: 'expectedRevenue', label: 'Expected revenue', width: '150px' },
   { key: 'status', label: 'Status', width: '100px' },
 ];
 
 const activityColumns: DataTableColumn[] = [
-  { key: 'title', label: 'Aktivitas' },
-  { key: 'dueAt', label: 'Tenggat', width: '140px' },
+  { key: 'title', label: 'Activity' },
+  { key: 'dueAt', label: 'Due', width: '140px' },
   { key: 'status', label: 'Status', width: '100px' },
 ];
 
-const OVERDUE_TONE = { label: 'Terlewat', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
+const OVERDUE_TONE = { label: 'Overdue', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
 
 function openLeadsList() {
-  open('/crm/leads', 'Prospek', 'mdi-account-filter-outline', 'leads');
+  open('/crm/leads', 'Leads', 'mdi-account-filter-outline', 'leads');
 }
 function openOpportunitiesList() {
-  open('/crm/opportunities', 'Daftar Peluang', 'mdi-handshake-outline', 'opportunities');
+  open('/crm/pipeline/list', 'Pipeline', 'mdi-view-column-outline', 'pipeline');
 }
 function openPipeline() {
-  open('/crm/pipeline', 'Pipeline Penjualan', 'mdi-view-column-outline', 'pipeline');
+  open('/crm/pipeline', 'Pipeline', 'mdi-view-column-outline', 'pipeline');
 }
 function openActivitiesList() {
-  open('/crm/activities', 'Aktivitas CRM', 'mdi-calendar-check-outline', 'activities');
+  open('/crm/activities', 'Activities', 'mdi-calendar-check-outline', 'activities');
 }
 function openNewLead() {
-  open('/crm/leads/new', 'Prospek baru', 'mdi-account-plus-outline', 'lead-new');
+  open('/crm/leads/new', 'New lead', 'mdi-account-plus-outline', 'lead-new');
 }
 function openNewOpportunity() {
-  open('/crm/opportunities/new', 'Peluang baru', 'mdi-plus-circle-outline', 'opportunity-new');
+  open('/crm/opportunities/new', 'New opportunity', 'mdi-plus-circle-outline', 'opportunity-new');
 }
 function openOpportunity(opp: CrmRecordListItemDto) {
-  open(`/crm/opportunities/${opp.id}`, `Peluang: ${opp.title}`, 'mdi-handshake-outline', 'opportunity-detail', opp.id);
+  open(`/crm/opportunities/${opp.id}`, opp.title, 'mdi-handshake-outline', 'opportunity-detail', opp.id);
 }
 function openActivityRecord(act: CrmActivityDto) {
   const isLead = act.crmRecordType === 'LEAD';
   const path = isLead ? `/crm/leads/${act.crmRecordId}` : `/crm/opportunities/${act.crmRecordId}`;
-  const title = `${isLead ? 'Prospek' : 'Peluang'}: ${act.crmRecordTitle || 'Detail'}`;
+  const title = act.crmRecordTitle || 'Details';
   open(path, title, isLead ? 'mdi-account-filter-outline' : 'mdi-handshake-outline', isLead ? 'lead-detail' : 'opportunity-detail', act.crmRecordId);
 }
 </script>
@@ -83,12 +83,12 @@ function openActivityRecord(act: CrmActivityDto) {
 <template>
   <div class="wp-page crm-page">
     <PageHeader
-      :title="isReporting ? 'Laporan CRM' : 'Ringkasan CRM'"
-      subtitle="Prospek, nilai pipeline per tahapan, dan tindak lanjut aktivitas tim penjualan."
+      :title="isReporting ? 'CRM reporting' : 'CRM overview'"
+      subtitle="Leads, pipeline value by stage and the sales team's follow-up activities."
     >
       <template v-if="canCreate" #actions>
-        <v-btn variant="outlined" prepend-icon="mdi-account-plus-outline" @click="openNewLead">Prospek baru</v-btn>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNewOpportunity">Peluang baru</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-account-plus-outline" @click="openNewLead">New lead</v-btn>
+        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNewOpportunity">New opportunity</v-btn>
       </template>
     </PageHeader>
 
@@ -97,30 +97,30 @@ function openActivityRecord(act: CrmActivityDto) {
     <LoadingState v-if="crmStore.isLoading && !metrics" :rows="4" :columns="4" />
 
     <template v-else-if="metrics">
-      <section class="wp-card overview-facts" aria-label="Angka utama CRM">
+      <section class="wp-card overview-facts" aria-label="CRM key figures">
         <dl class="wp-facts">
           <div>
-            <dt>Prospek aktif</dt>
-            <dd><button type="button" class="text-link" title="Buka daftar prospek" @click="openLeadsList">{{ metrics.totalActiveLeads }}</button></dd>
+            <dt>Active leads</dt>
+            <dd><button type="button" class="text-link" title="Open leads" @click="openLeadsList">{{ metrics.totalActiveLeads }}</button></dd>
           </div>
           <div>
-            <dt>Peluang aktif</dt>
-            <dd><button type="button" class="text-link" title="Buka daftar peluang" @click="openOpportunitiesList">{{ metrics.totalActiveOpportunities }}</button></dd>
+            <dt>Active opportunities</dt>
+            <dd><button type="button" class="text-link" title="Open opportunities" @click="openOpportunitiesList">{{ metrics.totalActiveOpportunities }}</button></dd>
           </div>
           <div>
-            <dt>Nilai pipeline</dt>
+            <dt>Pipeline value</dt>
             <dd>{{ formatIdr(metrics.totalExpectedPipelineRevenue) }}</dd>
           </div>
           <div>
-            <dt>Nilai tertimbang probabilitas</dt>
+            <dt>Weighted pipeline value</dt>
             <dd>{{ formatIdr(metrics.weightedPipelineRevenue) }}</dd>
           </div>
           <div>
-            <dt>Rasio menang</dt>
-            <dd>{{ metrics.conversionRate }}% <span class="fact-note">({{ metrics.wonOpportunitiesCount }} menang, {{ metrics.lostOpportunitiesCount }} kalah)</span></dd>
+            <dt>Win rate</dt>
+            <dd>{{ metrics.conversionRate }}% <span class="fact-note">({{ metrics.wonOpportunitiesCount }} won, {{ metrics.lostOpportunitiesCount }} lost)</span></dd>
           </div>
           <div>
-            <dt>Aktivitas terlewat</dt>
+            <dt>Overdue activities</dt>
             <dd :class="{ 'wp-negative': metrics.overdueActivitiesCount > 0 }">{{ metrics.overdueActivitiesCount }}</dd>
           </div>
         </dl>
@@ -128,8 +128,8 @@ function openActivityRecord(act: CrmActivityDto) {
 
       <section class="overview-section">
         <div class="section-head">
-          <h2 class="wp-section-title">Peluang per tahapan</h2>
-          <v-btn variant="text" size="small" append-icon="mdi-arrow-right" @click="openPipeline">Papan pipeline</v-btn>
+          <h2 class="wp-section-title">Opportunities by stage</h2>
+          <v-btn variant="text" size="small" append-icon="mdi-arrow-right" @click="openPipeline">Pipeline board</v-btn>
         </div>
         <DataTable
           :columns="stageColumns"
@@ -138,8 +138,8 @@ function openActivityRecord(act: CrmActivityDto) {
           hide-pagination
           :clickable-rows="false"
           empty-icon="mdi-view-column-outline"
-          empty-title="Belum ada tahapan pipeline"
-          empty-description="Tahapan diatur di menu Tahap Pipeline."
+          empty-title="No pipeline stages yet"
+          empty-description="Stages are set up under the Stages menu."
         >
           <template #cell:stageName="{ item }"><span class="wp-strong">{{ item.stageName }}</span></template>
           <template #cell:count="{ item }"><span class="wp-num">{{ item.count }}</span></template>
@@ -150,8 +150,8 @@ function openActivityRecord(act: CrmActivityDto) {
       <div class="overview-split">
         <section class="overview-section">
           <div class="section-head">
-            <h2 class="wp-section-title">Peluang terbaru</h2>
-            <v-btn variant="text" size="small" append-icon="mdi-arrow-right" @click="openOpportunitiesList">Semua peluang</v-btn>
+            <h2 class="wp-section-title">Recent opportunities</h2>
+            <v-btn variant="text" size="small" append-icon="mdi-arrow-right" @click="openOpportunitiesList">All opportunities</v-btn>
           </div>
           <DataTable
             :columns="oppColumns"
@@ -159,13 +159,13 @@ function openActivityRecord(act: CrmActivityDto) {
             :total="metrics.recentOpportunities.length"
             hide-pagination
             empty-icon="mdi-handshake-outline"
-            empty-title="Belum ada peluang"
-            empty-description="Peluang baru dan hasil konversi prospek tampil di sini."
+            empty-title="No opportunities yet"
+            empty-description="New opportunities and converted leads appear here."
             @row-click="openOpportunity"
           >
             <template #cell:title="{ item }">
               <div class="wp-strong">{{ item.title }}</div>
-              <div class="wp-muted">{{ item.contactName || 'Tanpa kontak' }}</div>
+              <div class="wp-muted">{{ item.contactName || 'No contact' }}</div>
             </template>
             <template #cell:stageName="{ item }">{{ item.stageName || '—' }}</template>
             <template #cell:expectedRevenue="{ item }"><span class="wp-num">{{ formatIdr(item.expectedRevenue) }}</span></template>
@@ -175,8 +175,8 @@ function openActivityRecord(act: CrmActivityDto) {
 
         <section class="overview-section">
           <div class="section-head">
-            <h2 class="wp-section-title">Aktivitas mendatang</h2>
-            <v-btn variant="text" size="small" append-icon="mdi-arrow-right" @click="openActivitiesList">Semua aktivitas</v-btn>
+            <h2 class="wp-section-title">Upcoming activities</h2>
+            <v-btn variant="text" size="small" append-icon="mdi-arrow-right" @click="openActivitiesList">All activities</v-btn>
           </div>
           <DataTable
             :columns="activityColumns"
@@ -184,8 +184,8 @@ function openActivityRecord(act: CrmActivityDto) {
             :total="metrics.upcomingActivities.length"
             hide-pagination
             empty-icon="mdi-calendar-check-outline"
-            empty-title="Tidak ada aktivitas mendatang"
-            empty-description="Aktivitas tindak lanjut yang dijadwalkan tampil di sini."
+            empty-title="No upcoming activities"
+            empty-description="Scheduled follow-up activities appear here."
             @row-click="openActivityRecord"
           >
             <template #cell:title="{ item }">
@@ -197,7 +197,7 @@ function openActivityRecord(act: CrmActivityDto) {
             </template>
             <template #cell:status="{ item }">
               <ToneChip v-if="item.isOverdue" :tone="OVERDUE_TONE" />
-              <ErpStatusChip v-else :status="item.status" :label="item.status === 'PENDING' ? 'Terjadwal' : undefined" />
+              <ErpStatusChip v-else :status="item.status" :label="item.status === 'PENDING' ? 'Scheduled' : undefined" />
             </template>
           </DataTable>
         </section>

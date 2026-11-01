@@ -19,14 +19,14 @@ const active = computed(() => (registers.data.value ?? []).filter((r) => r.isAct
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Buka Kasir" subtitle="Pilih kasir. Layar kasir terbuka penuh tanpa tab ERP; tombol ERP di kiri atas membawa Anda kembali." />
+    <PageHeader title="Open register" subtitle="Choose a register. The register screen opens full screen without the ERP tabs; the ERP button at the top left brings you back." />
     <v-alert v-if="registers.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ registers.error.value }}</v-alert>
     <LoadingState v-if="registers.loading.value && !registers.data.value" :rows="3" :columns="3" />
     <EmptyState
       v-else-if="active.length === 0"
       icon="mdi-cash-register"
-      title="Belum ada kasir aktif"
-      :description="auth.hasPermission('pos.config.manage') ? 'Buat kasir di Konfigurasi POS.' : 'Minta administrator membuat kasir untuk toko Anda.'"
+      title="No active registers"
+      :description="auth.hasPermission('pos.config.manage') ? 'Create a register in POS Configuration.' : 'Ask an administrator to create a register for your store.'"
     />
     <div v-else class="launcher">
       <button v-for="r in active" :key="r.id" type="button" class="register-card" @click="nav.enterRegister(r.id)">
@@ -35,7 +35,7 @@ const active = computed(() => (registers.data.value ?? []).filter((r) => r.isAct
         <span class="state">
           <ToneChip v-if="r.activeSession" :tone="SESSION_STATUS_META[r.activeSession.status]" />
           <span v-if="r.activeSession" class="wp-muted"> {{ r.activeSession.sessionNumber }}, {{ r.activeSession.openedByName }}</span>
-          <span v-else class="wp-muted">Belum ada sesi — buka dengan kas awal</span>
+          <span v-else class="wp-muted">No session — open one with the opening cash</span>
         </span>
       </button>
     </div>

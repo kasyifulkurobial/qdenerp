@@ -7,11 +7,11 @@ const tone = (label: string, kind: 'info' | 'success' | 'warning' | 'error' | 'n
     : { label, color: `var(--erp-status-${kind})`, bg: `var(--erp-status-${kind}-bg)` };
 
 export const WO_STATUS: Record<GarmentWorkOrderStatus, Tone> = {
-  DRAFT: tone('Draf', 'neutral'),
-  PLANNED: tone('Direncanakan', 'info'),
-  IN_PROGRESS: tone('Dikerjakan', 'warning'),
-  COMPLETED: tone('Selesai', 'success'),
-  CANCELLED: tone('Dibatalkan', 'error'),
+  DRAFT: tone('Draft', 'neutral'),
+  PLANNED: tone('Planned', 'info'),
+  IN_PROGRESS: tone('In progress', 'warning'),
+  COMPLETED: tone('Completed', 'success'),
+  CANCELLED: tone('Cancelled', 'error'),
 };
 
 /** Mirrors the server: forward one step at a time, cancellable until completed. */

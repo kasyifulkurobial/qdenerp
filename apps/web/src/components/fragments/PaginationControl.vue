@@ -53,12 +53,12 @@ function onPageSizeChange(e: Event) {
 <template>
   <div class="erp-pagination">
     <div class="pagination-info">
-      Menampilkan <strong>{{ startItem }}</strong> - <strong>{{ endItem }}</strong> dari <strong>{{ total }}</strong> item
+      Showing <strong>{{ startItem }}</strong> - <strong>{{ endItem }}</strong> of <strong>{{ total }}</strong> records
     </div>
 
     <div class="pagination-controls">
       <div class="page-size-selector">
-        <label :for="sizeId" class="size-label">Per halaman:</label>
+        <label :for="sizeId" class="size-label">Per page:</label>
         <select
           :id="sizeId"
           :value="limit"
@@ -77,7 +77,7 @@ function onPageSizeChange(e: Event) {
           type="button"
           class="nav-btn"
           :disabled="page <= 1 || disabled"
-          title="Halaman Sebelumnya"
+          title="Previous page"
           @click="onPageChange(page - 1)"
         >
           <v-icon icon="mdi-chevron-left" size="18" />
@@ -91,7 +91,7 @@ function onPageSizeChange(e: Event) {
           type="button"
           class="nav-btn"
           :disabled="page >= totalPages || disabled"
-          title="Halaman Berikutnya"
+          title="Next page"
           @click="onPageChange(page + 1)"
         >
           <v-icon icon="mdi-chevron-right" size="18" />

@@ -40,7 +40,7 @@ export class AuthGuard implements CanActivate {
     }
 
     if (!token) {
-      throw new UnauthorizedException('Sesi tidak ditemukan atau telah berakhir');
+      throw new UnauthorizedException('Session not found or expired');
     }
 
     // 2. Hash token for constant-time lookup
@@ -78,7 +78,7 @@ export class AuthGuard implements CanActivate {
     });
 
     if (!session || !session.user || !session.user.isActive || !session.tenant.isActive) {
-      throw new UnauthorizedException('Sesi tidak valid');
+      throw new UnauthorizedException('Invalid session');
     }
 
     // Check expiration
@@ -86,7 +86,7 @@ export class AuthGuard implements CanActivate {
       try {
         await this.prisma.session.delete({ where: { id: session.id } });
       } catch {}
-      throw new UnauthorizedException('Sesi telah kedaluwarsa, silakan login kembali');
+      throw new UnauthorizedException('Your session has expired, please sign in again');
     }
 
     const user = session.user;

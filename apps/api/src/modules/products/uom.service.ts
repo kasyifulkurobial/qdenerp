@@ -35,7 +35,7 @@ export class UomService {
 
     if (!installation || installation.status !== 'INSTALLED') {
       throw new ForbiddenException(
-        'Modul Products belum dipasang atau sedang dinonaktifkan pada perusahaan ini.',
+        'The Products module is not installed or is disabled for this company.',
       );
     }
   }
@@ -71,6 +71,7 @@ export class UomService {
         roundingPrecision: u.roundingPrecision.toString(),
         isBaseUnit: u.isBaseUnit,
         isActive: u.isActive,
+      coretaxUnitCode: u.coretaxUnitCode,
         createdAt: u.createdAt.toISOString(),
         updatedAt: u.updatedAt.toISOString(),
       })),
@@ -110,6 +111,7 @@ export class UomService {
       roundingPrecision: u.roundingPrecision.toString(),
       isBaseUnit: u.isBaseUnit,
       isActive: u.isActive,
+      coretaxUnitCode: u.coretaxUnitCode,
       createdAt: u.createdAt.toISOString(),
       updatedAt: u.updatedAt.toISOString(),
     }));
@@ -126,7 +128,7 @@ export class UomService {
     });
 
     if (!uom) {
-      throw new NotFoundException('Satuan ukuran (UoM) tidak ditemukan.');
+      throw new NotFoundException('Unit of measure not found.');
     }
 
     return {
@@ -140,6 +142,7 @@ export class UomService {
       roundingPrecision: uom.roundingPrecision.toString(),
       isBaseUnit: uom.isBaseUnit,
       isActive: uom.isActive,
+      coretaxUnitCode: uom.coretaxUnitCode,
       createdAt: uom.createdAt.toISOString(),
       updatedAt: uom.updatedAt.toISOString(),
     };
@@ -155,18 +158,18 @@ export class UomService {
     });
 
     if (!category) {
-      throw new BadRequestException('Kategori satuan ukuran tidak ditemukan.');
+      throw new BadRequestException('UoM category not found.');
     }
 
     let factor: Prisma.Decimal;
     try {
       factor = new Prisma.Decimal(dto.conversionFactor);
     } catch {
-      throw new BadRequestException('Faktor konversi tidak valid.');
+      throw new BadRequestException('Invalid conversion factor.');
     }
 
     if (factor.lte(0)) {
-      throw new BadRequestException('Faktor konversi harus berupa bilangan positif lebih dari nol.');
+      throw new BadRequestException('The conversion factor must be a positive number greater than zero.');
     }
 
     if (dto.isBaseUnit) {
@@ -175,11 +178,11 @@ export class UomService {
       });
       if (existingBase) {
         throw new BadRequestException(
-          `Kategori "${category.name}" sudah memiliki satuan dasar (${existingBase.name} - ${existingBase.symbol}). Ubah satuan dasar sebelumnya terlebih dahulu.`,
+          `Category "${category.name}" already has a base unit (${existingBase.name} - ${existingBase.symbol}). Change the existing base unit first.`,
         );
       }
       if (!factor.equals(1)) {
-        throw new BadRequestException('Satuan dasar (Base Unit) harus memiliki faktor konversi tepat bernilai 1.0.');
+        throw new BadRequestException('A base unit must have a conversion factor of exactly 1.0.');
       }
     }
 
@@ -188,7 +191,7 @@ export class UomService {
       where: { tenantId, categoryId: dto.categoryId, symbol: dto.symbol },
     });
     if (existingSymbol) {
-      throw new BadRequestException(`Simbol satuan "${dto.symbol}" sudah digunakan dalam kategori ini.`);
+      throw new BadRequestException(`Unit symbol "${dto.symbol}" is already used in this category.`);
     }
 
     let precision: Prisma.Decimal = new Prisma.Decimal('0.001');
@@ -210,6 +213,7 @@ export class UomService {
         roundingPrecision: precision,
         isBaseUnit: Boolean(dto.isBaseUnit),
         isActive: true,
+        coretaxUnitCode: dto.coretaxUnitCode ?? null,
       },
       include: {
         category: { select: { name: true } },
@@ -242,6 +246,7 @@ export class UomService {
       roundingPrecision: uom.roundingPrecision.toString(),
       isBaseUnit: uom.isBaseUnit,
       isActive: uom.isActive,
+      coretaxUnitCode: uom.coretaxUnitCode,
       createdAt: uom.createdAt.toISOString(),
       updatedAt: uom.updatedAt.toISOString(),
     };
@@ -258,7 +263,7 @@ export class UomService {
     });
 
     if (!uom) {
-      throw new NotFoundException('Satuan ukuran tidak ditemukan.');
+      throw new NotFoundException('Unit of measure not found.');
     }
 
     // Check references by products
@@ -278,7 +283,7 @@ export class UomService {
           where: { tenantId, categoryId: uom.categoryId, symbol: dto.symbol, id: { not: id } },
         });
         if (dup) {
-          throw new BadRequestException(`Simbol satuan "${dto.symbol}" sudah digunakan.`);
+          throw new BadRequestException(`Unit symbol "${dto.symbol}" is already used.`);
         }
       }
       updateData.symbol = dto.symbol;
@@ -289,21 +294,21 @@ export class UomService {
       try {
         newFactor = new Prisma.Decimal(dto.conversionFactor);
       } catch {
-        throw new BadRequestException('Faktor konversi tidak valid.');
+        throw new BadRequestException('Invalid conversion factor.');
       }
       if (newFactor.lte(0)) {
-        throw new BadRequestException('Faktor konversi harus berupa bilangan positif lebih dari nol.');
+        throw new BadRequestException('The conversion factor must be a positive number greater than zero.');
       }
 
       // If unit is base unit, factor must remain 1
       if (uom.isBaseUnit && !newFactor.equals(1)) {
-        throw new BadRequestException('Satuan dasar (Base Unit) tidak dapat diubah faktor konversinya dari 1.0.');
+        throw new BadRequestException('The conversion factor of a base unit cannot be changed from 1.0.');
       }
 
       // If referenced by products, prevent altering conversion factor
       if (referencedProductCount > 0 && !newFactor.equals(uom.conversionFactor)) {
         throw new BadRequestException(
-          'Satuan ini sedang digunakan oleh master data produk. Perubahan faktor konversi dibatasi untuk menjaga konsistensi transaksi.',
+          'This unit is used by products. Its conversion factor cannot be changed, to keep transactions consistent.',
         );
       }
 
@@ -318,9 +323,11 @@ export class UomService {
       }
     }
 
+    if (dto.coretaxUnitCode !== undefined) updateData.coretaxUnitCode = dto.coretaxUnitCode;
+
     if (dto.isActive !== undefined) {
       if (!dto.isActive && referencedProductCount > 0) {
-        throw new BadRequestException('Satuan ukuran yang aktif digunakan oleh produk tidak dapat dinonaktifkan.');
+        throw new BadRequestException('A unit of measure used by products cannot be deactivated.');
       }
       updateData.isActive = dto.isActive;
     }
@@ -351,6 +358,7 @@ export class UomService {
       roundingPrecision: updated.roundingPrecision.toString(),
       isBaseUnit: updated.isBaseUnit,
       isActive: updated.isActive,
+      coretaxUnitCode: updated.coretaxUnitCode,
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
     };
@@ -376,16 +384,16 @@ export class UomService {
     ]);
 
     if (!fromUom) {
-      throw new NotFoundException('Satuan ukuran asal (fromUom) tidak ditemukan.');
+      throw new NotFoundException('Source unit of measure (fromUom) not found.');
     }
     if (!toUom) {
-      throw new NotFoundException('Satuan ukuran tujuan (toUom) tidak ditemukan.');
+      throw new NotFoundException('Target unit of measure (toUom) not found.');
     }
 
     // Must be in the exact same category
     if (fromUom.categoryId !== toUom.categoryId) {
       throw new BadRequestException(
-        `Tidak dapat mengonversi antar kategori satuan yang berbeda (${fromUom.category.name} ke ${toUom.category.name}).`,
+        `Cannot convert between different UoM categories (${fromUom.category.name} to ${toUom.category.name}).`,
       );
     }
 
@@ -393,14 +401,14 @@ export class UomService {
     try {
       inputQty = new Prisma.Decimal(dto.quantity);
     } catch {
-      throw new BadRequestException('Kuantitas yang diberikan tidak valid.');
+      throw new BadRequestException('Invalid quantity.');
     }
 
     const fromFactor = new Prisma.Decimal(fromUom.conversionFactor);
     const toFactor = new Prisma.Decimal(toUom.conversionFactor);
 
     if (fromFactor.lte(0) || toFactor.lte(0)) {
-      throw new BadRequestException('Faktor konversi satuan tidak valid.');
+      throw new BadRequestException('Invalid unit conversion factor.');
     }
 
     // quantityInBaseUnit = quantity * factorToBase

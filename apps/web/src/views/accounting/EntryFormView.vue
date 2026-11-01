@@ -5,6 +5,8 @@ import type { AccountDto, ContactListItemDto, JournalConfigDto, ManualEntryDetai
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
+import { useTabBack } from '@/composables/useTabNavigation';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { contactsApiService } from '@/features/contacts/contacts.service';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
@@ -24,6 +26,7 @@ const route = useRoute();
 const router = useRouter();
 const workspace = useWorkspaceStore();
 const nav = useAccountingNavigation();
+const tabBack = useTabBack();
 
 const id = computed(() => route.params.id as string | undefined);
 const existing = ref<ManualEntryDetailDto | null>(null);
@@ -68,12 +71,12 @@ onMounted(async () => {
       reference.value = e.reference;
       lines.value = e.lines.map((l, i) => ({ key: i + 1, accountId: l.accountId, partnerId: l.partnerId, label: l.label, debit: Number(l.debit) || null, credit: Number(l.credit) || null }));
       nextKey = lines.value.length + 1;
-      if (e.status !== 'DRAFT') error.value = 'Hanya jurnal berstatus Draf yang dapat diubah. Koreksi jurnal yang diposting dengan pembalikan.';
+      if (e.status !== 'DRAFT') error.value = 'Only draft journal entries can be edited. Correct a posted entry by reversing it.';
     } else {
       journalId.value = j.find((x) => x.code === 'MISC' && x.isActive)?.id ?? null;
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat data formulir';
+    error.value = err instanceof Error ? err.message : 'The form data could not be loaded';
   } finally {
     loading.value = false;
     setTimeout(() => (isDirty.value = false));
@@ -99,7 +102,7 @@ const accountOptions = computed(() => {
 const partnerOptions = computed(() => {
   const options = partners.value.map((c) => ({ value: c.id, title: c.name }));
   for (const l of existing.value?.lines ?? []) {
-    if (l.partnerId && !options.some((o) => o.value === l.partnerId)) options.push({ value: l.partnerId, title: l.partnerName ?? 'Mitra' });
+    if (l.partnerId && !options.some((o) => o.value === l.partnerId)) options.push({ value: l.partnerId, title: l.partnerName ?? 'Partner' });
   }
   return options;
 });
@@ -130,17 +133,17 @@ function removeLine(key: number) {
 function validate(): boolean {
   fieldErrors.value = {};
   lineErrors.value = {};
-  if (!journalId.value) fieldErrors.value.journal = 'Pilih jurnal';
-  if (reference.value.trim().length < 3) fieldErrors.value.reference = 'Referensi minimal 3 karakter';
+  if (!journalId.value) fieldErrors.value.journal = 'Select a journal';
+  if (reference.value.trim().length < 3) fieldErrors.value.reference = 'The reference needs at least 3 characters';
   for (const l of lines.value) {
     const d = cents(l.debit);
     const c = cents(l.credit);
-    if (!l.accountId) lineErrors.value[l.key] = 'Pilih akun';
-    else if (!l.label.trim()) lineErrors.value[l.key] = 'Isi keterangan baris';
-    else if (d < 0 || c < 0) lineErrors.value[l.key] = 'Nominal tidak boleh negatif';
-    else if ((d > 0) === (c > 0)) lineErrors.value[l.key] = 'Isi salah satu: debit atau kredit';
+    if (!l.accountId) lineErrors.value[l.key] = 'Select an account';
+    else if (!l.label.trim()) lineErrors.value[l.key] = 'Enter a line label';
+    else if (d < 0 || c < 0) lineErrors.value[l.key] = 'Amounts cannot be negative';
+    else if ((d > 0) === (c > 0)) lineErrors.value[l.key] = 'Enter either a debit or a credit';
   }
-  if (Object.keys(lineErrors.value).length) error.value = 'Periksa kembali baris jurnal yang ditandai.';
+  if (Object.keys(lineErrors.value).length) error.value = 'Check the marked journal lines.';
   return Object.keys(fieldErrors.value).length === 0 && Object.keys(lineErrors.value).length === 0;
 }
 
@@ -161,15 +164,17 @@ async function save() {
     isDirty.value = false;
     nav.openEntry(saved);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menyimpan jurnal';
+    error.value = err instanceof Error ? err.message : 'The journal entry could not be saved';
   } finally {
     saving.value = false;
   }
 }
 
 function cancel() {
-  if (existing.value) nav.openEntry(existing.value);
-  else router.push('/accounting/entries');
+  tabBack(() => {
+    if (existing.value) nav.openEntry(existing.value);
+    else router.push('/accounting/entries');
+  });
 }
 
 const guardUnsaved = (to: RouteLocationNormalized) => {
@@ -198,11 +203,11 @@ function stayOnForm() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader :title="existing ? `Edit ${existing.entryNumber ?? 'Draf Jurnal'}` : 'Jurnal Manual Baru'" subtitle="Draf tidak berdampak ke buku besar. Nomor jurnal diberikan saat diposting; jurnal harus seimbang.">
+    <PageHeader :title="existing ? `Edit ${existing.entryNumber ?? 'draft journal entry'}` : 'New journal entry'" subtitle="A draft does not affect the General Ledger. The entry number is assigned on posting; the entry must be balanced.">
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="cancel">Batal</v-btn>
+        <v-btn variant="text" class="text-none" :disabled="saving" @click="cancel">Discard</v-btn>
         <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading || (existing !== null && existing.status !== 'DRAFT')" @click="save">
-          Simpan Draf
+          Save draft
         </v-btn>
       </template>
     </PageHeader>
@@ -211,37 +216,37 @@ function stayOnForm() {
     <template v-else>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
 
-      <section class="wp-card mb-4" aria-label="Informasi jurnal">
+      <section class="wp-card mb-4" aria-label="Journal entry details">
         <div class="wp-form-grid">
-          <v-select v-model="journalId" :items="journalOptions" label="Jurnal *" :error-messages="fieldErrors.journal" density="comfortable" variant="outlined" />
-          <v-text-field v-model="date" type="date" label="Tanggal *" hint="Periode terkunci menolak posting" persistent-hint density="comfortable" variant="outlined" />
-          <v-text-field v-model="reference" label="Referensi / keterangan *" :error-messages="fieldErrors.reference" density="comfortable" variant="outlined" maxlength="255" class="wide" />
+          <v-select v-model="journalId" :items="journalOptions" label="Journal *" :error-messages="fieldErrors.journal" density="comfortable" variant="outlined" />
+          <AppDatePicker v-model="date" label="Date *" required />
+          <v-text-field v-model="reference" label="Reference *" :error-messages="fieldErrors.reference" density="comfortable" variant="outlined" maxlength="255" class="wide" />
         </div>
       </section>
 
-      <section class="wp-card" aria-label="Baris jurnal">
-        <h2 class="wp-section-title">Baris</h2>
+      <section class="wp-card" aria-label="Journal lines">
+        <h2 class="wp-section-title">Lines</h2>
         <div class="wp-table-scroll">
           <table class="wp-table editor">
             <thead>
               <tr>
-                <th style="width: 26%">Akun *</th>
-                <th style="width: 18%">Mitra</th>
-                <th>Keterangan *</th>
+                <th style="width: 26%">Account *</th>
+                <th style="width: 18%">Partner</th>
+                <th>Label *</th>
                 <th class="wp-num" style="width: 150px">Debit</th>
-                <th class="wp-num" style="width: 150px">Kredit</th>
-                <th style="width: 48px"><span class="sr-only">Hapus</span></th>
+                <th class="wp-num" style="width: 150px">Credit</th>
+                <th style="width: 48px"><span class="sr-only">Delete</span></th>
               </tr>
             </thead>
             <tbody>
               <template v-for="l in lines" :key="l.key">
                 <tr>
-                  <td><v-autocomplete v-model="l.accountId" :items="accountOptions" density="compact" variant="outlined" hide-details aria-label="Akun" :error="Boolean(lineErrors[l.key]) && !l.accountId" /></td>
-                  <td><v-autocomplete v-model="l.partnerId" :items="partnerOptions" density="compact" variant="outlined" hide-details clearable aria-label="Mitra" /></td>
-                  <td><v-text-field v-model="l.label" density="compact" variant="outlined" hide-details aria-label="Keterangan" maxlength="255" /></td>
+                  <td><v-autocomplete v-model="l.accountId" :items="accountOptions" density="compact" variant="outlined" hide-details aria-label="Account" :error="Boolean(lineErrors[l.key]) && !l.accountId" /></td>
+                  <td><v-autocomplete v-model="l.partnerId" :items="partnerOptions" density="compact" variant="outlined" hide-details clearable aria-label="Partner" /></td>
+                  <td><v-text-field v-model="l.label" density="compact" variant="outlined" hide-details aria-label="Label" maxlength="255" /></td>
                   <td><v-text-field v-model.number="l.debit" type="number" min="0" step="0.01" density="compact" variant="outlined" hide-details aria-label="Debit" class="num-input" @update:model-value="(v: unknown) => Number(v) > 0 && (l.credit = null)" /></td>
-                  <td><v-text-field v-model.number="l.credit" type="number" min="0" step="0.01" density="compact" variant="outlined" hide-details aria-label="Kredit" class="num-input" @update:model-value="(v: unknown) => Number(v) > 0 && (l.debit = null)" /></td>
-                  <td><v-btn icon="mdi-close" size="small" variant="text" :disabled="lines.length <= 2" aria-label="Hapus baris" @click="removeLine(l.key)" /></td>
+                  <td><v-text-field v-model.number="l.credit" type="number" min="0" step="0.01" density="compact" variant="outlined" hide-details aria-label="Credit" class="num-input" @update:model-value="(v: unknown) => Number(v) > 0 && (l.debit = null)" /></td>
+                  <td><v-btn icon="mdi-close" size="small" variant="text" :disabled="lines.length <= 2" aria-label="Delete line" @click="removeLine(l.key)" /></td>
                 </tr>
                 <tr v-if="lineErrors[l.key]" class="error-row"><td colspan="6">{{ lineErrors[l.key] }}</td></tr>
               </template>
@@ -249,7 +254,7 @@ function stayOnForm() {
             <tfoot>
               <tr>
                 <td colspan="3">
-                  <v-btn variant="text" color="primary" size="small" class="text-none" prepend-icon="mdi-plus" @click="addLine">Tambah baris</v-btn>
+                  <v-btn variant="text" color="primary" size="small" class="text-none" prepend-icon="mdi-plus" @click="addLine">Add a line</v-btn>
                 </td>
                 <td class="wp-num">{{ formatIdr(totalDebit / 100) }}</td>
                 <td class="wp-num">{{ formatIdr(totalCredit / 100) }}</td>
@@ -259,17 +264,17 @@ function stayOnForm() {
           </table>
         </div>
         <p class="balance mt-3" :class="difference === 0 && totalDebit > 0 ? 'wp-ok' : 'wp-negative'" role="status">
-          {{ difference === 0 && totalDebit > 0 ? 'Seimbang' : difference === 0 ? 'Isi nominal debit dan kredit' : `Selisih ${formatIdr(Math.abs(difference) / 100)} di sisi ${difference > 0 ? 'debit' : 'kredit'}. Draf boleh disimpan, tetapi hanya jurnal seimbang yang dapat diposting.` }}
+          {{ difference === 0 && totalDebit > 0 ? 'Balanced' : difference === 0 ? 'Enter the debit and credit amounts' : `Difference of ${formatIdr(Math.abs(difference) / 100)} on the ${difference > 0 ? 'debit' : 'credit'} side. The draft can be saved, but only a balanced entry can be posted.` }}
         </p>
       </section>
     </template>
 
     <ConfirmDialog
       v-model="discardOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada jurnal ini belum disimpan dan akan hilang."
-      confirm-text="Buang perubahan"
-      cancel-text="Tetap di sini"
+      title="Discard changes?"
+      message="The changes to this journal entry are not saved and will be lost."
+      confirm-text="Discard changes"
+      cancel-text="Stay here"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"

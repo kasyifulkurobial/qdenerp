@@ -9,8 +9,10 @@ import type {
   PaginatedResult,
   PaymentDetailDto,
   PaymentListItemDto,
+  WithholdingCertificateDto,
 } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
 import { QueryInvoicesDto, QueryPaymentsDto } from './dto/invoicing.dto';
 
 type Db = Prisma.TransactionClient | PrismaService;
@@ -27,6 +29,7 @@ export const invoiceRefSelect = {
 
 const listInclude = {
   partner: { select: { name: true } },
+  paymentTerm: { select: { id: true, name: true } },
   salesOrder: { select: { documentNumber: true } },
   purchaseOrder: { select: { documentNumber: true } },
   reversedInvoice: { select: { documentNumber: true } },
@@ -59,6 +62,7 @@ const detailInclude = {
   allocations: { include: allocationInclude, orderBy: { createdAt: 'asc' } },
   appliedCredits: { include: allocationInclude, orderBy: { createdAt: 'asc' } },
   entries: { include: entryInclude, orderBy: { postedAt: 'asc' } },
+  withholdingCertificates: { orderBy: { createdAt: 'asc' } },
 } satisfies Prisma.InvoiceInclude;
 
 const paymentListInclude = {
@@ -106,8 +110,18 @@ export class InvoicingRepository {
     return {
       ...this.toListDto(inv as unknown as Prisma.InvoiceGetPayload<{ include: typeof listInclude }>),
       partnerAddressSnapshot: inv.partnerAddressSnapshot,
+      partnerTaxIdTypeSnapshot: inv.partnerTaxIdTypeSnapshot,
+      partnerTaxIdSnapshot: inv.partnerTaxIdSnapshot,
+      partnerNitkuSnapshot: inv.partnerNitkuSnapshot,
+      taxTransactionCode: (inv.taxTransactionCode as InvoiceDetailDto['taxTransactionCode']) ?? null,
+      taxInvoiceNumber: inv.taxInvoiceNumber,
+      efakturExportedAt: inv.efakturExportedAt?.toISOString() ?? null,
       subtotal: inv.subtotal.toFixed(2),
       discountTotal: inv.discountTotal.toFixed(2),
+      ...taxedDocumentDto(inv),
+      paymentTermId: inv.paymentTermId ?? null,
+      paymentTermName: inv.paymentTerm?.name ?? null,
+      paymentTerm: inv.paymentTerm ?? null,
       salesOrderId: inv.salesOrderId,
       purchaseOrderId: inv.purchaseOrderId,
       invoicingBasis: (inv.invoicingBasis as InvoiceDetailDto['invoicingBasis']) ?? null,
@@ -135,6 +149,7 @@ export class InvoicingRepository {
         subtotal: l.subtotal.toFixed(2),
         discountAmount: l.discountAmount.toFixed(2),
         totalAmount: l.totalAmount.toFixed(2),
+        ...taxedLineDto(l),
         salesOrderLineId: l.salesOrderLineId,
         purchaseOrderLineId: l.purchaseOrderLineId,
         downPaymentInvoiceId: l.downPaymentInvoiceId,
@@ -143,6 +158,7 @@ export class InvoicingRepository {
       allocations: inv.allocations.map(toAllocationDto),
       appliedTo: inv.appliedCredits.map(toAllocationDto),
       journalEntries: inv.entries.map(toEntryDto),
+      withholdingCertificates: inv.withholdingCertificates.map((c) => toWithholdingCertificateDto(c, inv.documentNumber, inv.documentType)),
     };
   }
 
@@ -250,6 +266,8 @@ export class InvoicingRepository {
       paymentState: inv.paymentState,
       partnerId: inv.partnerId,
       partnerName: inv.partnerNameSnapshot,
+      paymentTermId: inv.paymentTermId ?? null,
+      paymentTermName: inv.paymentTerm?.name ?? null,
       vendorReference: inv.vendorReference,
       invoiceDate: inv.invoiceDate.toISOString(),
       dueDate: inv.dueDate?.toISOString() ?? null,
@@ -319,5 +337,41 @@ function toPaymentListDto(p: Prisma.PaymentGetPayload<{ include: typeof paymentL
     reference: p.reference,
     status: p.status,
     createdAt: p.createdAt.toISOString(),
+  };
+}
+
+export function toWithholdingCertificateDto(
+  c: Prisma.WithholdingCertificateGetPayload<Record<string, never>>,
+  invoiceNumber: string | null,
+  invoiceDocumentType: InvoiceDetailDto['documentType'],
+): WithholdingCertificateDto {
+  return {
+    id: c.id,
+    companyId: c.companyId,
+    invoiceId: c.invoiceId,
+    invoiceNumber,
+    invoiceDocumentType,
+    direction: c.direction,
+    status: c.status,
+    certificateNumber: c.certificateNumber,
+    certificateDate: c.certificateDate.toISOString(),
+    withholdingTaxCodeId: c.withholdingTaxCodeId,
+    taxType: c.taxType,
+    taxObjectCode: c.taxObjectCode,
+    taxNameSnapshot: c.taxNameSnapshot,
+    partnerId: c.partnerId,
+    partnerNameSnapshot: c.partnerNameSnapshot,
+    partnerTaxIdTypeSnapshot: c.partnerTaxIdTypeSnapshot,
+    partnerTaxIdSnapshot: c.partnerTaxIdSnapshot,
+    partnerNitkuSnapshot: c.partnerNitkuSnapshot,
+    grossAmount: c.grossAmount.toFixed(2),
+    taxRate: c.taxRate.toFixed(2),
+    taxAmount: c.taxAmount.toFixed(2),
+    ntpn: c.ntpn,
+    settledAt: c.settledAt?.toISOString() ?? null,
+    reportedPeriod: c.reportedPeriod,
+    notes: c.notes,
+    createdAt: c.createdAt.toISOString(),
+    updatedAt: c.updatedAt.toISOString(),
   };
 }

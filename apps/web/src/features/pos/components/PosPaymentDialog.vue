@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { PosCheckoutPaymentPayload, PosPaymentMethodDto } from '@nusa-erp/core-manifest';
+import { cashRoundingOf, type PosCheckoutPaymentPayload, type PosPaymentMethodDto } from '@nusa-erp/core-manifest';
 import { METHOD_ICONS, METHOD_TYPE_LABELS, formatIdr } from '../pos.meta';
 
 const props = defineProps<{
   modelValue: boolean;
-  /** Preview total in cents; the server recomputes the authoritative amount. */
+  /** Preview total in cents (untaxed + PPN); the server recomputes the authoritative amount. */
   totalCents: number;
+  /** Register cash rounding step in Rupiah; applies only when everything is paid in cash */
+  cashRoundingStep?: number;
   methods: PosPaymentMethodDto[];
   canVerify: boolean;
   busy: boolean;
@@ -28,6 +30,14 @@ const rows = ref<Row[]>([]);
 const active = computed(() => props.methods.filter((m) => m.isActive));
 const cashMethod = computed(() => active.value.find((m) => m.type === 'CASH') ?? null);
 const methodOf = (id: string) => props.methods.find((m) => m.id === id);
+
+/** Cash rounding applies only while every row is cash (as the server decides). */
+const cashRounding = () => {
+  const step = props.cashRoundingStep ?? 0;
+  return step ? Math.round(Number(cashRoundingOf(props.totalCents / 100, step)) * 100) : 0;
+};
+const roundingCents = computed(() => (rows.value.some((r) => methodOf(r.methodId)?.type !== 'CASH') ? 0 : cashRounding()));
+const payableCents = computed(() => props.totalCents + roundingCents.value);
 const isCash = (r: Row) => methodOf(r.methodId)?.type === 'CASH';
 
 watch(
@@ -36,27 +46,29 @@ watch(
     if (!open) return;
     // Default: one cash line for the exact amount
     const first = cashMethod.value ?? active.value[0];
-    rows.value = first ? [{ key: nextKey++, methodId: first.id, amount: props.totalCents / 100, reference: '', verified: false }] : [];
+    // Cash gets the rounded amount; any other method pays the exact total
+    const amount = first?.type === 'CASH' ? props.totalCents + cashRounding() : props.totalCents;
+    rows.value = first ? [{ key: nextKey++, methodId: first.id, amount: amount / 100, reference: '', verified: false }] : [];
   },
 );
 
 const cents = (v: number | null) => Math.round((v ?? 0) * 100);
 const nonCashCents = computed(() => rows.value.filter((r) => !isCash(r)).reduce((s, r) => s + cents(r.amount), 0));
-const cashDueCents = computed(() => Math.max(0, props.totalCents - nonCashCents.value));
+const cashDueCents = computed(() => Math.max(0, payableCents.value - nonCashCents.value));
 const cashRow = computed(() => rows.value.find(isCash) ?? null);
 const changeCents = computed(() => (cashRow.value ? cents(cashRow.value.amount) - cashDueCents.value : 0));
 const unconfirmed = computed(() => rows.value.some((r) => !isCash(r) && !r.verified));
 
 const problem = computed(() => {
-  if (rows.value.length === 0) return 'Belum ada metode pembayaran aktif. Atur di Konfigurasi POS.';
-  if (rows.value.filter(isCash).length > 1) return 'Gunakan satu baris tunai saja';
-  if (nonCashCents.value > props.totalCents) return 'Pembayaran non-tunai melebihi total';
-  if (!cashRow.value && nonCashCents.value !== props.totalCents) return 'Jumlah pembayaran belum sama dengan total';
-  if (cashRow.value && cashDueCents.value === 0) return 'Non-tunai sudah menutup total; hapus baris tunai';
-  if (cashRow.value && changeCents.value < 0) return `Uang tunai kurang ${formatIdr(-changeCents.value / 100)}`;
+  if (rows.value.length === 0) return 'There is no active payment method. Set one up in POS Configuration.';
+  if (rows.value.filter(isCash).length > 1) return 'Use only one cash line';
+  if (nonCashCents.value > payableCents.value) return 'Non-cash payments exceed the total';
+  if (!cashRow.value && nonCashCents.value !== payableCents.value) return 'The payments do not add up to the total';
+  if (cashRow.value && cashDueCents.value === 0) return 'Non-cash payments already cover the total; remove the cash line';
+  if (cashRow.value && changeCents.value < 0) return `Cash is short by ${formatIdr(-changeCents.value / 100)}`;
   for (const r of rows.value) {
-    if (!isCash(r) && r.verified && r.reference.trim().length < 3) return `Isi referensi ${methodOf(r.methodId)?.name ?? ''} sebelum mengonfirmasi`;
-    if (!cents(r.amount)) return 'Isi nominal setiap pembayaran';
+    if (!isCash(r) && r.verified && r.reference.trim().length < 3) return `Enter the ${methodOf(r.methodId)?.name ?? ''} reference before confirming`;
+    if (!cents(r.amount)) return 'Enter an amount for every payment';
   }
   return null;
 });
@@ -72,6 +84,7 @@ const quickCash = computed(() => {
 function addNonCash() {
   const m = active.value.find((x) => x.type !== 'CASH');
   if (!m) return;
+  // A mixed payment is not rounded: the new line takes the exact remainder of the total
   rows.value.unshift({ key: nextKey++, methodId: m.id, amount: (props.totalCents - nonCashCents.value) / 100, reference: '', verified: false });
   // The cash line becomes the remainder
   if (cashRow.value) cashRow.value.amount = cashDueCents.value / 100;
@@ -96,20 +109,21 @@ const methodItems = computed(() => active.value.map((m) => ({ value: m.id, title
   <v-dialog :model-value="modelValue" max-width="560" persistent @update:model-value="emit('update:modelValue', $event)">
     <v-card class="pay-card" rounded="lg">
       <v-card-title class="pay-title">
-        <span>Pembayaran</span>
-        <span class="pay-total">{{ formatIdr(totalCents / 100) }}</span>
+        <span>Payment</span>
+        <span class="pay-total">{{ formatIdr(payableCents / 100) }}</span>
+        <span v-if="roundingCents" class="pay-rounding">Total {{ formatIdr(totalCents / 100) }}, rounding {{ formatIdr(roundingCents / 100) }}</span>
       </v-card-title>
       <v-card-text>
         <div v-for="r in rows" :key="r.key" class="pay-row">
           <div class="pay-row-head">
             <v-icon :icon="METHOD_ICONS[methodOf(r.methodId)?.type ?? 'CASH']" size="20" />
-            <v-select v-model="r.methodId" :items="methodItems" density="compact" variant="outlined" hide-details aria-label="Metode pembayaran" class="pay-method" />
+            <v-select v-model="r.methodId" :items="methodItems" density="compact" variant="outlined" hide-details aria-label="Payment method" class="pay-method" />
             <v-text-field
               v-model.number="r.amount"
               type="number"
               min="0"
               step="0.01"
-              :label="isCash(r) ? 'Uang diterima' : 'Nominal'"
+              :label="isCash(r) ? 'Cash received' : 'Amount'"
               density="compact"
               variant="outlined"
               hide-details
@@ -117,41 +131,41 @@ const methodItems = computed(() => active.value.map((m) => ({ value: m.id, title
               :autofocus="isCash(r)"
               @keydown.enter="submit"
             />
-            <v-btn v-if="rows.length > 1" icon="mdi-close" size="small" variant="text" aria-label="Hapus pembayaran" @click="rows = rows.filter((x) => x.key !== r.key)" />
+            <v-btn v-if="rows.length > 1" icon="mdi-close" size="small" variant="text" aria-label="Remove payment" @click="rows = rows.filter((x) => x.key !== r.key)" />
           </div>
           <div v-if="isCash(r)" class="quick">
-            <button v-for="q in quickCash" :key="q" type="button" class="quick-btn" @click="r.amount = q">{{ q === cashDueCents / 100 ? 'Uang pas' : formatIdr(q) }}</button>
+            <button v-for="q in quickCash" :key="q" type="button" class="quick-btn" @click="r.amount = q">{{ q === cashDueCents / 100 ? 'Exact amount' : formatIdr(q) }}</button>
           </div>
           <div v-else class="manual">
-            <p class="manual-note">{{ METHOD_TYPE_LABELS[methodOf(r.methodId)!.type] }}: periksa dana masuk di aplikasi bank atau dasbor merchant QRIS. Memindai kode QR saja bukan bukti pembayaran.</p>
-            <v-text-field v-model="r.reference" label="Nomor referensi / ID transaksi" density="compact" variant="outlined" hide-details maxlength="120" class="mb-1" />
+            <p class="manual-note">{{ METHOD_TYPE_LABELS[methodOf(r.methodId)!.type] }}: check the incoming money in the bank app or the QRIS merchant dashboard. Scanning the QR code alone is not proof of payment.</p>
+            <v-text-field v-model="r.reference" label="Reference number / transaction ID" density="compact" variant="outlined" hide-details maxlength="120" class="mb-1" />
             <v-checkbox
               v-model="r.verified"
               :disabled="!canVerify"
-              :label="canVerify ? 'Saya sudah memeriksa dana ini diterima' : 'Konfirmasi dana memerlukan izin pos.payments.verify'"
+              :label="canVerify ? 'I checked that this money was received' : 'Confirming payments needs the pos.payments.verify permission'"
               density="compact"
               hide-details
               color="primary"
             />
           </div>
         </div>
-        <v-btn v-if="active.some((m) => m.type !== 'CASH')" variant="text" size="small" color="primary" class="text-none" prepend-icon="mdi-plus" @click="addNonCash">Tambah transfer / QRIS</v-btn>
+        <v-btn v-if="active.some((m) => m.type !== 'CASH')" variant="text" size="small" color="primary" class="text-none" prepend-icon="mdi-plus" @click="addNonCash">Add bank transfer / QRIS</v-btn>
 
         <dl class="pay-summary">
-          <div v-if="cashRow"><dt>Tunai yang harus dibayar</dt><dd>{{ formatIdr(cashDueCents / 100) }}</dd></div>
-          <div v-if="cashRow" class="change"><dt>Kembalian</dt><dd>{{ formatIdr(Math.max(0, changeCents) / 100) }}</dd></div>
+          <div v-if="cashRow"><dt>Cash due</dt><dd>{{ formatIdr(cashDueCents / 100) }}</dd></div>
+          <div v-if="cashRow" class="change"><dt>Change</dt><dd>{{ formatIdr(Math.max(0, changeCents) / 100) }}</dd></div>
         </dl>
         <v-alert v-if="unconfirmed && !problem" type="info" variant="tonal" density="compact" class="mt-3">
-          Pembayaran non-tunai yang belum dikonfirmasi disimpan sebagai transaksi <strong>menunggu verifikasi</strong>. Stok dan jurnal baru tercatat setelah dikonfirmasi.
+          An unconfirmed non-cash payment is saved as an order <strong>awaiting confirmation</strong>. Stock and journal entries are recorded only after it is confirmed.
         </v-alert>
         <v-alert v-if="problem" type="warning" variant="tonal" density="compact" class="mt-3">{{ problem }}</v-alert>
         <v-alert v-if="disabledReason" type="error" variant="tonal" density="compact" class="mt-3">{{ disabledReason }}</v-alert>
       </v-card-text>
       <v-card-actions class="px-6 pb-5">
-        <v-btn variant="text" class="text-none" :disabled="busy" @click="emit('update:modelValue', false)">Kembali</v-btn>
+        <v-btn variant="text" class="text-none" :disabled="busy" @click="emit('update:modelValue', false)">Back</v-btn>
         <v-spacer />
         <v-btn color="primary" variant="flat" size="large" class="text-none" :loading="busy" :disabled="Boolean(problem) || disabled" @click="submit">
-          {{ unconfirmed ? 'Simpan, tunggu verifikasi' : 'Selesaikan transaksi' }}
+          {{ unconfirmed ? 'Save, await confirmation' : 'Complete order' }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -166,6 +180,12 @@ const methodItems = computed(() => active.value.map((m) => ({ value: m.id, title
   padding: 20px 24px 8px;
   font-weight: 700;
   color: var(--erp-text-primary);
+}
+
+.pay-rounding {
+  display: block;
+  font-size: var(--erp-fs-meta);
+  color: var(--erp-text-secondary);
 }
 
 .pay-total {

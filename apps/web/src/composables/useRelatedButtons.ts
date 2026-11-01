@@ -13,6 +13,8 @@ export function useRelatedButtons<T>(
   recordId: Ref<string | undefined>,
   fetch: (id: string) => Promise<T>,
   build: (data: T | null, id: string) => SmartButtonItem[],
+  /** Changes when the record changed in a way that can affect the related documents (status, version) */
+  refreshKey?: Ref<unknown>,
 ) {
   const auth = useAuthStore();
   const registry = useModuleRegistryStore();
@@ -20,7 +22,7 @@ export function useRelatedButtons<T>(
   const data = ref<T | null>(null) as Ref<T | null>;
 
   watch(
-    [recordId, available],
+    [recordId, available, ...(refreshKey ? [refreshKey] : [])],
     async () => {
       data.value = null;
       if (!available.value || !recordId.value) return;

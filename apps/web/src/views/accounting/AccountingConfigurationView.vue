@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useTabNavigation } from '@/composables/useTabNavigation';
 import type { AccountDto, JournalConfigDto } from '@nusa-erp/core-manifest';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
@@ -8,7 +8,7 @@ import { useRequest } from '@/composables/useRequest';
 import { useAuthStore } from '@/stores/auth';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
 
-const router = useRouter();
+const openInvoicing = useTabNavigation('invoicing');
 const auth = useAuthStore();
 const canManage = computed(() => auth.hasPermission('accounting.journals.manage'));
 
@@ -23,15 +23,15 @@ onMounted(async () => {
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 
-const TYPE_LABELS: Record<JournalConfigDto['type'], string> = { SALES: 'Penjualan', PURCHASE: 'Pembelian', CASH: 'Kas', BANK: 'Bank', GENERAL: 'Umum' };
+const TYPE_LABELS: Record<JournalConfigDto['type'], string> = { SALES: 'Sales', PURCHASE: 'Purchase', CASH: 'Cash', BANK: 'Bank', GENERAL: 'General' };
 const SYSTEM = ['INV', 'BILL', 'MISC'];
 const journalColumns: DataTableColumn[] = [
-  { key: 'code', label: 'Kode', width: '90px' },
-  { key: 'name', label: 'Nama Jurnal' },
-  { key: 'type', label: 'Tipe', width: '110px' },
-  { key: 'defaultAccountCode', label: 'Akun kas/bank', width: '260px' },
-  { key: 'entryCount', label: 'Jurnal', width: '90px' },
-  { key: 'isActive', label: 'Aktif', width: '90px' },
+  { key: 'code', label: 'Code', width: '90px' },
+  { key: 'name', label: 'Journal name' },
+  { key: 'type', label: 'Type', width: '110px' },
+  { key: 'defaultAccountCode', label: 'Bank/cash account', width: '260px' },
+  { key: 'entryCount', label: 'Entries', width: '90px' },
+  { key: 'isActive', label: 'Active', width: '90px' },
 ];
 const cashAccountOptions = computed(() => accounts.value.filter((a) => a.isActive && !a.isControlAccount).map((a) => ({ value: a.id, title: `${a.code} ${a.name}` })));
 
@@ -42,7 +42,7 @@ async function updateJournal(j: JournalConfigDto, payload: { name?: string; defa
   try {
     journals.data.value = await accountingApi.updateJournal(j.id, payload);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memperbarui jurnal';
+    error.value = err instanceof Error ? err.message : 'The journal could not be updated';
     await journals.run();
   } finally {
     savingJournal.value = null;
@@ -83,7 +83,7 @@ async function savePolicy() {
   error.value = notice.value = null;
   const valid = (v: number) => Number.isFinite(v) && v >= 0 && v <= 100;
   if (!valid(qtyTolerance.value) || !valid(priceTolerance.value)) {
-    error.value = 'Toleransi harus di antara 0 dan 100 persen.';
+    error.value = 'Tolerances must be between 0 and 100 percent.';
     return;
   }
   savingPolicy.value = true;
@@ -94,9 +94,9 @@ async function savePolicy() {
       blockPosting: blockPosting.value,
       requirePurchaseOrder: requirePurchaseOrder.value,
     });
-    notice.value = 'Kebijakan pencocokan disimpan. Berlaku untuk tagihan yang diposting setelah ini.';
+    notice.value = 'The matching policy is saved. It applies to bills posted from now on.';
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menyimpan kebijakan';
+    error.value = err instanceof Error ? err.message : 'The policy could not be saved';
   } finally {
     savingPolicy.value = false;
   }
@@ -105,19 +105,19 @@ async function savePolicy() {
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Konfigurasi Akuntansi" subtitle="Jurnal, akun kas/bank, dan kebijakan pencocokan tiga arah untuk perusahaan aktif." />
+    <PageHeader title="Configuration" subtitle="Journals, bank and cash accounts and the three-way matching policy of the active company." />
 
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
     <v-alert v-if="notice" type="success" variant="tonal" density="compact" class="mb-4" closable @click:close="notice = null">{{ notice }}</v-alert>
 
-    <h2 class="wp-section-title">Jurnal</h2>
+    <h2 class="wp-section-title">Journals</h2>
     <DataTable :columns="journalColumns" :rows="journals.data.value ?? []" :loading="journals.loading.value" hide-pagination :clickable-rows="false" class="mb-2">
       <template #cell:code="{ item }"><span class="wp-code">{{ item.code }}</span></template>
       <template #cell:name="{ item }">
         <div v-if="editing === item.id" class="inline-edit">
-          <v-text-field v-model="editName" density="compact" variant="outlined" hide-details autofocus aria-label="Nama jurnal" maxlength="60" @keydown.enter="saveRename(item)" @keydown.esc="editing = null" />
-          <v-btn size="small" color="primary" elevation="0" class="text-none" :loading="savingJournal === item.id" @click="saveRename(item)">Simpan</v-btn>
-          <v-btn size="small" variant="text" class="text-none" @click="editing = null">Batal</v-btn>
+          <v-text-field v-model="editName" density="compact" variant="outlined" hide-details autofocus aria-label="Journal name" maxlength="60" @keydown.enter="saveRename(item)" @keydown.esc="editing = null" />
+          <v-btn size="small" color="primary" elevation="0" class="text-none" :loading="savingJournal === item.id" @click="saveRename(item)">Save</v-btn>
+          <v-btn size="small" variant="text" class="text-none" @click="editing = null">Discard</v-btn>
         </div>
         <button v-else type="button" class="rename" :disabled="!canManage" @click="startRename(item)">
           {{ item.name }}<v-icon v-if="canManage" icon="mdi-pencil-outline" size="14" class="ml-1" />
@@ -133,7 +133,7 @@ async function savePolicy() {
           density="compact"
           variant="outlined"
           hide-details
-          aria-label="Akun kas/bank"
+          aria-label="Bank/cash account"
           @update:model-value="(v: string) => v && updateJournal(item, { defaultAccountId: v })"
         />
         <span v-else class="wp-muted">—</span>
@@ -147,31 +147,31 @@ async function savePolicy() {
           density="compact"
           hide-details
           inset
-          :aria-label="`Jurnal ${item.code} aktif`"
-          :title="SYSTEM.includes(item.code) ? 'Jurnal sistem selalu aktif' : undefined"
+          :aria-label="`Journal ${item.code} active`"
+          :title="SYSTEM.includes(item.code) ? 'System journals are always active' : undefined"
           @update:model-value="(v: boolean | null) => updateJournal(item, { isActive: Boolean(v) })"
         />
       </template>
     </DataTable>
     <p class="wp-hint mb-6">
-      Jurnal kas/bank baru dibuat dari
-      <a href="#" class="link" @click.prevent="router.push('/invoicing/configuration')">Konfigurasi Invoicing</a>.
-      Akun kas/bank tidak dapat diganti setelah jurnal memiliki rekonsiliasi aktif.
+      New bank and cash journals are created in
+      <a href="#" class="link" @click.prevent="openInvoicing('/invoicing/configuration', 'Configuration', 'mdi-cog-outline', 'configuration')">Invoicing configuration</a>.
+      The bank/cash account cannot be changed once the journal has active reconciliations.
     </p>
 
-    <h2 class="wp-section-title">Pencocokan tiga arah</h2>
-    <section class="wp-card" aria-label="Kebijakan pencocokan">
+    <h2 class="wp-section-title">Three-way matching</h2>
+    <section class="wp-card" aria-label="Matching policy">
       <div class="wp-form-grid">
-        <v-text-field v-model.number="qtyTolerance" type="number" min="0" max="100" step="0.01" suffix="%" label="Toleransi kuantitas" hint="Selisih kuantitas tagihan terhadap penerimaan yang masih diterima" persistent-hint density="comfortable" variant="outlined" :disabled="!canManage" />
-        <v-text-field v-model.number="priceTolerance" type="number" min="0" max="100" step="0.01" suffix="%" label="Toleransi harga" hint="Selisih harga tagihan terhadap harga PO yang masih diterima" persistent-hint density="comfortable" variant="outlined" :disabled="!canManage" />
+        <v-text-field v-model.number="qtyTolerance" type="number" min="0" max="100" step="0.01" suffix="%" label="Quantity tolerance" hint="Accepted difference between the billed and the received quantity" persistent-hint density="comfortable" variant="outlined" :disabled="!canManage" />
+        <v-text-field v-model.number="priceTolerance" type="number" min="0" max="100" step="0.01" suffix="%" label="Price tolerance" hint="Accepted difference between the bill price and the PO price" persistent-hint density="comfortable" variant="outlined" :disabled="!canManage" />
       </div>
-      <v-checkbox v-model="blockPosting" label="Blokir posting tagihan yang tidak sesuai sampai disetujui" density="compact" hide-details color="primary" class="mt-3" :disabled="!canManage" />
-      <v-checkbox v-model="requirePurchaseOrder" label="Wajibkan PO untuk tagihan vendor berisi produk" density="compact" hide-details color="primary" :disabled="!canManage" />
+      <v-checkbox v-model="blockPosting" label="Block posting of mismatching bills until approved" density="compact" hide-details color="primary" class="mt-3" :disabled="!canManage" />
+      <v-checkbox v-model="requirePurchaseOrder" label="Require a PO for vendor bills with products" density="compact" hide-details color="primary" :disabled="!canManage" />
       <div v-if="canManage" class="wp-toolbar mt-3">
         <v-spacer />
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="savingPolicy" @click="savePolicy">Simpan kebijakan</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="savingPolicy" @click="savePolicy">Save policy</v-btn>
       </div>
-      <p v-else class="wp-hint mt-3">Hanya pengguna dengan izin accounting.journals.manage yang dapat mengubah konfigurasi.</p>
+      <p v-else class="wp-hint mt-3">Only users with the accounting.journals.manage permission can change the configuration.</p>
     </section>
   </div>
 </template>

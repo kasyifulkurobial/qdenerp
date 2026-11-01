@@ -26,12 +26,12 @@ const error = ref<string | null>(null);
 watch(view, () => list.run(), { immediate: true });
 
 const columns: DataTableColumn[] = [
-  { key: 'number', label: 'Nomor', width: '160px' },
+  { key: 'number', label: 'Number', width: '160px' },
   { key: 'modelName', label: 'Model' },
-  { key: 'salesOrderNumber', label: 'Pesanan', width: '170px' },
-  { key: 'responsibleName', label: 'Penanggung jawab', width: '180px' },
-  { key: 'dueDate', label: 'Tenggat', width: '120px' },
-  { key: 'progress', label: 'Selesai / rencana', width: '160px' },
+  { key: 'salesOrderNumber', label: 'Sales order', width: '170px' },
+  { key: 'responsibleName', label: 'Responsible', width: '180px' },
+  { key: 'dueDate', label: 'Due date', width: '120px' },
+  { key: 'progress', label: 'Completed / planned', width: '160px' },
   { key: 'status', label: 'Status', width: '140px' },
 ];
 const kanbanColumns = (Object.keys(WO_STATUS) as GarmentWorkOrderStatus[]).map((k) => ({ key: k, label: WO_STATUS[k].label, tone: WO_STATUS[k].color }));
@@ -44,7 +44,7 @@ async function move(w: GarmentWorkOrderListItemDto, status: string) {
     const updated = await garmentApi.setStatus(w.id, w.version, status as GarmentWorkOrderStatus);
     list.data.value = list.data.value ? { ...list.data.value, items: list.data.value.items.map((x) => (x.id === w.id ? { ...x, status: updated.status, version: updated.version } : x)) } : null;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Status gagal diubah';
+    error.value = err instanceof Error ? err.message : 'The status could not be changed';
     await list.run();
   }
 }
@@ -53,10 +53,10 @@ const pct = (w: GarmentWorkOrderListItemDto) => (Number(w.plannedQuantity) ? Mat
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Produksi" subtitle="Perintah kerja konveksi. Progres adalah pelacakan operasional: bahan baku dan barang jadi tidak diposting ke stok.">
+    <PageHeader title="Production" subtitle="Garment work orders. Progress is operational tracking: raw materials and finished goods are not posted to stock.">
       <template #actions>
         <ViewSwitcher v-model="view" :available-views="['kanban', 'list']" />
-        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="open('/garment/work-orders/new', 'Perintah Produksi Baru', 'mdi-plus-box-outline', 'work-order-new')">Perintah Baru</v-btn>
+        <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" prepend-icon="mdi-plus" @click="open('/garment/work-orders/new', 'New Work Order', 'mdi-plus-box-outline', 'work-order-new')">New work order</v-btn>
       </template>
     </PageHeader>
     <v-alert v-if="error || list.error.value" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error || list.error.value }}</v-alert>
@@ -75,21 +75,21 @@ const pct = (w: GarmentWorkOrderListItemDto) => (Number(w.plannedQuantity) ? Mat
         <button type="button" class="card-title" @click="openWo(item)">{{ item.number }}</button>
         <div class="wp-muted">{{ item.modelName }}{{ item.salesOrderNumber ? `, ${item.salesOrderNumber}` : '' }}</div>
         <div class="bar" role="progressbar" :aria-valuenow="pct(item)" aria-valuemin="0" aria-valuemax="100"><span :style="{ width: `${pct(item)}%` }" /></div>
-        <div class="wp-muted">{{ formatQty(item.completedQuantity) }} / {{ formatQty(item.plannedQuantity) }} pcs, {{ item.dueDate ? formatDate(item.dueDate) : 'tanpa tenggat' }}</div>
+        <div class="wp-muted">{{ formatQty(item.completedQuantity) }} / {{ formatQty(item.plannedQuantity) }} pcs, {{ item.dueDate ? formatDate(item.dueDate) : 'no due date' }}</div>
         <select
           v-if="canManage && WO_TRANSITIONS[item.status].length"
           class="status-select"
-          :aria-label="`Ubah status ${item.number}`"
+          :aria-label="`Change status of ${item.number}`"
           :value="''"
           @change="move(item, ($event.target as HTMLSelectElement).value)"
         >
-          <option value="" disabled>Pindahkan ke…</option>
+          <option value="" disabled>Move to…</option>
           <option v-for="s in WO_TRANSITIONS[item.status]" :key="s" :value="s">{{ WO_STATUS[s].label }}</option>
         </select>
       </template>
     </KanbanBoard>
 
-    <DataTable v-else :columns="columns" :rows="list.data.value?.items ?? []" :loading="list.loading.value" hide-pagination empty-icon="mdi-factory" empty-title="Belum ada perintah produksi" empty-description="Buat perintah dari model garmen atau dari halaman ini." @row-click="openWo">
+    <DataTable v-else :columns="columns" :rows="list.data.value?.items ?? []" :loading="list.loading.value" hide-pagination empty-icon="mdi-factory" empty-title="No work orders yet" empty-description="Create a work order from a garment model or from this page." @row-click="openWo">
       <template #cell:number="{ item }"><span class="wp-code">{{ item.number }}</span></template>
       <template #cell:salesOrderNumber="{ item }"><span class="wp-muted">{{ item.salesOrderNumber ?? '—' }}</span></template>
       <template #cell:responsibleName="{ item }"><span class="wp-muted">{{ item.responsibleName ?? '—' }}</span></template>

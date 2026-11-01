@@ -1,22 +1,26 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router';
-import type { ContactListItemDto, InvoiceDetailDto, ProductListItemDto, UomDto } from '@nusa-erp/core-manifest';
+import type { ContactInvoicingSummaryDto, ContactListItemDto, InvoiceDetailDto, ProductListItemDto, UomDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useTabBack } from '@/composables/useTabNavigation';
 import { contactsApiService } from '@/features/contacts/contacts.service';
 import { productsApiService } from '@/features/products/products.service';
 import InvoiceLinesEditor, { type EditableInvoiceLine } from '@/features/invoicing/components/InvoiceLinesEditor.vue';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
 import { DOCUMENT_META } from '@/features/invoicing/invoicing.meta';
+import { useCompanyTaxes } from '@/features/taxes/useCompanyTaxes';
 
 const route = useRoute();
 const router = useRouter();
 const workspace = useWorkspaceStore();
 const nav = useInvoicingNavigation();
+const tabBack = useTabBack();
 
 const id = computed(() => route.params.id as string | undefined);
 const isEdit = computed(() => Boolean(id.value));
@@ -30,7 +34,22 @@ const invoiceDate = ref(new Date().toISOString().slice(0, 10));
 const dueDate = ref(new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10));
 const vendorReference = ref('');
 const notes = ref('');
-const lines = ref<EditableInvoiceLine[]>([{ key: 1, lineKind: 'PRODUCT', productId: null, productName: null, description: '', quantity: 1, uomId: null, unitPrice: null, discountPercent: 0 }]);
+const lines = ref<EditableInvoiceLine[]>([
+  {
+    key: 1,
+    lineKind: 'PRODUCT',
+    productId: null,
+    productName: null,
+    description: '',
+    quantity: 1,
+    uomId: null,
+    unitPrice: null,
+    discountPercent: 0,
+    taxCodeId: null,
+    withholdingTaxCodeId: null,
+  },
+]);
+const companyTaxes = useCompanyTaxes();
 
 const partners = ref<ContactListItemDto[]>([]);
 const products = ref<ProductListItemDto[]>([]);
@@ -68,10 +87,13 @@ onMounted(async () => {
         uomId: l.uomId,
         unitPrice: Number(l.unitPrice),
         discountPercent: Number(l.discountPercent),
+        taxCodeId: l.taxCodeId,
+        withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
       }));
-      if (inv.status !== 'DRAFT') error.value = 'Hanya dokumen berstatus Draf yang dapat diubah. Gunakan nota kredit untuk koreksi.';
+      if (inv.status !== 'DRAFT') error.value = 'Only draft documents can be edited. Use a credit note for corrections.';
     }
-    const [c, p, u] = await Promise.all([
+    const [, c, p, u] = await Promise.all([
+      companyTaxes.load(isVendor.value ? 'PURCHASE' : 'SALE'),
       contactsApiService.getContacts({ isActive: true, limit: 100, ...(isVendor.value ? { isVendor: true } : { isCustomer: true }) }),
       productsApiService.getProducts({ isActive: true, limit: 100 }),
       productsApiService.getUoms(),
@@ -80,7 +102,7 @@ onMounted(async () => {
     products.value = p.data;
     uoms.value = u;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat data formulir';
+    error.value = err instanceof Error ? err.message : 'The form data could not be loaded';
   } finally {
     loading.value = false;
     setTimeout(() => (isDirty.value = false));
@@ -88,6 +110,37 @@ onMounted(async () => {
 });
 
 watch([partnerId, invoiceDate, dueDate, vendorReference, notes, lines], () => (isDirty.value = true), { deep: true });
+
+const partnerCreditSummary = ref<ContactInvoicingSummaryDto | null>(null);
+watch(
+  [partnerId, isVendor],
+  async ([pid, vendor]) => {
+    partnerCreditSummary.value = null;
+    if (!pid || vendor) return;
+    try {
+      partnerCreditSummary.value = await invoicingApi.getContactSummary(pid);
+    } catch {
+      partnerCreditSummary.value = null;
+    }
+  },
+  { immediate: true },
+);
+
+const formatIdr = (amount: number) =>
+  new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(amount);
+
+const creditLimitWarning = computed(() => {
+  if (isVendor.value) return null;
+  const s = partnerCreditSummary.value;
+  if (!s) return null;
+  const limit = Number(s.creditLimit ?? 0);
+  if (!Number.isFinite(limit) || limit <= 0) return null;
+  const due = Number(s.receivableDue ?? 0);
+  const currentTotal = Number(companyTaxes.previewTotals(lines.value.map((l) => ({ quantity: l.quantity ?? 0, unitPrice: l.unitPrice ?? 0, discountPercent: l.discountPercent ?? 0, taxCodeId: l.taxCodeId, withholdingTaxCodeId: l.withholdingTaxCodeId }))).totalAmount ?? 0);
+  const projected = due + currentTotal;
+  if (projected <= limit) return null;
+  return { limit, due, currentTotal, projected };
+});
 
 const partnerOptions = computed(() => {
   const options = partners.value.map((c) => ({ value: c.id, title: c.name }));
@@ -115,25 +168,30 @@ function onSearchProducts(term: string) {
   }, 300);
 }
 
+/** A product's default tax, when this document may use it (active code of the right scope, PKP company). */
+function defaultTax(id: string | null): string | null {
+  return id && companyTaxes.codes.value.some((c) => c.id === id && c.isActive) ? id : null;
+}
+
 function onProductSelected(productId: string, key: number) {
   const p = products.value.find((x) => x.id === productId);
   if (!p) return;
   lines.value = lines.value.map((l) =>
-    l.key === key ? { ...l, uomId: p.baseUomId, unitPrice: Number(isVendor.value ? p.purchasePrice : p.salePrice) } : l,
+    l.key === key ? { ...l, uomId: p.baseUomId, unitPrice: Number(isVendor.value ? p.purchasePrice : p.salePrice), taxCodeId: defaultTax(isVendor.value ? p.purchaseTaxCodeId : p.saleTaxCodeId) ?? l.taxCodeId } : l,
   );
 }
 
 function validate(): boolean {
   fieldErrors.value = {};
   lineErrors.value = {};
-  if (!partnerId.value) fieldErrors.value.partner = isVendor.value ? 'Pilih vendor' : 'Pilih pelanggan';
+  if (!partnerId.value) fieldErrors.value.partner = isVendor.value ? 'Select a vendor' : 'Select a customer';
   for (const l of lines.value) {
     if (l.lineKind === 'DOWN_PAYMENT_DEDUCTION') continue;
-    if (!isLinked.value && !l.productId && !l.description.trim()) lineErrors.value[l.key] = 'Pilih produk atau isi deskripsi';
-    else if (!l.quantity || l.quantity <= 0) lineErrors.value[l.key] = 'Kuantitas harus lebih dari 0';
-    else if (l.unitPrice === null || l.unitPrice < 0) lineErrors.value[l.key] = 'Harga satuan tidak boleh kosong atau negatif';
+    if (!isLinked.value && !l.productId && !l.description.trim()) lineErrors.value[l.key] = 'Select a product or enter a description';
+    else if (!l.quantity || l.quantity <= 0) lineErrors.value[l.key] = 'Quantity must be greater than 0';
+    else if (l.unitPrice === null || l.unitPrice < 0) lineErrors.value[l.key] = 'Unit price cannot be empty or negative';
   }
-  if (Object.keys(lineErrors.value).length) error.value = 'Periksa kembali baris dokumen yang ditandai.';
+  if (Object.keys(lineErrors.value).length) error.value = 'Check the highlighted document lines.';
   return Object.keys(fieldErrors.value).length === 0 && Object.keys(lineErrors.value).length === 0;
 }
 
@@ -151,6 +209,8 @@ async function save() {
           uomId: l.uomId,
           unitPrice: l.unitPrice!,
           discountPercent: l.discountPercent ?? 0,
+          taxCodeId: l.taxCodeId,
+          withholdingTaxCodeId: l.withholdingTaxCodeId,
         },
   );
   const header = {
@@ -166,15 +226,17 @@ async function save() {
     isDirty.value = false;
     nav.openInvoice(saved);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menyimpan dokumen';
+    error.value = err instanceof Error ? err.message : 'The document could not be saved';
   } finally {
     saving.value = false;
   }
 }
 
 function cancel() {
-  if (existing.value) nav.openInvoice(existing.value);
-  else router.push(meta.value.listPath);
+  tabBack(() => {
+    if (existing.value) nav.openInvoice(existing.value);
+    else router.push(meta.value.listPath);
+  });
 }
 
 const guardUnsaved = (to: RouteLocationNormalized) => {
@@ -204,13 +266,13 @@ function stayOnForm() {
 <template>
   <div class="fin-page pa-4 pa-md-6">
     <PageHeader
-      :title="isEdit ? `Edit ${existing?.documentNumber ?? `Draf ${meta.label}`}` : `${meta.label} Baru`"
-      subtitle="Draf tidak berdampak ke jurnal. Nomor dokumen diberikan saat diposting."
+      :title="isEdit ? `Edit ${existing?.documentNumber ?? `draft ${meta.label.toLowerCase()}`}` : `New ${meta.label.toLowerCase()}`"
+      subtitle="Drafts have no journal impact. The document number is assigned when it is posted."
     >
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="cancel">Batal</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="saving" @click="cancel">Discard</v-btn>
         <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading || (isEdit && existing?.status !== 'DRAFT')" @click="save">
-          Simpan Draf
+          Save draft
         </v-btn>
       </template>
     </PageHeader>
@@ -218,36 +280,41 @@ function stayOnForm() {
     <LoadingState v-if="loading" :rows="4" :columns="3" />
     <template v-else>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
+      <v-alert v-if="creditLimitWarning" type="warning" variant="tonal" density="compact" class="mb-4">
+        <strong>Credit limit warning:</strong> Customer credit limit is {{ formatIdr(creditLimitWarning.limit) }}. Current receivable due is {{ formatIdr(creditLimitWarning.due) }}; with this invoice ({{ formatIdr(creditLimitWarning.currentTotal) }}), total exposure will be {{ formatIdr(creditLimitWarning.projected) }}.
+      </v-alert>
       <v-alert v-if="isLinked" type="info" variant="tonal" density="compact" class="mb-4">
-        Dokumen ini berasal dari {{ existing?.originDocumentNumber ?? 'dokumen lain' }}. Produk, satuan, dan mitra tetap; kuantitas, harga, dan diskon dapat disesuaikan. Batas kuantitas diperiksa ulang saat posting.
+        This document comes from {{ existing?.originDocumentNumber ?? 'another document' }}. Products, units and partner are fixed; quantity, price and discount can be adjusted. Quantity limits are checked again when posting.
       </v-alert>
 
-      <section class="form-card mb-4" aria-label="Informasi dokumen">
+      <section class="form-card mb-4" aria-label="Document information">
         <div class="form-grid">
           <v-autocomplete
             v-model="partnerId"
             :items="partnerOptions"
-            :label="isVendor ? 'Vendor *' : 'Pelanggan *'"
+            :label="isVendor ? 'Vendor *' : 'Customer *'"
             :disabled="isLinked"
             density="comfortable"
             variant="outlined"
             :error-messages="fieldErrors.partner"
           />
-          <v-text-field v-if="isVendor" v-model="vendorReference" label="Nomor tagihan dari vendor" hint="Referensi eksternal; duplikat untuk vendor yang sama ditolak" persistent-hint density="comfortable" variant="outlined" maxlength="100" />
-          <v-text-field v-model="invoiceDate" type="date" :label="isVendor ? 'Tanggal tagihan' : 'Tanggal faktur'" density="comfortable" variant="outlined" />
-          <v-text-field v-model="dueDate" type="date" label="Jatuh tempo" density="comfortable" variant="outlined" />
+          <v-text-field v-if="isVendor" v-model="vendorReference" label="Vendor bill number" hint="External reference; a duplicate for the same vendor is rejected" persistent-hint density="comfortable" variant="outlined" maxlength="100" />
+          <AppDatePicker v-model="invoiceDate" :label="isVendor ? 'Bill date' : 'Invoice date'" />
+          <AppDatePicker v-model="dueDate" label="Due date" />
         </div>
-        <v-textarea v-model="notes" label="Catatan" rows="2" auto-grow density="comfortable" variant="outlined" hide-details class="mt-2" />
+        <v-textarea v-model="notes" label="Notes" rows="2" auto-grow density="comfortable" variant="outlined" hide-details class="mt-2" />
       </section>
 
-      <section class="form-card" aria-label="Baris dokumen">
-        <h2 class="section-title">Baris</h2>
+      <section class="form-card" aria-label="Document lines">
+        <h2 class="section-title">Lines</h2>
         <InvoiceLinesEditor
           v-model="lines"
           :linked="isLinked"
           :product-options="productOptions"
           :uom-options-for="uomOptionsFor"
           :errors="lineErrors"
+          :tax-codes="companyTaxes.codes.value"
+          :withholding-tax-codes="companyTaxes.withholdingCodes.value"
           @search-products="onSearchProducts"
           @product-selected="onProductSelected"
         />
@@ -256,10 +323,10 @@ function stayOnForm() {
 
     <ConfirmDialog
       v-model="discardOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada dokumen ini belum disimpan dan akan hilang."
-      confirm-text="Buang perubahan"
-      cancel-text="Tetap di sini"
+      title="Discard changes?"
+      message="The changes to this document are not saved and will be lost."
+      confirm-text="Discard changes"
+      cancel-text="Stay here"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"

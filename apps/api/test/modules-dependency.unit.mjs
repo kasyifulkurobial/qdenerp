@@ -11,26 +11,26 @@ test('Nusa ERP Core — Dependency Resolver Unit Tests', async (t) => {
 
     assert.throws(
       () => DependencyResolver.checkDuplicateIds(duplicateManifests),
-      /Duplikasi ID module terdeteksi: "sales"/i,
+      /Duplicate module ID: "sales"/i,
     );
   });
 
   await t.test('2. Rejects invalid manifest without id or name', () => {
     assert.throws(
       () => DependencyResolver.validateManifest({ id: '', name: 'Sales', version: '1.0.0', edition: 'community', dependencies: [] }),
-      /ID module wajib diisi/i,
+      /module ID is required/i,
     );
 
     assert.throws(
       () => DependencyResolver.validateManifest({ id: 'sales', name: '', version: '1.0.0', edition: 'community', dependencies: [] }),
-      /Nama module wajib diisi/i,
+      /module name is required/i,
     );
   });
 
   await t.test('3. Rejects self-dependency in validateManifest', () => {
     assert.throws(
       () => DependencyResolver.validateManifest({ id: 'selfie', name: 'Selfie', version: '1.0.0', edition: 'community', dependencies: ['selfie'] }),
-      /tidak boleh bergantung pada dirinya sendiri/i,
+      /cannot depend on itself/i,
     );
   });
 
@@ -76,7 +76,7 @@ test('Nusa ERP Core — Dependency Resolver Unit Tests', async (t) => {
     assert.deepEqual(plan1.alreadyInstalledDependencies, []);
     assert.equal(plan1.canInstall, false, 'Community tenant cannot install Enterprise module');
     assert.equal(plan1.requiresEnterprise, true);
-    assert.match(plan1.warnings[0], /hak modul "analytics"/);
+    assert.match(plan1.warnings[0], /"analytics" module entitlement/);
 
     // When contacts is already installed
     const plan2 = DependencyResolver.resolveInstallationPlan('analytics', new Set(['contacts']), catalog, licensed);

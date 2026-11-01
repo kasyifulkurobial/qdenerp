@@ -38,7 +38,7 @@ export function requestHash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-export const CONCURRENCY = 'Data telah diubah oleh proses lain. Muat ulang lalu coba lagi.';
+export const CONCURRENCY = 'The data was changed by another process. Reload and try again.';
 
 /**
  * Company-wide yearly sequence (same table as other documents), e.g. POS/2026/000123.

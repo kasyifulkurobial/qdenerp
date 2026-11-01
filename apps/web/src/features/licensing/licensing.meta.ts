@@ -8,25 +8,25 @@ const tone = (label: string, kind: 'info' | 'success' | 'warning' | 'error' | 'n
 
 export const LICENSE_STATE: Record<LicenseState, Tone> = {
   COMMUNITY: tone('Community', 'neutral'),
-  ACTIVE: tone('Aktif', 'success'),
-  EXPIRING: tone('Segera berakhir', 'warning'),
-  GRACE_PERIOD: tone('Masa tenggang', 'warning'),
-  EXPIRED: tone('Berakhir', 'error'),
-  INVALID: tone('Tidak valid', 'error'),
-  REVOKED: tone('Dicabut', 'error'),
+  ACTIVE: tone('Active', 'success'),
+  EXPIRING: tone('Expiring soon', 'warning'),
+  GRACE_PERIOD: tone('Grace period', 'warning'),
+  EXPIRED: tone('Expired', 'error'),
+  INVALID: tone('Invalid', 'error'),
+  REVOKED: tone('Revoked', 'error'),
 };
 
 export const INSTALL_MODE: Record<LicenseInstallMode, string> = {
-  ACTIVATE: 'Aktivasi lisensi baru',
-  RENEW: 'Perpanjangan lisensi terpasang',
-  REPLACE: 'Penggantian lisensi terpasang',
+  ACTIVATE: 'Activation of a new license',
+  RENEW: 'Renewal of the installed license',
+  REPLACE: 'Replacement of the installed license',
 };
 
 export const HISTORY_ACTION: Record<string, Tone> = {
-  LICENSE_ACTIVATED: tone('Aktivasi', 'success'),
-  LICENSE_RENEWED: tone('Perpanjangan', 'success'),
-  LICENSE_REPLACED: tone('Penggantian', 'info'),
-  LICENSE_ACTIVATION_REJECTED: tone('Ditolak', 'error'),
+  LICENSE_ACTIVATED: tone('Activation', 'success'),
+  LICENSE_RENEWED: tone('Renewal', 'success'),
+  LICENSE_REPLACED: tone('Replacement', 'info'),
+  LICENSE_ACTIVATION_REJECTED: tone('Rejected', 'error'),
 };
 
 export function warningType(code: LicenseWarningDto['code']): 'error' | 'warning' | 'info' {
@@ -37,9 +37,9 @@ export function warningType(code: LicenseWarningDto['code']): 'error' | 'warning
 
 /** Short notices for administrators outside the license page; states without an entry need no notice. */
 export const LICENSE_NOTICE: Partial<Record<LicenseState, { type: 'warning' | 'error'; text: string }>> = {
-  EXPIRING: { type: 'warning', text: 'Lisensi Enterprise akan segera berakhir.' },
-  GRACE_PERIOD: { type: 'warning', text: 'Lisensi Enterprise telah berakhir dan sedang dalam masa tenggang.' },
-  EXPIRED: { type: 'error', text: 'Lisensi Enterprise telah berakhir; instalasi berjalan sebagai Community. Data tetap tersimpan.' },
-  INVALID: { type: 'error', text: 'Lisensi terpasang tidak dapat diverifikasi; instalasi berjalan sebagai Community.' },
-  REVOKED: { type: 'error', text: 'Lisensi terpasang telah dicabut; instalasi berjalan sebagai Community.' },
+  EXPIRING: { type: 'warning', text: 'The Enterprise license expires soon.' },
+  GRACE_PERIOD: { type: 'warning', text: 'The Enterprise license has expired and is in its grace period.' },
+  EXPIRED: { type: 'error', text: 'The Enterprise license has expired; this installation runs as Community. Data is kept.' },
+  INVALID: { type: 'error', text: 'The installed license cannot be verified; this installation runs as Community.' },
+  REVOKED: { type: 'error', text: 'The installed license was revoked; this installation runs as Community.' },
 };

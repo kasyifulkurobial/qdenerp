@@ -1,9 +1,11 @@
+import type { TaxIdType } from '@nusa-erp/core-manifest';
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type {
   ContactType,
   ContactListItemDto,
   ContactDetailDto,
+  ContactBankAccountDto,
   PaginatedContactsResponse,
 } from '@nusa-erp/core-manifest';
 import { contactsApiService } from '@/features/contacts/contacts.service';
@@ -31,6 +33,13 @@ export interface CreateContactPayload {
   isCustomer?: boolean;
   isVendor?: boolean;
   notes?: string;
+  /** Tax identity (Phase 17.1); null clears it */
+  taxIdType?: TaxIdType | null;
+  taxIdNumber?: string | null;
+  nitku?: string | null;
+  isPkp?: boolean;
+  creditLimit?: number;
+  bankAccounts?: ContactBankAccountDto[];
   address?: {
     label: string;
     street: string;
@@ -54,6 +63,13 @@ export interface UpdateContactPayload {
   isCustomer?: boolean;
   isVendor?: boolean;
   notes?: string;
+  /** Tax identity (Phase 17.1); null clears it */
+  taxIdType?: TaxIdType | null;
+  taxIdNumber?: string | null;
+  nitku?: string | null;
+  isPkp?: boolean;
+  creditLimit?: number;
+  bankAccounts?: ContactBankAccountDto[];
   address?: {
     label: string;
     street: string;
@@ -93,7 +109,7 @@ export const useContactsStore = defineStore('contacts', () => {
       limit.value = result.limit;
       totalPages.value = result.totalPages;
     } catch (err: any) {
-      error.value = err.message || 'Terjadi kesalahan saat memuat kontak.';
+      error.value = err.message || 'Could not load contacts.';
     } finally {
       isLoading.value = false;
     }
@@ -111,7 +127,7 @@ export const useContactsStore = defineStore('contacts', () => {
       currentContact.value = contact;
       return contact;
     } catch (err: any) {
-      error.value = err.message || 'Kontak tidak ditemukan.';
+      error.value = err.message || 'The contact was not found.';
       return null;
     } finally {
       isLoading.value = false;
@@ -145,7 +161,7 @@ export const useContactsStore = defineStore('contacts', () => {
       const contact = await contactsApiService.createContact(payload);
       return { success: true, contact };
     } catch (err: any) {
-      const msg = err.message || 'Gagal menyimpan kontak.';
+      const msg = err.message || 'Could not save the contact.';
       return { success: false, message: msg };
     } finally {
       isSaving.value = false;
@@ -166,7 +182,7 @@ export const useContactsStore = defineStore('contacts', () => {
       }
       return { success: true, contact };
     } catch (err: any) {
-      const msg = err.message || 'Gagal memperbarui kontak.';
+      const msg = err.message || 'Could not update the contact.';
       return { success: false, message: msg };
     } finally {
       isSaving.value = false;
@@ -181,7 +197,7 @@ export const useContactsStore = defineStore('contacts', () => {
       await contactsApiService.archiveContact(id);
       return { success: true };
     } catch (err: any) {
-      return { success: false, message: err.message || 'Gagal mengarsipkan kontak.' };
+      return { success: false, message: err.message || 'Could not archive the contact.' };
     }
   }
 
@@ -193,7 +209,7 @@ export const useContactsStore = defineStore('contacts', () => {
       await contactsApiService.restoreContact(id);
       return { success: true };
     } catch (err: any) {
-      return { success: false, message: err.message || 'Gagal memulihkan kontak.' };
+      return { success: false, message: err.message || 'Could not restore the contact.' };
     }
   }
 

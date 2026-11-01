@@ -48,7 +48,7 @@ if (ENTERPRISE_MODULE_IDS.size !== LICENSABLE_MODULES.length || LICENSABLE_MODUL
   throw new Error(`LICENSABLE_MODULES (${LICENSABLE_MODULES.join(', ')}) tidak sama dengan manifest edisi enterprise (${[...ENTERPRISE_MODULE_IDS].join(', ')}).`);
 }
 
-export const USAGE_LABELS: Record<UsageLimitKey, string> = { maxActiveUsers: 'Pengguna aktif', maxCompanies: 'Perusahaan aktif' };
+export const USAGE_LABELS: Record<UsageLimitKey, string> = { maxActiveUsers: 'Active users', maxCompanies: 'Active companies' };
 
 /** What a payload grants in this version: known enterprise modules and their features; the rest grants nothing. */
 function grantsOf(payload: LicensePayload) {
@@ -328,27 +328,27 @@ export class LicensingService implements OnModuleInit {
     ]);
     const installed = new Set(installs.map((i) => i.moduleId));
     const warnings: LicenseWarningDto[] = [];
-    const fmt = (ms: number) => new Date(ms).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' });
+    const fmt = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' });
 
     if (ev.payload) {
       const expires = Date.parse(ev.payload.expiresAt);
-      if (ev.state === 'EXPIRING') warnings.push({ code: 'EXPIRING', message: `Lisensi berakhir pada ${fmt(expires)} (${ev.daysRemaining} hari lagi). Hubungi penerbit lisensi untuk perpanjangan.` });
+      if (ev.state === 'EXPIRING') warnings.push({ code: 'EXPIRING', message: `The license expires on ${fmt(expires)} (${ev.daysRemaining} days left). Contact the license issuer to renew.` });
       if (ev.state === 'GRACE_PERIOD') {
-        warnings.push({ code: 'GRACE_PERIOD', message: `Lisensi telah berakhir. Fitur Enterprise tetap tersedia selama masa tenggang hingga ${fmt(ev.graceEndsAt!)} (${ev.graceDaysRemaining} hari lagi).` });
+        warnings.push({ code: 'GRACE_PERIOD', message: `The license has expired. Enterprise features stay available during the grace period until ${fmt(ev.graceEndsAt!)} (${ev.graceDaysRemaining} days left).` });
       }
-      if (ev.state === 'EXPIRED') warnings.push({ code: 'EXPIRED', message: 'Lisensi Enterprise telah berakhir. Instalasi berjalan sebagai Community; data modul Enterprise tetap tersimpan dan dapat digunakan kembali setelah lisensi diperpanjang.' });
-      if (ev.state === 'INVALID') warnings.push({ code: 'INVALID', message: `Lisensi belum berlaku hingga ${fmt(Date.parse(ev.payload.validFrom))}.` });
-      if (ev.unrecognized.length) warnings.push({ code: 'UNRECOGNIZED_ENTITLEMENTS', message: `Hak berikut tidak dikenali versi ini dan tidak berlaku: ${ev.unrecognized.join(', ')}.` });
+      if (ev.state === 'EXPIRED') warnings.push({ code: 'EXPIRED', message: 'The Enterprise license has expired. The installation runs as Community; Enterprise module data is kept and can be used again once the license is renewed.' });
+      if (ev.state === 'INVALID') warnings.push({ code: 'INVALID', message: `The license is not valid until ${fmt(Date.parse(ev.payload.validFrom))}.` });
+      if (ev.unrecognized.length) warnings.push({ code: 'UNRECOGNIZED_ENTITLEMENTS', message: `These entitlements are not recognized by this version and do not apply: ${ev.unrecognized.join(', ')}.` });
     } else if (ev.stored?.problem) {
-      warnings.push({ code: ev.state === 'REVOKED' ? 'REVOKED' : 'INVALID', message: `${ev.stored.problem.message} Instalasi berjalan sebagai Community.` });
+      warnings.push({ code: ev.state === 'REVOKED' ? 'REVOKED' : 'INVALID', message: `${ev.stored.problem.message} The installation runs as Community.` });
     }
     for (const key of Object.keys(USAGE_LABELS) as UsageLimitKey[]) {
       const limit = ev.limits[key];
       if (limit !== null && counts[key] > limit) {
-        warnings.push({ code: 'OVER_LIMIT', message: `${USAGE_LABELS[key]}: ${counts[key]} dari batas ${limit}. Data tetap tersimpan; penambahan baru diblokir sampai jumlahnya di bawah batas.` });
+        warnings.push({ code: 'OVER_LIMIT', message: `${USAGE_LABELS[key]}: ${counts[key]} of the ${limit} limit. Data is kept; adding more is blocked until the count is below the limit.` });
       }
     }
-    if (ev.clockRollback) warnings.push({ code: 'CLOCK_ROLLBACK', message: 'Jam server lebih mundur dari waktu tertinggi yang pernah tercatat. Periksa sinkronisasi waktu (NTP) server.' });
+    if (ev.clockRollback) warnings.push({ code: 'CLOCK_ROLLBACK', message: 'The server clock is behind the latest time ever recorded. Check the server time synchronization (NTP).' });
 
     return {
       edition: ev.edition,
@@ -395,13 +395,13 @@ export class LicensingService implements OnModuleInit {
       this.prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }),
     ]);
     const request = [
-      'NUSA ERP - PERMINTAAN AKTIVASI LISENSI',
+      'NUSA ERP - LICENSE ACTIVATION REQUEST',
       `Deployment ID: ${snap.deploymentId}`,
-      `Organisasi: ${tenant?.name ?? '-'}`,
-      `Dibuat: ${new Date().toISOString()}`,
-      `Pengguna aktif: ${counts.maxActiveUsers}`,
-      `Perusahaan aktif: ${counts.maxCompanies}`,
-      `Lisensi saat ini: ${ev.payload ? `${ev.payload.licenseId} (berakhir ${ev.payload.expiresAt})` : '-'}`,
+      `Organization: ${tenant?.name ?? '-'}`,
+      `Created: ${new Date().toISOString()}`,
+      `Active users: ${counts.maxActiveUsers}`,
+      `Active companies: ${counts.maxCompanies}`,
+      `Current license: ${ev.payload ? `${ev.payload.licenseId} (expires ${ev.payload.expiresAt})` : '-'}`,
     ].join('\n');
     return { deploymentId: snap.deploymentId, createdAt: snap.deploymentCreatedAt.toISOString(), activationRequest: request };
   }
@@ -449,20 +449,20 @@ export class LicensingService implements OnModuleInit {
   /** Decides how a verified artifact relates to the installed one; throws when it must not replace it. */
   private decide(next: VerifiedLicense, current: VerifiedLicense | null, requested: 'activate' | 'renew'): LicenseInstallMode {
     if (!current) {
-      if (requested === 'renew') throw new LicenseVerificationError('LICENSE_NOTHING_TO_RENEW', 'Belum ada lisensi aktif yang valid untuk diperpanjang. Gunakan Aktivasi.');
+      if (requested === 'renew') throw new LicenseVerificationError('LICENSE_NOTHING_TO_RENEW', 'There is no valid active license to renew. Use activation.');
       return 'ACTIVATE';
     }
     const cur = current.payload;
     const nxt = next.payload;
-    if (next.artifactHash === current.artifactHash) throw new LicenseVerificationError('LICENSE_ALREADY_ACTIVE', 'Lisensi ini sudah terpasang.');
+    if (next.artifactHash === current.artifactHash) throw new LicenseVerificationError('LICENSE_ALREADY_ACTIVE', 'This license is already installed.');
     if (Date.parse(nxt.issuedAt) <= Date.parse(cur.issuedAt)) {
-      throw new LicenseVerificationError('LICENSE_STALE', `Lisensi ini diterbitkan ${nxt.issuedAt}, tidak lebih baru dari lisensi terpasang (${cur.issuedAt}). Lisensi lama tidak dapat menggantikan yang lebih baru.`);
+      throw new LicenseVerificationError('LICENSE_STALE', `This license was issued ${nxt.issuedAt}, not later than the installed license (${cur.issuedAt}). An older license cannot replace a newer one.`);
     }
     const sameId = nxt.licenseId === cur.licenseId;
     const extends_ = Date.parse(nxt.expiresAt) > Date.parse(cur.expiresAt);
     if (requested === 'renew') {
-      if (!sameId) throw new LicenseVerificationError('LICENSE_ID_MISMATCH', `Perpanjangan harus untuk lisensi ${cur.licenseId}, bukan ${nxt.licenseId}. Gunakan Aktivasi untuk mengganti lisensi.`);
-      if (!extends_) throw new LicenseVerificationError('LICENSE_RENEWAL_NOT_LATER', `Perpanjangan harus berakhir setelah ${cur.expiresAt}.`);
+      if (!sameId) throw new LicenseVerificationError('LICENSE_ID_MISMATCH', `A renewal must be for license ${cur.licenseId}, not ${nxt.licenseId}. Use activation to replace the license.`);
+      if (!extends_) throw new LicenseVerificationError('LICENSE_RENEWAL_NOT_LATER', `A renewal must expire after ${cur.expiresAt}.`);
     }
     return sameId && extends_ ? 'RENEW' : 'REPLACE';
   }
@@ -552,7 +552,7 @@ export class LicensingService implements OnModuleInit {
               modules: payload.entitlements.modules,
               features: payload.entitlements.features,
               usageLimits: payload.usageLimits,
-              summary: `${decided === 'RENEW' ? 'Perpanjangan' : decided === 'REPLACE' ? 'Penggantian' : 'Aktivasi'} ${payload.licenseId} untuk ${payload.licensedOrganization}, berlaku hingga ${payload.expiresAt.slice(0, 10)}`,
+              summary: `${decided === 'RENEW' ? 'Renewal' : decided === 'REPLACE' ? 'Replacement' : 'Activation'} of ${payload.licenseId} for ${payload.licensedOrganization}, valid until ${payload.expiresAt.slice(0, 10)}`,
             },
             ipAddress: actor.ipAddress ?? null,
             userAgent: actor.userAgent?.slice(0, 500) ?? null,
@@ -577,10 +577,10 @@ export class LicensingService implements OnModuleInit {
     this.invalidate();
     const message =
       mode === 'RENEW'
-        ? `Lisensi ${payload.licenseId} diperpanjang hingga ${payload.expiresAt.slice(0, 10)}.`
+        ? `License ${payload.licenseId} renewed until ${payload.expiresAt.slice(0, 10)}.`
         : mode === 'REPLACE'
-          ? `Lisensi diganti dengan ${payload.licenseId}.`
-          : `Lisensi Enterprise ${payload.licenseId} berhasil diaktifkan.`;
+          ? `License replaced with ${payload.licenseId}.`
+          : `Enterprise license ${payload.licenseId} activated.`;
     return { mode, message, status: await this.status(actor.tenantId) };
   }
 }

@@ -1,4 +1,6 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { cashRoundingOf } from '@nusa-erp/core-manifest';
+import { lineUntaxed } from '../../core/taxes/tax-amounts';
 import { Prisma } from '@prisma/client';
 import type { PosOrderDetailDto } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -32,15 +34,15 @@ export class PosRefundsService {
     const replay = await this.replay(actor, dto.idempotencyKey, hash, orderId);
     if (replay) return replay;
 
-    if (!dto.confirmed) throw new BadRequestException('Konfirmasi bahwa uang sudah diserahkan atau transfer pengembalian sudah dikirim');
+    if (!dto.confirmed) throw new BadRequestException('Confirm that the money was handed over or the refund transfer was sent');
     const method = await this.prisma.posPaymentMethod.findFirst({ where: { id: dto.paymentMethodId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true }, include: { journal: true } });
-    if (!method) throw new BadRequestException('Metode pengembalian dana tidak ditemukan atau tidak aktif');
+    if (!method) throw new BadRequestException('The refund method was not found or is not active');
     const reference = dto.reference?.trim() || null;
-    if (method.type === 'CASH' && !dto.sessionId) throw new BadRequestException('Pengembalian tunai harus dibayar dari sesi kasir yang sedang dibuka');
-    if (method.type !== 'CASH' && (!reference || reference.length < 3)) throw new BadRequestException('Isi nomor referensi transfer pengembalian dana');
+    if (method.type === 'CASH' && !dto.sessionId) throw new BadRequestException('A cash refund must be paid from an open session');
+    if (method.type !== 'CASH' && (!reference || reference.length < 3)) throw new BadRequestException('Enter the reference number of the refund transfer');
     const seen = new Set<string>();
     for (const l of dto.lines) {
-      if (seen.has(l.orderLineId)) throw new BadRequestException('Satu baris pesanan hanya boleh muncul sekali dalam retur');
+      if (seen.has(l.orderLineId)) throw new BadRequestException('An order line may appear only once in a refund');
       seen.add(l.orderLineId);
     }
 
@@ -50,34 +52,45 @@ export class PosRefundsService {
         // Order first, then session: the same lock order as payment verification
         const order = await this.orders.lockOrder(tx, actor, orderId);
         if (order.status !== 'COMPLETED' && order.status !== 'PARTIALLY_REFUNDED') {
-          throw new BadRequestException('Hanya transaksi selesai yang belum diretur penuh yang dapat diretur');
+          throw new BadRequestException('Only completed orders that are not fully refunded can be refunded');
         }
         let cashJournal: { id: string; defaultAccountId: string | null } | null = null;
+        let cashStep = 0;
         if (method.type === 'CASH') {
           const session = await this.sessions.lock(tx, actor, dto.sessionId!);
-          if (session.status !== 'OPEN') throw new BadRequestException('Sesi kasir untuk pengembalian tunai tidak sedang dibuka');
+          if (session.status !== 'OPEN') throw new BadRequestException('The session for the cash refund is not open');
           this.sessions.assertOwner(actor, session);
           const register = await tx.posRegister.findUniqueOrThrow({ where: { id: session.registerId }, include: { cashJournal: true } });
           cashJournal = register.cashJournal;
+          cashStep = register.cashRoundingStep;
         }
 
-        const orderLines = await tx.posOrderLine.findMany({ where: { orderId }, include: { refundLines: { select: { amount: true } } } });
+        const orderLines = await tx.posOrderLine.findMany({ where: { orderId }, include: { refundLines: { select: { amount: true, taxAmount: true } } } });
         const register = await tx.posRegister.findUniqueOrThrow({ where: { id: order.registerId } });
         const planned = dto.lines.map((l) => {
           const line = orderLines.find((x) => x.id === l.orderLineId);
-          if (!line) throw new BadRequestException('Baris retur tidak ditemukan pada transaksi ini');
+          if (!line) throw new BadRequestException('The refund line was not found on this order');
           const quantity = new Prisma.Decimal(l.quantity).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
           const remaining = line.quantity.sub(line.refundedQuantity);
           if (quantity.gt(remaining)) {
-            throw new BadRequestException(`Kuantitas retur "${line.productNameSnapshot}" melebihi sisa yang dapat diretur (${remaining.toFixed(4).replace(/\.?0+$/, '')})`);
+            throw new BadRequestException(`The refund quantity of "${line.productNameSnapshot}" exceeds what can still be refunded (${remaining.toFixed(4).replace(/\.?0+$/, '')})`);
           }
-          // The last return of a line takes exactly what is left of its total, so rounding never drifts
-          const refundedSoFar = sum(line.refundLines.map((r) => r.amount));
-          const amount = quantity.equals(remaining) ? line.totalAmount.sub(refundedSoFar) : money(line.totalAmount.mul(quantity).div(line.quantity));
-          return { line, quantity, amount, restock: l.restock && line.productType === 'GOODS' };
+          // What the customer paid for the line (untaxed + PPN); the last return takes exactly what is left, so rounding never drifts
+          const paid = lineUntaxed(line).add(line.taxAmount);
+          const last = quantity.equals(remaining);
+          const amount = last ? paid.sub(sum(line.refundLines.map((r) => r.amount))) : money(paid.mul(quantity).div(line.quantity));
+          // PPN returned with it, whole Rupiah like the tax itself
+          const taxAmount = last
+            ? line.taxAmount.sub(sum(line.refundLines.map((r) => r.taxAmount)))
+            : line.taxAmount.mul(quantity).div(line.quantity).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP);
+          return { line, quantity, amount, taxAmount, restock: l.restock && line.productType === 'GOODS' };
         });
         const amount = sum(planned.map((p) => p.amount));
-        if (!amount.gt(0)) throw new BadRequestException('Nominal retur harus lebih dari 0');
+        if (!amount.gt(0)) throw new BadRequestException('The refund amount must be greater than 0');
+        const taxAmount = sum(planned.map((p) => p.taxAmount));
+        // A cash payout rounds like the register's sales; the difference goes to the cash rounding account
+        const rounding = new Prisma.Decimal(cashRoundingOf(amount.toFixed(2), cashStep));
+        const payout = amount.add(rounding);
 
         const refundNumber = await nextDocumentNumber(tx, actor.tenantId, actor.companyId, 'POS_REFUND', 'POSR');
         const refund = await tx.posRefund.create({
@@ -92,10 +105,12 @@ export class PosRefundsService {
             paymentMethodId: method.id,
             methodType: method.type,
             amount,
+            taxAmount,
+            roundingAmount: rounding,
             reason: dto.reason.trim(),
             reference,
             createdById: actor.userId,
-            lines: { create: planned.map((p) => ({ orderLineId: p.line.id, quantity: p.quantity, amount: p.amount, restock: p.restock })) },
+            lines: { create: planned.map((p) => ({ orderLineId: p.line.id, quantity: p.quantity, amount: p.amount, taxAmount: p.taxAmount, restock: p.restock })) },
           },
           include: { lines: true },
         });
@@ -120,7 +135,7 @@ export class PosRefundsService {
 
         const journalId = method.type === 'CASH' ? cashJournal!.id : method.journalId!;
         const creditAccountId = method.type === 'CASH' ? cashJournal!.defaultAccountId : method.journal?.defaultAccountId;
-        if (!creditAccountId) throw new BadRequestException(`Metode ${method.name} belum memiliki akun kas/bank`);
+        if (!creditAccountId) throw new BadRequestException(`Method ${method.name} has no cash/bank account yet`);
         const revenue = await this.ledger.accountByRole(tx, actor.companyId, 'SALES_REVENUE');
         const journalEntryId = await this.ledger.post(tx, {
           tenantId: actor.tenantId,
@@ -131,8 +146,12 @@ export class PosRefundsService {
           reference: `Retur POS ${refundNumber} atas ${order.orderNumber}`,
           createdById: actor.userId,
           lines: [
-            { accountId: revenue.id, partnerId: order.customerId, label: `Retur penjualan ${order.orderNumber}`, debit: amount },
-            { accountId: creditAccountId, label: `Pengembalian dana ${refundNumber}`, credit: amount },
+            { accountId: revenue.id, partnerId: order.customerId, label: `Retur penjualan ${order.orderNumber}`, debit: amount.sub(taxAmount) },
+            ...(taxAmount.isZero() ? [] : [{ accountId: (await this.ledger.accountByRole(tx, actor.companyId, 'VAT_OUTPUT')).id, label: `PPN retur ${refundNumber}`, debit: taxAmount }]),
+            ...(rounding.isZero()
+              ? []
+              : [{ accountId: (await this.ledger.accountByRole(tx, actor.companyId, 'CASH_ROUNDING')).id, label: `Pembulatan tunai ${refundNumber}`, ...(rounding.gt(0) ? { debit: rounding } : { credit: rounding.abs() }) }]),
+            { accountId: creditAccountId, label: `Pengembalian dana ${refundNumber}`, credit: payout },
           ],
         });
         await tx.posRefund.update({ where: { id: refund.id }, data: { stockOperationId, journalEntryId } });
@@ -166,7 +185,7 @@ export class PosRefundsService {
     });
     if (!existing || existing.tenantId !== actor.tenantId) return null;
     // Same key and same request: return the stored result instead of refunding twice
-    if (existing.orderId !== orderId || existing.requestHash !== hash) throw new ConflictException('Kunci retur ini sudah dipakai untuk permintaan yang berbeda');
+    if (existing.orderId !== orderId || existing.requestHash !== hash) throw new ConflictException('This refund key was already used for a different request');
     return this.orders.get(actor, orderId);
   }
 }

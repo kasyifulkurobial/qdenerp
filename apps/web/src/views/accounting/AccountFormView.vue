@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import type { AccountDto, FinancialAccountType, ReportGroup } from '@nusa-erp/core-manifest';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
+import { useTabBack } from '@/composables/useTabNavigation';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
 import { useAccountingNavigation } from '@/features/accounting/composables/useAccountingNavigation';
 import { ACCOUNT_TYPE_LABELS, GROUP_LABELS, REPORT_GROUPS } from '@/features/accounting/accounting.meta';
@@ -11,6 +12,7 @@ import { ACCOUNT_TYPE_LABELS, GROUP_LABELS, REPORT_GROUPS } from '@/features/acc
 const route = useRoute();
 const router = useRouter();
 const nav = useAccountingNavigation();
+const tabBack = useTabBack();
 
 const id = computed(() => route.params.id as string | undefined);
 const existing = ref<AccountDto | null>(null);
@@ -42,7 +44,7 @@ onMounted(async () => {
       reconcilable.value = a.reconcilable;
     }
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat akun';
+    error.value = err instanceof Error ? err.message : 'The account could not be loaded';
   } finally {
     loading.value = false;
   }
@@ -67,8 +69,8 @@ const parentOptions = computed(() =>
 
 function validate(): boolean {
   fieldErrors.value = {};
-  if (!/^\d{3,10}(\.\d{1,4})?$/.test(code.value.trim())) fieldErrors.value.code = 'Kode 3–10 digit, opsional sub-kode seperti 6100.01';
-  if (name.value.trim().length < 2) fieldErrors.value.name = 'Nama akun minimal 2 karakter';
+  if (!/^\d{3,10}(\.\d{1,4})?$/.test(code.value.trim())) fieldErrors.value.code = '3–10 digits, with an optional sub-code such as 6100.01';
+  if (name.value.trim().length < 2) fieldErrors.value.name = 'The account name needs at least 2 characters';
   return Object.keys(fieldErrors.value).length === 0;
 }
 
@@ -89,24 +91,26 @@ async function save() {
       : await accountingApi.createAccount({ ...payload, code: code.value.trim(), type: type.value });
     nav.openAccount(saved);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal menyimpan akun';
+    error.value = err instanceof Error ? err.message : 'The account could not be saved';
   } finally {
     saving.value = false;
   }
 }
 
 function cancel() {
-  if (existing.value) nav.openAccount(existing.value);
-  else router.push('/accounting/accounts');
+  tabBack(() => {
+    if (existing.value) nav.openAccount(existing.value);
+    else router.push('/accounting/accounts');
+  });
 }
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader :title="existing ? `Edit ${existing.code} ${existing.name}` : 'Akun Baru'" subtitle="Akun baru langsung tersedia untuk jurnal manual. Saldo awal dicatat lewat jurnal manual, bukan diisi di sini.">
+    <PageHeader :title="existing ? `Edit ${existing.code} ${existing.name}` : 'New account'" subtitle="A new account is available for journal entries right away. Opening balances are recorded with a journal entry, not here.">
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="cancel">Batal</v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading" @click="save">Simpan</v-btn>
+        <v-btn variant="text" class="text-none" :disabled="saving" @click="cancel">Discard</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="saving" :disabled="loading" @click="save">Save</v-btn>
       </template>
     </PageHeader>
 
@@ -114,21 +118,21 @@ function cancel() {
     <template v-else>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
       <v-alert v-if="frozen" type="info" variant="tonal" density="compact" class="mb-4">
-        {{ existing?.role ? 'Akun sistem dipakai oleh modul Invoicing.' : 'Akun ini sudah memiliki jurnal yang diposting.' }} Kode dan tipe tidak dapat diubah agar laporan periode lalu tetap konsisten.
+        {{ existing?.role ? 'This system account is used by Invoicing.' : 'This account already has posted journal entries.' }} The code and type cannot be changed so that past reports stay consistent.
       </v-alert>
 
-      <section class="wp-card" aria-label="Data akun">
+      <section class="wp-card" aria-label="Account details">
         <div class="wp-form-grid">
-          <v-text-field v-model="code" label="Kode akun *" :disabled="frozen" :error-messages="fieldErrors.code" hint="Contoh: 6150 atau 6100.01" persistent-hint density="comfortable" variant="outlined" maxlength="15" />
-          <v-text-field v-model="name" label="Nama akun *" :error-messages="fieldErrors.name" density="comfortable" variant="outlined" maxlength="120" />
-          <v-select v-model="type" :items="typeOptions" label="Tipe *" :disabled="frozen" density="comfortable" variant="outlined" />
-          <v-select v-model="reportGroup" :items="groupOptions" label="Kelompok laporan" hint="Menentukan posisi di Laba Rugi atau Neraca" persistent-hint density="comfortable" variant="outlined" />
-          <v-autocomplete v-model="parentId" :items="parentOptions" label="Akun induk" clearable hint="Hanya untuk pengelompokan; jurnal tetap ke akun ini" persistent-hint density="comfortable" variant="outlined" />
+          <v-text-field v-model="code" label="Account code *" :disabled="frozen" :error-messages="fieldErrors.code" hint="For example 6150 or 6100.01" persistent-hint density="comfortable" variant="outlined" maxlength="15" />
+          <v-text-field v-model="name" label="Account name *" :error-messages="fieldErrors.name" density="comfortable" variant="outlined" maxlength="120" />
+          <v-select v-model="type" :items="typeOptions" label="Type *" :disabled="frozen" density="comfortable" variant="outlined" />
+          <v-select v-model="reportGroup" :items="groupOptions" label="Report group" hint="Sets the position in the Profit and Loss or the Balance Sheet" persistent-hint density="comfortable" variant="outlined" />
+          <v-autocomplete v-model="parentId" :items="parentOptions" label="Parent account" clearable hint="For grouping only; entries still post to this account" persistent-hint density="comfortable" variant="outlined" />
         </div>
         <v-checkbox
           v-if="type === 'ASSET'"
           v-model="reconcilable"
-          label="Dapat direkonsiliasi dengan mutasi bank"
+          label="Can be reconciled with bank statement lines"
           density="compact"
           hide-details
           color="primary"

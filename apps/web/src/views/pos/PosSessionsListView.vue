@@ -19,23 +19,23 @@ watch(filter, () => (page.value = 1));
 watch([filter, page, limit], () => list.run(), { immediate: true });
 
 const filters: FilterOption[] = [
-  { id: 'all', label: 'Semua' },
+  { id: 'all', label: 'All' },
   ...(Object.keys(SESSION_STATUS_META) as PosSessionStatus[]).map((s) => ({ id: s, label: SESSION_STATUS_META[s].label })),
 ];
 const columns: DataTableColumn[] = [
-  { key: 'sessionNumber', label: 'Sesi', width: '190px' },
-  { key: 'registerName', label: 'Kasir' },
-  { key: 'openedByName', label: 'Dibuka oleh', width: '170px' },
-  { key: 'openedAt', label: 'Dibuka', width: '170px' },
-  { key: 'closedAt', label: 'Ditutup', width: '170px' },
-  { key: 'cashDifference', label: 'Selisih kas', width: '140px' },
+  { key: 'sessionNumber', label: 'Session', width: '190px' },
+  { key: 'registerName', label: 'Register' },
+  { key: 'openedByName', label: 'Opened by', width: '170px' },
+  { key: 'openedAt', label: 'Opened', width: '170px' },
+  { key: 'closedAt', label: 'Closed', width: '170px' },
+  { key: 'cashDifference', label: 'Cash difference', width: '140px' },
   { key: 'status', label: 'Status', width: '140px' },
 ];
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Sesi Kasir" subtitle="Riwayat buka–tutup laci. Sesi yang sudah ditutup tidak dapat diubah; selisih kas tercatat dengan alasannya." />
+    <PageHeader title="Sessions" subtitle="History of opened and closed cash drawers. A closed session cannot be changed; cash differences are recorded with their reason." />
     <FilterToolbar v-model="filter" :options="filters" class="mb-4" />
     <v-alert v-if="list.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ list.error.value }}</v-alert>
     <DataTable
@@ -46,8 +46,8 @@ const columns: DataTableColumn[] = [
       :page="page"
       :limit="limit"
       empty-icon="mdi-account-clock-outline"
-      empty-title="Belum ada sesi"
-      empty-description="Sesi dibuka dari layar kasir dengan mencatat kas awal di laci."
+      empty-title="No sessions yet"
+      empty-description="A session is opened from the register screen by recording the opening cash in the drawer."
       @update:page="page = $event"
       @update:limit="limit = $event"
       @row-click="(row: PosSessionDto) => nav.openSession(row)"

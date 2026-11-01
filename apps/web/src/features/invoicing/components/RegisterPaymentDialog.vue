@@ -37,7 +37,7 @@ watch(
       journals.value = (await invoicingApi.getJournals()).filter((j) => j.isActive && (j.type === 'CASH' || j.type === 'BANK'));
       journalId.value = journals.value.find((j) => j.type === 'BANK')?.id ?? journals.value[0]?.id ?? null;
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Gagal memuat jurnal pembayaran';
+      error.value = err instanceof Error ? err.message : 'The payment journals could not be loaded';
     }
   },
   { immediate: true },
@@ -50,9 +50,9 @@ watch(journalId, (id) => {
 
 async function submit() {
   error.value = null;
-  if (!journalId.value) return void (error.value = 'Pilih jurnal kas/bank');
-  if (!amount.value || amount.value <= 0) return void (error.value = 'Nominal harus lebih dari 0');
-  if (amount.value > due.value) return void (error.value = `Nominal melebihi sisa tagihan ${formatIdr(due.value)}`);
+  if (!journalId.value) return void (error.value = 'Select a cash or bank journal');
+  if (!amount.value || amount.value <= 0) return void (error.value = 'The amount must be greater than 0');
+  if (amount.value > due.value) return void (error.value = `The amount exceeds the amount due of ${formatIdr(due.value)}`);
   saving.value = true;
   try {
     const payment = await invoicingApi.registerPayment({
@@ -66,7 +66,7 @@ async function submit() {
     emit('registered', payment);
     emit('update:modelValue', false);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal mencatat pembayaran';
+    error.value = err instanceof Error ? err.message : 'The payment could not be registered';
   } finally {
     saving.value = false;
   }
@@ -76,25 +76,25 @@ async function submit() {
 <template>
   <v-dialog :model-value="modelValue" max-width="480" persistent @update:model-value="emit('update:modelValue', $event)">
     <v-card class="dialog-card" rounded="lg">
-      <v-card-title class="dialog-title">{{ outbound ? 'Catat Pembayaran Keluar' : 'Catat Pembayaran Masuk' }}</v-card-title>
+      <v-card-title class="dialog-title">{{ outbound ? 'Register outgoing payment' : 'Register incoming payment' }}</v-card-title>
       <v-card-text>
         <p class="dialog-hint">
-          {{ document.documentNumber }}, sisa {{ formatIdr(document.amountDue) }}. Pembayaran langsung diposting ke jurnal dan tercatat
-          sebagai <strong>belum direkonsiliasi bank</strong>.
+          {{ document.documentNumber }}, {{ formatIdr(document.amountDue) }} due. The payment is posted to the journal right away and recorded
+          as <strong>not reconciled with the bank</strong>.
         </p>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
-        <v-select v-model="journalId" :items="journals.map((j) => ({ value: j.id, title: `${j.code} — ${j.name}` }))" label="Jurnal kas/bank *" density="comfortable" variant="outlined" />
-        <v-select v-model="method" :items="Object.entries(METHOD_LABELS).map(([value, title]) => ({ value, title }))" label="Metode" density="comfortable" variant="outlined" />
+        <v-select v-model="journalId" :items="journals.map((j) => ({ value: j.id, title: `${j.code} — ${j.name}` }))" label="Cash or bank journal *" density="comfortable" variant="outlined" />
+        <v-select v-model="method" :items="Object.entries(METHOD_LABELS).map(([value, title]) => ({ value, title }))" label="Method" density="comfortable" variant="outlined" />
         <div class="row">
-          <v-text-field v-model.number="amount" type="number" min="0.01" step="any" label="Nominal *" prefix="Rp" density="comfortable" variant="outlined" />
-          <v-text-field v-model="paymentDate" type="date" label="Tanggal" density="comfortable" variant="outlined" />
+          <v-text-field v-model.number="amount" type="number" min="0.01" step="any" label="Amount *" prefix="Rp" density="comfortable" variant="outlined" />
+          <v-text-field v-model="paymentDate" type="date" label="Date" density="comfortable" variant="outlined" />
         </div>
-        <v-text-field v-model="reference" label="Referensi (no. transfer, kuitansi)" density="comfortable" variant="outlined" maxlength="255" hide-details />
+        <v-text-field v-model="reference" label="Reference (transfer or receipt number)" density="comfortable" variant="outlined" maxlength="255" hide-details />
       </v-card-text>
       <v-card-actions class="dialog-actions">
         <v-spacer />
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="emit('update:modelValue', false)">Batal</v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" :loading="saving" @click="submit">Catat Pembayaran</v-btn>
+        <v-btn variant="text" class="text-none" :disabled="saving" @click="emit('update:modelValue', false)">Discard</v-btn>
+        <v-btn color="primary" elevation="0" class="text-none" :loading="saving" @click="submit">Register payment</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

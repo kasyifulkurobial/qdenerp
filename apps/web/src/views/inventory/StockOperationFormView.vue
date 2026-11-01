@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useTabBack } from '@/composables/useTabNavigation';
 import type {
   ContactListItemDto,
   StockAdjustmentReason,
@@ -14,10 +15,12 @@ import { useAuthStore } from '@/stores/auth';
 import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 import { contactsApiService } from '@/features/contacts/contacts.service';
 import PageHeader from '@/components/common/PageHeader.vue';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
 import OperationLinesEditor, { type EditableOperationLine } from '@/features/inventory/components/OperationLinesEditor.vue';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useInventoryLookups } from '@/features/inventory/composables/useInventoryLookups';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { ADJUSTMENT_REASON_LABELS, OPERATION_TYPES, OPERATION_TYPE_META } from '@/features/inventory/inventory.meta';
 
 const route = useRoute();
@@ -27,6 +30,8 @@ const auth = useAuthStore();
 const registry = useModuleRegistryStore();
 const nav = useInventoryNavigation();
 const lookups = useInventoryLookups();
+const tabBack = useTabBack();
+const { openContact } = useMasterDataNavigation();
 
 const operationId = computed(() => route.params.id as string | undefined);
 const isEdit = computed(() => Boolean(operationId.value));
@@ -66,6 +71,7 @@ const showPartner = computed(
 );
 const reasonOptions = (Object.keys(ADJUSTMENT_REASON_LABELS) as StockAdjustmentReason[]).map((r) => ({ value: r, title: ADJUSTMENT_REASON_LABELS[r] }));
 const partnerOptions = computed(() => partners.value.map((c) => ({ value: c.id, title: c.name })));
+const getPartnerName = (id: string | null) => partnerOptions.value.find((c) => c.value === id)?.title || existing.value?.partnerName;
 
 onMounted(async () => {
   await lookups.load();
@@ -86,12 +92,17 @@ onMounted(async () => {
         uomId: l.uomId,
         quantity: Number(op.type === 'ADJUSTMENT' ? l.countedQuantity ?? 0 : l.plannedQuantity),
       }));
-      if (op.status !== 'DRAFT') submitError.value = 'Hanya operasi berstatus Draf yang dapat diubah.';
+      if (op.status !== 'DRAFT') submitError.value = 'Only draft operations can be edited.';
     } catch (err) {
-      submitError.value = err instanceof Error ? err.message : 'Gagal memuat operasi';
+      submitError.value = err instanceof Error ? err.message : 'Could not load the operation';
     }
   } else {
-    const defaultLocation = lookups.warehouses.value[0]?.stockLocationId ?? null;
+    // Prefer the warehouse passed from the Overview Kanban card (Odoo picking type default locations)
+    const requestedWarehouseId = route.query.warehouseId as string | undefined;
+    const requestedWarehouse = requestedWarehouseId
+      ? lookups.warehouses.value.find((w) => w.id === requestedWarehouseId)
+      : undefined;
+    const defaultLocation = (requestedWarehouse ?? lookups.warehouses.value[0])?.stockLocationId ?? null;
     if (needsSource.value && type.value !== 'INTERNAL_TRANSFER') sourceLocationId.value = defaultLocation;
     if (type.value !== 'DELIVERY' && type.value !== 'INTERNAL_TRANSFER') destinationLocationId.value = defaultLocation;
   }
@@ -149,22 +160,22 @@ function onSearchProducts(term: string) {
 function validateForm(): boolean {
   fieldErrors.value = {};
   lineErrors.value = {};
-  if (needsSource.value && !sourceLocationId.value) fieldErrors.value.source = 'Pilih lokasi asal';
+  if (needsSource.value && !sourceLocationId.value) fieldErrors.value.source = 'Select the source location';
   if (needsDestination.value && !destinationLocationId.value) {
-    fieldErrors.value.destination = type.value === 'ADJUSTMENT' ? 'Pilih lokasi yang dihitung' : 'Pilih lokasi tujuan';
+    fieldErrors.value.destination = type.value === 'ADJUSTMENT' ? 'Select the counted location' : 'Select the destination location';
   }
   if (type.value === 'INTERNAL_TRANSFER' && sourceLocationId.value && sourceLocationId.value === destinationLocationId.value) {
-    fieldErrors.value.destination = 'Lokasi tujuan harus berbeda dari lokasi asal';
+    fieldErrors.value.destination = 'The destination must differ from the source location';
   }
-  if (type.value === 'ADJUSTMENT' && !adjustmentReason.value) fieldErrors.value.reason = 'Pilih alasan penyesuaian';
+  if (type.value === 'ADJUSTMENT' && !adjustmentReason.value) fieldErrors.value.reason = 'Select an adjustment reason';
   if (!isLinkedToOrder.value) {
     const seen = new Set<string>();
     for (const l of lines.value) {
-      if (!l.productId || !l.uomId) lineErrors.value[l.key] = 'Pilih produk dan satuan';
+      if (!l.productId || !l.uomId) lineErrors.value[l.key] = 'Select a product and unit';
       else if (l.quantity === null || (type.value === 'ADJUSTMENT' ? l.quantity < 0 : l.quantity <= 0)) {
-        lineErrors.value[l.key] = type.value === 'ADJUSTMENT' ? 'Isi hasil hitung (≥ 0)' : 'Kuantitas harus lebih dari 0';
+        lineErrors.value[l.key] = type.value === 'ADJUSTMENT' ? 'Enter the counted quantity (0 or more)' : 'Quantity must be greater than 0';
       } else if (type.value === 'ADJUSTMENT' && seen.has(l.productId)) {
-        lineErrors.value[l.key] = 'Produk sudah tercantum di baris lain';
+        lineErrors.value[l.key] = 'This product is already on another line';
       }
       if (l.productId) seen.add(l.productId);
     }
@@ -201,15 +212,17 @@ async function save() {
     isDirty.value = false;
     nav.openOperation(saved);
   } catch (err) {
-    submitError.value = err instanceof Error ? err.message : 'Gagal menyimpan operasi';
+    submitError.value = err instanceof Error ? err.message : 'Could not save the operation';
   } finally {
     saving.value = false;
   }
 }
 
 function cancel() {
-  if (existing.value) nav.openOperation(existing.value);
-  else router.push(meta.value.listPath);
+  tabBack(() => {
+    if (existing.value) nav.openOperation(existing.value);
+    else router.push(meta.value.listPath);
+  });
 }
 
 // Leaving the route, or switching to another tab that reuses this route (different query/params)
@@ -241,13 +254,13 @@ function stayOnForm() {
 <template>
   <div class="inv-page pa-4 pa-md-6">
     <PageHeader
-      :title="isEdit ? `Edit ${existing?.documentNumber ?? ''}` : `${meta.singular} Baru`"
+      :title="isEdit ? `Edit ${existing?.documentNumber ?? ''}` : `New ${meta.singular.toLowerCase()}`"
       :subtitle="type === 'ADJUSTMENT'
-        ? 'Masukkan hasil hitung fisik. Stok berubah hanya setelah penyesuaian divalidasi.'
-        : 'Draf tidak mengubah stok. Stok diposting saat dokumen divalidasi.'"
+        ? 'Enter the physical count. Stock changes only once the adjustment is validated.'
+        : 'A draft does not change stock. Stock is posted when the document is validated.'"
     >
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="saving" @click="cancel">Batal</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="saving" @click="cancel">Discard</v-btn>
         <v-btn
           color="primary"
           elevation="0"
@@ -257,7 +270,7 @@ function stayOnForm() {
           :disabled="loading || (isEdit && existing?.status !== 'DRAFT')"
           @click="save"
         >
-          Simpan Draf
+          Save draft
         </v-btn>
       </template>
     </PageHeader>
@@ -267,19 +280,19 @@ function stayOnForm() {
     <template v-else>
       <v-alert v-if="submitError" type="error" variant="tonal" density="compact" class="mb-4">{{ submitError }}</v-alert>
       <v-alert v-if="lookups.warehouses.value.length === 0" type="warning" variant="tonal" density="compact" class="mb-4">
-        Belum ada gudang aktif. Buat gudang di Inventory › Warehouses sebelum memproses stok.
+        There is no active warehouse. Create one in Inventory › Warehouses before processing stock.
       </v-alert>
       <v-alert v-if="isLinkedToOrder" type="info" variant="tonal" density="compact" class="mb-4">
-        Baris dokumen ini berasal dari pesanan {{ existing?.originDocumentNumber }} dan tidak dapat diubah. Kuantitas yang diproses diisi saat validasi.
+        The lines of this document come from order {{ existing?.originDocumentNumber }} and cannot be changed. Done quantities are entered on validation.
       </v-alert>
 
-      <section class="form-card mb-4" aria-label="Informasi operasi">
+      <section class="form-card mb-4" aria-label="Operation details">
         <div class="form-grid">
           <v-autocomplete
             v-if="needsSource"
             v-model="sourceLocationId"
             :items="lookups.locationOptions.value"
-            label="Lokasi asal *"
+            label="Source location *"
             density="comfortable"
             variant="outlined"
             :error-messages="fieldErrors.source"
@@ -288,7 +301,7 @@ function stayOnForm() {
             v-if="needsDestination"
             v-model="destinationLocationId"
             :items="lookups.locationOptions.value"
-            :label="type === 'ADJUSTMENT' ? 'Lokasi yang dihitung *' : 'Lokasi tujuan *'"
+            :label="type === 'ADJUSTMENT' ? 'Counted location *' : 'Destination location *'"
             density="comfortable"
             variant="outlined"
             :error-messages="fieldErrors.destination"
@@ -297,27 +310,45 @@ function stayOnForm() {
             v-if="showPartner"
             v-model="partnerId"
             :items="partnerOptions"
-            :label="type === 'RECEIPT' ? 'Pemasok' : 'Pelanggan'"
+            :label="type === 'RECEIPT' ? 'Vendor' : 'Customer'"
             density="comfortable"
             variant="outlined"
             clearable
-          />
+          >
+            <template v-if="partnerId" #append-inner>
+              <v-tooltip :text="type === 'RECEIPT' ? 'Open master vendor' : 'Open master customer'" location="top">
+                <template #activator="{ props: tip }">
+                  <v-btn
+                    v-bind="tip"
+                    icon="mdi-arrow-top-right"
+                    variant="text"
+                    size="x-small"
+                    density="comfortable"
+                    color="primary"
+                    class="field-arrow-btn"
+                    :aria-label="type === 'RECEIPT' ? 'Open master vendor' : 'Open master customer'"
+                    @click.stop="openContact(partnerId, getPartnerName(partnerId))"
+                  />
+                </template>
+              </v-tooltip>
+            </template>
+          </v-autocomplete>
           <v-select
             v-if="type === 'ADJUSTMENT'"
             v-model="adjustmentReason"
             :items="reasonOptions"
-            label="Alasan penyesuaian *"
+            label="Adjustment reason *"
             density="comfortable"
             variant="outlined"
             :error-messages="fieldErrors.reason"
           />
-          <v-text-field v-model="scheduledDate" type="date" label="Tanggal jadwal" density="comfortable" variant="outlined" />
+          <AppDatePicker v-model="scheduledDate" label="Scheduled date" />
         </div>
-        <v-textarea v-model="notes" label="Catatan" rows="2" auto-grow density="comfortable" variant="outlined" hide-details class="mt-2" />
+        <v-textarea v-model="notes" label="Notes" rows="2" auto-grow density="comfortable" variant="outlined" hide-details class="mt-2" />
       </section>
 
-      <section class="form-card" aria-label="Baris produk">
-        <h2 class="section-title">Produk</h2>
+      <section class="form-card" aria-label="Product lines">
+        <h2 class="section-title">Products</h2>
         <OperationLinesEditor
           v-model="lines"
           :mode="type === 'ADJUSTMENT' ? 'counted' : 'planned'"
@@ -334,10 +365,10 @@ function stayOnForm() {
 
     <ConfirmDialog
       v-model="discardOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada formulir ini belum disimpan dan akan hilang."
-      confirm-text="Buang perubahan"
-      cancel-text="Tetap di sini"
+      title="Discard changes?"
+      message="The changes on this form are not saved and will be lost."
+      confirm-text="Discard changes"
+      cancel-text="Stay here"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"

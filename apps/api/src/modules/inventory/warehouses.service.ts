@@ -57,7 +57,7 @@ export class WarehousesService {
       where: { id, tenantId, companyId },
       include: { stockLocation: { select: { code: true } }, _count: { select: { locations: true } } },
     });
-    if (!w) throw new NotFoundException('Gudang tidak ditemukan');
+    if (!w) throw new NotFoundException('Warehouse not found');
     return this.toWarehouseDto(w);
   }
 
@@ -66,7 +66,7 @@ export class WarehousesService {
     const stockCode = `${code}/STOCK`;
 
     const clash = await this.prisma.stockLocation.findFirst({ where: { companyId, code: stockCode } });
-    if (clash) throw new ConflictException(`Kode lokasi "${stockCode}" sudah digunakan di perusahaan ini`);
+    if (clash) throw new ConflictException(`The location code "${stockCode}" is already used in this company`);
 
     // Outside the transaction: a unique-key race here must not abort warehouse creation
     await this.ensureVirtualLocations(this.prisma, tenantId, companyId);
@@ -85,7 +85,7 @@ export class WarehousesService {
       });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        throw new ConflictException(`Kode gudang "${code}" sudah digunakan di perusahaan ini`);
+        throw new ConflictException(`The warehouse code "${code}" is already used in this company`);
       }
       throw err;
     }
@@ -99,11 +99,11 @@ export class WarehousesService {
 
   async updateWarehouse(tenantId: string, companyId: string, userId: string | null, id: string, dto: UpdateWarehouseDto): Promise<WarehouseDto> {
     const existing = await this.prisma.warehouse.findFirst({ where: { id, tenantId, companyId } });
-    if (!existing) throw new NotFoundException('Gudang tidak ditemukan');
+    if (!existing) throw new NotFoundException('Warehouse not found');
 
     if (dto.isActive === false && existing.isActive) {
       const locations = await this.prisma.stockLocation.findMany({ where: { companyId, warehouseId: id }, select: { id: true } });
-      await this.assertLocationsCanBeArchived(companyId, locations.map((l) => l.id), `Gudang "${existing.code}"`);
+      await this.assertLocationsCanBeArchived(companyId, locations.map((l) => l.id), `Warehouse "${existing.code}"`);
     }
 
     await this.prisma.warehouse.update({
@@ -146,13 +146,13 @@ export class WarehousesService {
 
   async getLocation(tenantId: string, companyId: string, id: string): Promise<StockLocationDto> {
     const l = await this.prisma.stockLocation.findFirst({ where: { id, tenantId, companyId }, include: locationInclude });
-    if (!l) throw new NotFoundException('Lokasi stok tidak ditemukan');
+    if (!l) throw new NotFoundException('Stock location not found');
     return this.toLocationDto(l);
   }
 
   async createLocation(tenantId: string, companyId: string, userId: string | null, dto: CreateStockLocationDto): Promise<StockLocationDto> {
     if (!OWNED_LOCATION_TYPES.includes(dto.type)) {
-      throw new BadRequestException('Lokasi virtual (pemasok, pelanggan, penyesuaian) dikelola otomatis oleh sistem');
+      throw new BadRequestException('Virtual locations (vendor, customer, adjustment) are managed by the system');
     }
 
     let warehouse: { id: string; code: string } | null = null;
@@ -161,10 +161,10 @@ export class WarehousesService {
         where: { id: dto.warehouseId, tenantId, companyId, isActive: true },
         select: { id: true, code: true },
       });
-      if (!warehouse) throw new BadRequestException('Gudang tidak ditemukan atau tidak aktif di perusahaan ini');
+      if (!warehouse) throw new BadRequestException('Warehouse not found or inactive in this company');
     }
     if (dto.type === 'INTERNAL' && !warehouse) {
-      throw new BadRequestException('Lokasi internal wajib terhubung ke sebuah gudang');
+      throw new BadRequestException('An internal location must belong to a warehouse');
     }
 
     let parent: StockLocation | null = null;
@@ -175,7 +175,7 @@ export class WarehousesService {
 
     const prefix = parent?.code ?? warehouse?.code ?? 'TRANSIT';
     const code = `${prefix}/${dto.code.trim().toUpperCase()}`;
-    if (code.length > 60) throw new BadRequestException('Kode lokasi lengkap melebihi 60 karakter');
+    if (code.length > 60) throw new BadRequestException('The full location code exceeds 60 characters');
 
     try {
       const created = await this.prisma.stockLocation.create({
@@ -196,7 +196,7 @@ export class WarehousesService {
       return this.getLocation(tenantId, companyId, created.id);
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        throw new ConflictException(`Kode lokasi "${code}" sudah digunakan di perusahaan ini`);
+        throw new ConflictException(`The location code "${code}" is already used in this company`);
       }
       throw err;
     }
@@ -204,12 +204,12 @@ export class WarehousesService {
 
   async updateLocation(tenantId: string, companyId: string, userId: string | null, id: string, dto: UpdateStockLocationDto): Promise<StockLocationDto> {
     const existing = await this.prisma.stockLocation.findFirst({ where: { id, tenantId, companyId } });
-    if (!existing) throw new NotFoundException('Lokasi stok tidak ditemukan');
-    if (existing.isSystem) throw new BadRequestException('Lokasi sistem tidak dapat diubah');
+    if (!existing) throw new NotFoundException('Stock location not found');
+    if (existing.isSystem) throw new BadRequestException('System locations cannot be changed');
 
     if (dto.parentId !== undefined && dto.parentId !== existing.parentId) {
       if (dto.parentId) {
-        if (dto.parentId === id) throw new BadRequestException('Lokasi tidak dapat menjadi induk bagi dirinya sendiri');
+        if (dto.parentId === id) throw new BadRequestException('A location cannot be its own parent');
         const parent = await this.prisma.stockLocation.findFirst({ where: { id: dto.parentId, tenantId, companyId } });
         this.assertValidParent(parent, existing.warehouseId);
         await this.assertNoCycle(companyId, id, dto.parentId);
@@ -218,10 +218,10 @@ export class WarehousesService {
 
     if (dto.isActive === false && existing.isActive) {
       const isDefault = await this.prisma.warehouse.findFirst({ where: { stockLocationId: id } });
-      if (isDefault) throw new BadRequestException('Lokasi stok utama gudang tidak dapat diarsipkan');
+      if (isDefault) throw new BadRequestException('The main stock location of a warehouse cannot be archived');
       const activeChildren = await this.prisma.stockLocation.count({ where: { parentId: id, isActive: true } });
-      if (activeChildren > 0) throw new BadRequestException('Arsipkan sub-lokasi terlebih dahulu');
-      await this.assertLocationsCanBeArchived(companyId, [id], `Lokasi "${existing.code}"`);
+      if (activeChildren > 0) throw new BadRequestException('Archive the sub-locations first');
+      await this.assertLocationsCanBeArchived(companyId, [id], `Location "${existing.code}"`);
     }
 
     await this.prisma.stockLocation.update({
@@ -238,6 +238,31 @@ export class WarehousesService {
   // -------------------------------------------------------------
   // OPERATION SUPPORT
   // -------------------------------------------------------------
+
+  /** Idempotently create the company's system counterpart locations. */
+  async getOrCreateVirtualScrapLocation(db: Db, tenantId: string, companyId: string): Promise<string> {
+    const code = 'VIRTUAL/SCRAP';
+    let row = await db.stockLocation.findUnique({ where: { companyId_code: { companyId, code } }, select: { id: true } });
+    if (!row) {
+      try {
+        row = await db.stockLocation.create({
+          data: {
+            tenantId,
+            companyId,
+            code,
+            name: 'Barang Rusak / Scrap (Virtual)',
+            type: 'INVENTORY_ADJUSTMENT',
+            isSystem: true,
+          },
+          select: { id: true },
+        });
+      } catch (err) {
+        if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002')) throw err;
+        row = await db.stockLocation.findUniqueOrThrow({ where: { companyId_code: { companyId, code } }, select: { id: true } });
+      }
+    }
+    return row.id;
+  }
 
   /** Idempotently create the company's system counterpart locations. */
   async ensureVirtualLocations(db: Db, tenantId: string, companyId: string): Promise<Record<'SUPPLIER' | 'CUSTOMER' | 'INVENTORY_ADJUSTMENT', string>> {
@@ -270,55 +295,75 @@ export class WarehousesService {
     tenantId: string,
     companyId: string,
     type: StockOperationType,
-    requested: { sourceLocationId?: string; destinationLocationId?: string },
+    requested: { sourceLocationId?: string; destinationLocationId?: string; warehouseId?: string | null },
   ): Promise<OperationLocations> {
     const virtual = await this.ensureVirtualLocations(db, tenantId, companyId);
+
+    let defaultWhStockLocId: string | undefined;
+    if (requested.warehouseId) {
+      const wh = await db.warehouse.findFirst({
+        where: { id: requested.warehouseId, companyId, isActive: true },
+        select: { stockLocationId: true },
+      });
+      if (wh?.stockLocationId) defaultWhStockLocId = wh.stockLocationId;
+    }
+    const defaultLoc = defaultWhStockLocId ?? (await this.defaultStockLocationId(db, companyId));
+
+    const opConfig = await db.operationTypeConfig.findFirst({
+      where: {
+        companyId,
+        type,
+        isActive: true,
+        ...(requested.warehouseId ? { warehouseId: requested.warehouseId } : {}),
+      },
+      orderBy: [{ sequence: 'asc' }],
+    });
 
     let source: string | undefined;
     let destination: string | undefined;
     switch (type) {
       case 'RECEIPT':
-        source = virtual.SUPPLIER;
-        destination = requested.destinationLocationId ?? (await this.defaultStockLocationId(db, companyId));
+        source = requested.sourceLocationId ?? opConfig?.defaultSourceLocationId ?? virtual.SUPPLIER;
+        destination = requested.destinationLocationId ?? opConfig?.defaultDestinationLocationId ?? defaultLoc;
         break;
       case 'DELIVERY':
-        source = requested.sourceLocationId ?? (await this.defaultStockLocationId(db, companyId));
-        destination = virtual.CUSTOMER;
+        source = requested.sourceLocationId ?? opConfig?.defaultSourceLocationId ?? defaultLoc;
+        destination = requested.destinationLocationId ?? opConfig?.defaultDestinationLocationId ?? virtual.CUSTOMER;
         break;
       case 'INTERNAL_TRANSFER':
-        source = requested.sourceLocationId;
-        destination = requested.destinationLocationId;
+        source = (requested.sourceLocationId ?? opConfig?.defaultSourceLocationId) || undefined;
+        destination = (requested.destinationLocationId ?? opConfig?.defaultDestinationLocationId) || undefined;
         break;
       case 'ADJUSTMENT':
-        source = virtual.INVENTORY_ADJUSTMENT;
-        destination = requested.destinationLocationId ?? (await this.defaultStockLocationId(db, companyId));
+        source = requested.sourceLocationId ?? opConfig?.defaultSourceLocationId ?? virtual.INVENTORY_ADJUSTMENT;
+        destination = requested.destinationLocationId ?? opConfig?.defaultDestinationLocationId ?? defaultLoc;
         break;
     }
 
     if (!source || !destination) {
       throw new BadRequestException(
         type === 'INTERNAL_TRANSFER'
-          ? 'Lokasi asal dan lokasi tujuan wajib dipilih'
-          : 'Belum ada gudang aktif. Buat gudang terlebih dahulu di Inventory › Warehouses.',
+          ? 'Source and destination locations are required'
+          : 'There is no active warehouse. Create one first in Inventory › Warehouses.',
       );
     }
-    if (source === destination) throw new BadRequestException('Lokasi asal dan tujuan tidak boleh sama');
+    if (source === destination) throw new BadRequestException('Source and destination locations cannot be the same');
 
     const locations = await db.stockLocation.findMany({
       where: { id: { in: [source, destination] }, tenantId, companyId, isActive: true },
     });
     const src = locations.find((l) => l.id === source);
     const dst = locations.find((l) => l.id === destination);
-    if (!src || !dst) throw new BadRequestException('Lokasi tidak ditemukan, tidak aktif, atau milik perusahaan lain');
+    if (!src || !dst) throw new BadRequestException('Location not found, inactive, or owned by another company');
 
     const owned = (t: StockLocationType) => OWNED_LOCATION_TYPES.includes(t);
     const rules: Record<StockOperationType, boolean> = {
-      RECEIPT: src.type === 'SUPPLIER' && owned(dst.type),
-      DELIVERY: owned(src.type) && dst.type === 'CUSTOMER',
+      RECEIPT: (src.type === 'SUPPLIER' || src.type === 'CUSTOMER') && owned(dst.type),
+      DELIVERY: owned(src.type) && (dst.type === 'CUSTOMER' || dst.type === 'SUPPLIER'),
       INTERNAL_TRANSFER: owned(src.type) && owned(dst.type),
       ADJUSTMENT: src.type === 'INVENTORY_ADJUSTMENT' && owned(dst.type),
     };
-    if (!rules[type]) throw new BadRequestException('Kombinasi lokasi tidak sesuai dengan tipe operasi');
+    if (!rules[type]) throw new BadRequestException('The location combination does not match the operation type');
 
     const internalSide = type === 'DELIVERY' || type === 'INTERNAL_TRANSFER' ? src : dst;
     return { sourceLocationId: src.id, destinationLocationId: dst.id, warehouseId: internalSide.warehouseId };
@@ -339,13 +384,13 @@ export class WarehousesService {
 
   private assertValidParent(parent: StockLocation | null, warehouseId: string | null): asserts parent is StockLocation {
     if (!parent || !parent.isActive) {
-      throw new BadRequestException('Lokasi induk tidak ditemukan atau tidak aktif di perusahaan ini');
+      throw new BadRequestException('Parent location not found or inactive in this company');
     }
     if (parent.isSystem || !OWNED_LOCATION_TYPES.includes(parent.type)) {
-      throw new BadRequestException('Lokasi virtual tidak dapat menjadi induk');
+      throw new BadRequestException('A virtual location cannot be a parent');
     }
     if (parent.warehouseId !== warehouseId) {
-      throw new BadRequestException('Lokasi induk harus berada di gudang yang sama');
+      throw new BadRequestException('The parent location must be in the same warehouse');
     }
   }
 
@@ -354,7 +399,7 @@ export class WarehousesService {
     const visited = new Set<string>();
     while (cursor) {
       if (cursor === locationId) {
-        throw new BadRequestException('Hierarki sirkular terdeteksi: lokasi induk merupakan turunan dari lokasi ini');
+        throw new BadRequestException('Circular hierarchy: the parent location is a descendant of this location');
       }
       if (visited.has(cursor)) break;
       visited.add(cursor);
@@ -369,7 +414,7 @@ export class WarehousesService {
   private async assertLocationsCanBeArchived(companyId: string, locationIds: string[], label: string): Promise<void> {
     if (locationIds.length === 0) return;
     if (await this.ledger.hasStockOrReservations(this.prisma, companyId, locationIds)) {
-      throw new BadRequestException(`${label} masih memiliki stok atau reservasi aktif. Pindahkan atau sesuaikan stok terlebih dahulu.`);
+      throw new BadRequestException(`${label} still has stock or active reservations. Move or adjust the stock first.`);
     }
     const openOps = await this.prisma.stockOperation.count({
       where: {
@@ -379,7 +424,7 @@ export class WarehousesService {
       },
     });
     if (openOps > 0) {
-      throw new BadRequestException(`${label} masih digunakan oleh ${openOps} operasi stok yang belum selesai`);
+      throw new BadRequestException(`${label} is still used by ${openOps} open stock operation(s)`);
     }
   }
 

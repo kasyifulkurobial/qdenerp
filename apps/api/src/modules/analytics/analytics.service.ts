@@ -32,13 +32,13 @@ export class AnalyticsService {
     private readonly entitlements: EntitlementsService,
   ) {}
 
-  /** Revenue per WIB month for the last MONTHS months including the current one, zero-filled. */
+  /** Revenue (excluding PPN) per WIB month for the last MONTHS months including the current one, zero-filled. */
   private async monthly(actor: ModuleActor): Promise<AnalyticsMonthDto[]> {
     const now = Date.now();
     const start = wibMonthStart(now, -(MONTHS - 1));
     const rows = await this.prisma.$queryRaw<Array<{ month: string; revenue: string; orders: number }>>`
       SELECT to_char(date_trunc('month', "confirmedAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Jakarta'), 'YYYY-MM') AS month,
-             SUM("totalAmount")::text AS revenue, COUNT(*)::int AS orders
+             SUM("totalAmount" - "taxTotal")::text AS revenue, COUNT(*)::int AS orders
       FROM mod_sales_orders
       WHERE "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId} AND status = 'CONFIRMED'
         AND "confirmedAt" >= ${utcTimestamp(start)}
@@ -56,14 +56,15 @@ export class AnalyticsService {
     const [months, company, top] = await Promise.all([
       this.monthly(actor),
       this.prisma.company.findFirst({ where: { id: actor.companyId, tenantId: actor.tenantId }, select: { currency: true } }),
-      this.prisma.salesOrder.groupBy({
-        by: ['customerNameSnapshot'],
-        where: { tenantId: actor.tenantId, companyId: actor.companyId, status: 'CONFIRMED', confirmedAt: { gte: wibMonthStart(Date.now(), -(MONTHS - 1)) } },
-        _sum: { totalAmount: true },
-        _count: { _all: true },
-        orderBy: { _sum: { totalAmount: 'desc' } },
-        take: 5,
-      }),
+      // Ranked by revenue excluding PPN (a tax collected for the state)
+      this.prisma.$queryRaw<Array<{ name: string; revenue: string; orders: number }>>`
+        SELECT "customerNameSnapshot" AS name, SUM("totalAmount" - "taxTotal")::text AS revenue, COUNT(*)::int AS orders
+        FROM mod_sales_orders
+        WHERE "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId} AND status = 'CONFIRMED'
+          AND "confirmedAt" >= ${utcTimestamp(wibMonthStart(Date.now(), -(MONTHS - 1)))}
+        GROUP BY 1
+        ORDER BY SUM("totalAmount" - "taxTotal") DESC
+        LIMIT 5`,
     ]);
     const totalRevenue = round2(months.reduce((a, m) => a + m.revenue, 0));
     const totalOrders = months.reduce((a, m) => a + m.orders, 0);
@@ -77,7 +78,7 @@ export class AnalyticsService {
       totalOrders,
       averageOrderValue: totalOrders ? round2(totalRevenue / totalOrders) : 0,
       lastMonthChangePct: prev.revenue > 0 ? round2(((last.revenue - prev.revenue) / prev.revenue) * 100) : null,
-      topCustomers: top.map((t) => ({ name: t.customerNameSnapshot, revenue: round2(Number(t._sum.totalAmount ?? 0)), orders: t._count._all })),
+      topCustomers: top.map((t) => ({ name: t.name, revenue: round2(Number(t.revenue)), orders: t.orders })),
     };
   }
 

@@ -1,3 +1,4 @@
+import { CompaniesModule } from '../../core/companies/companies.module';
 import { Module } from '@nestjs/common';
 import { PdfService } from '../../common/pdf/pdf.service';
 import { InvoicingModule } from '../invoicing/invoicing.module';
@@ -12,7 +13,7 @@ import { PosReportsService } from './pos-reports.service';
 
 // Stock through Inventory (postImmediate), money through the Invoicing ledger; neither depends on POS
 @Module({
-  imports: [InvoicingModule, InventoryModule],
+  imports: [CompaniesModule, InvoicingModule, InventoryModule],
   controllers: [PosController],
   providers: [PosActiveGuard, PosConfigService, PosSessionsService, PosOrdersService, PosRefundsService, PosReportsService, PdfService],
   // Restaurant pays through the idempotent POS checkout instead of a second payment path

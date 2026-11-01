@@ -6,12 +6,12 @@ import {
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { AuditService } from '../../core/audit/audit.service';
+import { AuditService, providedFields } from '../../core/audit/audit.service';
 import { ContactsRepository } from './contacts.repository';
 import { CreateContactDto } from './dto/create-contact.dto';
 import { UpdateContactDto } from './dto/update-contact.dto';
 import { QueryContactsDto } from './dto/query-contacts.dto';
-import { ContactListItemDto } from '@nusa-erp/core-manifest';
+import { ContactListItemDto, TaxIdentity, TaxIdentityInput, validateTaxIdentity } from '@nusa-erp/core-manifest';
 import { Prisma } from '@prisma/client';
 
 @Injectable()
@@ -39,9 +39,15 @@ export class ContactsService {
 
     if (!installation || installation.status !== 'INSTALLED') {
       throw new ForbiddenException(
-        'Modul Contacts belum dipasang atau sedang dinonaktifkan pada perusahaan ini.',
+        'The Contacts module is not installed or is disabled for this company.',
       );
     }
+  }
+
+  private checkTaxIdentity(input: TaxIdentityInput): TaxIdentity {
+    const r = validateTaxIdentity(input);
+    if (!r.ok) throw new BadRequestException(r.error);
+    return r.value;
   }
 
   /**
@@ -54,13 +60,13 @@ export class ContactsService {
     currentContactId?: string,
   ): Promise<void> {
     if (currentContactId && parentContactId === currentContactId) {
-      throw new BadRequestException('Kontak tidak dapat menjadi induk bagi dirinya sendiri.');
+      throw new BadRequestException('A contact cannot be its own parent.');
     }
 
     const parent = await this.contactsRepo.findParentCandidate(tenantId, companyId, parentContactId);
     if (!parent) {
       throw new BadRequestException(
-        'Kontak induk tidak ditemukan dalam lingkup perusahaan yang sama.',
+        'The parent contact was not found in this company.',
       );
     }
 
@@ -72,7 +78,7 @@ export class ContactsService {
       while (ancestorId) {
         if (ancestorId === currentContactId) {
           throw new BadRequestException(
-            'Hubungan induk sirkular terdeteksi: Kontak ini sudah menjadi induk dari calon entitas induk.',
+            'Circular parent relationship: this contact is already a parent of the selected parent.',
           );
         }
         if (visited.has(ancestorId)) break;
@@ -138,6 +144,9 @@ export class ContactsService {
         { phone: { contains: q, mode: 'insensitive' } },
         { mobile: { contains: q, mode: 'insensitive' } },
       ];
+      // Tax numbers are stored as digits; "01.234.567.8-901.000" finds them too
+      const taxDigits = q.replace(/[\s.\-/]/g, '');
+      if (taxDigits.length >= 3) where.OR.push({ taxIdNumber: { contains: taxDigits } });
     }
 
     const orderBy: Prisma.ContactOrderByWithRelationInput = {
@@ -172,6 +181,19 @@ export class ContactsService {
       notes: c.notes,
       isActive: c.isActive,
       primaryCity: c.addresses[0]?.city || null,
+      taxIdType: c.taxIdType,
+      taxIdNumber: c.taxIdNumber,
+      nitku: c.nitku,
+      isPkp: c.isPkp,
+      creditLimit: c.creditLimit ? c.creditLimit.toFixed(2) : '0.00',
+      bankAccounts: c.bankAccounts.map((b) => ({
+        id: b.id,
+        bankName: b.bankName,
+        accountNumber: b.accountNumber,
+        accountHolder: b.accountHolder,
+        branch: b.branch,
+        isPrimary: b.isPrimary,
+      })),
       createdAt: c.createdAt.toISOString(),
       updatedAt: c.updatedAt.toISOString(),
     }));
@@ -193,7 +215,7 @@ export class ContactsService {
 
     const contact = await this.contactsRepo.findById(tenantId, companyId, id);
     if (!contact) {
-      throw new NotFoundException(`Kontak dengan ID "${id}" tidak ditemukan dalam perusahaan aktif.`);
+      throw new NotFoundException(`Contact "${id}" was not found in the active company.`);
     }
 
     return {
@@ -213,7 +235,20 @@ export class ContactsService {
       notes: contact.notes,
       isActive: contact.isActive,
       addresses: contact.addresses,
+      bankAccounts: contact.bankAccounts.map((b) => ({
+        id: b.id,
+        bankName: b.bankName,
+        accountNumber: b.accountNumber,
+        accountHolder: b.accountHolder,
+        branch: b.branch,
+        isPrimary: b.isPrimary,
+      })),
       subContacts: contact.subContacts,
+      taxIdType: contact.taxIdType,
+      taxIdNumber: contact.taxIdNumber,
+      nitku: contact.nitku,
+      isPkp: contact.isPkp,
+      creditLimit: contact.creditLimit ? contact.creditLimit.toFixed(2) : '0.00',
       createdAt: contact.createdAt.toISOString(),
       updatedAt: contact.updatedAt.toISOString(),
     };
@@ -233,12 +268,14 @@ export class ContactsService {
     if (dto.parentContactId) {
       await this.validateParentContact(tenantId, companyId, dto.parentContactId);
     }
+    const tax = this.checkTaxIdentity(dto);
 
     const contact = await this.contactsRepo.createWithAddress(
       tenantId,
       companyId,
       userId,
       dto,
+      tax,
     );
 
     await this.audit.log({
@@ -268,14 +305,25 @@ export class ContactsService {
 
     const existing = await this.contactsRepo.findById(tenantId, companyId, id);
     if (!existing) {
-      throw new NotFoundException(`Kontak dengan ID "${id}" tidak ditemukan dalam perusahaan aktif.`);
+      throw new NotFoundException(`Contact "${id}" was not found in the active company.`);
     }
 
     if (dto.parentContactId !== undefined && dto.parentContactId !== null && dto.parentContactId !== existing.parentContactId) {
       await this.validateParentContact(tenantId, companyId, dto.parentContactId, id);
     }
 
-    await this.contactsRepo.updateWithAddress(tenantId, companyId, id, userId, dto);
+    // Tax identity is validated as a whole; stored values fill in the fields the request leaves out
+    const taxTouched = dto.taxIdType !== undefined || dto.taxIdNumber !== undefined || dto.nitku !== undefined || dto.isPkp !== undefined;
+    const tax = taxTouched
+      ? this.checkTaxIdentity({
+          taxIdType: dto.taxIdType !== undefined ? dto.taxIdType : existing.taxIdType,
+          taxIdNumber: dto.taxIdNumber !== undefined ? dto.taxIdNumber : existing.taxIdNumber,
+          nitku: dto.nitku !== undefined ? dto.nitku : existing.nitku,
+          isPkp: dto.isPkp ?? existing.isPkp,
+        })
+      : undefined;
+
+    await this.contactsRepo.updateWithAddress(tenantId, companyId, id, userId, dto, tax);
 
     await this.audit.log({
       tenantId,
@@ -284,7 +332,7 @@ export class ContactsService {
       action: 'CONTACT_UPDATED',
       entity: 'Contact',
       entityId: id,
-      payload: { updatedFields: Object.keys(dto) },
+      payload: { updatedFields: providedFields(dto) },
     });
 
     return this.findOne(tenantId, companyId, id);
@@ -298,7 +346,7 @@ export class ContactsService {
 
     const contact = await this.contactsRepo.findById(tenantId, companyId, id);
     if (!contact) {
-      throw new NotFoundException(`Kontak dengan ID "${id}" tidak ditemukan dalam perusahaan aktif.`);
+      throw new NotFoundException(`Contact "${id}" was not found in the active company.`);
     }
 
     await this.contactsRepo.setActiveState(id, false, userId);
@@ -315,7 +363,7 @@ export class ContactsService {
 
     return {
       success: true,
-      message: `Kontak "${contact.name}" berhasil diarsipkan.`,
+      message: `Contact "${contact.name}" archived.`,
       isActive: false,
     };
   }
@@ -328,7 +376,7 @@ export class ContactsService {
 
     const contact = await this.contactsRepo.findById(tenantId, companyId, id);
     if (!contact) {
-      throw new NotFoundException(`Kontak dengan ID "${id}" tidak ditemukan dalam perusahaan aktif.`);
+      throw new NotFoundException(`Contact "${id}" was not found in the active company.`);
     }
 
     await this.contactsRepo.setActiveState(id, true, userId);
@@ -345,7 +393,7 @@ export class ContactsService {
 
     return {
       success: true,
-      message: `Kontak "${contact.name}" berhasil dipulihkan kembali ke status aktif.`,
+      message: `Contact "${contact.name}" restored.`,
       isActive: true,
     };
   }

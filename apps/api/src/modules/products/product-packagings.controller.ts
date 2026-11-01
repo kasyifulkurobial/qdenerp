@@ -1,0 +1,116 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Delete,
+  Param,
+  Body,
+  UseGuards,
+  BadRequestException,
+} from '@nestjs/common';
+import { TenantContext } from '@nusa-erp/core-manifest';
+import { ProductPackagingsService } from './product-packagings.service';
+import {
+  CreateProductPackagingDto,
+  UpdateProductPackagingDto,
+} from './dto/product-packaging.dto';
+import { AuthGuard } from '../../core/auth/guards/auth.guard';
+import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
+import { CurrentUser } from '../../core/auth/decorators/current-user.decorator';
+import { RequirePermissions } from '../../core/auth/decorators/require-permissions.decorator';
+
+@Controller('products')
+@UseGuards(AuthGuard, PermissionsGuard)
+export class ProductPackagingsController {
+  constructor(private readonly packagingService: ProductPackagingsService) {}
+
+  private getActiveCompanyId(user: any): string {
+    const companyId = user?.activeCompanyId || user?.companyId;
+    if (!companyId) {
+      throw new BadRequestException('No active company found in your session.');
+    }
+    return companyId;
+  }
+
+  /**
+   * Fast Barcode Scanner Lookup (detects either direct product barcode or packaging barcode)
+   */
+  @Get('lookup-barcode/:barcode')
+  @RequirePermissions('products.read')
+  async lookupBarcode(
+    @CurrentUser() user: TenantContext,
+    @Param('barcode') barcode: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.packagingService.lookupBarcode(user.tenantId, companyId, barcode);
+  }
+
+  /**
+   * List packagings for a specific product
+   */
+  @Get(':productId/packagings')
+  @RequirePermissions('products.read')
+  async findByProductId(
+    @CurrentUser() user: TenantContext,
+    @Param('productId') productId: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.packagingService.findByProductId(user.tenantId, companyId, productId);
+  }
+
+  /**
+   * Create new packaging for a product
+   */
+  @Post(':productId/packagings')
+  @RequirePermissions('products.manage')
+  async create(
+    @CurrentUser() user: any,
+    @Param('productId') productId: string,
+    @Body() dto: CreateProductPackagingDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.packagingService.create(user.tenantId, companyId, user.id, productId, dto);
+  }
+
+  /**
+   * Get single packaging by ID
+   */
+  @Get('packagings/:id')
+  @RequirePermissions('products.read')
+  async findById(
+    @CurrentUser() user: TenantContext,
+    @Param('id') id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.packagingService.findById(user.tenantId, companyId, id);
+  }
+
+  /**
+   * Update packaging
+   */
+  @Patch('packagings/:id')
+  @RequirePermissions('products.manage')
+  async update(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+    @Body() dto: UpdateProductPackagingDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.packagingService.update(user.tenantId, companyId, user.id, id, dto);
+  }
+
+  /**
+   * Delete packaging
+   */
+  @Delete('packagings/:id')
+  @RequirePermissions('products.manage')
+  async delete(
+    @CurrentUser() user: any,
+    @Param('id') id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.packagingService.delete(user.tenantId, companyId, user.id, id);
+  }
+}
+

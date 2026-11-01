@@ -11,11 +11,13 @@ import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterT
 import { useRequest } from '@/composables/useRequest';
 import { posApi, type PosOrderQuery } from '@/features/pos/api/pos.service';
 import { usePosNavigation } from '@/features/pos/composables/usePosNavigation';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { ORDER_STATUS_META, formatDateTime, formatIdr } from '@/features/pos/pos.meta';
 
 const route = useRoute();
 const router = useRouter();
 const nav = usePosNavigation();
+const { openContact } = useMasterDataNavigation();
 
 const initial = route.query.status as PosOrderStatus | undefined;
 const filter = ref<'all' | PosOrderStatus>(initial && initial in ORDER_STATUS_META ? initial : 'all');
@@ -43,15 +45,15 @@ watch([filter, search], () => (page.value = 1));
 watch(query, () => list.run(), { immediate: true, deep: true });
 
 const filters: FilterOption[] = [
-  { id: 'all', label: 'Semua' },
+  { id: 'all', label: 'All' },
   ...(Object.keys(ORDER_STATUS_META) as PosOrderStatus[]).map((s) => ({ id: s, label: ORDER_STATUS_META[s].label })),
 ];
 const columns: DataTableColumn[] = [
-  { key: 'orderNumber', label: 'Nomor', width: '170px' },
-  { key: 'completedAt', label: 'Waktu (WIB)', width: '170px' },
-  { key: 'registerName', label: 'Kasir' },
-  { key: 'cashierName', label: 'Petugas', width: '160px' },
-  { key: 'customerName', label: 'Pelanggan', width: '180px' },
+  { key: 'orderNumber', label: 'Number', width: '170px' },
+  { key: 'completedAt', label: 'Time (WIB)', width: '170px' },
+  { key: 'registerName', label: 'Register' },
+  { key: 'cashierName', label: 'Cashier', width: '160px' },
+  { key: 'customerName', label: 'Customer', width: '180px' },
   { key: 'totalAmount', label: 'Total', width: '150px' },
   { key: 'status', label: 'Status', width: '170px' },
 ];
@@ -59,17 +61,17 @@ const columns: DataTableColumn[] = [
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Transaksi POS" subtitle="Penjualan kasir. Transaksi selesai sudah mengurangi stok dan dijurnal; koreksi dilakukan dengan retur." />
+    <PageHeader title="POS Orders" subtitle="Register sales. Completed orders have reduced stock and are posted; corrections are made with refunds." />
 
     <FilterToolbar v-model="filter" :options="filters" class="mb-4">
       <template #append>
-        <SearchField v-model="search" placeholder="Cari nomor transaksi atau pelanggan…" />
+        <SearchField v-model="search" placeholder="Search order number or customer…" />
       </template>
     </FilterToolbar>
     <div v-if="hasLink" class="link-filter mb-3">
       <v-icon icon="mdi-link-variant" size="16" />
-      <span>Menampilkan transaksi yang terhubung dengan catatan terpilih</span>
-      <a href="#" class="link" @click.prevent="router.replace({ path: route.path })">Hapus filter</a>
+      <span>Showing orders linked to the selected record</span>
+      <a href="#" class="link" @click.prevent="router.replace({ path: route.path })">Clear filter</a>
     </div>
     <v-alert v-if="list.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ list.error.value }}</v-alert>
 
@@ -81,20 +83,30 @@ const columns: DataTableColumn[] = [
       :page="page"
       :limit="limit"
       empty-icon="mdi-receipt-text-outline"
-      empty-title="Belum ada transaksi"
-      empty-description="Transaksi muncul setelah kasir menyelesaikan pembayaran di layar kasir."
+      empty-title="No orders yet"
+      empty-description="Orders appear once a cashier completes a payment on the register screen."
       @update:page="page = $event"
       @update:limit="limit = $event"
       @row-click="(row: PosOrderListItemDto) => nav.openOrder(row)"
     >
-      <template #cell:orderNumber="{ item }"><span class="wp-code">{{ item.orderNumber ?? 'Belum selesai' }}</span></template>
+      <template #cell:orderNumber="{ item }"><span class="wp-code">{{ item.orderNumber ?? 'Not completed' }}</span></template>
       <template #cell:completedAt="{ item }">{{ formatDateTime(item.completedAt ?? item.createdAt) }}</template>
       <template #cell:registerName="{ item }">{{ item.registerName }} <span class="wp-muted">· {{ item.sessionNumber }}</span></template>
       <template #cell:cashierName="{ item }"><span class="wp-muted">{{ item.cashierName ?? '—' }}</span></template>
-      <template #cell:customerName="{ item }"><span class="wp-muted">{{ item.customerName ?? 'Umum' }}</span></template>
+      <template #cell:customerName="{ item }">
+        <button
+          v-if="item.customerId && item.customerName"
+          type="button"
+          class="link-btn"
+          @click.stop="openContact(item.customerId, item.customerName)"
+        >
+          {{ item.customerName }}
+        </button>
+        <span v-else class="wp-muted">{{ item.customerName ?? 'Walk-in' }}</span>
+      </template>
       <template #cell:totalAmount="{ item }">
         <span class="wp-num">{{ formatIdr(item.totalAmount) }}</span>
-        <div v-if="Number(item.refundedAmount)" class="wp-muted wp-num">retur −{{ formatIdr(item.refundedAmount) }}</div>
+        <div v-if="Number(item.refundedAmount)" class="wp-muted wp-num">refunded −{{ formatIdr(item.refundedAmount) }}</div>
       </template>
       <template #cell:status="{ item }"><ToneChip :tone="ORDER_STATUS_META[item.status as PosOrderStatus]" /></template>
     </DataTable>

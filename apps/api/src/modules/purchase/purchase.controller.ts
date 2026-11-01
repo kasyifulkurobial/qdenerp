@@ -35,7 +35,7 @@ export class PurchaseController {
   private getActiveCompanyId(user: any): string {
     const companyId = user?.activeCompanyId || user?.companyId;
     if (!companyId) {
-      throw new BadRequestException('Konteks perusahaan aktif tidak ditemukan dalam sesi login Anda.');
+      throw new BadRequestException('No active company was found in your session.');
     }
     return companyId;
   }
@@ -234,7 +234,7 @@ export class PurchaseController {
     @Query('quantity') quantity?: string,
   ) {
     if (!vendorId || !productId) {
-      throw new BadRequestException('Parameter vendorId dan productId wajib diisi');
+      throw new BadRequestException('The vendorId and productId parameters are required');
     }
     const companyId = this.getActiveCompanyId(user);
     const qty = quantity ? parseFloat(quantity) : 1;

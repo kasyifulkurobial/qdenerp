@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import type { BillMatchClass, BillMatchDto, BillMatchLineDto, PurchaseOrderMatchDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
@@ -8,6 +8,7 @@ import EmptyState from '@/components/common/EmptyState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
 import { useRequest } from '@/composables/useRequest';
+import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useAuthStore } from '@/stores/auth';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
 import ToneChip from '@/components/common/ToneChip.vue';
@@ -15,7 +16,7 @@ import { accountingApi } from '@/features/accounting/api/accounting.service';
 import { MATCH_CLASS_META, PO_MATCH_META, formatDate, formatIdr } from '@/features/accounting/accounting.meta';
 
 const route = useRoute();
-const router = useRouter();
+const openPurchase = useTabNavigation('purchase');
 const auth = useAuthStore();
 const invoicingNav = useInvoicingNavigation();
 const canApprove = computed(() => auth.hasPermission('accounting.reconcile'));
@@ -41,7 +42,7 @@ async function loadPurchaseOrder() {
     poSummary.value = await accountingApi.getPurchaseOrderMatch(purchaseOrderId!);
     poBills.value = await Promise.all(poSummary.value.bills.map((b) => accountingApi.getBillMatch(b.invoiceId)));
   } catch (err) {
-    poError.value = err instanceof Error ? err.message : 'Gagal memuat pencocokan pesanan';
+    poError.value = err instanceof Error ? err.message : 'The purchase order matching could not be loaded';
   } finally {
     poLoading.value = false;
   }
@@ -66,21 +67,21 @@ async function openBill(id: string) {
   try {
     selected.value = await accountingApi.getBillMatch(id);
   } catch (err) {
-    selectError.value = err instanceof Error ? err.message : 'Gagal memuat pencocokan tagihan';
+    selectError.value = err instanceof Error ? err.message : 'The bill matching could not be loaded';
   }
 }
 
 const rows = computed(() => (purchaseOrderId ? poBills.value : list.data.value?.items ?? []));
 const filters: FilterOption[] = [
-  { id: 'DRAFT', label: 'Draf (sebelum posting)' },
-  { id: 'POSTED', label: 'Diposting' },
-  { id: 'all', label: 'Semua' },
+  { id: 'DRAFT', label: 'Draft (before posting)' },
+  { id: 'POSTED', label: 'Posted' },
+  { id: 'all', label: 'All' },
 ];
 const billColumns: DataTableColumn[] = [
-  { key: 'documentNumber', label: 'Tagihan', width: '160px' },
+  { key: 'documentNumber', label: 'Bill', width: '160px' },
   { key: 'vendorName', label: 'Vendor' },
   { key: 'purchaseOrderNumber', label: 'PO', width: '150px' },
-  { key: 'overall', label: 'Hasil', width: '170px' },
+  { key: 'overall', label: 'Result', width: '170px' },
 ];
 
 const qty = (v: string | null) => (v === null ? '—' : Number(v).toLocaleString('id-ID'));
@@ -99,11 +100,16 @@ async function approve() {
     reason.value = '';
     await reload();
   } catch (err) {
-    actionError.value = err instanceof Error ? err.message : 'Gagal menyetujui pengecualian';
+    actionError.value = err instanceof Error ? err.message : 'The exception could not be approved';
   } finally {
     busy.value = false;
     approving.value = null;
   }
+}
+
+function openPurchaseOrder() {
+  if (!purchaseOrderId) return;
+  openPurchase(`/purchase/orders/${purchaseOrderId}`, poBills.value[0]?.purchaseOrderNumber ?? 'Purchase order', 'mdi-shopping-outline', 'order-detail', purchaseOrderId);
 }
 
 function openInvoice(b: BillMatchDto) {
@@ -114,27 +120,27 @@ function openInvoice(b: BillMatchDto) {
 <template>
   <div class="wp-page pa-4 pa-md-6">
     <PageHeader
-      title="Pencocokan Tagihan"
-      subtitle="Pencocokan tiga arah: pesanan pembelian, penerimaan barang, dan tagihan vendor. Selisih di luar toleransi memblokir posting sampai disetujui."
+      title="Bill Matching"
+      subtitle="Three-way matching of purchase order, receipt and vendor bill. Differences beyond the tolerance block posting until approved."
     />
 
     <template v-if="purchaseOrderId">
       <v-alert v-if="poError" type="error" variant="tonal" density="compact" class="mb-4">{{ poError }}</v-alert>
       <section v-if="poSummary" class="wp-card mb-4">
         <div class="head-row">
-          <h2 class="wp-section-title mb-0">Ringkasan pesanan</h2>
+          <h2 class="wp-section-title mb-0">Purchase order summary</h2>
           <ToneChip :tone="PO_MATCH_META[poSummary.status]" />
           <v-spacer />
-          <v-btn variant="text" color="primary" size="small" class="text-none" prepend-icon="mdi-shopping-outline" @click="router.push(`/purchase/orders/${purchaseOrderId}`)">Buka PO</v-btn>
+          <v-btn variant="text" color="primary" size="small" class="text-none" prepend-icon="mdi-shopping-outline" @click="openPurchaseOrder">Open PO</v-btn>
         </div>
         <div class="wp-table-scroll mt-3">
           <table class="wp-table">
-            <thead><tr><th>Produk</th><th class="wp-num">Dipesan</th><th class="wp-num">Diterima</th><th class="wp-num">Ditagih (diposting)</th></tr></thead>
+            <thead><tr><th>Product</th><th class="wp-num">Ordered</th><th class="wp-num">Received</th><th class="wp-num">Billed (posted)</th></tr></thead>
             <tbody>
               <tr v-for="l in poSummary.lines" :key="l.purchaseOrderLineId">
                 <td>{{ l.productName }}</td>
                 <td class="wp-num">{{ qty(l.ordered) }}</td>
-                <td class="wp-num">{{ l.received === null ? 'Jasa' : qty(l.received) }}</td>
+                <td class="wp-num">{{ l.received === null ? 'Service' : qty(l.received) }}</td>
                 <td class="wp-num">{{ qty(l.billed) }}</td>
               </tr>
             </tbody>
@@ -147,7 +153,7 @@ function openInvoice(b: BillMatchDto) {
     <v-alert v-if="list.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ list.error.value }}</v-alert>
 
     <div class="workspace">
-      <section aria-label="Tagihan vendor">
+      <section aria-label="Vendor bills">
         <DataTable
           :columns="billColumns"
           :rows="rows"
@@ -157,55 +163,55 @@ function openInvoice(b: BillMatchDto) {
           :limit="limit"
           :hide-pagination="Boolean(purchaseOrderId)"
           empty-icon="mdi-compare-horizontal"
-          empty-title="Tidak ada tagihan"
-          empty-description="Tagihan vendor dari pesanan pembelian akan muncul di sini untuk dicocokkan sebelum posting."
+          empty-title="No bills"
+          empty-description="Vendor bills from purchase orders appear here to be matched before posting."
           @update:page="page = $event"
           @update:limit="limit = $event"
           @row-click="(b: BillMatchDto) => openBill(b.invoiceId)"
         >
           <template #cell:documentNumber="{ item }">
-            <span class="wp-code" :class="{ current: selected?.invoiceId === item.invoiceId }">{{ item.documentNumber ?? 'Draf' }}</span>
+            <span class="wp-code" :class="{ current: selected?.invoiceId === item.invoiceId }">{{ item.documentNumber ?? 'Draft' }}</span>
           </template>
-          <template #cell:purchaseOrderNumber="{ item }"><span class="wp-muted">{{ item.purchaseOrderNumber ?? 'Tanpa PO' }}</span></template>
+          <template #cell:purchaseOrderNumber="{ item }"><span class="wp-muted">{{ item.purchaseOrderNumber ?? 'No PO' }}</span></template>
           <template #cell:overall="{ item }">
             <ToneChip :tone="MATCH_CLASS_META[item.overall as BillMatchClass]" />
-            <div v-if="item.blockingCount" class="blocked">{{ item.blockingCount }} baris memblokir</div>
+            <div v-if="item.blockingCount" class="blocked">{{ item.blockingCount }} blocking {{ item.blockingCount === 1 ? 'line' : 'lines' }}</div>
           </template>
         </DataTable>
       </section>
 
-      <section class="wp-card" aria-label="Detail pencocokan">
+      <section class="wp-card" aria-label="Matching details">
         <v-alert v-if="selectError" type="error" variant="tonal" density="compact" class="mb-3">{{ selectError }}</v-alert>
-        <EmptyState v-if="!selected" icon="mdi-gesture-tap" title="Pilih tagihan" description="Pilih tagihan untuk membandingkan kuantitas dan harga per baris dengan PO dan penerimaan barang." />
+        <EmptyState v-if="!selected" icon="mdi-gesture-tap" title="Select a bill" description="Select a bill to compare quantities and prices per line with the PO and the receipt." />
         <template v-else>
           <div class="head-row">
             <div>
-              <h2 class="wp-section-title mb-1">{{ selected.documentNumber ?? 'Draf tagihan' }}, {{ selected.vendorName }}</h2>
-              <p class="wp-hint">{{ selected.purchaseOrderNumber ? `PO ${selected.purchaseOrderNumber}` : 'Tidak terhubung ke PO' }}, {{ selected.status === 'POSTED' ? 'Dinilai sesuai kondisi saat diposting' : 'Dinilai dengan penerimaan dan tagihan terkini' }}</p>
+              <h2 class="wp-section-title mb-1">{{ selected.documentNumber ?? 'Draft bill' }}, {{ selected.vendorName }}</h2>
+              <p class="wp-hint">{{ selected.purchaseOrderNumber ? `PO ${selected.purchaseOrderNumber}` : 'Not linked to a PO' }}, {{ selected.status === 'POSTED' ? 'Checked as it was at posting' : 'Checked against current receipts and bills' }}</p>
             </div>
             <ToneChip :tone="MATCH_CLASS_META[selected.overall]" />
           </div>
           <div class="wp-toolbar mt-2">
-            <v-btn variant="text" color="primary" size="small" class="text-none" prepend-icon="mdi-file-document-arrow-right-outline" @click="openInvoice(selected)">Buka tagihan</v-btn>
+            <v-btn variant="text" color="primary" size="small" class="text-none" prepend-icon="mdi-file-document-arrow-right-outline" @click="openInvoice(selected)">Open bill</v-btn>
           </div>
 
           <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="my-3" closable @click:close="actionError = null">{{ actionError }}</v-alert>
           <v-alert v-if="selected.status === 'DRAFT' && selected.blockingCount > 0" type="warning" variant="tonal" density="compact" class="my-3">
-            {{ selected.blockingCount }} baris memblokir posting. Perbaiki tagihan (kuantitas/harga) atau setujui pengecualian dengan alasan yang jelas.
+            {{ selected.blockingCount }} {{ selected.blockingCount === 1 ? 'line blocks' : 'lines block' }} posting. Correct the bill (quantity or price) or approve an exception with a clear reason.
           </v-alert>
 
           <div class="wp-table-scroll mt-3">
             <table class="wp-table lines">
               <thead>
                 <tr>
-                  <th>Produk</th>
-                  <th class="wp-num">Dipesan</th>
-                  <th class="wp-num">Diterima</th>
-                  <th class="wp-num">Ditagih lain</th>
-                  <th class="wp-num">Tagihan ini</th>
-                  <th class="wp-num">Harga PO</th>
-                  <th class="wp-num">Harga tagihan</th>
-                  <th>Hasil</th>
+                  <th>Product</th>
+                  <th class="wp-num">Ordered</th>
+                  <th class="wp-num">Received</th>
+                  <th class="wp-num">Billed elsewhere</th>
+                  <th class="wp-num">This bill</th>
+                  <th class="wp-num">PO price</th>
+                  <th class="wp-num">Bill price</th>
+                  <th>Result</th>
                 </tr>
               </thead>
               <tbody>
@@ -213,7 +219,7 @@ function openInvoice(b: BillMatchDto) {
                   <tr>
                     <td><span class="wp-strong">{{ l.productName }}</span> <span class="wp-muted">{{ l.uomName ?? '' }}</span></td>
                     <td class="wp-num">{{ qty(l.orderedQuantity) }}</td>
-                    <td class="wp-num">{{ l.receivedQuantity === null ? 'Jasa' : qty(l.receivedQuantity) }}</td>
+                    <td class="wp-num">{{ l.receivedQuantity === null ? 'Service' : qty(l.receivedQuantity) }}</td>
                     <td class="wp-num">{{ qty(l.billedOtherQuantity) }}</td>
                     <td class="wp-num wp-strong">{{ qty(l.billQuantity) }}</td>
                     <td class="wp-num">{{ l.purchasePrice === null ? '—' : formatIdr(l.purchasePrice) }}</td>
@@ -224,7 +230,7 @@ function openInvoice(b: BillMatchDto) {
                     <td colspan="8">
                       <div v-for="r in l.reasons" :key="r" class="wp-muted">{{ r }}</div>
                       <div v-if="l.approval" class="approved">
-                        Disetujui {{ l.approval.approvedByName ?? '' }} pada {{ formatDate(l.approval.createdAt) }}: “{{ l.approval.reason }}”
+                        Approved by {{ l.approval.approvedByName ?? '' }} on {{ formatDate(l.approval.createdAt) }}: “{{ l.approval.reason }}”
                       </div>
                       <v-btn
                         v-else-if="l.blocking && canApprove && selected.status === 'DRAFT'"
@@ -235,7 +241,7 @@ function openInvoice(b: BillMatchDto) {
                         prepend-icon="mdi-check-circle-outline"
                         @click="approving = l"
                       >
-                        Setujui pengecualian
+                        Approve exception
                       </v-btn>
                     </td>
                   </tr>
@@ -243,22 +249,22 @@ function openInvoice(b: BillMatchDto) {
               </tbody>
             </table>
           </div>
-          <p class="wp-hint mt-3">Persetujuan terikat pada kuantitas, harga, dan penerimaan saat ini. Jika salah satunya berubah, baris perlu disetujui ulang.</p>
+          <p class="wp-hint mt-3">An approval is tied to the current quantities, prices and receipts. If any of them changes, the line needs a new approval.</p>
         </template>
       </section>
     </div>
 
     <ConfirmDialog
       :model-value="approving !== null"
-      title="Setujui pengecualian?"
-      :message="approving ? `${approving.productName}: ${MATCH_CLASS_META[approving.classification].label}. Persetujuan dicatat di jejak audit dengan nama Anda.` : ''"
-      confirm-text="Setujui"
+      title="Approve this exception?"
+      :message="approving ? `${approving.productName}: ${MATCH_CLASS_META[approving.classification].label}. The approval is recorded in the audit trail under your name.` : ''"
+      confirm-text="Approve"
       icon="mdi-check-circle-outline"
       :loading="busy"
       @update:model-value="(v: boolean) => !v && (approving = null)"
       @confirm="approve"
     >
-      <v-textarea v-model="reason" label="Alasan persetujuan *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="reason.trim().length < 5 ? 'Minimal 5 karakter' : ''" persistent-hint />
+      <v-textarea v-model="reason" label="Reason for approval *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="reason.trim().length < 5 ? 'At least 5 characters' : ''" persistent-hint />
     </ConfirmDialog>
   </div>
 </template>

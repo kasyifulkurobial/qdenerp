@@ -18,6 +18,7 @@ import {
   UpdateSalesOrderDto,
   CancelSalesOrderDto,
   QuerySalesOrderDto,
+  SendOrderEmailDto,
 } from './dto/sales.dto';
 import { AuthGuard } from '../../core/auth/guards/auth.guard';
 import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
@@ -32,7 +33,7 @@ export class SalesController {
   private getActiveCompanyId(user: any): string {
     const companyId = user?.activeCompanyId || user?.companyId;
     if (!companyId) {
-      throw new BadRequestException('Konteks perusahaan aktif tidak ditemukan dalam sesi login Anda.');
+      throw new BadRequestException('No active company found in your session');
     }
     return companyId;
   }
@@ -76,6 +77,19 @@ export class SalesController {
     return this.salesService.findOrders(user.tenantId, companyId, query);
   }
 
+  @Get('orders/to-invoice')
+  @RequirePermissions('sales.read')
+  async findOrdersToInvoice(
+    @CurrentUser() user: TenantContext,
+    @Query() query: QuerySalesOrderDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.findOrders(user.tenantId, companyId, {
+      ...query,
+      invoiceStatus: 'TO_INVOICE',
+    });
+  }
+
   @Get('orders/:id')
   @RequirePermissions('sales.read')
   async findById(
@@ -87,7 +101,6 @@ export class SalesController {
   }
 
   @Post('orders')
-  @Post('quotations')
   @RequirePermissions('sales.create')
   async createSalesOrder(
     @CurrentUser() user: TenantContext,
@@ -185,4 +198,56 @@ export class SalesController {
     res.setHeader('Content-Disposition', `inline; filename="sales-${id}.pdf"`);
     res.end(pdfBuffer);
   }
+
+  @Post('orders/:id/lock')
+  @RequirePermissions('sales.update')
+  async lockOrder(
+    @CurrentUser() user: TenantContext,
+    @Param('id') id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.lockOrder(user.tenantId, companyId, user.userId, id);
+  }
+
+  @Post('orders/:id/unlock')
+  @RequirePermissions('sales.update')
+  async unlockOrder(
+    @CurrentUser() user: TenantContext,
+    @Param('id') id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.unlockOrder(user.tenantId, companyId, user.userId, id);
+  }
+
+  @Post('orders/:id/set-to-quotation')
+  @RequirePermissions('sales.update')
+  async setToQuotation(
+    @CurrentUser() user: TenantContext,
+    @Param('id') id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.setToQuotation(user.tenantId, companyId, user.userId, id);
+  }
+
+  @Post('orders/:id/send-email')
+  @RequirePermissions('sales.update')
+  async sendOrderEmail(
+    @CurrentUser() user: TenantContext,
+    @Param('id') id: string,
+    @Body() dto: SendOrderEmailDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.sendOrderEmail(user.tenantId, companyId, user.userId, id, dto);
+  }
+
+  @Get('orders/:id/whatsapp-share')
+  @RequirePermissions('sales.read')
+  async getWhatsAppShare(
+    @CurrentUser() user: TenantContext,
+    @Param('id') id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.getWhatsAppShare(user.tenantId, companyId, id);
+  }
 }
+

@@ -33,10 +33,10 @@ async function handleConfirm() {
       emit('confirmed');
       emit('update:modelValue', false);
     } else {
-      errorMessage.value = result.message || 'Operasi gagal.';
+      errorMessage.value = result.message || 'The action failed.';
     }
   } catch (err: any) {
-    errorMessage.value = err.message || 'Koneksi ke server gagal.';
+    errorMessage.value = err.message || 'Could not connect to the server.';
   } finally {
     isProcessing.value = false;
   }
@@ -49,23 +49,23 @@ async function handleConfirm() {
       <div class="dialog-head">
         <v-icon :icon="action === 'archive' ? 'mdi-archive-outline' : 'mdi-restore'" size="22" :class="action === 'archive' ? 'icon-archive' : 'icon-restore'" />
         <div>
-          <h3 id="archive-dialog-title" class="dialog-title">{{ action === 'archive' ? 'Arsipkan kontak?' : 'Pulihkan kontak?' }}</h3>
+          <h3 id="archive-dialog-title" class="dialog-title">{{ action === 'archive' ? 'Archive contact?' : 'Restore contact?' }}</h3>
           <span class="dialog-subtitle">{{ contact?.name }}</span>
         </div>
       </div>
 
       <p class="dialog-description">
         <template v-if="action === 'archive'">
-          Kontak tidak lagi muncul di daftar aktif dan pencarian. Transaksi, alamat, dan riwayatnya tetap tersimpan, dan kontak dapat
-          dipulihkan kapan saja.
+          The contact no longer appears in active lists and search. Its transactions, addresses and history are kept, and the
+          contact can be restored at any time.
         </template>
-        <template v-else>Kontak kembali aktif dan dapat dipakai di semua modul.</template>
+        <template v-else>The contact becomes active again and can be used in all modules.</template>
       </p>
 
       <v-alert v-if="errorMessage" type="error" variant="tonal" density="compact" class="mb-4">{{ errorMessage }}</v-alert>
 
       <div class="dialog-actions">
-        <v-btn variant="text" class="text-none" :disabled="isProcessing" @click="emit('update:modelValue', false)">Batal</v-btn>
+        <v-btn variant="text" class="text-none" :disabled="isProcessing" @click="emit('update:modelValue', false)">Cancel</v-btn>
         <v-btn
           :color="action === 'archive' ? 'error' : 'primary'"
           variant="flat"
@@ -73,7 +73,7 @@ async function handleConfirm() {
           :loading="isProcessing"
           @click="handleConfirm"
         >
-          {{ action === 'archive' ? 'Arsipkan' : 'Pulihkan' }}
+          {{ action === 'archive' ? 'Archive' : 'Restore' }}
         </v-btn>
       </div>
     </div>

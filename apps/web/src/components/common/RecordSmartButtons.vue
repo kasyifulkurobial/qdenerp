@@ -29,6 +29,8 @@ export type SmartButtonConfig = SmartButtonItem;
 const props = defineProps<{
   items?: SmartButtonItem[];
   buttons?: SmartButtonItem[];
+  /** One-line buttons for the record header (count + label side by side) */
+  compact?: boolean;
 }>();
 
 const router = useRouter();
@@ -48,6 +50,10 @@ const visibleButtons = computed(() => {
     if (btn.permission && !authStore.hasPermission(btn.permission)) {
       return false;
     }
+    // 3. Only buttons with something behind them: a counted button appears once its count is known and above zero
+    if (btn.disabled) return false;
+    if (btn.count === null) return false;
+    if (btn.count !== undefined && Number(btn.count) === 0) return false;
     return true;
   });
 });
@@ -68,9 +74,8 @@ function handleClick(btn: SmartButtonItem) {
 
   const dest = btn.to || btn.targetPath;
   if (dest) {
-    const path = typeof dest === 'string' ? dest : dest.path;
-    const query = typeof dest === 'string' ? undefined : dest.query;
-
+    // Opens inside the current tab (breadcrumb), so the app the user works in stays the same
+    const path = router.resolve(typeof dest === 'string' ? dest : { path: dest.path, query: dest.query }).fullPath;
     workspaceStore.openTab({
       moduleId: btn.module || 'workspace',
       viewId: `rel-${btn.id}`,
@@ -79,15 +84,14 @@ function handleClick(btn: SmartButtonItem) {
       path,
       closable: true,
     });
-
-    router.push({ path, query });
+    router.push(path);
   }
 }
 </script>
 
 <template>
-  <div v-if="visibleButtons.length > 0" class="smart-buttons" role="group" aria-label="Dokumen terkait">
-    <v-tooltip v-for="btn in visibleButtons" :key="btn.id" :text="btn.disabled ? btn.disabledTooltip || btn.disabledReason || 'Belum tersedia' : btn.tooltip" :disabled="!(btn.disabled || btn.tooltip)">
+  <div v-if="visibleButtons.length > 0" class="smart-buttons" :class="{ compact }" role="group" aria-label="Related documents">
+    <v-tooltip v-for="btn in visibleButtons" :key="btn.id" :text="btn.disabled ? btn.disabledTooltip || btn.disabledReason || 'Not available yet' : btn.tooltip" :disabled="!(btn.disabled || btn.tooltip)">
       <template #activator="{ props: tip }">
         <!-- Wrapper keeps the tooltip working on disabled buttons -->
         <span v-bind="tip" class="smart-wrap">
@@ -131,7 +135,7 @@ function handleClick(btn: SmartButtonItem) {
   height: 44px;
   min-width: 112px;
   padding: 0 12px 0 10px;
-  border: 1px solid var(--erp-border);
+  border: 1.5px solid #79A88B;
   border-radius: var(--erp-radius-md);
   background-color: var(--erp-surface);
   text-align: left;
@@ -139,7 +143,7 @@ function handleClick(btn: SmartButtonItem) {
 }
 
 .smart-btn:hover:not(:disabled) {
-  border-color: var(--erp-border-strong);
+  border-color: #516E5F;
   background-color: var(--erp-hover);
 }
 
@@ -185,5 +189,26 @@ function handleClick(btn: SmartButtonItem) {
 .smart-btn.is-disabled .smart-count,
 .smart-btn.is-disabled .smart-label {
   color: var(--erp-text-muted);
+}
+.smart-buttons.compact {
+  justify-content: flex-end;
+  margin-bottom: 0;
+}
+
+.compact .smart-btn {
+  height: 36px;
+  min-width: 0;
+  padding: 0 12px 0 10px;
+}
+
+.compact .smart-text {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.compact .smart-label {
+  font-size: 13px;
+  color: var(--erp-text-primary);
 }
 </style>

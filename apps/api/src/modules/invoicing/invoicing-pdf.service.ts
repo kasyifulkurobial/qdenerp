@@ -1,8 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { PdfService } from '../../common/pdf/pdf.service';
+import { PdfService, taxRowsFor } from '../../common/pdf/pdf.service';
 import { InvoicesService, InvoicingActor } from './invoices.service';
 import { PaymentsService } from './payments.service';
+import { CompanyProfileService } from '../../core/companies/company-profile.service';
+import { describeTaxId } from '@nusa-erp/core-manifest';
 
 const TITLES = {
   CUSTOMER_INVOICE: 'FAKTUR PENJUALAN',
@@ -23,6 +25,7 @@ export class InvoicingPdfService {
     private readonly pdf: PdfService,
     private readonly invoices: InvoicesService,
     private readonly payments: PaymentsService,
+    private readonly companyProfile: CompanyProfileService,
   ) {}
 
   async invoicePdf(actor: InvoicingActor, id: string): Promise<{ buffer: Buffer; filename: string }> {
@@ -43,6 +46,7 @@ export class InvoicingPdfService {
         name: inv.partnerName,
         address: inv.partnerAddressSnapshot,
         reference: inv.vendorReference,
+        taxId: describeTaxId(inv.partnerTaxIdTypeSnapshot, inv.partnerTaxIdSnapshot),
       },
       creatorName: inv.createdByName,
       currencyCode: inv.currencyCode,
@@ -59,6 +63,7 @@ export class InvoicingPdfService {
       })),
       subtotal: Number(inv.subtotal),
       discountTotal: Number(inv.discountTotal),
+      taxRows: taxRowsFor(inv.lines, inv.untaxedTotal),
       totalAmount: Number(inv.totalAmount),
       summaryRows:
         inv.status === 'POSTED'
@@ -107,9 +112,8 @@ export class InvoicingPdfService {
   }
 
   private async company(actor: InvoicingActor) {
-    const company = await this.prisma.company.findFirst({ where: { id: actor.companyId, tenantId: actor.tenantId } });
-    if (!company) throw new NotFoundException('Perusahaan tidak ditemukan');
-    // Company has no address/logo fields yet; nothing is invented here
-    return { name: company.name, code: company.code };
+    const c = await this.companyProfile.documentHeader(actor.tenantId, actor.companyId);
+    return { name: c.name, code: c.code, address: c.address, phone: c.phone, email: c.email, npwp: c.npwp, logo: c.logo };
   }
 }
+

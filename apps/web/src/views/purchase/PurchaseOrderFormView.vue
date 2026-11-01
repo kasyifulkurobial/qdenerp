@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
+import { useTabBack } from '@/composables/useTabNavigation';
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { usePurchaseStore } from '@/stores/purchase';
 import { useContactsStore } from '@/stores/contacts';
 import { useWorkspaceStore } from '@/stores/workspace';
 import PurchaseOrderLines, { type EditablePurchaseOrderLine } from './PurchaseOrderLines.vue';
+import { useCompanyTaxes } from '@/features/taxes/useCompanyTaxes';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
+import AppDatePicker from '@/components/common/AppDatePicker.vue';
 import type {
   CreatePurchaseOrderPayload,
   UpdatePurchaseOrderPayload,
@@ -33,9 +36,10 @@ const expectedArrivalDate = ref<string>(
 const currencyCode = ref<string>('IDR');
 const notes = ref<string>('');
 const termsAndConditions = ref<string>(
-  'Pembayaran akan diproses setelah pesanan diterima lengkap dengan surat jalan dan invoice resmi. Barang harus sesuai dengan spesifikasi yang disepakati.',
+  'Payment is processed once the order is received in full with the delivery note and an official invoice. Goods must match the agreed specifications.',
 );
 const lines = ref<EditablePurchaseOrderLine[]>([]);
+const companyTaxes = useCompanyTaxes();
 
 // Concurrency & Concurrency versioning
 const version = ref<number>(1);
@@ -53,6 +57,7 @@ const isDiscardConfirmOpen = ref(false);
 const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 
 onMounted(async () => {
+  await companyTaxes.load('PURCHASE');
   // 1. Fetch vendors
   if (contactsStore.contacts.length === 0) {
     await contactsStore.fetchContacts({ isVendor: true, isActive: true, limit: 100 });
@@ -89,10 +94,11 @@ onMounted(async () => {
           unitPrice: Number(l.unitPrice),
           discountPercent: Number(l.discountPercent),
           leadTimeDays: l.leadTimeDays ? Number(l.leadTimeDays) : undefined,
+          taxCodeId: l.taxCodeId,
         }));
       }
     } catch (err: any) {
-      formError.value = err.message || 'Gagal memuat dokumen untuk diubah.';
+      formError.value = err.message || 'The document could not be loaded for editing.';
     } finally {
       isLoadingOrder.value = false;
     }
@@ -135,27 +141,8 @@ const selectedVendor = computed(() => {
   return vendorOptions.value.find((v) => v.id === vendorId.value);
 });
 
-// Calculated Totals
-const subtotal = computed(() => {
-  return lines.value.reduce((acc, line) => {
-    const qty = Number(line.quantity) || 0;
-    const price = Number(line.unitPrice) || 0;
-    return acc + qty * price;
-  }, 0);
-});
-
-const discountTotal = computed(() => {
-  return lines.value.reduce((acc, line) => {
-    const qty = Number(line.quantity) || 0;
-    const price = Number(line.unitPrice) || 0;
-    const disc = Number(line.discountPercent) || 0;
-    return acc + (qty * price * disc) / 100;
-  }, 0);
-});
-
-const totalAmount = computed(() => {
-  return Math.max(0, subtotal.value - discountTotal.value);
-});
+// Live totals with the server's calculation (lines, DPP nilai lain, PPN)
+const totals = computed(() => companyTaxes.previewTotals(lines.value));
 
 function formatIdr(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
@@ -184,24 +171,21 @@ function confirmDiscard() {
   navigateBack();
 }
 
+const tabBack = useTabBack();
 function navigateBack() {
-  if (isEditMode.value) {
-    router.push(`/purchase/orders/${orderId.value}`);
-  } else {
-    router.push('/purchase/orders');
-  }
+  tabBack(() => router.push(isEditMode.value ? `/purchase/orders/${orderId.value}` : '/purchase/orders'));
 }
 
 async function handleSave() {
   formError.value = null;
 
   if (!vendorId.value) {
-    formError.value = 'Vendor / Pemasok wajib dipilih';
+    formError.value = 'Select a vendor';
     return;
   }
 
   if (lines.value.length === 0) {
-    formError.value = 'Minimal satu baris item barang wajib diisi';
+    formError.value = 'Add at least one line';
     return;
   }
 
@@ -210,19 +194,19 @@ async function handleSave() {
     const l = lines.value[i];
     if (!l) continue;
     if (!l.productId && !(l.description || '').trim()) {
-      formError.value = `Baris ke-${i + 1}: Produk atau deskripsi barang wajib diisi`;
+      formError.value = `Line ${i + 1}: a product or description is required`;
       return;
     }
     if (!l.uomId) {
-      formError.value = `Baris ke-${i + 1}: Satuan ukuran (UoM) wajib dipilih`;
+      formError.value = `Line ${i + 1}: select a unit of measure`;
       return;
     }
     if (Number(l.quantity) <= 0) {
-      formError.value = `Baris ke-${i + 1}: Kuantitas harus lebih besar dari 0`;
+      formError.value = `Line ${i + 1}: quantity must be greater than 0`;
       return;
     }
     if (Number(l.unitPrice) < 0) {
-      formError.value = `Baris ke-${i + 1}: Harga satuan tidak boleh bernilai negatif`;
+      formError.value = `Line ${i + 1}: unit price cannot be negative`;
       return;
     }
   }
@@ -246,6 +230,7 @@ async function handleSave() {
           unitPrice: Number(l.unitPrice),
           discountPercent: Number(l.discountPercent) || 0,
           leadTimeDays: l.leadTimeDays || 1,
+          taxCodeId: l.taxCodeId ?? null,
         })),
       };
 
@@ -279,6 +264,7 @@ async function handleSave() {
           unitPrice: Number(l.unitPrice),
           discountPercent: Number(l.discountPercent) || 0,
           leadTimeDays: l.leadTimeDays || 1,
+          taxCodeId: l.taxCodeId ?? null,
         })),
       };
 
@@ -297,7 +283,7 @@ async function handleSave() {
       router.push(`/purchase/orders/${created.id}`);
     }
   } catch (err: any) {
-    formError.value = err.message || 'Gagal menyimpan dokumen pembelian';
+    formError.value = err.message || 'The purchase document could not be saved';
   } finally {
     isSubmitting.value = false;
   }
@@ -307,11 +293,11 @@ async function handleSave() {
 <template>
   <div class="wp-page pa-4 pa-md-6">
     <PageHeader
-      :title="isEditMode ? `Ubah ${documentNumber || 'Dokumen Pembelian'}` : 'RFQ Baru'"
-      subtitle="Permintaan penawaran ke vendor. Setelah dikonfirmasi, dokumen menjadi pesanan pembelian."
+      :title="isEditMode ? `Edit ${documentNumber || 'purchase document'}` : 'New RFQ'"
+      subtitle="A request for quotation to a vendor. Once confirmed, it becomes a purchase order."
     >
       <template #actions>
-        <v-btn variant="text" class="text-none" :disabled="isSubmitting" @click="handleDiscard">Batal</v-btn>
+        <v-btn variant="outlined" class="text-none" :disabled="isSubmitting" @click="handleDiscard">Discard</v-btn>
         <v-btn
           color="primary"
           elevation="0"
@@ -321,7 +307,7 @@ async function handleSave() {
           :disabled="isLoadingOrder"
           @click="handleSave"
         >
-          Simpan
+          Save
         </v-btn>
       </template>
     </PageHeader>
@@ -334,7 +320,7 @@ async function handleSave() {
 
     <div v-else class="wp-card">
       <section class="wp-doc-section" aria-labelledby="po-partner">
-        <h2 id="po-partner" class="wp-doc-section-title">Vendor dan tanggal</h2>
+        <h2 id="po-partner" class="wp-doc-section-title">Vendor and dates</h2>
         <div class="wp-form-grid">
           <v-autocomplete
             v-model="vendorId"
@@ -349,52 +335,49 @@ async function handleSave() {
           />
           <v-text-field
             v-model="vendorReference"
-            label="Referensi vendor"
-            hint="Nomor penawaran atau dokumen dari vendor"
+            label="Vendor reference"
+            hint="Quotation or document number from the vendor"
             persistent-hint
             variant="outlined"
             density="comfortable"
             @update:model-value="onFormChanged"
           />
-          <v-text-field
+          <AppDatePicker
             v-model="orderDate"
-            type="date"
-            label="Tanggal dokumen *"
-            variant="outlined"
-            density="comfortable"
-            hide-details="auto"
+            label="Document date *"
+            required
             @update:model-value="onFormChanged"
           />
-          <v-text-field
+          <AppDatePicker
             v-model="expectedArrivalDate"
-            type="date"
-            label="Perkiraan tiba"
-            variant="outlined"
-            density="comfortable"
-            hide-details="auto"
+            label="Expected arrival"
             @update:model-value="onFormChanged"
           />
-          <v-text-field v-model="currencyCode" label="Mata uang" variant="outlined" density="comfortable" readonly disabled hide-details="auto" />
+          <v-text-field v-model="currencyCode" label="Currency" variant="outlined" density="comfortable" readonly disabled hide-details="auto" />
         </div>
       </section>
 
       <section class="wp-doc-section" aria-labelledby="po-lines">
-        <h2 id="po-lines" class="wp-doc-section-title">Baris</h2>
-        <PurchaseOrderLines v-model="lines" :vendor-id="vendorId" @update:model-value="onFormChanged" />
+        <h2 id="po-lines" class="wp-doc-section-title">Lines</h2>
+        <PurchaseOrderLines v-model="lines" :vendor-id="vendorId" :tax-codes="companyTaxes.codes.value" @update:model-value="onFormChanged" />
         <dl class="doc-totals">
-          <div><dt>Subtotal</dt><dd>{{ formatIdr(subtotal) }}</dd></div>
-          <div v-if="discountTotal > 0"><dt>Diskon</dt><dd>− {{ formatIdr(discountTotal) }}</dd></div>
-          <div class="grand"><dt>Total</dt><dd>{{ formatIdr(totalAmount) }}</dd></div>
+          <div><dt>Subtotal</dt><dd>{{ formatIdr(Number(totals.subtotal)) }}</dd></div>
+          <div v-if="Number(totals.discountTotal)"><dt>Discount</dt><dd>− {{ formatIdr(Number(totals.discountTotal)) }}</dd></div>
+          <template v-if="Number(totals.taxTotal)">
+            <div><dt>Untaxed amount</dt><dd>{{ formatIdr(Number(totals.untaxedTotal)) }}</dd></div>
+            <div><dt>Input VAT (PPN)</dt><dd>{{ formatIdr(Number(totals.taxTotal)) }}</dd></div>
+          </template>
+          <div class="grand"><dt>Total</dt><dd>{{ formatIdr(Number(totals.totalAmount)) }}</dd></div>
         </dl>
       </section>
 
       <section class="wp-doc-section" aria-labelledby="po-notes">
-        <h2 id="po-notes" class="wp-doc-section-title">Catatan dan syarat</h2>
+        <h2 id="po-notes" class="wp-doc-section-title">Notes and terms</h2>
         <div class="wp-form-grid">
           <v-textarea
             v-model="notes"
-            label="Catatan"
-            hint="Misalnya instruksi pengiriman untuk gudang"
+            label="Notes"
+            hint="For example delivery instructions for the warehouse"
             persistent-hint
             variant="outlined"
             density="comfortable"
@@ -404,7 +387,7 @@ async function handleSave() {
           />
           <v-textarea
             v-model="termsAndConditions"
-            label="Syarat dan ketentuan"
+            label="Terms and conditions"
             variant="outlined"
             density="comfortable"
             rows="3"
@@ -418,10 +401,10 @@ async function handleSave() {
 
     <ConfirmDialog
       v-model="isDiscardConfirmOpen"
-      title="Buang perubahan?"
-      message="Perubahan pada dokumen pembelian ini belum disimpan dan akan hilang."
-      confirm-text="Buang perubahan"
-      cancel-text="Lanjutkan mengubah"
+      title="Discard changes?"
+      message="The changes to this purchase document are not saved and will be lost."
+      confirm-text="Discard changes"
+      cancel-text="Keep editing"
       color="error"
       icon="mdi-alert-outline"
       @confirm="confirmDiscard"

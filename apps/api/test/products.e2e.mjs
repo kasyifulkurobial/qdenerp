@@ -192,7 +192,7 @@ test('Nusa ERP Core — Products, Categories & UoM E2E Test Suite', async (t) =>
 
     assert.equal(res.status, 400, 'Cross-category conversion must be rejected with 400');
     const err = await res.json();
-    assert.match(err.message, /kategori satuan yang berbeda/i);
+    assert.match(err.message, /different UoM categories/i);
   });
 
   await t.test('7. Base Unit constraints & Factor validations', async () => {
@@ -321,7 +321,7 @@ test('Nusa ERP Core — Products, Categories & UoM E2E Test Suite', async (t) =>
 
     assert.equal(res.status, 400, 'Duplicate SKU within company must return 400');
     const err = await res.json();
-    assert.match(err.message, /sudah digunakan/i);
+    assert.match(err.message, /already used/i);
   });
 
   await t.test('11. Unique Barcode policy within company', async () => {
@@ -339,7 +339,7 @@ test('Nusa ERP Core — Products, Categories & UoM E2E Test Suite', async (t) =>
 
     assert.equal(res.status, 400, 'Duplicate barcode within company must return 400');
     const err = await res.json();
-    assert.match(err.message, /sudah digunakan/i);
+    assert.match(err.message, /already used/i);
   });
 
   await t.test('12. Incompatible Purchase UoM rejection', async () => {
@@ -356,7 +356,7 @@ test('Nusa ERP Core — Products, Categories & UoM E2E Test Suite', async (t) =>
 
     assert.equal(res.status, 400, 'Incompatible purchase UoM category must be rejected');
     const err = await res.json();
-    assert.match(err.message, /kategori satuan yang sama/i);
+    assert.match(err.message, /same UoM category/i);
   });
 
   await t.test('13. Update product master data & Decimal precision', async () => {
@@ -410,7 +410,7 @@ test('Nusa ERP Core — Products, Categories & UoM E2E Test Suite', async (t) =>
 
     assert.equal(resDel.status, 400, 'Deleting category with referenced products must be rejected');
     const err = await resDel.json();
-    assert.match(err.message, /masih digunakan oleh/i);
+    assert.match(err.message, /still use it/i);
   });
 
   await t.test('16. Search, category filter, and server-side pagination', async () => {

@@ -19,17 +19,17 @@ export class AreaDto {
 }
 
 export class TableDto {
-  @IsUUID('all', { message: 'Area wajib dipilih' })
+  @IsUUID('all', { message: 'Choose an area' })
   areaId: string;
 
   @IsString()
-  @MinLength(1, { message: 'Nama meja wajib diisi' })
+  @MinLength(1, { message: 'Enter the table name' })
   @MaxLength(30)
   name: string;
 
   @Type(() => Number)
   @IsInt()
-  @Min(1, { message: 'Kapasitas minimal 1' })
+  @Min(1, { message: 'The capacity must be at least 1' })
   @Max(100)
   capacity: number;
 
@@ -42,7 +42,7 @@ export class CreateOrderDto {
   @IsIn(['DINE_IN', 'TAKEAWAY'])
   type: 'DINE_IN' | 'TAKEAWAY';
 
-  @IsUUID('all', { message: 'Kasir wajib dipilih' })
+  @IsUUID('all', { message: 'Choose a register' })
   registerId: string;
 
   @IsOptional()
@@ -67,12 +67,12 @@ export class OrderLineInputDto {
   @IsUUID('all')
   id?: string;
 
-  @IsUUID('all', { message: 'Menu tidak valid' })
+  @IsUUID('all', { message: 'Invalid menu item' })
   productId: string;
 
   @Type(() => Number)
   @IsNumber(QTY)
-  @Min(0.0001, { message: 'Kuantitas harus lebih dari 0' })
+  @Min(0.0001, { message: 'The quantity must be greater than 0' })
   @Max(1000)
   quantity: number;
 
@@ -99,7 +99,7 @@ export class SendToKitchenDto {
   @IsInt()
   version: number;
 
-  @IsUUID('all', { message: 'Kunci pengiriman tidak valid' })
+  @IsUUID('all', { message: 'Invalid send key' })
   sendKey: string;
 }
 
@@ -117,7 +117,7 @@ export class PayOrderDto {
   @IsInt()
   version: number;
 
-  @IsUUID('all', { message: 'Sesi kasir wajib dipilih' })
+  @IsUUID('all', { message: 'Choose a session' })
   sessionId: string;
 
   @IsArray()
@@ -134,7 +134,7 @@ export class CancelRestaurantOrderDto {
   version: number;
 
   @IsString()
-  @MinLength(3, { message: 'Alasan minimal 3 karakter' })
+  @MinLength(3, { message: 'The reason needs at least 3 characters' })
   @MaxLength(500)
   reason: string;
 }

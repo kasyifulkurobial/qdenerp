@@ -31,12 +31,15 @@ export interface CommercialPdfDocument {
   date: string;
   validOrArrivalDateLabel: string;
   validOrArrivalDate?: string | null;
+  /** From the company profile (CompanyProfileService); missing fields are left out, never invented. */
   company: {
     name: string;
     code: string;
     address?: string | null;
     phone?: string | null;
     email?: string | null;
+    npwp?: string | null;
+    logo?: Buffer | null;
   };
   partner: {
     label: string; // e.g. "Vendor" or "Pelanggan"
@@ -45,6 +48,8 @@ export interface CommercialPdfDocument {
     phone?: string | null;
     email?: string | null;
     reference?: string | null;
+    /** e.g. "NPWP 0012345678901000" */
+    taxId?: string | null;
   };
   creatorName?: string | null;
   currencyCode: string;
@@ -54,11 +59,51 @@ export interface CommercialPdfDocument {
   totalAmount: number;
   notes?: string | null;
   termsAndConditions?: string | null;
+  /** PPN rows between the discount and the total (Phase 17.2): untaxed amount, DPP nilai lain and tax per code. */
+  taxRows?: Array<{ label: string; amount: number }>;
   /** Extra rows under the total, e.g. amount paid and balance due. */
   summaryRows?: Array<{ label: string; amount: number; bold?: boolean }>;
   /** Statement printed above the page footer, e.g. that the document is not a tax invoice. */
   footerNote?: string | null;
 }
+
+/** PDF rows for a taxed document: untaxed amount, then DPP nilai lain and PPN per tax code; none when untaxed. */
+export function taxRowsFor(
+  lines: Array<{
+    taxCodeId: string | null;
+    taxName: string | null;
+    taxBase: string;
+    taxAmount: string;
+    withholdingTaxCodeId?: string | null;
+    withholdingTaxName?: string | null;
+    withholdingTaxAmount?: string;
+  }>,
+  untaxedTotal: string,
+): Array<{ label: string; amount: number }> {
+  const whtLines = lines.filter((l) => l.withholdingTaxCodeId && Number(l.withholdingTaxAmount ?? 0) > 0);
+  const taxed = lines.filter((l) => l.taxCodeId);
+  if (!taxed.length && !whtLines.length) return [];
+  const groups = new Map<string, { base: number; tax: number }>();
+  for (const l of taxed) {
+    const key = l.taxName ?? 'PPN';
+    const g = groups.get(key) ?? { base: 0, tax: 0 };
+    g.base += Number(l.taxBase);
+    g.tax += Number(l.taxAmount);
+    groups.set(key, g);
+  }
+  const rows = [{ label: 'Harga jual tanpa PPN:', amount: Number(untaxedTotal) }];
+  for (const [name, g] of groups) rows.push({ label: 'DPP nilai lain:', amount: g.base }, { label: `${name}:`, amount: g.tax });
+  const whtGroups = new Map<string, number>();
+  for (const l of whtLines) {
+    const key = l.withholdingTaxName ?? 'PPh';
+    whtGroups.set(key, (whtGroups.get(key) ?? 0) + Number(l.withholdingTaxAmount));
+  }
+  for (const [name, amt] of whtGroups) rows.push({ label: `Potongan ${name}:`, amount: -amt });
+  return rows;
+}
+
+/** "Rp 1.234.567" or "Rp 2.601,80": cents only when present. */
+const idr = (amount: number) => `Rp ${amount.toLocaleString('id-ID', { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;
 
 @Injectable()
 export class PdfService {
@@ -91,23 +136,35 @@ export class PdfService {
       // 1. TOP BRANDING BAR
       doc.rect(40, 40, 515, 4).fill(accentColor);
 
-      // 2. HEADER
-      doc.y = 52;
+      // 2. HEADER: optional logo, then the seller identity from the company profile
+      let companyX = 40;
+      if (docData.company.logo) {
+        try {
+          doc.image(docData.company.logo, 40, 52, { fit: [64, 44] });
+          companyX = 114;
+        } catch {
+          // An unreadable image never blocks the document
+        }
+      }
+      const companyWidth = 290 - companyX;
       doc
         .fontSize(16)
         .fillColor(primaryColor)
         .font('Helvetica-Bold')
-        .text(docData.company.name, 40, 52);
+        .text(docData.company.name, companyX, 52, { width: companyWidth });
 
-      doc
-        .fontSize(9)
-        .font('Helvetica')
-        .fillColor(mutedColor)
-        .text(`Entitas Bisnis: ${docData.company.code}`, 40, 72);
-
-      if (docData.company.address) {
-        doc.text(docData.company.address, 40, 84, { width: 250 });
+      doc.fontSize(9).font('Helvetica').fillColor(mutedColor);
+      let companyY = doc.y + 2;
+      const companyLines = [
+        docData.company.npwp ? `NPWP: ${docData.company.npwp}` : null,
+        docData.company.address,
+        [docData.company.phone ? `Telp: ${docData.company.phone}` : null, docData.company.email].filter(Boolean).join(', ') || null,
+      ].filter((l): l is string => Boolean(l));
+      for (const line of companyLines) {
+        doc.text(line, companyX, companyY, { width: companyWidth });
+        companyY = doc.y + 1;
       }
+      const headerBottom = Math.max(companyY, 100);
 
       // Title & Document Number (Top Right)
       doc
@@ -122,10 +179,10 @@ export class PdfService {
         .fillColor(accentColor)
         .text(docData.documentNumber, 300, 70, { align: 'right', width: 255 });
 
-      doc.rect(40, 115, 515, 1).fill('#E4EAE3');
+      doc.rect(40, headerBottom + 8, 515, 1).fill('#E4EAE3');
 
       // 3. PARTNER & METADATA SECTION
-      const metaY = 125;
+      const metaY = headerBottom + 18;
 
       // Left Box: Partner Details
       doc
@@ -143,6 +200,10 @@ export class PdfService {
       let partnerCurrentY = metaY + 28;
       doc.fontSize(8.5).font('Helvetica').fillColor(mutedColor);
 
+      if (docData.partner.taxId) {
+        doc.text(docData.partner.taxId, 40, partnerCurrentY, { width: 240 });
+        partnerCurrentY += 12;
+      }
       if (docData.partner.address) {
         doc.text(docData.partner.address, 40, partnerCurrentY, { width: 240 });
         partnerCurrentY += 20;
@@ -239,7 +300,7 @@ export class PdfService {
 
         // Unit Price
         doc.text(
-          `Rp ${Math.round(line.unitPrice).toLocaleString('id-ID')}`,
+          idr(line.unitPrice),
           335,
           currentY,
           { width: 75, align: 'right' },
@@ -257,7 +318,7 @@ export class PdfService {
         doc
           .font('Helvetica-Bold')
           .text(
-            `Rp ${Math.round(line.totalAmount).toLocaleString('id-ID')}`,
+            idr(line.totalAmount),
             465,
             currentY,
             { width: 85, align: 'right' },
@@ -282,7 +343,7 @@ export class PdfService {
         doc
           .font(bold ? 'Helvetica-Bold' : 'Helvetica')
           .fillColor(bold ? primaryColor : '#222222')
-          .text(`Rp ${Math.round(amount).toLocaleString('id-ID')}`, totalsX + 80, currentY, {
+          .text(idr(amount), totalsX + 80, currentY, {
             align: 'right',
             width: 125,
           });
@@ -292,6 +353,9 @@ export class PdfService {
       renderTotalLine('Subtotal:', docData.subtotal);
       if (docData.discountTotal > 0) {
         renderTotalLine('Total Diskon:', docData.discountTotal);
+      }
+      for (const row of docData.taxRows ?? []) {
+        renderTotalLine(row.label, row.amount);
       }
       currentY += 4;
       doc.rect(totalsX, currentY - 2, 205, 1).fill('#CCD7D0');
@@ -352,6 +416,9 @@ export class PdfService {
       const range = doc.bufferedPageRange();
       for (let i = range.start; i < range.start + range.count; i++) {
         doc.switchToPage(i);
+        // Footers sit inside the bottom margin; without this pdfkit starts a new (empty) page for them
+        const bottomMargin = doc.page.margins.bottom;
+        doc.page.margins.bottom = 0;
         if (docData.footerNote) {
           doc.fontSize(7).font('Helvetica-Oblique').fillColor('#8A9992').text(docData.footerNote, 40, 788, { align: 'center', width: 515 });
         }
@@ -365,6 +432,7 @@ export class PdfService {
             800,
             { align: 'center', width: 515 },
           );
+        doc.page.margins.bottom = bottomMargin;
       }
 
       doc.end();

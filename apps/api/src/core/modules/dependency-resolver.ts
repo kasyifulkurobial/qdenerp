@@ -6,27 +6,27 @@ export class DependencyResolver {
    */
   static validateManifest(manifest: ModuleManifest): void {
     if (!manifest.id || typeof manifest.id !== 'string' || manifest.id.trim() === '') {
-      throw new Error(`Manifest validation error: ID module wajib diisi.`);
+      throw new Error(`Manifest validation error: module ID is required.`);
     }
 
     if (!/^[a-z0-9_.-]+$/.test(manifest.id)) {
-      throw new Error(`Manifest validation error: ID module "${manifest.id}" harus berupa huruf kecil, angka, garis bawah, titik, atau tanda minus.`);
+      throw new Error(`Manifest validation error: module ID "${manifest.id}" may contain only lowercase letters, digits, underscores, dots or hyphens.`);
     }
 
     if (!manifest.name || typeof manifest.name !== 'string' || manifest.name.trim() === '') {
-      throw new Error(`Manifest validation error for "${manifest.id}": Nama module wajib diisi.`);
+      throw new Error(`Manifest validation error for "${manifest.id}": module name is required.`);
     }
 
     if (!manifest.version || typeof manifest.version !== 'string' || manifest.version.trim() === '') {
-      throw new Error(`Manifest validation error for "${manifest.id}": Versi module wajib diisi.`);
+      throw new Error(`Manifest validation error for "${manifest.id}": module version is required.`);
     }
 
     if (!['community', 'enterprise'].includes(manifest.edition)) {
-      throw new Error(`Manifest validation error for "${manifest.id}": Edisi tidak valid ("${manifest.edition}").`);
+      throw new Error(`Manifest validation error for "${manifest.id}": invalid edition ("${manifest.edition}").`);
     }
 
     if (manifest.dependencies && manifest.dependencies.includes(manifest.id)) {
-      throw new Error(`Manifest validation error for "${manifest.id}": Module tidak boleh bergantung pada dirinya sendiri.`);
+      throw new Error(`Manifest validation error for "${manifest.id}": a module cannot depend on itself.`);
     }
   }
 
@@ -37,7 +37,7 @@ export class DependencyResolver {
     const seen = new Set<string>();
     for (const m of manifests) {
       if (seen.has(m.id)) {
-        throw new Error(`Duplikasi ID module terdeteksi: "${m.id}" telah didaftarkan lebih dari satu kali.`);
+        throw new Error(`Duplicate module ID: "${m.id}" is registered more than once.`);
       }
       seen.add(m.id);
     }
@@ -92,7 +92,7 @@ export class DependencyResolver {
   ): ModuleInstallationPlan {
     const target = catalog.get(targetModuleId);
     if (!target) {
-      throw new Error(`Module dengan ID "${targetModuleId}" tidak ditemukan dalam katalog aplikasi.`);
+      throw new Error(`Module "${targetModuleId}" was not found in the app catalog.`);
     }
 
     const order: string[] = [];
@@ -111,7 +111,7 @@ export class DependencyResolver {
 
       const m = catalog.get(id);
       if (!m) {
-        throw new Error(`Dependency error: Module "${id}" yang dibutuhkan tidak ditemukan dalam katalog.`);
+        throw new Error(`Dependency error: required module "${id}" was not found in the catalog.`);
       }
 
       if (m.dependencies) {
@@ -142,7 +142,7 @@ export class DependencyResolver {
     const requiresEnterprise = order.some((id) => catalog.get(id)!.edition === 'enterprise');
     const notEntitled = dependenciesToInstall.map((id) => catalog.get(id)!).filter((m) => !isEntitled(m));
     for (const m of notEntitled) {
-      warnings.push(`Modul "${m.name}" memerlukan edisi Enterprise dengan hak modul "${m.id}" pada lisensi aktif.`);
+      warnings.push(`The "${m.name}" module requires the Enterprise edition with the "${m.id}" module entitlement on an active license.`);
     }
     const entitled = notEntitled.length === 0;
 

@@ -15,7 +15,7 @@ const errorMessage = ref<string | null>(null);
 
 async function handleLogin() {
   if (!email.value || !password.value) {
-    errorMessage.value = 'Silakan isi email dan password Anda.';
+    errorMessage.value = 'Enter your email and password.';
     return;
   }
 
@@ -28,10 +28,10 @@ async function handleLogin() {
       const redirectPath = (route.query.redirect as string) || '/';
       router.push(redirectPath);
     } else {
-      errorMessage.value = result.message || 'Login gagal. Periksa email atau password.';
+      errorMessage.value = result.message || 'Login failed. Check your email and password.';
     }
   } catch (err: any) {
-    errorMessage.value = err.message || 'Terjadi kesalahan sistem saat mencoba masuk.';
+    errorMessage.value = err.message || 'A system error occurred while signing in.';
   } finally {
     isLoading.value = false;
   }
@@ -53,13 +53,13 @@ function fillCredentials(fillEmail: string, fillPass: string) {
           <v-icon icon="mdi-shield-lock-outline" size="28" color="#FFFFFF" />
         </div>
         <h1 class="login-title mb-1">Nusa ERP</h1>
-        <p class="login-subtitle mb-0">Sistem Operasi Bisnis Terpadu untuk Perusahaan Indonesia</p>
+        <p class="login-subtitle mb-0">Integrated business operations for Indonesian companies</p>
       </div>
 
       <!-- Login Card -->
       <div class="login-card pa-6 pa-sm-8">
-        <h2 class="form-heading mb-1">Masuk ke Ruang Kerja</h2>
-        <p class="form-subheading mb-5">Gunakan akun resmi perusahaan untuk melanjutkan</p>
+        <h2 class="form-heading mb-1">Sign in to your workspace</h2>
+        <p class="form-subheading mb-5">Use your company account to continue</p>
 
         <!-- Error Alert -->
         <v-alert
@@ -78,7 +78,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
         <form @submit.prevent="handleLogin">
           <!-- Email Field -->
           <div class="form-group mb-4">
-            <label for="login-email" class="form-label mb-1">Email Perusahaan</label>
+            <label for="login-email" class="form-label mb-1">Work email</label>
             <div class="input-wrapper d-flex align-center">
               <v-icon icon="mdi-email-outline" size="18" class="input-icon ml-3 text-muted" />
               <input
@@ -87,7 +87,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
                 type="email"
                 required
                 autocomplete="email"
-                placeholder="nama@perusahaan.co.id"
+                placeholder="name@company.co.id"
                 class="field-input px-3 py-2 flex-grow-1"
                 :disabled="isLoading"
               />
@@ -105,14 +105,14 @@ function fillCredentials(fillEmail: string, fillPass: string) {
                 :type="showPassword ? 'text' : 'password'"
                 required
                 autocomplete="current-password"
-                placeholder="Masukkan kata sandi"
+                placeholder="Enter your password"
                 class="field-input px-3 py-2 flex-grow-1"
                 :disabled="isLoading"
               />
               <button
                 type="button"
                 class="btn-toggle-eye mr-2 px-2 py-1 text-muted cursor-pointer"
-                aria-label="Tampilkan atau sembunyikan password"
+                aria-label="Show or hide password"
                 @click="showPassword = !showPassword"
               >
                 <v-icon :icon="showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'" size="18" />
@@ -134,13 +134,13 @@ function fillCredentials(fillEmail: string, fillPass: string) {
               color="#FFFFFF"
               class="mr-2"
             />
-            <span>{{ isLoading ? 'Memverifikasi Sesi...' : 'Masuk ke Sistem' }}</span>
+            <span>{{ isLoading ? 'Signing in…' : 'Sign in' }}</span>
           </button>
         </form>
 
         <!-- Demo Accounts Helper -->
         <div class="demo-helpers mt-6 pt-5 border-t">
-          <p class="text-caption text-muted mb-2 font-weight-medium">Pintasan Akun Percobaan (Tahap Pengembangan):</p>
+          <p class="text-caption text-muted mb-2 font-weight-medium">Demo accounts (development only):</p>
           <div class="d-flex flex-column ga-2">
             <button
               type="button"
@@ -149,9 +149,9 @@ function fillCredentials(fillEmail: string, fillPass: string) {
             >
               <div>
                 <div class="font-weight-semibold text-caption text-primary">System Administrator</div>
-                <div class="text-caption text-muted">admin@nusa.erp (Semua Entitas)</div>
+                <div class="text-caption text-muted">admin@nusa.erp (all companies)</div>
               </div>
-              <span class="btn-demo-badge">Gunakan Akun</span>
+              <span class="btn-demo-badge">Use account</span>
             </button>
 
             <button
@@ -160,10 +160,10 @@ function fillCredentials(fillEmail: string, fillPass: string) {
               @click="fillCredentials('staff@nusa.erp', 'Staff123!')"
             >
               <div>
-                <div class="font-weight-semibold text-caption text-primary">Staff Operasional</div>
-                <div class="text-caption text-muted">staff@nusa.erp (Cabang Jakarta)</div>
+                <div class="font-weight-semibold text-caption text-primary">Operations Staff</div>
+                <div class="text-caption text-muted">staff@nusa.erp (Jakarta branch)</div>
               </div>
-              <span class="btn-demo-badge">Gunakan Akun</span>
+              <span class="btn-demo-badge">Use account</span>
             </button>
           </div>
         </div>
@@ -172,7 +172,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
       <!-- Footer Info -->
       <div class="text-center mt-4">
         <p class="text-caption text-muted mb-0">
-          Nusa ERP Core Security &bull; Multi-Tenant Isolated &bull; Sesi HttpOnly Terenkripsi
+          Nusa ERP Core Security &bull; Multi-Tenant Isolated &bull; Encrypted HttpOnly Session
         </p>
       </div>
     </div>
@@ -216,7 +216,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
   background-color: var(--erp-surface);
   border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-lg);
-  box-shadow: 0 10px 30px rgba(52, 76, 64, 0.05);
+  box-shadow: 0 10px 30px rgba(31, 41, 38, 0.05);
 }
 
 .form-heading {
@@ -260,7 +260,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
 }
 
 .field-input::placeholder {
-  color: #9AA79F;
+  color: var(--erp-text-muted);
 }
 
 .btn-toggle-eye {
@@ -291,8 +291,8 @@ function fillCredentials(fillEmail: string, fillPass: string) {
 }
 
 .btn-demo-account {
-  background-color: #F4F7F4;
-  border: 1px solid #E2EAE3;
+  background-color: var(--erp-surface-raised);
+  border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-md);
   transition: all 0.15s ease;
 }

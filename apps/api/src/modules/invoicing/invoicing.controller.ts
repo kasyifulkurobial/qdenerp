@@ -9,6 +9,7 @@ import {
   Injectable,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Put,
   Query,
@@ -27,18 +28,25 @@ import { PaymentsService } from './payments.service';
 import { OrderInvoicingService } from './order-invoicing.service';
 import { InvoicingReportsService } from './invoicing-reports.service';
 import { InvoicingPdfService } from './invoicing-pdf.service';
+import { EfakturService } from './efaktur.service';
+import { WithholdingService } from './withholding.service';
 import {
   CancelDto,
   CreateFromPurchaseOrderDto,
   CreateFromSalesOrderDto,
   CreateInvoiceDto,
   CreatePaymentJournalDto,
+  ExportEfakturDto,
+  QueryEfakturDto,
+  UpdateEfakturDto,
   QueryInvoicesDto,
   QueryPaymentsDto,
   RegisterPaymentDto,
   UpdateAccountDto,
   UpdateInvoiceDto,
   VersionDto,
+  QueryWithholdingCertificatesDto,
+  UpdateWithholdingCertificateDto,
 } from './dto/invoicing.dto';
 
 /** Rejects every invoicing request while the module is not installed for the tenant. Runs after AuthGuard. */
@@ -53,13 +61,13 @@ export class InvoicingActiveGuard implements CanActivate {
       where: { tenantId_moduleId: { tenantId: user.tenantId, moduleId: INVOICING_MODULE_ID } },
       select: { status: true },
     });
-    if (inst?.status !== 'INSTALLED') throw new ForbiddenException('Modul Invoicing belum dipasang atau sedang dinonaktifkan pada tenant ini.');
+    if (inst?.status !== 'INSTALLED') throw new ForbiddenException('The Invoicing module is not installed or is disabled for this tenant.');
     return true;
   }
 }
 
 function actor(user: AuthenticatedRequestUser): InvoicingActor {
-  if (!user?.activeCompanyId) throw new BadRequestException('Konteks perusahaan aktif tidak ditemukan dalam sesi login Anda.');
+  if (!user?.activeCompanyId) throw new BadRequestException('No active company was found in your session.');
   return { tenantId: user.tenantId, companyId: user.activeCompanyId, userId: user.id ?? null };
 }
 
@@ -81,6 +89,8 @@ export class InvoicingController {
     private readonly orders: OrderInvoicingService,
     private readonly reports: InvoicingReportsService,
     private readonly pdf: InvoicingPdfService,
+    private readonly efaktur: EfakturService,
+    private readonly withholding: WithholdingService,
   ) {}
 
   // -------------------------------------------------------------
@@ -95,8 +105,39 @@ export class InvoicingController {
 
   @Get('reports/partner-balances')
   @RequirePermissions('invoicing.reports.read')
-  partnerBalances(@CurrentUser() user: AuthenticatedRequestUser, @Query('side') side?: string) {
-    return this.reports.partnerBalances(actor(user), side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER');
+  partnerBalances(
+    @CurrentUser() user: AuthenticatedRequestUser,
+    @Query('side') side?: string,
+    @Query('asOf') asOf?: string,
+  ) {
+    return this.reports.partnerBalances(actor(user), side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER', asOf);
+  }
+
+  @Get('reports/aged-balances')
+  @RequirePermissions('invoicing.reports.read')
+  agedBalances(
+    @CurrentUser() user: AuthenticatedRequestUser,
+    @Query('side') side?: string,
+    @Query('asOf') asOf?: string,
+  ) {
+    return this.reports.agedBalances(actor(user), side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER', asOf);
+  }
+
+  @Get('reports/partner-ledger')
+  @RequirePermissions('invoicing.reports.read')
+  partnerLedger(
+    @CurrentUser() user: AuthenticatedRequestUser,
+    @Query('side') side?: string,
+    @Query('partnerId') partnerId?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
+  ) {
+    return this.reports.partnerLedger(actor(user), {
+      side: side === 'CUSTOMER' || side === 'VENDOR' ? side : 'ALL',
+      partnerId,
+      dateFrom,
+      dateTo,
+    });
   }
 
   // -------------------------------------------------------------
@@ -149,6 +190,54 @@ export class InvoicingController {
   @RequirePermissions('invoicing.read')
   async invoicePdf(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Res() res: Response) {
     sendPdf(res, await this.pdf.invoicePdf(actor(user), id));
+  }
+
+  // -------------------------------------------------------------
+  // e-FAKTUR CORETAX (Phase 17.3): XML for manual upload, NSFP recorded back
+  // -------------------------------------------------------------
+
+  @Get('efaktur')
+  @RequirePermissions('invoicing.read')
+  efakturList(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryEfakturDto) {
+    return this.efaktur.list(actor(user), q.from, q.to);
+  }
+
+  @Post('efaktur/export')
+  @RequirePermissions('invoicing.post')
+  efakturExport(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: ExportEfakturDto) {
+    return this.efaktur.exportXml(actor(user), dto.invoiceIds);
+  }
+
+  @Patch('invoices/:id/efaktur')
+  @RequirePermissions('invoicing.post')
+  efakturUpdate(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: UpdateEfakturDto) {
+    return this.efaktur.update(actor(user), id, dto);
+  }
+
+  // -------------------------------------------------------------
+  // PPh WITHHOLDING & REGISTER BUKTI POTONG (Phase 18.4a)
+  // -------------------------------------------------------------
+
+  @Get('withholding-certificates')
+  @RequirePermissions('invoicing.read')
+  withholdingList(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryWithholdingCertificatesDto) {
+    return this.withholding.list(actor(user), q);
+  }
+
+  @Get('withholding-certificates/summary')
+  @RequirePermissions('invoicing.read')
+  withholdingSummary(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryEfakturDto) {
+    return this.withholding.summary(actor(user), q.from, q.to);
+  }
+
+  @Patch('withholding-certificates/:id')
+  @RequirePermissions('invoicing.post')
+  withholdingUpdate(
+    @CurrentUser() user: AuthenticatedRequestUser,
+    @Param('id', uuid) id: string,
+    @Body() dto: UpdateWithholdingCertificateDto,
+  ) {
+    return this.withholding.update(actor(user), id, dto);
   }
 
   // -------------------------------------------------------------

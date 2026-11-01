@@ -62,19 +62,20 @@ function selectFilter(id: string) {
 .filter-chips-container {
   display: inline-flex;
   align-items: stretch;
-  flex-wrap: wrap;
   border: 1px solid var(--erp-border);
-  border-radius: var(--erp-radius-md);
+  border-radius: var(--erp-radius-md, 8px);
   background-color: var(--erp-surface);
   overflow: hidden;
+  height: 38px;
+  box-sizing: border-box;
 }
 
 .filter-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 12px;
+  height: 36px;
+  padding: 0 14px;
   font-size: 13px;
   font-weight: 500;
   color: var(--erp-text-secondary);
@@ -83,6 +84,7 @@ function selectFilter(id: string) {
   border-right: 1px solid var(--erp-divider);
   cursor: pointer;
   white-space: nowrap;
+  box-sizing: border-box;
 }
 
 .filter-chip:last-child {
@@ -140,14 +142,63 @@ function selectFilter(id: string) {
   margin-left: auto;
 }
 
-/* Narrow screens: filters and search take the full row instead of overflowing it */
-@media (max-width: 720px) {
-  .filter-actions {
-    flex-wrap: wrap;
+/* Responsive: stack toolbar cleanly on narrow viewports */
+@media (max-width: 960px) {
+  .erp-filter-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
   }
 
-  .filter-actions > :deep(*) {
-    max-width: 100%;
+  .filter-chips-container {
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .filter-chips-container::-webkit-scrollbar {
+    display: none;
+  }
+
+  .filter-actions {
+    margin-left: 0;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .filter-actions :deep(.erp-search-field) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .filter-actions :deep(.view-switcher-group) {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .filter-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .filter-actions :deep(.erp-search-field) {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .filter-actions :deep(.view-switcher-group) {
+    width: 100%;
+    display: flex;
+  }
+
+  .filter-actions :deep(.view-btn) {
+    flex: 1 1 0;
+    text-align: center;
+    justify-content: center;
   }
 }
 </style>

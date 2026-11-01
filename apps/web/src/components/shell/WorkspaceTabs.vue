@@ -70,7 +70,9 @@ async function activate(tab: WorkspaceTab) {
     workspace.setActiveTab(tab.id);
     return;
   }
+  workspace.expectTab(tab.id);
   const failure = await router.push(tab.path);
+  workspace.expectTab(null);
   if (!isNavigationFailure(failure)) workspace.setActiveTab(tab.id);
 }
 
@@ -80,7 +82,9 @@ async function close(tab: WorkspaceTab) {
     const next = workspace.neighbourOf(tab.id);
     // If the form asks to confirm discarding, the close completes after the user confirms (see watch below)
     workspace.requestClose(tab.id);
+    workspace.expectTab(next.id);
     const failure = await router.push(next.path);
+    workspace.expectTab(null);
     if (isNavigationFailure(failure)) return;
     workspace.cancelPendingClose();
     workspace.closeTab(tab.id);
@@ -133,11 +137,11 @@ function onWheel(e: WheelEvent) {
 
 <template>
   <div class="tabs-bar">
-    <button v-if="scroll.left" type="button" class="edge-btn" aria-label="Gulir tab ke kiri" @click="scrollBy(-260)">
+    <button v-if="scroll.left" type="button" class="edge-btn" aria-label="Scroll tabs left" @click="scrollBy(-260)">
       <v-icon icon="mdi-chevron-left" size="18" />
     </button>
 
-    <div ref="strip" class="strip" role="tablist" aria-label="Tab ruang kerja" @scroll.passive="updateScroll" @wheel.passive="onWheel">
+    <div ref="strip" class="strip" role="tablist" aria-label="Workspace tabs" @scroll.passive="updateScroll" @wheel.passive="onWheel">
       <v-tooltip
         v-for="(tab, index) in workspace.tabs"
         :key="tab.id"
@@ -172,7 +176,7 @@ function onWheel(e: WheelEvent) {
               type="button"
               class="tab-close"
               tabindex="-1"
-              :aria-label="`Tutup tab ${tab.title}`"
+              :aria-label="`Close tab ${tab.title}`"
               @click.stop="close(tab)"
             >
               <v-icon icon="mdi-close" size="14" />
@@ -182,19 +186,19 @@ function onWheel(e: WheelEvent) {
       </v-tooltip>
     </div>
 
-    <button v-if="scroll.right" type="button" class="edge-btn" aria-label="Gulir tab ke kanan" @click="scrollBy(260)">
+    <button v-if="scroll.right" type="button" class="edge-btn" aria-label="Scroll tabs right" @click="scrollBy(260)">
       <v-icon icon="mdi-chevron-right" size="18" />
     </button>
 
     <v-menu location="bottom end" max-height="460">
       <template #activator="{ props }">
-        <button v-bind="props" type="button" class="list-btn" :aria-label="`Semua tab (${workspace.tabs.length})`" title="Semua tab">
+        <button v-bind="props" type="button" class="list-btn" :aria-label="`All tabs (${workspace.tabs.length})`" title="All tabs">
           <span class="count">{{ workspace.tabs.length }}</span>
           <v-icon icon="mdi-chevron-down" size="16" />
         </button>
       </template>
       <v-list density="compact" class="py-1 tab-list" min-width="280" max-width="420">
-        <v-list-subheader>Tab terbuka</v-list-subheader>
+        <v-list-subheader>Open tabs</v-list-subheader>
         <v-list-item
           v-for="tab in workspace.tabs"
           :key="tab.id"
@@ -205,15 +209,15 @@ function onWheel(e: WheelEvent) {
         >
           <v-list-item-title class="full-title">{{ tab.title }}</v-list-item-title>
           <template v-if="tab.closable" #append>
-            <v-btn icon="mdi-close" size="x-small" variant="text" :aria-label="`Tutup tab ${tab.title}`" @click.stop="close(tab)" />
+            <v-btn icon="mdi-close" size="x-small" variant="text" :aria-label="`Close tab ${tab.title}`" @click.stop="close(tab)" />
           </template>
         </v-list-item>
         <v-divider class="my-1" />
         <v-list-item prepend-icon="mdi-tab-remove" :disabled="closable.length <= 1" @click="closeOthers">
-          <v-list-item-title>Tutup tab lain</v-list-item-title>
+          <v-list-item-title>Close other tabs</v-list-item-title>
         </v-list-item>
         <v-list-item prepend-icon="mdi-close-box-multiple-outline" :disabled="closable.length === 0" @click="closeAll">
-          <v-list-item-title>Tutup semua tab</v-list-item-title>
+          <v-list-item-title>Close all tabs</v-list-item-title>
         </v-list-item>
       </v-list>
     </v-menu>

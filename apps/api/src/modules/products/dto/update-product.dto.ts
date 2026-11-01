@@ -1,4 +1,5 @@
 import {
+  ValidateIf,
   IsString,
   IsNotEmpty,
   IsOptional,
@@ -9,12 +10,12 @@ import {
   Min,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
-import { ProductType } from '@prisma/client';
+import { ProductType, PurchaseBillingPolicy, TrackingMethod } from '@prisma/client';
 
 export class UpdateProductDto {
   @IsOptional()
   @IsString()
-  @IsNotEmpty({ message: 'Nama produk tidak boleh kosong' })
+  @IsNotEmpty({ message: 'Product name cannot be empty' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   name?: string;
 
@@ -33,14 +34,50 @@ export class UpdateProductDto {
   description?: string | null;
 
   @IsOptional()
-  @IsEnum(ProductType, { message: 'Tipe produk harus GOODS atau SERVICE' })
+  @IsEnum(ProductType, { message: 'Product type must be GOODS or SERVICE' })
   productType?: ProductType;
+
+  @IsOptional()
+  @IsEnum(PurchaseBillingPolicy, { message: 'Purchase billing policy must be ORDERED or RECEIVED' })
+  purchasePolicy?: PurchaseBillingPolicy;
+
+  @IsOptional()
+  @IsEnum(TrackingMethod, { message: 'Tracking method must be NONE, LOT, or SERIAL' })
+  trackingMethod?: TrackingMethod;
+
+  @IsOptional()
+  @IsBoolean()
+  useExpirationDate?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Expiration time must be a number of days' })
+  @Min(0)
+  expirationTimeDays?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Use time must be a number of days' })
+  @Min(0)
+  useTimeDays?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Removal time must be a number of days' })
+  @Min(0)
+  removalTimeDays?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({}, { message: 'Alert time must be a number of days' })
+  @Min(0)
+  alertTimeDays?: number | null;
 
   @IsOptional()
   categoryId?: string | null;
 
   @IsOptional()
-  @IsUUID('4', { message: 'ID Satuan dasar harus berformat UUID yang valid' })
+  @IsUUID('4', { message: 'Base unit ID must be a valid UUID' })
   baseUomId?: string;
 
   @IsOptional()
@@ -48,14 +85,14 @@ export class UpdateProductDto {
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber({}, { message: 'Harga jual harus berupa angka numerik' })
-  @Min(0, { message: 'Harga jual tidak boleh kurang dari 0' })
+  @IsNumber({}, { message: 'Sales price must be a number' })
+  @Min(0, { message: 'Sales price cannot be negative' })
   salePrice?: number;
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber({}, { message: 'Harga beli harus berupa angka numerik' })
-  @Min(0, { message: 'Harga beli tidak boleh kurang dari 0' })
+  @IsNumber({}, { message: 'Cost must be a number' })
+  @Min(0, { message: 'Cost cannot be negative' })
   purchasePrice?: number;
 
   @IsOptional()
@@ -73,4 +110,15 @@ export class UpdateProductDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  /** Default PPN codes for new document lines (Phase 17.2); null clears */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID('all', { message: 'Invalid sales tax code' })
+  saleTaxCodeId?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID('all', { message: 'Invalid purchase tax code' })
+  purchaseTaxCodeId?: string | null;
 }

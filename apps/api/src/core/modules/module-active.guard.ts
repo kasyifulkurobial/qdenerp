@@ -12,7 +12,7 @@ export interface ModuleActor {
 }
 
 export function moduleActor(user: AuthenticatedRequestUser): ModuleActor {
-  if (!user?.activeCompanyId) throw new BadRequestException('Konteks perusahaan aktif tidak ditemukan dalam sesi login Anda.');
+  if (!user?.activeCompanyId) throw new BadRequestException('No active company found in your session.');
   const permissions = new Set(user.permissions ?? []);
   return { tenantId: user.tenantId, companyId: user.activeCompanyId, userId: user.id ?? null, can: (p) => permissions.has(p) };
 }
@@ -33,12 +33,12 @@ export function ModuleActiveGuard(moduleId: string, label: string): Type<CanActi
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
       const user = context.switchToHttp().getRequest().user as AuthenticatedRequestUser | undefined;
-      if (!user) throw new ForbiddenException('Akses ditolak: Autentikasi diperlukan');
+      if (!user) throw new ForbiddenException('Access denied: authentication required');
       const inst = await this.prisma.moduleInstallation.findUnique({
         where: { tenantId_moduleId: { tenantId: user.tenantId, moduleId } },
         select: { status: true },
       });
-      if (inst?.status !== 'INSTALLED') throw new ForbiddenException(`Modul ${label} belum dipasang atau sedang dinonaktifkan pada tenant ini.`);
+      if (inst?.status !== 'INSTALLED') throw new ForbiddenException(`The ${label} app is not installed or is disabled for this tenant.`);
       await this.entitlements.assertModuleEntitlement(moduleId);
       return true;
     }

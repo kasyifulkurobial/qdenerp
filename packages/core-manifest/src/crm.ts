@@ -16,6 +16,9 @@ export interface CrmStageDto {
   sequence: number;
   isActive: boolean;
   isDefault: boolean;
+  isWonStage?: boolean;
+  isFolded?: boolean;
+  requirements?: string | null;
   opportunityCount?: number;
   totalExpectedRevenue?: string;
   createdAt: string;
@@ -49,25 +52,85 @@ export interface CrmRecordListItemDto {
   title: string;
   contactId: string | null;
   contactName: string | null;
+  contactTitle?: string | null;
   email: string | null;
   phone: string | null;
+  website?: string | null;
+  street?: string | null;
+  street2?: string | null;
+  city?: string | null;
+  province?: string | null;
+  postalCode?: string | null;
   source: string | null;
   stageId: string | null;
   stageName?: string | null;
   ownerId: string | null;
   ownerName?: string | null;
+  teamId?: string | null;
+  teamName?: string | null;
   expectedRevenue: string; // Serialized Decimal string e.g. "50000000.00"
   currencyCode: string;
   probability: number;
   expectedClosingDate: string | null;
   priority: CrmPriority;
+  priorityStars?: number;
   status: CrmRecordStatus;
   lostReason: string | null;
+  lostReasonId?: string | null;
+  lostReasonName?: string | null;
+  lostReasonDetail?: string | null;
   convertedAt: string | null;
+  dateClosed?: string | null;
+  dateStageChange?: string | null;
+  utmCampaignId?: string | null;
+  utmCampaignName?: string | null;
+  utmMediumId?: string | null;
+  utmMediumName?: string | null;
+  utmSourceId?: string | null;
+  utmSourceName?: string | null;
+  tags?: Array<{ id: string; name: string; colorHex: string | null }>;
   version: number;
   pendingActivitiesCount?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CreateCrmRecordDto {
+  recordType?: CrmRecordType;
+  title: string;
+  contactId?: string | null;
+  contactName?: string | null;
+  contactTitle?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  website?: string | null;
+  street?: string | null;
+  street2?: string | null;
+  city?: string | null;
+  province?: string | null;
+  postalCode?: string | null;
+  description?: string | null;
+  source?: string | null;
+  stageId?: string | null;
+  ownerId?: string | null;
+  teamId?: string | null;
+  expectedRevenue?: number | string;
+  currencyCode?: string;
+  probability?: number;
+  expectedClosingDate?: string | null;
+  priority?: CrmPriority;
+  priorityStars?: number;
+  tagIds?: string[];
+  utmCampaignId?: string | null;
+  utmMediumId?: string | null;
+  utmSourceId?: string | null;
+}
+
+export interface UpdateCrmRecordDto extends Partial<CreateCrmRecordDto> {
+  status?: CrmRecordStatus;
+  lostReason?: string | null;
+  lostReasonId?: string | null;
+  lostReasonDetail?: string | null;
 }
 
 export interface CrmRecordDetailDto extends CrmRecordListItemDto {

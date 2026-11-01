@@ -8,7 +8,7 @@ import { entryInclude, toEntryDto } from '../invoicing/invoicing.repository';
 import { AccountingActor, AccountsService } from './accounts.service';
 import { CreateManualEntryDto, ManualEntryLineDto, QueryEntriesDto, ReasonDto, UpdateManualEntryDto } from './dto/accounting.dto';
 
-const CONCURRENCY = 'Konflik konkurensi: jurnal telah diubah oleh pengguna lain. Muat ulang lalu coba lagi.';
+const CONCURRENCY = 'Concurrency conflict: the journal entry was changed by another user. Reload and try again.';
 const TX = { timeout: 20000, maxWait: 10000 };
 
 const detailInclude = {
@@ -50,7 +50,7 @@ export class EntriesService {
 
   async get(actor: AccountingActor, id: string): Promise<ManualEntryDetailDto> {
     const e = await this.prisma.manualEntry.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, include: detailInclude });
-    if (!e) throw new NotFoundException('Jurnal manual tidak ditemukan');
+    if (!e) throw new NotFoundException('Journal entry not found');
     const entries = e.journalEntryId
       ? await this.prisma.journalEntry.findMany({
           where: { OR: [{ id: e.journalEntryId }, { reversalOfId: e.journalEntryId }] },
@@ -106,8 +106,8 @@ export class EntriesService {
 
   async update(actor: AccountingActor, id: string, dto: UpdateManualEntryDto): Promise<ManualEntryDetailDto> {
     const existing = await this.prisma.manualEntry.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
-    if (!existing) throw new NotFoundException('Jurnal manual tidak ditemukan');
-    if (existing.status !== 'DRAFT') throw new BadRequestException('Jurnal yang sudah diposting tidak dapat diubah. Gunakan pembalikan.');
+    if (!existing) throw new NotFoundException('Journal entry not found');
+    if (existing.status !== 'DRAFT') throw new BadRequestException('Posted journal entries cannot be changed. Reverse the entry instead.');
     if (dto.journalId) await this.assertJournal(actor, dto.journalId);
     const lines = dto.lines ? await this.buildLines(actor, dto.lines) : undefined;
     await this.prisma.$transaction(async (tx) => {
@@ -128,7 +128,7 @@ export class EntriesService {
   async post(actor: AccountingActor, id: string, version: number): Promise<ManualEntryDetailDto> {
     const entryNumber = await this.prisma.$transaction(async (tx) => {
       const e = await this.lock(tx, actor, id);
-      if (e.status !== 'DRAFT') throw new ConflictException(`Jurnal sudah berstatus ${e.status} dan tidak dapat diposting lagi`);
+      if (e.status !== 'DRAFT') throw new ConflictException(`The journal entry is already ${e.status} and cannot be posted again`);
       if (e.version !== version) throw new ConflictException(CONCURRENCY);
       // Re-validate accounts at posting time: they may have been archived since the draft was saved
       await this.buildLines(actor, e.lines.map((l) => ({ accountId: l.accountId, partnerId: l.partnerId, label: l.label, debit: Number(l.debit), credit: Number(l.credit) })));
@@ -157,10 +157,10 @@ export class EntriesService {
     const reason = dto.reason.trim();
     await this.prisma.$transaction(async (tx) => {
       const e = await this.lock(tx, actor, id);
-      if (e.status !== 'POSTED' || !e.journalEntryId) throw new ConflictException('Hanya jurnal berstatus POSTED yang dapat dibalik');
+      if (e.status !== 'POSTED' || !e.journalEntryId) throw new ConflictException('Only POSTED journal entries can be reversed');
       if (e.version !== dto.version) throw new ConflictException(CONCURRENCY);
       const reconciled = await tx.bankReconciliationMatch.count({ where: { status: 'ACTIVE', entryLine: { entryId: e.journalEntryId } } });
-      if (reconciled > 0) throw new BadRequestException('Jurnal ini sudah direkonsiliasi dengan mutasi bank. Batalkan pencocokan terlebih dahulu.');
+      if (reconciled > 0) throw new BadRequestException('This journal entry is reconciled with a bank statement line. Remove the match first.');
       const count = await this.ledger.reverseEntries(tx, {
         tenantId: actor.tenantId,
         companyId: actor.companyId,
@@ -169,7 +169,7 @@ export class EntriesService {
         createdById: actor.userId,
         date: new Date(),
       });
-      if (count !== 1) throw new ConflictException('Jurnal ini sudah dibalik sebelumnya');
+      if (count !== 1) throw new ConflictException('This journal entry was already reversed');
       const res = await tx.manualEntry.updateMany({
         where: { id, version: dto.version, status: 'POSTED' },
         data: { status: 'REVERSED', reversedAt: new Date(), reversedById: actor.userId, reversalReason: reason, version: { increment: 1 } },
@@ -185,7 +185,7 @@ export class EntriesService {
       where: { id, tenantId: actor.tenantId, companyId: actor.companyId, version, status: 'DRAFT' },
       data: { status: 'CANCELLED', version: { increment: 1 } },
     });
-    if (res.count === 0) throw new ConflictException('Hanya draf yang dapat dibatalkan (atau dokumen sudah diubah)');
+    if (res.count === 0) throw new ConflictException('Only drafts can be cancelled (or the document was changed)');
     await this.accounts.log(actor, 'accounting.entry.cancelled', id, {});
     return this.get(actor, id);
   }
@@ -197,15 +197,15 @@ export class EntriesService {
   private async lock(tx: Prisma.TransactionClient, actor: AccountingActor, id: string) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM mod_acc_manual_entries WHERE id = ${id} AND "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
-    if (rows.length === 0) throw new NotFoundException('Jurnal manual tidak ditemukan');
+    if (rows.length === 0) throw new NotFoundException('Journal entry not found');
     return tx.manualEntry.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { sequence: 'asc' } } } });
   }
 
   private async assertJournal(actor: AccountingActor, journalId: string) {
     const journal = await this.prisma.financialJournal.findFirst({ where: { id: journalId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true } });
-    if (!journal) throw new BadRequestException('Jurnal tidak ditemukan, nonaktif, atau milik perusahaan lain');
+    if (!journal) throw new BadRequestException('Journal not found, inactive, or belongs to another company');
     if (journal.type === 'SALES' || journal.type === 'PURCHASE') {
-      throw new BadRequestException('Jurnal penjualan/pembelian hanya diisi oleh faktur dan tagihan. Gunakan jurnal Umum, Kas, atau Bank.');
+      throw new BadRequestException('Sales and purchase journals are filled only by invoices and bills. Use a General, Cash or Bank journal.');
     }
   }
 
@@ -217,16 +217,16 @@ export class EntriesService {
     const partners = partnerIds.length ? await this.prisma.contact.findMany({ where: { id: { in: partnerIds }, companyId: actor.companyId }, select: { id: true } }) : [];
     return input.map((l, i) => {
       const account = accounts.find((a) => a.id === l.accountId);
-      if (!account) throw new BadRequestException('Akun tidak ditemukan atau milik perusahaan lain');
-      if (!account.isActive) throw new BadRequestException(`Akun ${account.code} sudah diarsipkan`);
+      if (!account) throw new BadRequestException('Account not found or belongs to another company');
+      if (!account.isActive) throw new BadRequestException(`Account ${account.code} is archived`);
       if (isControlRole(account.role)) {
-        throw new BadRequestException(`Akun ${account.code} ${account.name} adalah akun kontrol yang hanya diisi melalui faktur, tagihan, dan pembayaran`);
+        throw new BadRequestException(`Account ${account.code} ${account.name} is a control account, filled only by invoices, bills and payments`);
       }
-      if (l.partnerId && !partners.some((p) => p.id === l.partnerId)) throw new BadRequestException('Mitra tidak ditemukan di perusahaan ini');
+      if (l.partnerId && !partners.some((p) => p.id === l.partnerId)) throw new BadRequestException('Partner not found in this company');
       const debit = money(l.debit);
       const credit = money(l.credit);
       if ((debit.gt(0) && credit.gt(0)) || (debit.isZero() && credit.isZero())) {
-        throw new BadRequestException(`Baris ${i + 1}: isi debit atau kredit (salah satu, lebih dari 0)`);
+        throw new BadRequestException(`Line ${i + 1}: enter either a debit or a credit (one of them, greater than 0)`);
       }
       return { tenantId: actor.tenantId, companyId: actor.companyId, sequence: i + 1, accountId: account.id, partnerId: l.partnerId ?? null, label: l.label.trim(), debit, credit };
     });

@@ -39,31 +39,31 @@ async function onScan(code: string) {
     const item = await retailApi.lookup(code.trim(), registerId.value ?? undefined);
     openItem(item);
   } catch (err) {
-    scanError.value = err instanceof Error ? err.message : 'Kode tidak ditemukan';
+    scanError.value = err instanceof Error ? err.message : 'Code not found';
   }
 }
 
 const rows = computed(() => (list.data.value ?? []).map((x) => ({ ...x, id: x.productId })));
 const columns: DataTableColumn[] = [
-  { key: 'name', label: 'Produk' },
+  { key: 'name', label: 'Product' },
   { key: 'sku', label: 'SKU / Barcode', width: '220px' },
-  { key: 'categoryName', label: 'Kategori', width: '150px' },
-  { key: 'price', label: 'Harga berlaku', width: '200px' },
-  { key: 'onHand', label: 'Stok', width: '110px' },
+  { key: 'categoryName', label: 'Category', width: '150px' },
+  { key: 'price', label: 'Applicable price', width: '200px' },
+  { key: 'onHand', label: 'Stock', width: '110px' },
 ];
 const openItem = (x: RetailCatalogItemDto) => open(`/products/${x.productId}`, x.name, 'mdi-package-variant-closed', 'rel-retail-product', x.productId);
 </script>
 
 <template>
   <div class="wp-page pa-4 pa-md-6">
-    <PageHeader title="Katalog Ritel" subtitle="Produk dan varian yang dijual, dengan harga yang akan ditagih POS (daftar harga berlaku) dan stok di seluruh lokasi internal.">
+    <PageHeader title="Retail Catalog" subtitle="Products and variants for sale, with the price Point of Sale will charge (applicable price list) and the stock across all internal locations.">
       <template #actions><ViewSwitcher v-model="view" :available-views="['list', 'grid']" /></template>
     </PageHeader>
-    <section class="wp-card mb-4" aria-label="Filter katalog">
+    <section class="wp-card mb-4" aria-label="Catalog filters">
       <div class="wp-toolbar">
-        <div class="wp-grow"><SearchField v-model="search" placeholder="Cari nama/SKU, atau pindai barcode lalu Enter" @submit="onScan" /></div>
+        <div class="wp-grow"><SearchField v-model="search" placeholder="Search name/SKU, or scan a barcode and press Enter" @submit="onScan" /></div>
         <v-select v-model="templateId" :items="templates.map((t) => ({ value: t.id, title: t.name }))" label="Template" clearable density="compact" variant="outlined" hide-details />
-        <v-select v-model="registerId" :items="registers.map((r) => ({ value: r.id, title: r.name }))" label="Harga untuk kasir" clearable density="compact" variant="outlined" hide-details />
+        <v-select v-model="registerId" :items="registers.map((r) => ({ value: r.id, title: r.name }))" label="Prices for register" clearable density="compact" variant="outlined" hide-details />
       </div>
       <p v-if="scanError" class="wp-negative mt-2 mb-0">{{ scanError }}</p>
     </section>
@@ -76,8 +76,8 @@ const openItem = (x: RetailCatalogItemDto) => open(`/products/${x.productId}`, x
       :loading="list.loading.value"
       hide-pagination
       empty-icon="mdi-shopping-outline"
-      empty-title="Tidak ada produk"
-      empty-description="Hanya produk aktif yang dapat dijual yang tampil (maks. 100 per pencarian)."
+      empty-title="No products"
+      empty-description="Only active, sellable products are shown (max. 100 per search)."
       @row-click="openItem"
     >
       <template #cell:name="{ item }">
@@ -88,20 +88,20 @@ const openItem = (x: RetailCatalogItemDto) => open(`/products/${x.productId}`, x
       <template #cell:categoryName="{ item }"><span class="wp-muted">{{ item.categoryName ?? '—' }}</span></template>
       <template #cell:price="{ item }">
         <span class="wp-num wp-strong">{{ formatIdr(item.price) }}</span>
-        <div v-if="item.priceListName" class="wp-muted wp-num">{{ item.priceListName }}, dasar {{ formatIdr(item.basePrice) }}</div>
+        <div v-if="item.priceListName" class="wp-muted wp-num">{{ item.priceListName }}, base {{ formatIdr(item.basePrice) }}</div>
       </template>
-      <template #cell:onHand="{ item }"><span class="wp-num" :class="{ 'wp-negative': item.onHand !== null && Number(item.onHand) <= 0 }">{{ item.onHand === null ? 'Jasa' : formatQty(item.onHand) }}</span></template>
+      <template #cell:onHand="{ item }"><span class="wp-num" :class="{ 'wp-negative': item.onHand !== null && Number(item.onHand) <= 0 }">{{ item.onHand === null ? 'Service' : formatQty(item.onHand) }}</span></template>
     </DataTable>
 
     <template v-else>
-      <EmptyState v-if="!list.loading.value && rows.length === 0" icon="mdi-shopping-outline" title="Tidak ada produk" description="Ubah pencarian atau filter." />
+      <EmptyState v-if="!list.loading.value && rows.length === 0" icon="mdi-shopping-outline" title="No products" description="Change the search or filters." />
       <div class="grid">
         <button v-for="x in rows" :key="x.id" type="button" class="tile" @click="openItem(x)">
           <span class="tile-name">{{ x.templateName ?? x.name }}</span>
           <span v-if="x.variantLabel" class="tile-variant">{{ x.variantLabel }}</span>
           <span class="tile-sku">{{ x.sku ?? '' }}</span>
           <span class="tile-price">{{ formatIdr(x.price) }}</span>
-          <span class="tile-stock" :class="{ low: x.onHand !== null && Number(x.onHand) <= 0 }">{{ x.onHand === null ? 'Jasa' : `Stok ${formatQty(x.onHand)}` }}</span>
+          <span class="tile-stock" :class="{ low: x.onHand !== null && Number(x.onHand) <= 0 }">{{ x.onHand === null ? 'Service' : `Stock ${formatQty(x.onHand)}` }}</span>
         </button>
       </div>
     </template>

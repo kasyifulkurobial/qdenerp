@@ -281,8 +281,8 @@ test('Nusa ERP — Inventory & Warehouse Management E2E (Phase 10)', async (t) =
     ok(d, 'create delivery');
     const v = await validateOp(d.data.id, [{ lineId: d.data.lines[0].id, doneQuantity: 11 }]);
     assert.equal(v.status, 400);
-    assert.match(v.data.message, /Stok tidak mencukupi/);
-    assert.match(v.data.message, /tersedia 10 pcs, dibutuhkan 11 pcs/);
+    assert.match(v.data.message, /Insufficient stock/);
+    assert.match(v.data.message, /available 10 pcs, required 11 pcs/);
     assert.equal((await summary(ctx.productP)).onHand, '10');
     ctx.cancelMe = d.data.id;
 
@@ -563,7 +563,7 @@ test('Nusa ERP — Inventory & Warehouse Management E2E (Phase 10)', async (t) =
   await t.test('16. Permission-aware operations', async () => {
     const receipt = await createOp({ type: 'RECEIPT', lines: [{ productId: ctx.productJ, uomId: ctx.pcs, plannedQuantity: 1 }] }, ctx.staff);
     // JKT01 has no warehouse yet: creation must explain the missing prerequisite
-    if (receipt.status === 400) assert.match(receipt.data.message, /Belum ada gudang aktif/);
+    if (receipt.status === 400) assert.match(receipt.data.message, /There is no active warehouse/);
 
     const wh = await api('POST', '/inventory/warehouses', { token: ctx.adminJkt, body: { name: `Gudang Jkt ${TAG}`, code: `J${TAG}` } });
     ok(wh, 'JKT01 warehouse');

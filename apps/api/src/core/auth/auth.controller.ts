@@ -48,7 +48,7 @@ export class AuthController {
     });
 
     return {
-      message: 'Autentikasi berhasil',
+      message: 'Signed in',
       session: result.session,
       token: result.token,
     };
@@ -71,7 +71,7 @@ export class AuthController {
       path: '/',
     });
 
-    return { message: 'Sesi berhasil diakhiri' };
+    return { message: 'Signed out' };
   }
 
   @Get('me')
@@ -95,7 +95,7 @@ export class AuthController {
     );
 
     return {
-      message: 'Entitas perusahaan aktif berhasil diganti',
+      message: 'Active company switched',
       session: updatedSession,
     };
   }

@@ -54,7 +54,7 @@ export class ReportsService {
 
   async generalLedger(actor: AccountingActor, q: QueryLedgerDto): Promise<GeneralLedgerDto> {
     const account = await this.prisma.financialAccount.findFirst({ where: { id: q.accountId, tenantId: actor.tenantId, companyId: actor.companyId } });
-    if (!account) throw new NotFoundException('Akun tidak ditemukan');
+    if (!account) throw new NotFoundException('Account not found');
     const from = day(q.dateFrom, EPOCH);
     const to = day(q.dateTo, today());
     const toExclusive = addDays(to, 1);
@@ -248,7 +248,7 @@ export class ReportsService {
     const equity = section('EQUITY', -1);
     const earnings = rows.filter((r) => r.type === 'INCOME' || r.type === 'EXPENSE').reduce((acc, r) => acc.sub(balance(r)), ZERO);
     if (!earnings.isZero()) {
-      equity.push({ accountId: null, code: null, name: 'Laba (rugi) berjalan belum ditutup', group: GROUP_LABELS.RETAINED_EARNINGS!, amount: earnings.toFixed(2), compareAmount: null });
+      equity.push({ accountId: null, code: null, name: 'Current year earnings (not yet closed)', group: GROUP_LABELS.RETAINED_EARNINGS!, amount: earnings.toFixed(2), compareAmount: null });
     }
     const sumOf = (ls: ReportLineDto[]) => ls.reduce((acc, l) => acc.add(l.amount), ZERO);
     const totalAssets = sumOf(assets);

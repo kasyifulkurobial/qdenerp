@@ -1,3 +1,6 @@
+import type { TaxIdType } from './tax-identity.js';
+import type { CoretaxTransactionCode } from './coretax.js';
+import type { TaxedDocumentFields, TaxedLineFields, WithholdingTaxType } from './tax-calc.js';
 // =============================================================
 // INVOICING MODULE CONTRACTS (Phase 11)
 // Monetary values are serialized as decimal strings (IDR, 2 decimals).
@@ -24,7 +27,8 @@ export interface InvoiceRef {
   totalAmount: string;
 }
 
-export interface InvoiceLineDto {
+/** Tax fields (Phase 17.2) come from TaxedLineFields: a snapshot of the code when the line was entered. */
+export interface InvoiceLineDto extends TaxedLineFields {
   id: string;
   sequence: number;
   lineKind: InvoiceLineKind;
@@ -39,6 +43,7 @@ export interface InvoiceLineDto {
   discountPercent: string;
   subtotal: string;
   discountAmount: string;
+  /** Priced amount after discount; includes the tax when the price includes it */
   totalAmount: string;
   salesOrderLineId: string | null;
   purchaseOrderLineId: string | null;
@@ -55,6 +60,8 @@ export interface InvoiceListItemDto {
   paymentState: InvoicePaymentState;
   partnerId: string;
   partnerName: string;
+  paymentTermId?: string | null;
+  paymentTermName?: string | null;
   vendorReference: string | null;
   invoiceDate: string;
   dueDate: string | null;
@@ -101,8 +108,16 @@ export interface JournalEntryDto {
   lines: JournalEntryLineDto[];
 }
 
-export interface InvoiceDetailDto extends InvoiceListItemDto {
+export interface InvoiceDetailDto extends InvoiceListItemDto, TaxedDocumentFields {
   partnerAddressSnapshot: string | null;
+  /** Partner tax identity frozen at posting (Phase 17.1) */
+  partnerTaxIdTypeSnapshot: TaxIdType | null;
+  partnerTaxIdSnapshot: string | null;
+  partnerNitkuSnapshot: string | null;
+  /** e-Faktur (Phase 17.3): chosen transaction code, NSFP recorded from Coretax, last export */
+  taxTransactionCode: CoretaxTransactionCode | null;
+  taxInvoiceNumber: string | null;
+  efakturExportedAt: string | null;
   subtotal: string;
   discountTotal: string;
   salesOrderId: string | null;
@@ -110,6 +125,7 @@ export interface InvoiceDetailDto extends InvoiceListItemDto {
   invoicingBasis: InvoicingBasis | null;
   reversedInvoice: InvoiceRef | null;
   creditNotes: InvoiceRef[];
+  paymentTerm?: { id: string; name: string } | null;
   notes: string | null;
   version: number;
   postedAt: string | null;
@@ -122,6 +138,8 @@ export interface InvoiceDetailDto extends InvoiceListItemDto {
   /** Allocations where this credit note was applied to other documents. */
   appliedTo: AllocationDto[];
   journalEntries: JournalEntryDto[];
+  /** Bukti Potong certificates generated when this invoice/bill was posted (Phase 18.4a). */
+  withholdingCertificates?: WithholdingCertificateDto[];
 }
 
 export interface InvoiceLinePayload {
@@ -131,11 +149,16 @@ export interface InvoiceLinePayload {
   uomId?: string | null;
   unitPrice: number;
   discountPercent?: number;
+  /** PPN code (Phase 17.2); null = no tax */
+  taxCodeId?: string | null;
+  /** PPh Withholding code (Phase 18.4a); null = no withholding */
+  withholdingTaxCodeId?: string | null;
 }
 
 export interface CreateInvoicePayload {
   documentType: 'CUSTOMER_INVOICE' | 'VENDOR_BILL';
   partnerId: string;
+  paymentTermId?: string | null;
   invoiceDate?: string;
   dueDate?: string | null;
   vendorReference?: string | null;
@@ -146,6 +169,7 @@ export interface CreateInvoicePayload {
 export interface UpdateInvoicePayload {
   version: number;
   partnerId?: string;
+  paymentTermId?: string | null;
   invoiceDate?: string;
   dueDate?: string | null;
   vendorReference?: string | null;
@@ -201,6 +225,9 @@ export interface ContactInvoicingSummaryDto {
   payments: number;
   receivableDue: string;
   payableDue: string;
+  creditLimit?: string;
+  availableCredit?: string;
+  creditExceeded?: boolean;
 }
 
 export interface PaymentAllocationPayload {
@@ -284,6 +311,65 @@ export interface PartnerBalanceRowDto {
   documentCount: number;
   amountDue: string;
   overdueAmount: string;
+  current?: string;
+  days1To30?: string;
+  days31To60?: string;
+  days61To90?: string;
+  daysOver90?: string;
+}
+
+export interface AgedPartnerBalanceDto {
+  asOf: string;
+  side: 'CUSTOMER' | 'VENDOR';
+  rows: PartnerBalanceRowDto[];
+  totals: {
+    current: string;
+    days1To30: string;
+    days31To60: string;
+    days61To90: string;
+    daysOver90: string;
+    overdueAmount: string;
+    amountDue: string;
+  };
+}
+
+export interface PartnerLedgerLineDto {
+  entryLineId: string;
+  entryId: string;
+  entryNumber: string;
+  journalCode: string;
+  accountCode: string;
+  accountName: string;
+  date: string;
+  reference: string;
+  label: string;
+  debit: string;
+  credit: string;
+  runningBalance: string;
+  source: { kind: 'INVOICE' | 'PAYMENT' | 'MANUAL' | 'OTHER'; id: string | null };
+}
+
+export interface PartnerLedgerPartnerDto {
+  partnerId: string;
+  partnerName: string;
+  openingBalance: string;
+  periodDebit: string;
+  periodCredit: string;
+  closingBalance: string;
+  lines: PartnerLedgerLineDto[];
+}
+
+export interface PartnerLedgerDto {
+  dateFrom: string | null;
+  dateTo: string;
+  side: 'CUSTOMER' | 'VENDOR' | 'ALL';
+  partners: PartnerLedgerPartnerDto[];
+  totals: {
+    openingBalance: string;
+    periodDebit: string;
+    periodCredit: string;
+    closingBalance: string;
+  };
 }
 
 export interface InvoicingOverviewDto {
@@ -296,4 +382,73 @@ export interface InvoicingOverviewDto {
   unpaidCustomerInvoices: number;
   unpaidVendorBills: number;
   recentPayments: PaymentListItemDto[];
+}
+
+// -------------------------------------------------------------
+// PPh WITHHOLDING & REGISTER BUKTI POTONG (Phase 18.4a)
+// -------------------------------------------------------------
+export type WithholdingCertificateDirection = 'OUTBOUND_VENDOR' | 'INBOUND_CUSTOMER';
+export type WithholdingCertificateStatus = 'POSTED' | 'SETTLED' | 'REPORTED' | 'CANCELLED';
+
+export interface WithholdingCertificateDto {
+  id: string;
+  companyId: string;
+  invoiceId: string;
+  invoiceNumber: string | null;
+  invoiceDocumentType: InvoiceDocumentType;
+  direction: WithholdingCertificateDirection;
+  status: WithholdingCertificateStatus;
+  certificateNumber: string;
+  certificateDate: string;
+  withholdingTaxCodeId: string | null;
+  taxType: WithholdingTaxType;
+  taxObjectCode: string;
+  taxNameSnapshot: string;
+  partnerId: string;
+  partnerNameSnapshot: string;
+  partnerTaxIdTypeSnapshot: TaxIdType | null;
+  partnerTaxIdSnapshot: string | null;
+  partnerNitkuSnapshot: string | null;
+  grossAmount: string;
+  taxRate: string;
+  taxAmount: string;
+  ntpn: string | null;
+  settledAt: string | null;
+  reportedPeriod: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpdateWithholdingCertificatePayload {
+  certificateNumber?: string;
+  certificateDate?: string;
+  ntpn?: string | null;
+  settledAt?: string | null;
+  reportedPeriod?: string | null;
+  status?: 'POSTED' | 'SETTLED' | 'REPORTED';
+  notes?: string | null;
+}
+
+export interface WithholdingTaxSummaryRowDto {
+  taxType: WithholdingTaxType;
+  taxObjectCode: string;
+  taxName: string;
+  direction: WithholdingCertificateDirection;
+  certificateCount: number;
+  grossAmount: string;
+  taxAmount: string;
+  settledAmount: string;
+  unsettledAmount: string;
+}
+
+export interface TaxPeriodSummaryDto {
+  from: string;
+  to: string;
+  ppnOutputTotal: string;
+  ppnInputTotal: string;
+  ppnNetPayable: string;
+  withholdingRows: WithholdingTaxSummaryRowDto[];
+  outboundWithholdingTotal: string;
+  inboundWithholdingTotal: string;
 }

@@ -5,19 +5,21 @@ import type { PaymentDetailDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
-import PageHeader from '@/components/common/PageHeader.vue';
-import RecordSmartButtons, { type SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
+import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import JournalEntriesPanel from '@/features/invoicing/components/JournalEntriesPanel.vue';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
+import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { METHOD_LABELS, formatDate, formatIdr } from '@/features/invoicing/invoicing.meta';
 
 const route = useRoute();
 const auth = useAuthStore();
 const workspace = useWorkspaceStore();
 const nav = useInvoicingNavigation();
+const { openContact } = useMasterDataNavigation();
 
 const p = ref<PaymentDetailDto | null>(null);
 const loading = ref(true);
@@ -33,7 +35,7 @@ async function load() {
     p.value = await invoicingApi.getPayment(route.params.id as string);
     workspace.updateTabTitle(`invoicing:payment:${p.value.id}`, p.value.paymentNumber);
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal memuat pembayaran';
+    error.value = err instanceof Error ? err.message : 'The payment could not be loaded';
   } finally {
     loading.value = false;
   }
@@ -51,7 +53,7 @@ async function cancel() {
     cancelOpen.value = false;
     reason.value = '';
   } catch (err) {
-    error.value = err instanceof Error ? err.message : 'Gagal membatalkan pembayaran';
+    error.value = err instanceof Error ? err.message : 'The payment could not be cancelled';
   } finally {
     busy.value = false;
   }
@@ -61,64 +63,86 @@ function openPdf() {
   if (p.value) window.open(invoicingApi.paymentPdfUrl(p.value.id), '_blank', 'noopener');
 }
 
+/** The paid document, when the payment settles exactly one (several are listed in the allocation table). */
 const smartButtons = computed<SmartButtonItem[]>(() => {
-  if (!p.value) return [];
-  const docs = p.value.allocations;
-  const docType = p.value.partnerType === 'CUSTOMER' ? 'CUSTOMER_INVOICE' : 'VENDOR_BILL';
+  if (!p.value || p.value.allocations.length !== 1) return [];
+  const a = p.value.allocations[0]!;
+  const documentType = p.value.partnerType === 'CUSTOMER' ? 'CUSTOMER_INVOICE' : 'VENDOR_BILL';
   return [
     {
-      id: `pay-docs-${p.value.id}`,
+      id: `pay-doc-${p.value.id}`,
       icon: 'mdi-receipt-text-outline',
-      label: 'Dokumen Dilunasi',
-      count: docs.length,
-      onClick: () => docs.length === 1 && nav.openInvoice({ id: docs[0]!.invoiceId, documentNumber: docs[0]!.invoiceNumber, documentType: docType }),
-      disabled: docs.length !== 1,
-      disabledTooltip: 'Lihat tabel alokasi di bawah',
+      label: p.value.partnerType === 'CUSTOMER' ? 'Invoice' : 'Vendor Bill',
+      count: a.invoiceNumber,
+      onClick: () => nav.openInvoice({ id: a.invoiceId, documentNumber: a.invoiceNumber, documentType }),
     },
   ];
+});
+
+const RECORDED_TONE = { label: 'Recorded', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' };
+const CANCELLED_TONE = { label: 'Cancelled', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
+
+const actions = computed<RecordAction[]>(() => {
+  if (!p.value) return [];
+  const list: RecordAction[] = [
+    { id: 'pdf', label: p.value.direction === 'INBOUND' ? 'Payment receipt' : 'Payment voucher', icon: 'mdi-printer-outline', secondary: true, onClick: openPdf },
+  ];
+  if (canCancel.value) list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, onClick: () => (cancelOpen.value = true) });
+  return list;
 });
 </script>
 
 <template>
   <div class="fin-page pa-4 pa-md-6">
     <LoadingState v-if="loading && !p" :rows="4" :columns="3" />
-    <EmptyState v-else-if="error && !p" icon="mdi-alert-circle-outline" title="Pembayaran tidak dapat dimuat" :description="error" />
+    <EmptyState v-else-if="error && !p" icon="mdi-alert-circle-outline" title="The payment could not be loaded" :description="error" />
     <template v-else-if="p">
-      <PageHeader :title="p.paymentNumber" :subtitle="p.direction === 'INBOUND' ? 'Pembayaran masuk' : 'Pembayaran keluar'">
-        <template #actions>
-          <v-btn variant="text" color="primary" class="text-none" prepend-icon="mdi-printer-outline" @click="openPdf">
-            {{ p.direction === 'INBOUND' ? 'Tanda Terima' : 'Bukti Kas Keluar' }}
-          </v-btn>
-          <v-btn v-if="canCancel" variant="text" color="error" class="text-none" prepend-icon="mdi-cancel" @click="cancelOpen = true">Batalkan</v-btn>
-        </template>
-      </PageHeader>
+      <RecordHeader
+        :title="p.paymentNumber"
+        :subtitle="p.direction === 'INBOUND' ? 'Incoming payment' : 'Outgoing payment'"
+        :status="p.status === 'CANCELLED' ? CANCELLED_TONE : RECORDED_TONE"
+        :actions="actions"
+        :smart-buttons="smartButtons"
+      />
 
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
       <v-alert v-if="p.status === 'CANCELLED'" type="warning" variant="tonal" density="compact" class="mb-4">
-        Dibatalkan {{ formatDate(p.cancelledAt) }} — {{ p.cancelReason }}. Jurnal pembalik telah diposting dan sisa tagihan dikembalikan.
+        Cancelled on {{ formatDate(p.cancelledAt) }}: {{ p.cancelReason }}. A reversing journal entry was posted and the amounts due were restored.
       </v-alert>
       <v-alert v-else type="info" variant="tonal" density="compact" class="mb-4">
-        Tercatat di sistem. Belum ada rekonsiliasi bank, jadi catatan ini tidak membuktikan dana sudah diterima atau dikirim.
+        Recorded in the system. There is no bank reconciliation yet, so this record does not prove that the money was received or sent.
       </v-alert>
 
       <section class="card mb-4">
-        <RecordSmartButtons :items="smartButtons" />
         <dl class="facts">
-          <div><dt>{{ p.partnerType === 'CUSTOMER' ? 'Pelanggan' : 'Vendor' }}</dt><dd>{{ p.partnerName }}</dd></div>
-          <div><dt>Nominal</dt><dd class="amount">{{ formatIdr(p.amount) }}</dd></div>
-          <div><dt>Tanggal</dt><dd>{{ formatDate(p.paymentDate) }}</dd></div>
-          <div><dt>Jurnal</dt><dd>{{ p.journalCode }} — {{ p.journalName }}</dd></div>
-          <div><dt>Metode</dt><dd>{{ METHOD_LABELS[p.method] }}</dd></div>
-          <div><dt>Referensi</dt><dd>{{ p.reference || '—' }}</dd></div>
-          <div><dt>Dicatat oleh</dt><dd>{{ p.createdByName || 'Sistem' }}</dd></div>
+          <div>
+            <dt>{{ p.partnerType === 'CUSTOMER' ? 'Customer' : 'Vendor' }}</dt>
+            <dd>
+              <button
+                v-if="p.partnerId"
+                type="button"
+                class="link-btn"
+                @click="openContact(p.partnerId, p.partnerName)"
+              >
+                {{ p.partnerName }}
+              </button>
+              <template v-else>{{ p.partnerName }}</template>
+            </dd>
+          </div>
+          <div><dt>Amount</dt><dd class="amount">{{ formatIdr(p.amount) }}</dd></div>
+          <div><dt>Date</dt><dd>{{ formatDate(p.paymentDate) }}</dd></div>
+          <div><dt>Journal</dt><dd>{{ p.journalCode }} — {{ p.journalName }}</dd></div>
+          <div><dt>Method</dt><dd>{{ METHOD_LABELS[p.method] }}</dd></div>
+          <div><dt>Reference</dt><dd>{{ p.reference || '—' }}</dd></div>
+          <div><dt>Recorded by</dt><dd>{{ p.createdByName || 'System' }}</dd></div>
         </dl>
       </section>
 
       <section class="card mb-4">
-        <h2 class="section-title">Alokasi</h2>
+        <h2 class="section-title">Allocations</h2>
         <div class="table-scroll">
           <table class="lines">
-            <thead><tr><th>Dokumen</th><th class="num">Nominal</th><th>Status</th></tr></thead>
+            <thead><tr><th>Document</th><th class="num">Amount</th><th>Status</th></tr></thead>
             <tbody>
               <tr
                 v-for="a in p.allocations"
@@ -130,7 +154,7 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
               >
                 <td class="strong">{{ a.invoiceNumber }}</td>
                 <td class="num">{{ formatIdr(a.amount) }}</td>
-                <td>{{ a.status === 'ACTIVE' ? 'Aktif' : 'Dibatalkan' }}</td>
+                <td>{{ a.status === 'ACTIVE' ? 'Active' : 'Cancelled' }}</td>
               </tr>
             </tbody>
           </table>
@@ -141,16 +165,16 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
 
       <ConfirmDialog
         v-model="cancelOpen"
-        title="Batalkan pembayaran?"
-        message="Jurnal pembalik akan diposting dan sisa tagihan pada dokumen terkait dikembalikan."
-        confirm-text="Batalkan pembayaran"
-        cancel-text="Kembali"
+        title="Cancel payment?"
+        message="A reversing journal entry will be posted and the amounts due on the related documents are restored."
+        confirm-text="Cancel payment"
+        cancel-text="Back"
         color="error"
         icon="mdi-cancel"
         :loading="busy"
         @confirm="cancel"
       >
-        <v-textarea v-model="reason" label="Alasan pembatalan *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="reason.trim().length < 3 ? 'Minimal 3 karakter' : ''" persistent-hint />
+        <v-textarea v-model="reason" label="Cancellation reason *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="reason.trim().length < 3 ? 'At least 3 characters' : ''" persistent-hint />
       </ConfirmDialog>
     </template>
   </div>

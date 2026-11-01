@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsDateString,
@@ -13,6 +14,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
@@ -25,7 +27,7 @@ const toInt = ({ value }: { value: unknown }) => (value === undefined || value =
 
 export class InvoiceLineDto {
   @IsOptional()
-  @IsUUID('all', { message: 'ID produk tidak valid' })
+  @IsUUID('all', { message: 'Invalid product ID' })
   productId?: string | null;
 
   @IsOptional()
@@ -34,42 +36,56 @@ export class InvoiceLineDto {
   description?: string | null;
 
   @Type(() => Number)
-  @IsNumber(QTY, { message: 'Kuantitas harus berupa angka (maks. 4 desimal)' })
-  @Min(0.0001, { message: 'Kuantitas minimal 0,0001' })
+  @IsNumber(QTY, { message: 'Quantity must be a number (max. 4 decimals)' })
+  @Min(0.0001, { message: 'Quantity must be at least 0.0001' })
   @Max(99999999999)
   quantity: number;
 
   @IsOptional()
-  @IsUUID('all', { message: 'ID satuan tidak valid' })
+  @IsUUID('all', { message: 'Invalid unit of measure ID' })
   uomId?: string | null;
 
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Harga satuan harus berupa angka (maks. 2 desimal)' })
-  @Min(0, { message: 'Harga satuan tidak boleh negatif' })
+  @IsNumber(MONEY, { message: 'Unit price must be a number (max. 2 decimals)' })
+  @Min(0, { message: 'Unit price cannot be negative' })
   @Max(MAX_AMOUNT)
   unitPrice: number;
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Diskon harus berupa angka' })
-  @Min(0, { message: 'Diskon minimal 0%' })
-  @Max(100, { message: 'Diskon maksimal 100%' })
+  @IsNumber(MONEY, { message: 'Discount must be a number' })
+  @Min(0, { message: 'Discount must be at least 0%' })
+  @Max(100, { message: 'Discount can be at most 100%' })
   discountPercent?: number;
+
+  /** PPN code of the line (Phase 17.2); null or absent = no tax */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid tax code' })
+  taxCodeId?: string | null;
+
+  /** PPh Withholding code of the line (Phase 18.4a); null or absent = no withholding */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid withholding tax code' })
+  withholdingTaxCodeId?: string | null;
 }
 
 export class CreateInvoiceDto {
-  @IsIn(['CUSTOMER_INVOICE', 'VENDOR_BILL'], { message: 'Tipe dokumen tidak valid' })
+  @IsIn(['CUSTOMER_INVOICE', 'VENDOR_BILL'], { message: 'Invalid document type' })
   documentType: 'CUSTOMER_INVOICE' | 'VENDOR_BILL';
 
-  @IsUUID('all', { message: 'Mitra wajib dipilih' })
+  @IsUUID('all', { message: 'A partner is required' })
   partnerId: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal faktur tidak valid' })
+  @IsUUID('all', { message: 'Invalid payment term ID' })
+  paymentTermId?: string | null;
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Invalid invoice date format' })
   invoiceDate?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal jatuh tempo tidak valid' })
+  @IsDateString({}, { message: 'Invalid due date format' })
   dueDate?: string | null;
 
   @IsOptional()
@@ -83,7 +99,7 @@ export class CreateInvoiceDto {
   notes?: string | null;
 
   @IsArray()
-  @ArrayMinSize(1, { message: 'Dokumen harus memiliki minimal 1 baris' })
+  @ArrayMinSize(1, { message: 'A document needs at least 1 line' })
   @ValidateNested({ each: true })
   @Type(() => InvoiceLineDto)
   lines: InvoiceLineDto[];
@@ -91,19 +107,23 @@ export class CreateInvoiceDto {
 
 export class UpdateInvoiceDto {
   @Type(() => Number)
-  @IsInt({ message: 'Versi dokumen wajib disertakan' })
+  @IsInt({ message: 'The document version is required' })
   version: number;
 
   @IsOptional()
-  @IsUUID('all', { message: 'ID mitra tidak valid' })
+  @IsUUID('all', { message: 'Invalid partner ID' })
   partnerId?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal faktur tidak valid' })
+  @IsUUID('all', { message: 'Invalid payment term ID' })
+  paymentTermId?: string | null;
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Invalid invoice date format' })
   invoiceDate?: string;
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal jatuh tempo tidak valid' })
+  @IsDateString({}, { message: 'Invalid due date format' })
   dueDate?: string | null;
 
   @IsOptional()
@@ -118,7 +138,7 @@ export class UpdateInvoiceDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMinSize(1, { message: 'Dokumen harus memiliki minimal 1 baris' })
+  @ArrayMinSize(1, { message: 'A document needs at least 1 line' })
   @ValidateNested({ each: true })
   @Type(() => InvoiceLineDto)
   lines?: InvoiceLineDto[];
@@ -126,78 +146,78 @@ export class UpdateInvoiceDto {
 
 export class VersionDto {
   @Type(() => Number)
-  @IsInt({ message: 'Versi dokumen wajib disertakan' })
+  @IsInt({ message: 'The document version is required' })
   version: number;
 }
 
 export class CancelDto extends VersionDto {
   @IsString()
-  @MinLength(3, { message: 'Alasan pembatalan minimal 3 karakter' })
+  @MinLength(3, { message: 'The cancellation reason needs at least 3 characters' })
   @MaxLength(500)
   reason: string;
 }
 
 export class CreateFromSalesOrderDto {
-  @IsIn(['REGULAR', 'DOWN_PAYMENT_PERCENT', 'DOWN_PAYMENT_FIXED'], { message: 'Jenis faktur tidak valid' })
+  @IsIn(['REGULAR', 'DOWN_PAYMENT_PERCENT', 'DOWN_PAYMENT_FIXED'], { message: 'Invalid invoice kind' })
   kind: 'REGULAR' | 'DOWN_PAYMENT_PERCENT' | 'DOWN_PAYMENT_FIXED';
 
   @IsOptional()
-  @IsIn(['ORDERED', 'DELIVERED'], { message: 'Dasar penagihan tidak valid' })
+  @IsIn(['ORDERED', 'DELIVERED'], { message: 'Invalid invoicing basis' })
   basis?: 'ORDERED' | 'DELIVERED';
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Persentase harus berupa angka (maks. 2 desimal)' })
-  @Min(0.01, { message: 'Persentase uang muka harus lebih dari 0' })
-  @Max(100, { message: 'Persentase uang muka maksimal 100%' })
+  @IsNumber(MONEY, { message: 'Percentage must be a number (max. 2 decimals)' })
+  @Min(0.01, { message: 'The down payment percentage must be greater than 0' })
+  @Max(100, { message: 'The down payment percentage can be at most 100%' })
   percent?: number;
 
   @IsOptional()
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Nominal harus berupa angka (maks. 2 desimal)' })
-  @Min(0.01, { message: 'Nominal uang muka harus lebih dari 0' })
+  @IsNumber(MONEY, { message: 'Amount must be a number (max. 2 decimals)' })
+  @Min(0.01, { message: 'The down payment amount must be greater than 0' })
   @Max(MAX_AMOUNT)
   amount?: number;
 
   @IsString()
-  @Matches(/^[A-Za-z0-9-]{8,100}$/, { message: 'Kunci permintaan tidak valid' })
+  @Matches(/^[A-Za-z0-9-]{8,100}$/, { message: 'Invalid request key' })
   requestKey: string;
 }
 
 export class CreateFromPurchaseOrderDto {
   @IsOptional()
-  @IsIn(['ORDERED', 'RECEIVED'], { message: 'Dasar penagihan tidak valid' })
+  @IsIn(['ORDERED', 'RECEIVED'], { message: 'Invalid invoicing basis' })
   basis?: 'ORDERED' | 'RECEIVED';
 
   @IsString()
-  @Matches(/^[A-Za-z0-9-]{8,100}$/, { message: 'Kunci permintaan tidak valid' })
+  @Matches(/^[A-Za-z0-9-]{8,100}$/, { message: 'Invalid request key' })
   requestKey: string;
 }
 
 export class PaymentAllocationDto {
-  @IsUUID('all', { message: 'ID dokumen tidak valid' })
+  @IsUUID('all', { message: 'Invalid document ID' })
   invoiceId: string;
 
   @Type(() => Number)
-  @IsNumber(MONEY, { message: 'Nominal alokasi harus berupa angka (maks. 2 desimal)' })
-  @Min(0.01, { message: 'Nominal alokasi harus lebih dari 0' })
+  @IsNumber(MONEY, { message: 'The allocation amount must be a number (max. 2 decimals)' })
+  @Min(0.01, { message: 'The allocation amount must be greater than 0' })
   @Max(MAX_AMOUNT)
   amount: number;
 }
 
 export class RegisterPaymentDto {
   @IsString()
-  @Matches(/^[A-Za-z0-9-]{8,100}$/, { message: 'Kunci idempotensi tidak valid' })
+  @Matches(/^[A-Za-z0-9-]{8,100}$/, { message: 'Invalid idempotency key' })
   idempotencyKey: string;
 
-  @IsUUID('all', { message: 'Jurnal pembayaran wajib dipilih' })
+  @IsUUID('all', { message: 'A payment journal is required' })
   journalId: string;
 
-  @IsIn(['CASH', 'BANK_TRANSFER', 'OTHER'], { message: 'Metode pembayaran tidak valid' })
+  @IsIn(['CASH', 'BANK_TRANSFER', 'OTHER'], { message: 'Invalid payment method' })
   method: 'CASH' | 'BANK_TRANSFER' | 'OTHER';
 
   @IsOptional()
-  @IsDateString({}, { message: 'Format tanggal pembayaran tidak valid' })
+  @IsDateString({}, { message: 'Invalid payment date format' })
   paymentDate?: string;
 
   @IsOptional()
@@ -206,14 +226,14 @@ export class RegisterPaymentDto {
   reference?: string | null;
 
   @IsArray()
-  @ArrayMinSize(1, { message: 'Pembayaran harus dialokasikan ke minimal satu dokumen' })
+  @ArrayMinSize(1, { message: 'A payment must be allocated to at least one document' })
   @ValidateNested({ each: true })
   @Type(() => PaymentAllocationDto)
   allocations: PaymentAllocationDto[];
 }
 
 export class CreatePaymentJournalDto {
-  @Matches(/^[A-Za-z0-9]{2,10}$/, { message: 'Kode jurnal 2–10 huruf/angka' })
+  @Matches(/^[A-Za-z0-9]{2,10}$/, { message: 'Journal code: 2–10 letters or digits' })
   code: string;
 
   @IsString()
@@ -221,10 +241,10 @@ export class CreatePaymentJournalDto {
   @MaxLength(120)
   name: string;
 
-  @IsIn(['CASH', 'BANK'], { message: 'Tipe jurnal pembayaran hanya CASH atau BANK' })
+  @IsIn(['CASH', 'BANK'], { message: 'The payment journal type must be CASH or BANK' })
   type: 'CASH' | 'BANK';
 
-  @Matches(/^[0-9]{3,10}$/, { message: 'Kode akun 3–10 digit' })
+  @Matches(/^[0-9]{3,10}$/, { message: 'Account code: 3–10 digits' })
   accountCode: string;
 }
 
@@ -326,4 +346,111 @@ export class QueryPaymentsDto {
   @Min(1)
   @Max(200)
   limit?: number;
+}
+
+// -------------------------------------------------------------
+// e-FAKTUR CORETAX (Phase 17.3)
+// -------------------------------------------------------------
+
+export class QueryEfakturDto {
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'Invalid start date' })
+  from?: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'Invalid end date' })
+  to?: string;
+}
+
+export class ExportEfakturDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Select at least one invoice to export' })
+  @ArrayMaxSize(1000, { message: 'One import file holds at most 1000 invoices' })
+  @IsUUID('4', { each: true })
+  invoiceIds: string[];
+}
+
+export class UpdateEfakturDto {
+  @IsOptional()
+  @IsIn(['01', '02', '03', '04'], { message: 'Supported transaction codes: 01, 02, 03, 04' })
+  transactionCode?: '01' | '02' | '03' | '04';
+
+  /** NSFP from Coretax; null or empty clears it */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(30)
+  taxInvoiceNumber?: string | null;
+}
+
+// -------------------------------------------------------------
+// PPh WITHHOLDING & REGISTER BUKTI POTONG (Phase 18.4a)
+// -------------------------------------------------------------
+
+export class QueryWithholdingCertificatesDto {
+  @IsOptional()
+  @IsIn(['OUTBOUND_VENDOR', 'INBOUND_CUSTOMER'])
+  direction?: 'OUTBOUND_VENDOR' | 'INBOUND_CUSTOMER';
+
+  @IsOptional()
+  @IsIn(['PPH_23', 'PPH_4_2', 'PPH_21', 'PPH_22'])
+  taxType?: 'PPH_23' | 'PPH_4_2' | 'PPH_21' | 'PPH_22';
+
+  @IsOptional()
+  @IsIn(['POSTED', 'SETTLED', 'REPORTED', 'CANCELLED'])
+  status?: 'POSTED' | 'SETTLED' | 'REPORTED' | 'CANCELLED';
+
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'Invalid start date' })
+  from?: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'Invalid end date' })
+  to?: string;
+
+  @IsOptional()
+  @Matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/, { message: 'Reported period must be YYYY-MM' })
+  reportedPeriod?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+}
+
+export class UpdateWithholdingCertificateDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  certificateNumber?: string;
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Invalid certificate date format' })
+  certificateDate?: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @Matches(/^[A-Za-z0-9]{16}$/, { message: 'NTPN must be exactly 16 alphanumeric characters' })
+  ntpn?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsDateString({}, { message: 'Invalid settlement date format' })
+  settledAt?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @Matches(/^[0-9]{4}-(0[1-9]|1[0-2])$/, { message: 'Reported period (Masa Pajak) must follow YYYY-MM format' })
+  reportedPeriod?: string | null;
+
+  @IsOptional()
+  @IsIn(['POSTED', 'SETTLED', 'REPORTED'], { message: 'Status must be POSTED, SETTLED, or REPORTED' })
+  status?: 'POSTED' | 'SETTLED' | 'REPORTED';
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(1000)
+  notes?: string | null;
 }
