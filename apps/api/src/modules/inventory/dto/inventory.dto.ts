@@ -963,8 +963,4 @@ export class UpdateOperationTypeConfigDto {
   @Min(0)
   @Max(9999)
   sequence?: number;
-
-  @IsOptional()
-  @IsBoolean()
-  isActive?: boolean;
 }

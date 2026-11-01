@@ -58,3 +58,4 @@ export class OperationTypesController {
     return this.operationTypes.update(a.tenantId, a.companyId, a.userId, id, dto);
   }
 }
+

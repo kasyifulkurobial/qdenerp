@@ -155,5 +155,61 @@ export const salesApiService = {
   async deleteQuotationTemplate(id: string): Promise<{ success: boolean; id: string }> {
     return apiClient.delete<{ success: boolean; id: string }>(`/sales/quotation-templates/${id}`);
   },
-};
 
+  async getSalesCustomers(params?: { search?: string; hasOrdersOnly?: boolean; page?: number; limit?: number }): Promise<any> {
+    const query = new URLSearchParams();
+    if (params) {
+      if (params.search) query.append('search', params.search);
+      if (params.hasOrdersOnly !== undefined) query.append('hasOrdersOnly', String(params.hasOrdersOnly));
+      if (params.page) query.append('page', String(params.page));
+      if (params.limit) query.append('limit', String(params.limit));
+    }
+    const qs = query.toString();
+    return apiClient.get<any>(`/sales/customers${qs ? `?${qs}` : ''}`);
+  },
+
+  async getOrdersToUpsell(params?: SalesQueryParams): Promise<PaginatedSalesOrdersResponse> {
+    const query = new URLSearchParams();
+    if (params) {
+      if (params.search) query.append('search', params.search);
+      if (params.customerId) query.append('customerId', params.customerId);
+      if (params.page) query.append('page', String(params.page));
+      if (params.limit) query.append('limit', String(params.limit));
+      if (params.sortBy) query.append('sortBy', params.sortBy);
+      if (params.sortOrder) query.append('sortOrder', params.sortOrder);
+    }
+    const qs = query.toString();
+    return apiClient.get<PaginatedSalesOrdersResponse>(`/sales/orders/upselling${qs ? `?${qs}` : ''}`);
+  },
+
+
+  async getLoyaltyPrograms(params?: { search?: string; programType?: string; isActive?: boolean }): Promise<any[]> {
+    const query = new URLSearchParams();
+    if (params) {
+      if (params.search) query.append('search', params.search);
+      if (params.programType) query.append('programType', params.programType);
+      if (params.isActive !== undefined) query.append('isActive', String(params.isActive));
+    }
+    const qs = query.toString();
+    return apiClient.get<any[]>('/sales/loyalty-programs' + (qs ? '?' + qs : ''));
+  },
+
+  async createLoyaltyProgram(payload: any): Promise<any> {
+    return apiClient.post<any>('/sales/loyalty-programs', payload);
+  },
+
+  async deleteLoyaltyProgram(id: string): Promise<any> {
+    return apiClient.delete<any>('/sales/loyalty-programs/' + id);
+  },
+
+  async getReportingBreakdown(params?: { groupBy?: 'sales' | 'salesperson' | 'product' | 'customer'; startDate?: string; endDate?: string }): Promise<any> {
+    const query = new URLSearchParams();
+    if (params) {
+      if (params.groupBy) query.append('groupBy', params.groupBy);
+      if (params.startDate) query.append('startDate', params.startDate);
+      if (params.endDate) query.append('endDate', params.endDate);
+    }
+    const qs = query.toString();
+    return apiClient.get<any>(`/sales/reports/breakdown${qs ? `?${qs}` : ''}`);
+  },
+};

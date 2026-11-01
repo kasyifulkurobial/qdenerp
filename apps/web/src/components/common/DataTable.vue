@@ -92,7 +92,9 @@ function onRowKey(e: KeyboardEvent, item: any) {
                   class="sort-icon"
                 />
               </button>
-              <template v-else>{{ col.label }}</template>
+              <slot :name="`header:${col.key}`" :column="col">
+                {{ col.label }}
+              </slot>
             </th>
             <th v-if="$slots.actions" scope="col">Actions</th>
           </tr>

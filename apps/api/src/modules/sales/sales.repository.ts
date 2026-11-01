@@ -457,7 +457,328 @@ export class SalesRepository {
       utmSource: order.utmSource || null,
       creator: order.createdBy || null,
     };
+
   }
+
+  async findSalesCustomers(
+    tenantId: string,
+    companyId: string,
+    query: {
+      search?: string;
+      hasOrdersOnly?: boolean;
+      page?: number;
+      limit?: number;
+    },
+  ) {
+    const page = query.page || 1;
+    const limit = query.limit || 20;
+    const skip = (page - 1) * limit;
+
+    const where: Prisma.ContactWhereInput = {
+      tenantId,
+      companyId,
+      isActive: true,
+    };
+
+    if (query.hasOrdersOnly) {
+      where.salesOrders = { some: { tenantId, companyId } };
+    }
+
+    if (query.search) {
+      where.OR = [
+        { name: { contains: query.search, mode: 'insensitive' } },
+        { email: { contains: query.search, mode: 'insensitive' } },
+        { phone: { contains: query.search, mode: 'insensitive' } },
+      ];
+    }
+
+    const [total, contacts] = await Promise.all([
+      this.prisma.contact.count({ where }),
+      this.prisma.contact.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { name: 'asc' },
+        include: {
+          salesOrders: {
+            where: { tenantId, companyId },
+            select: {
+              id: true,
+              status: true,
+              totalAmount: true,
+              quotationDate: true,
+              createdAt: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const data = contacts.map((c) => {
+      const orders = c.salesOrders || [];
+      const quotations = orders.filter((o) => o.status === 'DRAFT' || o.status === 'SENT');
+      const confirmedOrders = orders.filter((o) => o.status === 'CONFIRMED');
+      const totalSpent = confirmedOrders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
+
+      let lastOrderDate: string | null = null;
+      if (orders.length > 0) {
+        const sorted = [...orders].sort(
+          (a, b) => new Date(b.quotationDate || b.createdAt).getTime() - new Date(a.quotationDate || a.createdAt).getTime(),
+        );
+        lastOrderDate = (sorted[0].quotationDate || sorted[0].createdAt).toISOString();
+      }
+
+      return {
+        id: c.id,
+        name: c.name,
+        email: c.email,
+        phone: c.phone,
+        type: c.type,
+        quotationsCount: quotations.length,
+        ordersCount: confirmedOrders.length,
+        totalSales: totalSpent,
+        lastOrderDate,
+        isActive: c.isActive,
+      };
+    });
+
+    return {
+      data,
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+    };
+  }
+
+  async getReportingBreakdown(
+    tenantId: string,
+    companyId: string,
+    query: {
+      groupBy?: 'sales' | 'salesperson' | 'product' | 'customer';
+      startDate?: string;
+      endDate?: string;
+    },
+  ) {
+    const groupBy = query.groupBy || 'sales';
+    const baseWhere: Prisma.SalesOrderWhereInput = {
+      tenantId,
+      companyId,
+    };
+    if (query.startDate || query.endDate) {
+      baseWhere.quotationDate = {};
+      if (query.startDate) baseWhere.quotationDate.gte = new Date(query.startDate);
+      if (query.endDate) baseWhere.quotationDate.lte = new Date(query.endDate);
+    }
+
+    if (groupBy === 'salesperson') {
+      const orders = await this.prisma.salesOrder.findMany({
+        where: { ...baseWhere, status: 'CONFIRMED' },
+        include: {
+          salesperson: { select: { id: true, fullName: true, email: true } },
+        },
+      });
+
+      const map = new Map<string, { id: string; name: string; email: string; orderCount: number; totalRevenue: number }>();
+      for (const o of orders) {
+        const key = o.salespersonId || 'unassigned';
+        const name = o.salesperson?.fullName || 'Unassigned';
+        const email = o.salesperson?.email || '-';
+        const current = map.get(key) || { id: key, name, email, orderCount: 0, totalRevenue: 0 };
+        current.orderCount += 1;
+        current.totalRevenue += Number(o.totalAmount || 0);
+        map.set(key, current);
+      }
+
+      const rows = Array.from(map.values())
+        .map((item) => ({
+          ...item,
+          avgDealSize: item.orderCount > 0 ? item.totalRevenue / item.orderCount : 0,
+        }))
+        .sort((a, b) => b.totalRevenue - a.totalRevenue);
+
+      return { groupBy, rows };
+    }
+
+    if (groupBy === 'product') {
+      const lines = await this.prisma.salesOrderLine.findMany({
+        where: {
+          salesOrder: {
+            ...baseWhere,
+            status: 'CONFIRMED',
+          },
+          lineType: 'PRODUCT',
+        },
+      });
+
+      const map = new Map<string, { id: string; name: string; sku: string; uom: string; unitsSold: number; totalRevenue: number; orderIds: Set<string> }>();
+      for (const l of lines) {
+        const key = l.productId || l.productNameSnapshot || 'unknown';
+        const name = l.productNameSnapshot || 'Unknown';
+        const sku = l.productSkuSnapshot || '-';
+        const uom = l.uomNameSnapshot || 'pcs';
+        const current = map.get(key) || { id: key, name, sku, uom, unitsSold: 0, totalRevenue: 0, orderIds: new Set<string>() };
+        current.unitsSold += Number(l.quantity || 0);
+        current.totalRevenue += Number(l.subtotal || 0);
+        current.orderIds.add(l.salesOrderId);
+        map.set(key, current);
+      }
+
+      const rows = Array.from(map.values())
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          sku: item.sku,
+          uom: item.uom,
+          unitsSold: item.unitsSold,
+          totalRevenue: item.totalRevenue,
+          ordersCount: item.orderIds.size,
+        }))
+        .sort((a, b) => b.totalRevenue - a.totalRevenue);
+
+      return { groupBy, rows };
+    }
+
+    if (groupBy === 'customer') {
+      const orders = await this.prisma.salesOrder.findMany({
+        where: baseWhere,
+        include: {
+          customer: { select: { id: true, name: true, email: true, phone: true } },
+        },
+        orderBy: { quotationDate: 'desc' },
+      });
+
+      const map = new Map<string, { id: string; name: string; email: string; phone: string; quotationCount: number; orderCount: number; totalRevenue: number; lastOrderDate: string | null }>();
+      for (const o of orders) {
+        const key = o.customerId;
+        const name = o.customer?.name || o.customerNameSnapshot;
+        const email = o.customer?.email || '-';
+        const phone = o.customer?.phone || '-';
+        const isConfirmed = o.status === 'CONFIRMED';
+        const isQuotation = o.status === 'DRAFT' || o.status === 'SENT';
+
+        const current = map.get(key) || {
+          id: key,
+          name,
+          email,
+          phone,
+          quotationCount: 0,
+          orderCount: 0,
+          totalRevenue: 0,
+          lastOrderDate: null,
+        };
+
+        if (isQuotation) current.quotationCount += 1;
+        if (isConfirmed) {
+          current.orderCount += 1;
+          current.totalRevenue += Number(o.totalAmount || 0);
+        }
+        if (!current.lastOrderDate) {
+          current.lastOrderDate = (o.quotationDate || o.createdAt).toISOString();
+        }
+        map.set(key, current);
+      }
+
+      const rows = Array.from(map.values()).sort((a, b) => b.totalRevenue - a.totalRevenue);
+      return { groupBy, rows };
+    }
+
+    // Default: 'sales' monthly trend
+    const allOrders = await this.prisma.salesOrder.findMany({
+      where: baseWhere,
+      orderBy: { quotationDate: 'asc' },
+    });
+
+    const monthMap = new Map<string, { month: string; quotationCount: number; orderCount: number; revenue: number }>();
+    for (const o of allOrders) {
+      const d = new Date(o.quotationDate || o.createdAt);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const current = monthMap.get(key) || { month: key, quotationCount: 0, orderCount: 0, revenue: 0 };
+      if (o.status === 'DRAFT' || o.status === 'SENT') {
+        current.quotationCount += 1;
+      } else if (o.status === 'CONFIRMED') {
+        current.orderCount += 1;
+        current.revenue += Number(o.totalAmount || 0);
+      }
+      monthMap.set(key, current);
+    }
+
+    const rows = Array.from(monthMap.values());
+    return { groupBy: 'sales', rows };
+  }
+
+  async findLoyaltyPrograms(
+    tenantId: string,
+    companyId: string,
+    query?: { search?: string; programType?: any; isActive?: boolean },
+  ) {
+    const where: Prisma.LoyaltyProgramWhereInput = {
+      tenantId,
+      companyId,
+    };
+    if (query?.isActive !== undefined) {
+      where.isActive = query.isActive;
+    }
+    if (query?.programType) {
+      where.programType = query.programType;
+    }
+    if (query?.search) {
+      where.OR = [
+        { name: { contains: query.search, mode: 'insensitive' } },
+        { promoCode: { contains: query.search, mode: 'insensitive' } },
+      ];
+    }
+    const programs = await this.prisma.loyaltyProgram.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+    });
+    return programs.map((p) => ({
+      ...p,
+      rewardValue: Number(p.rewardValue),
+      minPurchase: Number(p.minPurchase),
+    }));
+  }
+
+  async createLoyaltyProgram(
+    tenantId: string,
+    companyId: string,
+    data: {
+      name: string;
+      programType: any;
+      rewardType: any;
+      rewardValue: number;
+      minPurchase: number;
+      promoCode?: string;
+      isActive?: boolean;
+      startDate?: string;
+      endDate?: string;
+    },
+  ) {
+    return this.prisma.loyaltyProgram.create({
+      data: {
+        tenantId,
+        companyId,
+        name: data.name,
+        programType: data.programType,
+        rewardType: data.rewardType,
+        rewardValue: new Prisma.Decimal(data.rewardValue),
+        minPurchase: new Prisma.Decimal(data.minPurchase),
+        promoCode: data.promoCode?.trim() || null,
+        isActive: data.isActive !== undefined ? data.isActive : true,
+        startDate: data.startDate ? new Date(data.startDate) : null,
+        endDate: data.endDate ? new Date(data.endDate) : null,
+      },
+    });
+  }
+
+  async deleteLoyaltyProgram(tenantId: string, companyId: string, id: string) {
+    return this.prisma.loyaltyProgram.deleteMany({
+      where: { id, tenantId, companyId },
+    });
+  }
+
 }
 
 function untaxedSum(sum: { totalAmount: Prisma.Decimal | null; taxTotal: Prisma.Decimal | null }): string {

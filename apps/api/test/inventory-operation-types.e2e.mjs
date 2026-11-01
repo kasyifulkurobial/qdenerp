@@ -212,7 +212,7 @@ test('Nusa ERP — Inventory Operation Types Configuration (Odoo 19 Parity)', as
         lines: [
           {
             productId: testProduct.id,
-            requestedQuantity: 10,
+            plannedQuantity: 10,
             uomId: baseUom.id,
           },
         ],
@@ -231,34 +231,21 @@ test('Nusa ERP — Inventory Operation Types Configuration (Odoo 19 Parity)', as
 
   // 6. Backorder Policy: 'NEVER' suppresses backorders on partial validation
   await t.test('BackorderPolicy: NEVER suppresses backorder creation on partial validation', async () => {
-    // Update line with doneQuantity = 6 (4 units unfulfilled out of 10)
-    const lineId = createdReturnOp.lines[0].id;
-    const updateRes = await api('PUT', `/inventory/operations/${createdReturnOp.id}`, {
-      token,
-      body: {
-        lines: [
-          {
-            id: lineId,
-            productId: testProduct.id,
-            requestedQuantity: 10,
-            doneQuantity: 6,
-            uomId: baseUom.id,
-          },
-        ],
-      },
-    });
-    ok(updateRes, 'Update operation doneQuantity');
-
-    // Validate with createBackorder: true in the DTO
+    // Validate with 6 done out of 10 and createBackorder: true in the DTO
     // Because the custom type has createBackorder = 'NEVER', no backorder document should be created!
+    const lineId = createdReturnOp.lines[0].id;
     const validateRes = await api('POST', `/inventory/operations/${createdReturnOp.id}/validate`, {
       token,
-      body: { createBackorder: true },
+      body: {
+        version: createdReturnOp.version,
+        lines: [{ lineId, doneQuantity: 6 }],
+        createBackorder: true,
+      },
     });
     ok(validateRes, 'Validate return operation');
-    assert.equal(validateRes.data.status, 'DONE');
+    assert.equal(validateRes.data.operation.status, 'DONE');
     assert.equal(
-      validateRes.data.backorderOperationId,
+      validateRes.data.backorder,
       null,
       'Backorder must not be created when policy is NEVER, even if DTO flag was true',
     );
@@ -294,7 +281,7 @@ test('Nusa ERP — Inventory Operation Types Configuration (Odoo 19 Parity)', as
         lines: [
           {
             productId: testProduct.id,
-            requestedQuantity: 8,
+            plannedQuantity: 8,
             uomId: baseUom.id,
           },
         ],
@@ -304,36 +291,24 @@ test('Nusa ERP — Inventory Operation Types Configuration (Odoo 19 Parity)', as
     const op2 = createRes.data;
     ctx.operations.push(op2.id);
 
-    // Set doneQuantity = 5 (3 units unfulfilled)
-    const lineId = op2.lines[0].id;
-    await api('PUT', `/inventory/operations/${op2.id}`, {
-      token,
-      body: {
-        lines: [
-          {
-            id: lineId,
-            productId: testProduct.id,
-            requestedQuantity: 8,
-            doneQuantity: 5,
-            uomId: baseUom.id,
-          },
-        ],
-      },
-    });
-
-    // Validate with createBackorder: false in the DTO
+    // Validate with 5 done out of 8 and createBackorder: false in the DTO
     // Because the operation type config is ALWAYS, a backorder MUST be created!
+    const lineId = op2.lines[0].id;
     const validateRes = await api('POST', `/inventory/operations/${op2.id}/validate`, {
       token,
-      body: { createBackorder: false },
+      body: {
+        version: op2.version,
+        lines: [{ lineId, doneQuantity: 5 }],
+        createBackorder: false,
+      },
     });
     ok(validateRes, 'Validate second return operation');
-    assert.equal(validateRes.data.status, 'DONE');
+    assert.equal(validateRes.data.operation.status, 'DONE');
     assert.ok(
-      validateRes.data.backorderOperationId,
+      validateRes.data.backorder,
       'Backorder MUST be created when policy is ALWAYS, even when DTO flag was false',
     );
-    ctx.operations.push(validateRes.data.backorderOperationId);
+    ctx.operations.push(validateRes.data.backorder.id);
   });
 
   // 9. Overview Kanban reflects active OperationTypeConfig IDs

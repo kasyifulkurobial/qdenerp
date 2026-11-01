@@ -111,6 +111,7 @@ model Tenant {
   utmSources          UtmSource[]
   crmLostReasons      CrmLostReason[]
   paymentTerms        PaymentTerm[]
+  loyaltyPrograms     LoyaltyProgram[]
 
   @@map("core_tenants")
 }
@@ -232,6 +233,7 @@ model Company {
   utmSources          UtmSource[]
   crmLostReasons      CrmLostReason[]
   paymentTerms        PaymentTerm[]
+  loyaltyPrograms     LoyaltyProgram[]
 
   @@unique([tenantId, code])
   @@index([tenantId])
@@ -3842,3 +3844,40 @@ model ChatterAttachment {
 
 
 
+
+enum LoyaltyProgramType {
+  PROMOTION
+  COUPON
+  LOYALTY_CARD
+  EWALLET
+}
+
+enum LoyaltyRewardType {
+  PERCENT
+  FIXED
+  POINTS
+}
+
+model LoyaltyProgram {
+  id           String              @id @default(uuid())
+  tenantId     String
+  companyId    String
+  name         String              @db.VarChar(200)
+  programType  LoyaltyProgramType  @default(PROMOTION)
+  rewardType   LoyaltyRewardType   @default(PERCENT)
+  rewardValue  Decimal             @default(0.00) @db.Decimal(15, 2)
+  minPurchase  Decimal             @default(0.00) @db.Decimal(15, 2)
+  promoCode    String?             @db.VarChar(50)
+  isActive     Boolean             @default(true)
+  startDate    DateTime?
+  endDate      DateTime?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  tenant       Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company      Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, companyId, isActive])
+  @@index([tenantId, promoCode])
+  @@map("mod_loyalty_programs")
+}

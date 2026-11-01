@@ -1,8 +1,10 @@
+import { CreateLoyaltyProgramDto, QueryLoyaltyProgramDto } from './dto/loyalty-program.dto';
 import {
   Controller,
   Get,
   Post,
   Patch,
+  Delete,
   Param,
   Query,
   Body,
@@ -75,6 +77,85 @@ export class SalesController {
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.salesService.findOrders(user.tenantId, companyId, query);
+  }
+
+  
+  @Get('customers')
+  @RequirePermissions('sales.read')
+  async findSalesCustomers(
+    @CurrentUser() user: TenantContext,
+    @Query('search') search?: string,
+    @Query('hasOrdersOnly') hasOrdersOnly?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.findSalesCustomers(user.tenantId, companyId, {
+      search,
+      hasOrdersOnly: hasOrdersOnly === 'false' ? false : true,
+      page: page ? parseInt(page, 10) : 1,
+      limit: limit ? parseInt(limit, 10) : 20,
+    });
+  }
+
+  @Get('orders/upselling')
+  @RequirePermissions('sales.read')
+  async findOrdersToUpsell(
+    @CurrentUser() user: TenantContext,
+    @Query() query: QuerySalesOrderDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.findOrders(user.tenantId, companyId, {
+      ...query,
+      invoiceStatus: 'UPSELLING',
+    });
+  }
+
+
+  @Get('loyalty-programs')
+  @RequirePermissions('sales.read')
+  async findLoyaltyPrograms(
+    @CurrentUser() user: TenantContext,
+    @Query() query: QueryLoyaltyProgramDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.findLoyaltyPrograms(user.tenantId, companyId, query);
+  }
+
+  @Post('loyalty-programs')
+  @RequirePermissions('sales.manage')
+  async createLoyaltyProgram(
+    @CurrentUser() user: TenantContext,
+    @Body() dto: CreateLoyaltyProgramDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.createLoyaltyProgram(user.tenantId, companyId, dto);
+  }
+
+  @Delete('loyalty-programs/:id')
+  @RequirePermissions('sales.manage')
+  async deleteLoyaltyProgram(
+    @CurrentUser() user: TenantContext,
+    @Param('id') id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.deleteLoyaltyProgram(user.tenantId, companyId, id);
+  }
+
+  @Get('reports/breakdown')
+  @RequirePermissions('sales.reports.read')
+  async getReportingBreakdown(
+    @CurrentUser() user: TenantContext,
+    @Query('groupBy') groupBy?: 'sales' | 'salesperson' | 'product' | 'customer',
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.salesService.getReportingBreakdown(user.tenantId, companyId, {
+      groupBy,
+      startDate,
+      endDate,
+    });
   }
 
   @Get('orders/to-invoice')

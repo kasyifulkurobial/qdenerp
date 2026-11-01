@@ -1206,5 +1206,55 @@ export class SalesService {
       whatsappUrl,
     };
   }
-}
 
+  async findSalesCustomers(
+    tenantId: string,
+    companyId: string,
+    query: {
+      search?: string;
+      hasOrdersOnly?: boolean;
+      page?: number;
+      limit?: number;
+    },
+  ) {
+    await this.assertModuleActive(tenantId);
+    return this.salesRepository.findSalesCustomers(tenantId, companyId, query);
+  }
+
+  async getReportingBreakdown(
+    tenantId: string,
+    companyId: string,
+    query: {
+      groupBy?: 'sales' | 'salesperson' | 'product' | 'customer';
+      startDate?: string;
+      endDate?: string;
+    },
+  ) {
+    await this.assertModuleActive(tenantId);
+    return this.salesRepository.getReportingBreakdown(tenantId, companyId, query);
+  }
+
+  async findLoyaltyPrograms(
+    tenantId: string,
+    companyId: string,
+    query?: { search?: string; programType?: any; isActive?: boolean },
+  ) {
+    await this.assertModuleActive(tenantId);
+    return this.salesRepository.findLoyaltyPrograms(tenantId, companyId, query);
+  }
+
+  async createLoyaltyProgram(
+    tenantId: string,
+    companyId: string,
+    data: any,
+  ) {
+    await this.assertModuleActive(tenantId);
+    return this.salesRepository.createLoyaltyProgram(tenantId, companyId, data);
+  }
+
+  async deleteLoyaltyProgram(tenantId: string, companyId: string, id: string) {
+    await this.assertModuleActive(tenantId);
+    return this.salesRepository.deleteLoyaltyProgram(tenantId, companyId, id);
+  }
+
+}

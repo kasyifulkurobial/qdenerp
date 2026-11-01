@@ -1,5 +1,5 @@
 <script setup lang="ts">
-export type ViewMode = 'list' | 'kanban' | 'grid';
+export type ViewMode = 'list' | 'kanban' | 'grid' | 'bar' | 'line' | 'pie' | 'table';
 
 const props = withDefaults(
   defineProps<{
@@ -21,11 +21,15 @@ const viewConfig: Record<ViewMode, { label: string; icon: string }> = {
   list: { label: 'List', icon: 'mdi-format-list-bulleted' },
   kanban: { label: 'Kanban', icon: 'mdi-view-column-outline' },
   grid: { label: 'Cards', icon: 'mdi-view-grid-outline' },
+  bar: { label: 'Bar', icon: 'mdi-chart-bar' },
+  line: { label: 'Line', icon: 'mdi-chart-line' },
+  pie: { label: 'Donut', icon: 'mdi-chart-donut' },
+  table: { label: 'Table', icon: 'mdi-table' },
 };
 </script>
 
 <template>
-  <div class="view-switcher-group">
+  <div class="view-switcher-group" :class="{ 'is-compact': size === 'small' }">
     <button
       v-for="mode in availableViews"
       :key="mode"
@@ -48,7 +52,7 @@ const viewConfig: Record<ViewMode, { label: string; icon: string }> = {
   background-color: var(--erp-surface);
   border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-md, 8px);
-  height: 40px;
+  height: 36px;
   padding: 0;
   box-sizing: border-box;
   overflow: hidden;

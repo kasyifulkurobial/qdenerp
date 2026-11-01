@@ -180,6 +180,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         existing.title = payload.title;
         existing.placeholderTitle = false;
       }
+      if (payload.moduleId && existing.appId !== payload.moduleId) {
+        existing.appId = payload.moduleId;
+        existing.moduleId = payload.moduleId;
+      }
       // A view tab follows its own query changes (e.g. a list switched to another view mode)
       if (existing.path !== payload.path && !existing.recordId) existing.path = payload.path;
       activeTabId.value = existing.id;

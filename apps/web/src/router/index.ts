@@ -10,6 +10,8 @@ import SalesOrdersListView from '@/views/sales/SalesOrdersListView.vue';
 import SalesOrderDetailView from '@/views/sales/SalesOrderDetailView.vue';
 import SalesOrderFormView from '@/views/sales/SalesOrderFormView.vue';
 import SalesReportsView from '@/views/sales/SalesReportsView.vue';
+import SalesCustomersListView from '@/views/sales/SalesCustomersListView.vue';
+import DiscountLoyaltyListView from '@/views/sales/DiscountLoyaltyListView.vue';
 import OrdersToInvoiceView from '@/views/sales/OrdersToInvoiceView.vue';
 import QuotationTemplatesListView from '@/views/sales/QuotationTemplatesListView.vue';
 import QuotationTemplateFormView from '@/views/sales/QuotationTemplateFormView.vue';
@@ -244,6 +246,12 @@ const router = createRouter({
       component: ContactDetailView,
       meta: { moduleId: 'contacts', permission: 'contacts.read' },
     },
+    {
+      path: '/contacts/tags',
+      name: 'contacts-tags',
+      component: TagsListView,
+      meta: { moduleId: 'contacts', permission: 'contacts.create', tab: { viewId: 'contacts-tags', title: 'Contact Tags', icon: 'mdi-tag-multiple-outline' } },
+    },
     // Products Module Routes
     {
       path: '/products',
@@ -344,9 +352,19 @@ const router = createRouter({
     },
     {
       path: '/sales/to-invoice',
-      name: 'sales-to-invoice',
+      redirect: '/sales/orders/to-invoice',
+    },
+    {
+      path: '/sales/orders/to-invoice',
+      name: 'sales-orders-to-invoice',
       component: OrdersToInvoiceView,
       meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'sales-to-invoice', title: 'Orders to Invoice', icon: 'mdi-receipt-text-outline' } },
+    },
+    {
+      path: '/sales/orders/upsell',
+      name: 'sales-orders-upsell',
+      component: OrdersToInvoiceView,
+      meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'sales-orders-upsell', title: 'Orders to Upsell', icon: 'mdi-trending-up' } },
     },
     {
       path: '/sales/quotation-templates',
@@ -374,13 +392,43 @@ const router = createRouter({
     },
     {
       path: '/sales/customers',
-      redirect: '/contacts?filter=customer',
+      name: 'sales-customers',
+      component: SalesCustomersListView,
+      meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'sales-customers', title: 'Customers', icon: 'mdi-account-box-multiple-outline' } },
+    },
+    {
+      path: '/sales/discount-loyalty',
+      name: 'sales-discount-loyalty',
+      component: DiscountLoyaltyListView,
+      meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'sales-discount-loyalty', title: 'Discount & Loyalty', icon: 'mdi-ticket-percent-outline' } },
     },
     {
       path: '/sales/reports',
-      name: 'sales-reports',
+      redirect: '/sales/reports/sales',
+    },
+    {
+      path: '/sales/reports/sales',
+      name: 'sales-reports-sales',
       component: SalesReportsView,
-      meta: { moduleId: 'sales', permission: 'sales.reports.read' },
+      meta: { moduleId: 'sales', permission: 'sales.reports.read', tab: { viewId: 'sales-report-sales', title: 'Sales Analysis', icon: 'mdi-chart-line' } },
+    },
+    {
+      path: '/sales/reports/salespersons',
+      name: 'sales-reports-salespersons',
+      component: SalesReportsView,
+      meta: { moduleId: 'sales', permission: 'sales.reports.read', tab: { viewId: 'sales-report-salespersons', title: 'Sales Analysis By Salespersons', icon: 'mdi-account-tie' } },
+    },
+    {
+      path: '/sales/reports/products',
+      name: 'sales-reports-products',
+      component: SalesReportsView,
+      meta: { moduleId: 'sales', permission: 'sales.reports.read', tab: { viewId: 'sales-report-products', title: 'Sales Analysis By Products', icon: 'mdi-package-variant' } },
+    },
+    {
+      path: '/sales/reports/customers',
+      name: 'sales-reports-customers',
+      component: SalesReportsView,
+      meta: { moduleId: 'sales', permission: 'sales.reports.read', tab: { viewId: 'sales-report-customers', title: 'Sales Analysis By Customers', icon: 'mdi-account-group' } },
     },
     {
       path: '/sales/teams',
@@ -1422,11 +1470,16 @@ router.afterEach((to, from, failure) => {
   try {
     const workspace = useWorkspaceStore();
     const moduleRegistry = useModuleRegistryStore();
+    const routeModuleId = to.meta.moduleId as string | undefined;
+
     // The tab strip switched tabs: focus that tab, its own app and breadcrumb come with it
     const switched = workspace.takeExpectedTab(to.fullPath);
     if (switched) {
       workspace.setActiveTab(switched.id);
-      moduleRegistry.setActiveModule(switched.appId);
+      const targetApp = routeModuleId || switched.appId;
+      switched.appId = targetApp;
+      switched.moduleId = targetApp;
+      moduleRegistry.setActiveModule(targetApp);
       return;
     }
     const active = workspace.getActiveTab();
@@ -1436,13 +1489,19 @@ router.afterEach((to, from, failure) => {
     // In-page navigation already moved the active tab here (record, smart button, New/Edit), or a menu/tab switch
     // focused it: its app stays
     if (active.path === to.fullPath && to.path !== '/') {
-      moduleRegistry.setActiveModule(active.appId);
+      const targetApp = routeModuleId || active.appId;
+      active.appId = targetApp;
+      active.moduleId = targetApp;
+      moduleRegistry.setActiveModule(targetApp);
       return;
     }
     // The same page with other query parameters (filters, view modes): the tab follows, no breadcrumb
     if (active.closable && from.matched.length && active.path.split('?')[0] === to.path) {
       workspace.replaceActivePath(to.fullPath);
-      moduleRegistry.setActiveModule(active.appId);
+      const targetApp = routeModuleId || active.appId;
+      active.appId = targetApp;
+      active.moduleId = targetApp;
+      moduleRegistry.setActiveModule(targetApp);
       return;
     }
     // The first load (typed URL, reload, bookmark) gets or focuses a tab of its own; any other navigation started
@@ -1502,13 +1561,10 @@ function syncRouteTab(
       });
     } else if (to.name === 'contacts-list') {
       moduleRegistry.setActiveModule('contacts');
-      const filter = to.query.filter;
-      const tabTitle = filter === 'customer' ? 'Customers' : filter === 'vendor' ? 'Vendors' : 'All Contacts';
-      const tabViewId = filter === 'customer' ? 'customers' : filter === 'vendor' ? 'vendors' : 'all';
       workspaceStore.openTab({
         moduleId: 'contacts',
-        viewId: tabViewId,
-        title: tabTitle,
+        viewId: 'contacts-list',
+        title: 'Contacts',
         icon: 'mdi-card-account-phone-outline',
         path: to.fullPath,
       });
