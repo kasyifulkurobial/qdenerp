@@ -1,4 +1,5 @@
 import type { TaxedDocumentFields, TaxedLineFields } from './tax-calc.js';
+import type { SubscriptionState } from './subscriptions.js';
 /**
  * Sales Module Types & DTO Contracts
  * Shared between backend API core and frontend applications.
@@ -10,6 +11,7 @@ export type SalesOrderInvoiceStatus = 'NOTHING' | 'TO_INVOICE' | 'INVOICED' | 'U
 
 /** Tax fields (Phase 17.2) via TaxedLineFields. */
 export interface SalesOrderLineDto extends TaxedLineFields {
+  analyticDistribution?: Record<string, number> | null;
   id: string;
   salesOrderId: string;
   sequence: number;
@@ -27,6 +29,9 @@ export interface SalesOrderLineDto extends TaxedLineFields {
   subtotal: string; // Gross line amount e.g. "1250000.00"
   discountAmount: string; // Discount value e.g. "62500.00"
   totalAmount: string; // Net line amount e.g. "1187500.00"
+  costPrice?: string; // Unit cost price e.g. "180000.00"
+  margin?: string; // Line margin e.g. "350000.00"
+  marginPercent?: string; // Line margin % e.g. "29.47"
   createdAt: string;
   updatedAt: string;
 }
@@ -69,8 +74,18 @@ export interface SalesOrderListItemDto {
   subtotal: string; // Gross sum before discounts
   discountTotal: string; // Total discounts applied
   totalAmount: string; // Net total payable
+  margin?: string; // Order aggregate margin e.g. "2500000.00"
+  marginPercent?: string; // Order margin % e.g. "22.50"
   linesCount?: number;
   version: number;
+  isSubscription?: boolean;
+  subscriptionPlanId?: string | null;
+  subscriptionPlanName?: string | null;
+  subscriptionState?: SubscriptionState | null;
+  subscriptionStartDate?: string | null;
+  nextInvoiceDate?: string | null;
+  subscriptionEndDate?: string | null;
+  recurringMonthly?: string | null;
   createdById: string | null;
   creatorName?: string | null;
   createdAt: string;
@@ -150,6 +165,16 @@ export interface SalesOrderDetailDto extends SalesOrderListItemDto, TaxedDocumen
     fullName: string;
     email: string;
   } | null;
+  subscriptionPlan?: {
+    id: string;
+    name: string;
+    billingPeriodValue: number;
+    billingPeriodUnit: string;
+  } | null;
+  closeReasonId?: string | null;
+  closeReasonName?: string | null;
+  closeReasonDetail?: string | null;
+  subscriptionParentId?: string | null;
 }
 
 export interface PaginatedSalesOrdersResponse {
@@ -183,8 +208,11 @@ export interface CreateSalesOrderLineInput {
   uomId?: string | null;
   unitPrice?: number | string;
   discountPercent?: number | string;
+  costPrice?: number | string;
   /** PPN code (Phase 17.2); null = no tax */
   taxCodeId?: string | null;
+  /** Analytic distribution (Phase 18.8) */
+  analyticDistribution?: Record<string, number> | null;
 }
 
 export interface CreateSalesOrderInput {
@@ -210,6 +238,8 @@ export interface CreateSalesOrderInput {
   currencyCode?: string;
   notes?: string | null;
   termsAndConditions?: string | null;
+  isSubscription?: boolean;
+  subscriptionPlanId?: string | null;
   lines: CreateSalesOrderLineInput[];
 }
 
@@ -236,6 +266,8 @@ export interface UpdateSalesOrderInput {
   currencyCode?: string;
   notes?: string | null;
   termsAndConditions?: string | null;
+  isSubscription?: boolean;
+  subscriptionPlanId?: string | null;
   lines?: CreateSalesOrderLineInput[];
 }
 
@@ -357,3 +389,17 @@ export interface MailLogDto {
 }
 
 
+
+export function calculateLineMargin(
+  priceSubtotal: number,
+  costPrice: number,
+  quantity: number,
+): { margin: number; marginPercent: number } {
+  const totalCost = costPrice * quantity;
+  const margin = priceSubtotal - totalCost;
+  const marginPercent = priceSubtotal > 0 ? (margin / priceSubtotal) * 100 : 0;
+  return {
+    margin: Math.round(margin * 100) / 100,
+    marginPercent: Math.round(marginPercent * 100) / 100,
+  };
+}

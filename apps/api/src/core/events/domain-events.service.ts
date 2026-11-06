@@ -19,6 +19,7 @@ export interface DomainEventMap {
   'sales.order.confirmed': OrderLifecycleEvent;
   'sales.order.cancelled': OrderLifecycleEvent;
   'purchase.order.confirmed': OrderLifecycleEvent;
+  'purchase.order.approval-requested': OrderLifecycleEvent;
   'purchase.order.cancelled': OrderLifecycleEvent;
 }
 

@@ -71,6 +71,7 @@ export class ProductsService {
       isActive,
       canBeSold,
       canBePurchased,
+      landedCostOk,
       sortBy = 'name',
       sortOrder = 'asc',
       page = 1,
@@ -103,6 +104,9 @@ export class ProductsService {
 
     if (canBePurchased !== undefined) {
       where.canBePurchased = canBePurchased;
+    }
+    if (landedCostOk !== undefined) {
+      where.landedCostOk = landedCostOk;
     }
 
     if (search) {
@@ -147,6 +151,7 @@ export class ProductsService {
       purchasePrice: p.purchasePrice.toFixed(2),
       averageCost: p.averageCost.toFixed(2),
       purchasePolicy: p.purchasePolicy,
+      landedCostOk: p.landedCostOk,
       trackingMethod: p.trackingMethod,
       useExpirationDate: p.useExpirationDate,
       expirationTimeDays: p.expirationTimeDays,
@@ -221,6 +226,10 @@ export class ProductsService {
       purchasePrice: product.purchasePrice.toFixed(2),
       averageCost: product.averageCost.toFixed(2),
       purchasePolicy: product.purchasePolicy,
+      landedCostOk: product.landedCostOk,
+      landedCostSplitMethod: product.landedCostSplitMethod,
+      weight: product.weight.toFixed(4),
+      volume: product.volume.toFixed(4),
       trackingMethod: product.trackingMethod,
       useExpirationDate: product.useExpirationDate,
       expirationTimeDays: product.expirationTimeDays,
@@ -352,6 +361,10 @@ export class ProductsService {
       description: dto.description || null,
       productType: dto.productType || 'GOODS',
       purchasePolicy: dto.purchasePolicy || 'ORDERED',
+      landedCostOk: dto.landedCostOk ?? false,
+      landedCostSplitMethod: dto.landedCostOk ? dto.landedCostSplitMethod ?? 'EQUAL' : null,
+      weight: dto.weight ?? 0,
+      volume: dto.volume ?? 0,
       trackingMethod: dto.trackingMethod || 'NONE',
       useExpirationDate: dto.useExpirationDate ?? false,
       expirationTimeDays: dto.expirationTimeDays ?? null,
@@ -477,6 +490,13 @@ export class ProductsService {
     if (dto.description !== undefined) updateData.description = dto.description;
     if (dto.productType !== undefined) updateData.productType = dto.productType;
     if (dto.purchasePolicy !== undefined) updateData.purchasePolicy = dto.purchasePolicy;
+    if (dto.landedCostOk !== undefined) {
+      updateData.landedCostOk = dto.landedCostOk;
+      if (!dto.landedCostOk) updateData.landedCostSplitMethod = null;
+    }
+    if (dto.landedCostSplitMethod !== undefined && dto.landedCostOk !== false) updateData.landedCostSplitMethod = dto.landedCostSplitMethod;
+    if (dto.weight !== undefined) updateData.weight = dto.weight;
+    if (dto.volume !== undefined) updateData.volume = dto.volume;
     if (dto.trackingMethod !== undefined) updateData.trackingMethod = dto.trackingMethod;
     if (dto.useExpirationDate !== undefined) updateData.useExpirationDate = dto.useExpirationDate;
     if (dto.expirationTimeDays !== undefined) updateData.expirationTimeDays = dto.expirationTimeDays;

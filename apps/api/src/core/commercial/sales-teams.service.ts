@@ -32,12 +32,17 @@ function toDto(t: TeamWithRelations): SalesTeamDto {
     currencyCode: t.currencyCode,
     sequence: t.sequence,
     isActive: t.isActive,
+    assignmentEnabled: t.assignmentEnabled ?? false,
+    assignmentDomain: t.assignmentDomain ?? null,
+    assignmentMax: t.assignmentMax ?? 30,
     memberCount: (t.members || []).length,
     members: (t.members || []).map((m) => ({
       id: m.id,
       userId: m.userId,
       userName: m.user.fullName,
       userEmail: m.user.email,
+      assignmentMax: m.assignmentMax ?? 30,
+      leadsAssignedMonth: m.leadsAssignedMonth ?? 0,
       createdAt: m.createdAt.toISOString(),
     })),
     createdAt: t.createdAt.toISOString(),
@@ -160,6 +165,9 @@ export class SalesTeamsService {
         invoicingTarget: new Prisma.Decimal(dto.invoicingTarget || 0),
         sequence: dto.sequence ?? 10,
         isActive: dto.isActive ?? true,
+        assignmentEnabled: dto.assignmentEnabled ?? false,
+        assignmentDomain: dto.assignmentDomain ?? null,
+        assignmentMax: dto.assignmentMax ?? 30,
         createdById: actor.userId,
         members: dto.memberIds?.length
           ? {
@@ -242,6 +250,9 @@ export class SalesTeamsService {
           ...(dto.invoicingTarget !== undefined ? { invoicingTarget: new Prisma.Decimal(dto.invoicingTarget) } : {}),
           ...(dto.sequence !== undefined ? { sequence: dto.sequence } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+          ...(dto.assignmentEnabled !== undefined ? { assignmentEnabled: dto.assignmentEnabled } : {}),
+          ...(dto.assignmentDomain !== undefined ? { assignmentDomain: dto.assignmentDomain } : {}),
+          ...(dto.assignmentMax !== undefined ? { assignmentMax: dto.assignmentMax } : {}),
           version: { increment: 1 },
         },
         include: {

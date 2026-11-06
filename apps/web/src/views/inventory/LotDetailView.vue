@@ -212,6 +212,47 @@ function getStatusLabel(status: LotExpirationStatus) {
         </div>
       </div>
 
+      <!-- Upstream, stock now and downstream (Odoo traceability) -->
+      <div class="doc-card chain">
+        <h2 class="section-title">Where it came from and where it went</h2>
+        <div class="chain-grid">
+          <section aria-label="Received from">
+            <h3 class="chain-title">Received from</h3>
+            <p v-if="!traceability?.upstream?.length" class="text-medium-emphasis">No receipt from a supplier.</p>
+            <ul v-else class="chain-list">
+              <li v-for="e in traceability.upstream" :key="e.operationId + e.effectiveAt">
+                <strong>{{ e.partnerName || 'Supplier' }}</strong>
+                <span v-if="e.originDocumentNumber" class="text-medium-emphasis"> · {{ e.originDocumentNumber }}</span>
+                <div class="chain-sub">{{ formatQty(e.quantity) }} {{ e.uomSymbol }} on {{ formatDate(e.effectiveAt) }}, put away in {{ e.locationCode }}</div>
+                <button type="button" class="link-btn" @click="nav.open(`/inventory/operations/${e.operationId}`, e.operationNumber, 'mdi-tray-arrow-down', 'operation', e.operationId)">{{ e.operationNumber }}</button>
+              </li>
+            </ul>
+          </section>
+          <section aria-label="In stock now">
+            <h3 class="chain-title">In stock now</h3>
+            <p v-if="!lot?.locations?.length" class="text-medium-emphasis">Nothing on hand.</p>
+            <ul v-else class="chain-list">
+              <li v-for="loc in lot.locations" :key="loc.locationId">
+                <strong>{{ loc.locationCode }}</strong>
+                <div class="chain-sub">{{ formatQty(loc.quantity) }} {{ loc.uomSymbol }}</div>
+              </li>
+            </ul>
+          </section>
+          <section aria-label="Delivered to">
+            <h3 class="chain-title">Delivered to</h3>
+            <p v-if="!traceability?.downstream?.length" class="text-medium-emphasis">Not delivered to a customer yet.</p>
+            <ul v-else class="chain-list">
+              <li v-for="e in traceability.downstream" :key="e.operationId + e.effectiveAt">
+                <strong>{{ e.partnerName || 'Customer' }}</strong>
+                <span v-if="e.originDocumentNumber" class="text-medium-emphasis"> · {{ e.originDocumentNumber }}</span>
+                <div class="chain-sub">{{ formatQty(e.quantity) }} {{ e.uomSymbol }} on {{ formatDate(e.effectiveAt) }}, from {{ e.locationCode }}</div>
+                <button type="button" class="link-btn" @click="nav.open(`/inventory/operations/${e.operationId}`, e.operationNumber, 'mdi-truck-delivery-outline', 'operation', e.operationId)">{{ e.operationNumber }}</button>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </div>
+
       <!-- Upstream & Downstream Traceability Ledger -->
       <div class="doc-card">
         <h2 class="section-title">Traceability Ledger (Audit Trail)</h2>
@@ -225,6 +266,7 @@ function getStatusLabel(status: LotExpirationStatus) {
                 <th>Date</th>
                 <th>Operation</th>
                 <th>Type</th>
+                <th>Direction</th>
                 <th>From</th>
                 <th>To</th>
                 <th class="num">Quantity</th>
@@ -246,6 +288,7 @@ function getStatusLabel(status: LotExpirationStatus) {
                 <td>
                   <v-chip size="x-small" variant="outlined">{{ m.operationType }}</v-chip>
                 </td>
+                <td>{{ m.direction === 'IN' ? 'Received' : m.direction === 'OUT' ? 'Delivered' : 'Internal' }}</td>
                 <td>{{ m.sourceLocationCode }}</td>
                 <td>{{ m.destinationLocationCode }}</td>
                 <td class="num font-weight-bold">{{ formatQty(m.quantity) }} {{ m.uomSymbol }}</td>
@@ -336,6 +379,33 @@ function getStatusLabel(status: LotExpirationStatus) {
 </template>
 
 <style scoped>
+.chain-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 20px;
+}
+
+.chain-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--erp-text-secondary);
+}
+
+.chain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chain-sub {
+  font-size: 13px;
+  color: var(--erp-text-secondary);
+}
+
 .doc-card {
   background: var(--erp-card-bg, #ffffff);
   border: 1px solid var(--erp-border, #e0e0e0);

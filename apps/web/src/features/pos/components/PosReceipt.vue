@@ -48,7 +48,7 @@ defineExpose({ print });
         <span>{{ formatIdr(l.subtotal) }}</span>
       </div>
       <div v-if="Number(l.discountAmount)" class="row">
-        <span>Diskon {{ Number(l.discountPercent) }}%</span>
+        <span>{{ Number(l.discountPercent) ? `Diskon ${Number(l.discountPercent)}%` : 'Potongan promo' }}</span>
         <span>−{{ formatIdr(l.discountAmount) }}</span>
       </div>
     </div>
@@ -71,6 +71,15 @@ defineExpose({ print });
     </div>
     <div v-if="Number(order.changeAmount)" class="row"><span>Kembalian</span><span>{{ formatIdr(order.changeAmount) }}</span></div>
     <div v-if="Number(order.refundedAmount)" class="row"><span>Diretur</span><span>−{{ formatIdr(order.refundedAmount) }}</span></div>
+    <template v-if="order.customerName && (order.loyaltyPointsEarned || order.loyaltyPointsSpent || Number(order.loyaltyDiscountAmount) || order.couponCode)">
+      <div class="rule" />
+      <div v-if="order.loyaltyProgramName" class="row"><span>Program</span><span>{{ order.loyaltyProgramName }}</span></div>
+      <div v-if="order.couponCode" class="row"><span>Voucher</span><span>{{ order.couponCode }}</span></div>
+      <div v-if="Number(order.loyaltyDiscountAmount)" class="row"><span>Potongan promo/poin</span><span>−{{ formatIdr(order.loyaltyDiscountAmount) }}</span></div>
+      <div class="row"><span>Poin didapat</span><span>+{{ order.loyaltyPointsEarned ?? 0 }}</span></div>
+      <div v-if="order.loyaltyPointsSpent" class="row"><span>Poin ditukar</span><span>−{{ order.loyaltyPointsSpent }}</span></div>
+      <div v-if="order.customerLoyaltyPoints !== null && order.customerLoyaltyPoints !== undefined && order.status === 'COMPLETED'" class="row total"><span>Sisa poin</span><span>{{ order.customerLoyaltyPoints }}</span></div>
+    </template>
     <div class="rule" />
     <footer class="center">
       <div class="note">{{ order.receiptProfile.footer || 'Terima kasih' }}</div>

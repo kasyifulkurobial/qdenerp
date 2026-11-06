@@ -153,6 +153,10 @@ export interface PosCheckoutPayload {
   customerId?: string | null;
   lines: PosCheckoutLinePayload[];
   payments: PosCheckoutPaymentPayload[];
+  loyaltyProgramId?: string | null;
+  couponCode?: string | null;
+  loyaltyPointsSpent?: number;
+  loyaltyDiscountAmount?: number;
 }
 
 export interface PosOrderLineDto extends TaxedLineFields {
@@ -270,6 +274,79 @@ export interface PosOrderDetailDto extends PosOrderListItemDto, TaxedDocumentFie
   payments: PosPaymentDto[];
   refunds: PosRefundDto[];
   journalEntries: JournalEntryDto[];
+  loyaltyProgramId?: string | null;
+  loyaltyProgramName?: string | null;
+  couponCode?: string | null;
+  loyaltyPointsEarned?: number;
+  loyaltyPointsSpent?: number;
+  loyaltyDiscountAmount?: string;
+  customerLoyaltyPoints?: number | null;
+}
+
+export interface PosLoyaltyProgramDto {
+  id: string;
+  name: string;
+  programType: 'LOYALTY_CARD' | 'PROMOTION' | 'COUPON';
+  rewardType: 'PERCENT' | 'FIXED' | 'POINTS';
+  rewardValue: number;
+  minPurchase: number;
+  promoCode: string | null;
+  usageLimit?: number | null;
+  perCustomerLimit?: number | null;
+  spendPerPoint?: number;
+  pointValue?: number;
+  isActive: boolean;
+  startDate: string | null;
+  endDate: string | null;
+}
+
+export interface ValidateCouponPayload {
+  promoCode: string;
+  subtotal: number;
+  customerId?: string | null;
+}
+
+export interface CouponValidationResultDto {
+  valid: boolean;
+  programId?: string;
+  programName?: string;
+  rewardType?: 'PERCENT' | 'FIXED' | 'POINTS';
+  rewardValue?: number;
+  discountAmount?: number;
+  message?: string;
+}
+
+export interface CalculateRewardsPayload {
+  subtotal: number;
+  customerId?: string | null;
+  promoCode?: string | null;
+  pointsToRedeem?: number;
+}
+
+export interface CalculateRewardsResultDto {
+  appliedPromo: {
+    programId: string;
+    programName: string;
+    discountAmount: number;
+  } | null;
+  appliedCoupon: {
+    programId: string;
+    programName: string;
+    discountAmount: number;
+    code: string;
+  } | null;
+  pointsEarnable: number;
+  pointsRedemptionValue: number;
+  pointsToRedeem: number;
+  totalDiscount: number;
+  finalSubtotal: number;
+  /** Points the member holds now (0 without a member) */
+  customerPoints?: number;
+  /** Rupiah that earn one point / the Rupiah one point is worth (company's loyalty card) */
+  spendPerPoint?: number;
+  pointValue?: number;
+  /** Why the entered voucher was not applied */
+  couponMessage?: string | null;
 }
 
 export interface PosRefundPayload {
@@ -330,3 +407,20 @@ export interface PosRelatedOrdersDto {
 export type PosOrderPage = PageResult<PosOrderListItemDto>;
 export type PosPaymentPage = PageResult<PosPaymentDto>;
 export type PosSessionPage = PageResult<PosSessionDto>;
+
+/** Create or change a loyalty program (Configuration > Loyalty) */
+export interface PosLoyaltyProgramPayload {
+  name: string;
+  programType: 'LOYALTY_CARD' | 'PROMOTION' | 'COUPON';
+  rewardType: 'PERCENT' | 'FIXED' | 'POINTS';
+  rewardValue: number;
+  minPurchase: number;
+  promoCode?: string | null;
+  usageLimit?: number | null;
+  perCustomerLimit?: number | null;
+  spendPerPoint?: number;
+  pointValue?: number;
+  startDate?: string | null;
+  endDate?: string | null;
+  isActive: boolean;
+}

@@ -46,6 +46,16 @@ export class CreateWarehouseDto {
   @IsString()
   @MaxLength(500)
   address?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['one_step', 'two_steps', 'three_steps'])
+  receptionSteps?: 'one_step' | 'two_steps' | 'three_steps';
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['ship_only', 'pick_ship', 'pick_pack_ship'])
+  deliverySteps?: 'ship_only' | 'pick_ship' | 'pick_pack_ship';
 }
 
 export class UpdateWarehouseDto {
@@ -63,6 +73,16 @@ export class UpdateWarehouseDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['one_step', 'two_steps', 'three_steps'])
+  receptionSteps?: 'one_step' | 'two_steps' | 'three_steps';
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['ship_only', 'pick_ship', 'pick_pack_ship'])
+  deliverySteps?: 'ship_only' | 'pick_ship' | 'pick_pack_ship';
 }
 
 export class CreateStockLocationDto {
@@ -285,6 +305,11 @@ export class ValidateStockOperationDto extends OperationVersionDto {
   @IsOptional()
   @IsBoolean()
   createBackorder?: boolean;
+
+  /** Confirms delivering lots that are expired or past their removal date (Odoo expiry confirmation) */
+  @IsOptional()
+  @IsBoolean()
+  confirmExpired?: boolean;
 }
 
 export class CancelStockOperationDto extends OperationVersionDto {
@@ -963,4 +988,45 @@ export class UpdateOperationTypeConfigDto {
   @Min(0)
   @Max(9999)
   sequence?: number;
+}
+
+export class QueryMovesAnalysisDto {
+  @IsOptional()
+  @IsDateString()
+  startDate?: string;
+
+  @IsOptional()
+  @IsDateString()
+  endDate?: string;
+
+  @IsOptional()
+  @IsUUID('all')
+  warehouseId?: string;
+
+  @IsOptional()
+  @IsUUID('all')
+  categoryId?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['month', 'category', 'warehouse', 'product'])
+  groupBy?: 'month' | 'category' | 'warehouse' | 'product';
+}
+
+export class QueryFefoDto {
+  @IsUUID('all')
+  productId: string;
+
+  @IsUUID('all')
+  locationId: string;
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0.0001)
+  quantity: number;
+
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' || value === true)
+  @IsBoolean()
+  includeExpired?: boolean;
 }

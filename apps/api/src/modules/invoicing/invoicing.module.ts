@@ -33,6 +33,6 @@ import { WithholdingService } from './withholding.service';
     PdfService,
   ],
   // Shared ledger infrastructure for the Accounting module (no second ledger)
-  exports: [LedgerService, OrderQuantitiesService, InvoicingRepository, InvoicingReportsService],
+  exports: [LedgerService, OrderQuantitiesService, OrderInvoicingService, InvoicingRepository, InvoicingReportsService],
 })
 export class InvoicingModule {}

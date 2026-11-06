@@ -36,6 +36,7 @@ export const inventoryManifest: ModuleManifest = {
     { code: 'inventory.transfers.validate', name: 'Validate Internal Transfers', description: 'Post stock transfers between locations', category: 'Inventory' },
     { code: 'inventory.adjustments.manage', name: 'Manage Inventory Adjustments', description: 'Create and post inventory adjustments', category: 'Inventory' },
     { code: 'inventory.warehouses.manage', name: 'Manage Warehouses & Locations', description: 'Create and edit warehouses and stock locations', category: 'Inventory' },
+    { code: 'inventory.landed-costs.manage', name: 'Manage Landed Costs', description: 'Create, compute, validate and cancel landed costs', category: 'Inventory' },
     { code: 'inventory.reports.read', name: 'View Inventory Reports', description: 'View stock reports by product, warehouse and location', category: 'Inventory' },
   ],
   navigation: [
@@ -51,6 +52,7 @@ export const inventoryManifest: ModuleManifest = {
     { id: 'inventory-replenishment', label: 'Replenishment', icon: 'mdi-cart-arrow-down', path: '/inventory/replenishment', order: 85, permissions: READ },
     { id: 'inventory-reordering-rules', label: 'Reordering Rules', icon: 'mdi-repeat', path: '/inventory/reordering-rules', order: 86, permissions: READ },
     { id: 'inventory-scraps', label: 'Scrap Orders', icon: 'mdi-delete-alert', path: '/inventory/scraps', order: 88, permissions: READ },
+    { id: 'inventory-landed-costs', label: 'Landed Costs', icon: 'mdi-truck-cargo-container', path: '/inventory/landed-costs', order: 89, permissions: READ },
     { id: 'inventory-reporting', label: 'Reporting', icon: 'mdi-chart-box-outline', path: '/inventory/reporting', order: 90, permissions: ['inventory.reports.read'] },
     { id: 'inventory-valuation', label: 'Valuation', icon: 'mdi-calculator-variant-outline', path: '/inventory/valuation', order: 95, permissions: ['inventory.reports.read'] },
     { id: 'inventory-warehouses', label: 'Warehouses', icon: 'mdi-warehouse', path: '/inventory/warehouses', order: 100, permissions: READ },

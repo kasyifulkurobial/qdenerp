@@ -43,6 +43,12 @@ export class QueryProductsDto {
   @IsBoolean()
   canBePurchased?: boolean;
 
+  /** Only landed cost products (Phase 18.10) */
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : undefined))
+  @IsBoolean()
+  landedCostOk?: boolean;
+
   @IsOptional()
   @IsString()
   sortBy?: 'name' | 'createdAt' | 'salePrice' | 'internalReference' = 'name';

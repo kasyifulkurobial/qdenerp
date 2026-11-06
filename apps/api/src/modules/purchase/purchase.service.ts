@@ -1,3 +1,4 @@
+import { validateDistribution, distributionJson, readDistribution } from '../../core/analytics/analytic-distribution';
 import {
   Injectable,
   NotFoundException,
@@ -23,6 +24,11 @@ import type {
   VendorProductPriceDto,
   PurchaseOverviewKpiDto,
   PriceComparisonGroupDto,
+  PurchaseSettingsDto,
+  PurchaseAnalysisDto,
+  PurchaseAnalysisGroupBy,
+  PurchaseBulkAction,
+  PurchaseBulkActionResultDto,
 } from '@nusa-erp/core-manifest';
 import { randomUUID } from 'node:crypto';
 
@@ -141,6 +147,7 @@ export class PurchaseService {
           discountAmount: l.discountAmount,
           totalAmount: l.totalAmount,
           leadTimeDays: l.leadTimeDays,
+          analyticDistribution: distributionJson(l.analyticDistribution ?? null),
           ...taxFieldsOf(l),
         })),
         tx,
@@ -234,6 +241,7 @@ export class PurchaseService {
         discountAmount: l.discountAmount,
         totalAmount: l.totalAmount,
         leadTimeDays: l.leadTimeDays,
+        analyticDistribution: distributionJson(l.analyticDistribution ?? null),
         ...taxFieldsOf(l),
       }));
     }
@@ -296,11 +304,16 @@ export class PurchaseService {
     return updated!;
   }
 
+  /**
+   * Confirm an RFQ. With two-step approval enabled (Odoo "Purchase Order Approval"), an order at or
+   * above the company threshold goes to TO_APPROVE unless the user may approve (`purchase.approve`).
+   */
   async confirmOrder(
     tenantId: string,
     companyId: string,
     userId: string,
     id: string,
+    canApprove = true,
   ): Promise<PurchaseOrderDetailDto> {
     const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
     if (!existing) throw new NotFoundException('Purchase order not found');
@@ -315,16 +328,110 @@ export class PurchaseService {
       throw new BadRequestException('An order needs at least one line to be confirmed');
     }
 
-    // Atomic confirmation
+    const settings = await this.purchaseRepository.getSettings(tenantId, companyId);
+    const needsApproval =
+      settings.doubleValidation &&
+      !canApprove &&
+      Number(existing.totalAmount) >= Number(settings.doubleValidationAmount);
+
+    if (needsApproval) {
+      await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'TO_APPROVE', {
+        approvalRequestedAt: new Date(),
+        updatedById: userId,
+      });
+      await this.domainEvents.emit('purchase.order.approval-requested', { tenantId, companyId, userId, orderId: id });
+      return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+    }
+
+    return this.finalizeConfirmation(tenantId, companyId, userId, id, canApprove && settings.doubleValidation);
+  }
+
+  /** Approve an order waiting in TO_APPROVE and confirm it. */
+  async approveOrder(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Promise<PurchaseOrderDetailDto> {
+    const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!existing) throw new NotFoundException('Purchase order not found');
+    if (existing.status !== 'TO_APPROVE') {
+      throw new BadRequestException('Only an order waiting for approval can be approved');
+    }
+    return this.finalizeConfirmation(tenantId, companyId, userId, id, true);
+  }
+
+  private async finalizeConfirmation(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+    recordApproval: boolean,
+  ): Promise<PurchaseOrderDetailDto> {
+    const now = new Date();
     await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'CONFIRMED', {
-      confirmedAt: new Date(),
+      confirmedAt: now,
+      ...(recordApproval ? { approvedAt: now, approvedById: userId } : {}),
       updatedById: userId,
     });
 
     await this.domainEvents.emit('purchase.order.confirmed', { tenantId, companyId, userId, orderId: id });
+    return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+  }
 
-    const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
-    return updated!;
+  async getSettings(tenantId: string, companyId: string): Promise<PurchaseSettingsDto> {
+    return this.purchaseRepository.getSettings(tenantId, companyId);
+  }
+
+  async saveSettings(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    data: { doubleValidation: boolean; doubleValidationAmount: number },
+  ): Promise<PurchaseSettingsDto> {
+    return this.purchaseRepository.saveSettings(tenantId, companyId, userId, data);
+  }
+
+  async getAnalysis(
+    tenantId: string,
+    companyId: string,
+    query: { groupBy?: PurchaseAnalysisGroupBy; startDate?: string; endDate?: string },
+  ): Promise<PurchaseAnalysisDto> {
+    return this.purchaseRepository.getAnalysis(tenantId, companyId, query);
+  }
+
+  /**
+   * Mass action on several orders (Odoo list "Actions"). Each order runs on its own so one failure
+   * does not block the others; the caller gets a per-order result.
+   */
+  async bulkAction(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    action: PurchaseBulkAction,
+    ids: string[],
+    options: { reason?: string; canApprove: boolean },
+  ): Promise<PurchaseBulkActionResultDto> {
+    const result: PurchaseBulkActionResultDto = { action, succeeded: [], failed: [] };
+    for (const id of [...new Set(ids)]) {
+      const current = await this.purchaseRepository.findById(tenantId, companyId, id);
+      try {
+        if (!current) throw new NotFoundException('Purchase order not found');
+        let updated: PurchaseOrderDetailDto;
+        if (action === 'send') updated = await this.markAsSent(tenantId, companyId, userId, id);
+        else if (action === 'confirm') updated = await this.confirmOrder(tenantId, companyId, userId, id, options.canApprove);
+        else if (action === 'approve') updated = await this.approveOrder(tenantId, companyId, userId, id);
+        else updated = await this.cancelOrder(tenantId, companyId, userId, id, options.reason ?? '');
+        result.succeeded.push({ id, documentNumber: updated.documentNumber, status: updated.status });
+      } catch (e: any) {
+        result.failed.push({
+          id,
+          documentNumber: current?.documentNumber ?? null,
+          message: e?.response?.message ?? e?.message ?? 'The action failed',
+        });
+      }
+    }
+    return result;
   }
 
   async cancelOrder(
@@ -554,6 +661,7 @@ export class PurchaseService {
           taxDppDenominator: l.taxDppDenominator,
           taxPriceIncluded: l.taxPriceIncluded,
           withholdingTaxCodeId: l.withholdingTaxCodeId,
+          analyticDistribution: readDistribution(l.analyticDistribution),
           withholdingTaxNameSnapshot: l.withholdingTaxName,
           withholdingTaxType: l.withholdingTaxType,
           withholdingTaxObjectCode: l.withholdingTaxObjectCode,
@@ -645,6 +753,7 @@ export class PurchaseService {
           discountAmount: l.discountAmount,
           totalAmount: l.totalAmount,
           leadTimeDays: l.leadTimeDays,
+          analyticDistribution: distributionJson(l.analyticDistribution ?? null),
           ...taxFieldsOf(l),
         })),
         tx,
@@ -681,7 +790,7 @@ export class PurchaseService {
 
     const company = await this.companyProfile.documentHeader(tenantId, companyId);
 
-    const isRfq = type === 'rfq' || order.status === 'DRAFT' || order.status === 'RFQ_SENT';
+    const isRfq = type === 'rfq' || order.status === 'DRAFT' || order.status === 'RFQ_SENT' || order.status === 'TO_APPROVE';
 
     return this.pdfService.generateCommercialDocumentPdf({
       documentType: isRfq ? 'RFQ' : 'PURCHASE_ORDER',
@@ -758,6 +867,7 @@ export class PurchaseService {
       leadTimeDays?: number;
       taxCodeId?: string | null;
       withholdingTaxCodeId?: string | null;
+      analyticDistribution?: Record<string, number> | null;
     }>,
   ) {
     const [taxCodes, withholdingCodes] = await Promise.all([
@@ -793,8 +903,9 @@ export class PurchaseService {
 
     const productMap = new Map(products.map((p) => [p.id, p]));
     const uomMap = new Map(uoms.map((u) => [u.id, u]));
+    const distributions = await Promise.all(lines.map((l) => validateDistribution(this.prisma, tenantId, companyId, l.analyticDistribution)));
 
-    return lines.map((l) => {
+    return lines.map((l, lineIndex) => {
       let productName = 'Barang / Jasa Non-Katalog';
       let productSku: string | null = null;
 
@@ -851,6 +962,7 @@ export class PurchaseService {
         unitPrice: priceDecimal,
         discountPercent: discPercentDecimal,
         leadTimeDays: l.leadTimeDays || 1,
+        analyticDistribution: distributions[lineIndex] ?? null,
       };
     });
   }

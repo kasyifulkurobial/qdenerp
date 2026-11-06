@@ -46,6 +46,9 @@ import PurchaseOrderFormView from '@/views/purchase/PurchaseOrderFormView.vue';
 import VendorPriceFormView from '@/views/purchase/VendorPriceFormView.vue';
 import VendorPriceListsView from '@/views/purchase/VendorPriceListsView.vue';
 import PurchasePriceComparisonView from '@/views/purchase/PurchasePriceComparisonView.vue';
+import PurchaseSettingsView from '@/views/purchase/PurchaseSettingsView.vue';
+import PurchaseVendorsListView from '@/views/purchase/PurchaseVendorsListView.vue';
+import PurchaseReportsView from '@/views/purchase/PurchaseReportsView.vue';
 import AnalyticsOverviewView from '@/views/analytics/AnalyticsOverviewView.vue';
 import AnalyticsForecastView from '@/views/analytics/AnalyticsForecastView.vue';
 import LicenseView from '@/views/admin/license/LicenseView.vue';
@@ -71,6 +74,9 @@ import LotDetailView from '@/views/inventory/LotDetailView.vue';
 import ReorderingRulesListView from '@/views/inventory/ReorderingRulesListView.vue';
 import ReplenishmentView from '@/views/inventory/ReplenishmentView.vue';
 import ScrapOrdersListView from '@/views/inventory/ScrapOrdersListView.vue';
+import LandedCostsListView from '@/views/inventory/LandedCostsListView.vue';
+import LandedCostFormView from '@/views/inventory/LandedCostFormView.vue';
+import InventoryReportsView from '@/views/inventory/InventoryReportsView.vue';
 import InvoicingOverviewView from '@/views/invoicing/InvoicingOverviewView.vue';
 import InvoicesListView from '@/views/invoicing/InvoicesListView.vue';
 import InvoiceDetailView from '@/views/invoicing/InvoiceDetailView.vue';
@@ -98,6 +104,10 @@ import ReconciliationView from '@/views/accounting/ReconciliationView.vue';
 import BillMatchingView from '@/views/accounting/BillMatchingView.vue';
 import PeriodsView from '@/views/accounting/PeriodsView.vue';
 import AccountingConfigurationView from '@/views/accounting/AccountingConfigurationView.vue';
+import AnalyticAccountsView from '@/views/accounting/AnalyticAccountsView.vue';
+import AnalyticAccountFormView from '@/views/accounting/AnalyticAccountFormView.vue';
+import AnalyticReportView from '@/views/accounting/AnalyticReportView.vue';
+import FollowUpsView from '@/views/accounting/FollowUpsView.vue';
 import PosOverviewView from '@/views/pos/PosOverviewView.vue';
 import PosRegisterLauncherView from '@/views/pos/PosRegisterLauncherView.vue';
 import PosRegisterView from '@/views/pos/PosRegisterView.vue';
@@ -109,6 +119,8 @@ import PosSessionDetailView from '@/views/pos/PosSessionDetailView.vue';
 import PosPaymentsView from '@/views/pos/PosPaymentsView.vue';
 import PosReportingView from '@/views/pos/PosReportingView.vue';
 import PosConfigurationView from '@/views/pos/PosConfigurationView.vue';
+import PosLoyaltyView from '@/views/pos/PosLoyaltyView.vue';
+import PosLoyaltyFormView from '@/views/pos/PosLoyaltyFormView.vue';
 import PosRegisterFormView from '@/views/pos/PosRegisterFormView.vue';
 import ProductAttributesView from '@/views/products/variants/ProductAttributesView.vue';
 import ProductTemplatesView from '@/views/products/variants/ProductTemplatesView.vue';
@@ -117,6 +129,12 @@ import ProductTemplateDetailView from '@/views/products/variants/ProductTemplate
 import RetailCatalogView from '@/views/retail/RetailCatalogView.vue';
 import PriceListsView from '@/views/retail/PriceListsView.vue';
 import PriceListFormView from '@/views/retail/PriceListFormView.vue';
+import ManufacturingOrdersView from '@/views/manufacturing/ManufacturingOrdersView.vue';
+import ManufacturingOrderView from '@/views/manufacturing/ManufacturingOrderView.vue';
+import BomsListView from '@/views/manufacturing/BomsListView.vue';
+import BomFormView from '@/views/manufacturing/BomFormView.vue';
+import WorkCentersView from '@/views/manufacturing/WorkCentersView.vue';
+import WorkCenterFormView from '@/views/manufacturing/WorkCenterFormView.vue';
 import RestaurantFloorView from '@/views/restaurant/RestaurantFloorView.vue';
 import RestaurantOrdersView from '@/views/restaurant/RestaurantOrdersView.vue';
 import RestaurantOrderView from '@/views/restaurant/RestaurantOrderView.vue';
@@ -333,6 +351,24 @@ const router = createRouter({
       meta: { moduleId: 'sales', permission: 'sales.create' },
     },
     {
+      path: '/sales/subscriptions',
+      name: 'sales-subscriptions',
+      component: () => import('@/views/sales/subscriptions/SubscriptionsListView.vue'),
+      meta: { moduleId: 'sales', permission: 'sales.read', tab: { viewId: 'sales-subscriptions', title: 'Subscriptions', icon: 'mdi-autorenew' } },
+    },
+    {
+      path: '/sales/subscription-plans',
+      name: 'sales-subscription-plans',
+      component: () => import('@/views/sales/subscriptions/SubscriptionPlansView.vue'),
+      meta: { moduleId: 'sales', permission: 'sales.manage', tab: { viewId: 'sales-subscription-plans', title: 'Subscription Plans', icon: 'mdi-calendar-sync-outline' } },
+    },
+    {
+      path: '/sales/subscription-close-reasons',
+      name: 'sales-subscription-close-reasons',
+      component: () => import('@/views/sales/subscriptions/SubscriptionCloseReasonsView.vue'),
+      meta: { moduleId: 'sales', permission: 'sales.manage', tab: { viewId: 'sales-subscription-close-reasons', title: 'Close Reasons', icon: 'mdi-close-octagon-outline' } },
+    },
+    {
       path: '/sales/orders',
       name: 'sales-orders',
       component: SalesOrdersListView,
@@ -531,9 +567,31 @@ const router = createRouter({
     },
     {
       path: '/inventory/reporting',
-      name: 'inventory-reporting',
-      component: StockReportView,
-      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', stockGroupBy: 'warehouse', tab: { viewId: 'reporting', title: 'Reporting', icon: 'mdi-chart-box-outline' } },
+      redirect: '/inventory/reports/moves',
+    },
+    {
+      path: '/inventory/reports/moves',
+      name: 'inventory-reports-moves',
+      component: InventoryReportsView,
+      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', tab: { viewId: 'inventory-reports-moves', title: 'Moves Analysis', icon: 'mdi-chart-timeline-variant' } },
+    },
+    {
+      path: '/inventory/reports/categories',
+      name: 'inventory-reports-categories',
+      component: InventoryReportsView,
+      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', tab: { viewId: 'inventory-reports-categories', title: 'Moves by Category', icon: 'mdi-shape-outline' } },
+    },
+    {
+      path: '/inventory/reports/warehouses',
+      name: 'inventory-reports-warehouses',
+      component: InventoryReportsView,
+      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', tab: { viewId: 'inventory-reports-warehouses', title: 'Moves by Warehouse', icon: 'mdi-warehouse' } },
+    },
+    {
+      path: '/inventory/reports/products',
+      name: 'inventory-reports-products',
+      component: InventoryReportsView,
+      meta: { moduleId: 'inventory', permission: 'inventory.reports.read', tab: { viewId: 'inventory-reports-products', title: 'Moves by Product', icon: 'mdi-package-variant' } },
     },
     {
       path: '/inventory/valuation',
@@ -570,6 +628,24 @@ const router = createRouter({
       name: 'inventory-scraps',
       component: ScrapOrdersListView,
       meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'scraps', title: 'Scrap Orders', icon: 'mdi-delete-alert' } },
+    },
+    {
+      path: '/inventory/landed-costs',
+      name: 'inventory-landed-costs',
+      component: LandedCostsListView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'landed-costs', title: 'Landed Costs', icon: 'mdi-truck-cargo-container' } },
+    },
+    {
+      path: '/inventory/landed-costs/new',
+      name: 'inventory-landed-cost-new',
+      component: LandedCostFormView,
+      meta: { moduleId: 'inventory', permission: 'inventory.landed-costs.manage', tab: { viewId: 'landed-cost-new', title: 'New Landed Cost', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/inventory/landed-costs/:id',
+      name: 'inventory-landed-cost',
+      component: LandedCostFormView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'landed-cost', title: 'Landed Cost', icon: 'mdi-truck-cargo-container' } },
     },
     {
       path: '/inventory/movements',
@@ -826,6 +902,43 @@ const router = createRouter({
       meta: { moduleId: 'purchase', permission: 'purchase.read' },
     },
     {
+      path: '/purchase/vendors',
+      name: 'purchase-vendors',
+      component: PurchaseVendorsListView,
+      meta: { moduleId: 'purchase', permission: 'contacts.read', tab: { viewId: 'purchase-vendors', title: 'Vendors', icon: 'mdi-domain' } },
+    },
+    {
+      path: '/purchase/settings',
+      name: 'purchase-settings',
+      component: PurchaseSettingsView,
+      meta: { moduleId: 'purchase', permission: 'purchase.manage', tab: { viewId: 'purchase-settings', title: 'Purchase Settings', icon: 'mdi-tune' } },
+    },
+    { path: '/purchase/reports', redirect: '/purchase/reports/purchase' },
+    {
+      path: '/purchase/reports/purchase',
+      name: 'purchase-reports-purchase',
+      component: PurchaseReportsView,
+      meta: { moduleId: 'purchase', permission: 'purchase.reports.read', tab: { viewId: 'purchase-report-purchase', title: 'Purchase Analysis', icon: 'mdi-chart-line' } },
+    },
+    {
+      path: '/purchase/reports/vendors',
+      name: 'purchase-reports-vendors',
+      component: PurchaseReportsView,
+      meta: { moduleId: 'purchase', permission: 'purchase.reports.read', tab: { viewId: 'purchase-report-vendors', title: 'Vendor Analysis', icon: 'mdi-domain' } },
+    },
+    {
+      path: '/purchase/reports/products',
+      name: 'purchase-reports-products',
+      component: PurchaseReportsView,
+      meta: { moduleId: 'purchase', permission: 'purchase.reports.read', tab: { viewId: 'purchase-report-products', title: 'Product Analysis', icon: 'mdi-package-variant' } },
+    },
+    {
+      path: '/purchase/reports/buyers',
+      name: 'purchase-reports-buyers',
+      component: PurchaseReportsView,
+      meta: { moduleId: 'purchase', permission: 'purchase.reports.read', tab: { viewId: 'purchase-report-buyers', title: 'Buyer Analysis', icon: 'mdi-account-tie' } },
+    },
+    {
       path: '/purchase/pricelists',
       name: 'purchase-pricelists',
       component: VendorPriceListsView,
@@ -848,14 +961,6 @@ const router = createRouter({
       name: 'purchase-comparison',
       component: PurchasePriceComparisonView,
       meta: { moduleId: 'purchase', permission: 'purchase.read' },
-    },
-    {
-      path: '/purchase/vendors',
-      redirect: '/contacts?filter=vendor',
-    },
-    {
-      path: '/purchase/reports',
-      redirect: '/purchase/overview',
     },
     // Invoicing Module Routes (Phase 11), declarative tabs like Inventory
     { path: '/invoicing', redirect: '/invoicing/overview' },
@@ -1053,6 +1158,36 @@ const router = createRouter({
       component: GeneralLedgerView,
       meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'ledger', title: 'General Ledger', icon: 'mdi-book-open-page-variant-outline' } },
     },
+    {
+      path: '/accounting/analytic',
+      name: 'accounting-analytic',
+      component: AnalyticAccountsView,
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'analytic', title: 'Analytic Accounts', icon: 'mdi-chart-tree' } },
+    },
+    {
+      path: '/accounting/analytic/new',
+      name: 'accounting-analytic-new',
+      component: AnalyticAccountFormView,
+      meta: { moduleId: 'accounting', permission: 'accounting.analytic.manage', tab: { viewId: 'analytic-new', title: 'New Analytic Account', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/accounting/analytic/report',
+      name: 'accounting-analytic-report',
+      component: AnalyticReportView,
+      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', tab: { viewId: 'analytic-report', title: 'Analytic Report', icon: 'mdi-chart-bar-stacked' } },
+    },
+    {
+      path: '/accounting/analytic/:id/edit',
+      name: 'accounting-analytic-edit',
+      component: AnalyticAccountFormView,
+      meta: { moduleId: 'accounting', permission: 'accounting.analytic.manage', tab: { viewId: 'analytic-edit', title: 'Edit Analytic Account', icon: 'mdi-pencil-outline' } },
+    },
+    {
+      path: '/accounting/follow-ups',
+      name: 'accounting-follow-ups',
+      component: FollowUpsView,
+      meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'follow-ups', title: 'Follow-ups', icon: 'mdi-bell-ring-outline' } },
+    },
     { path: '/accounting/reports', redirect: '/accounting/reports/trial-balance' },
     {
       path: '/accounting/reports/trial-balance',
@@ -1071,6 +1206,12 @@ const router = createRouter({
       name: 'accounting-report-balance-sheet',
       component: FinancialReportsView,
       meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'balance-sheet', tab: { viewId: 'report-balance-sheet', title: 'Balance Sheet', icon: 'mdi-bank-outline' } },
+    },
+    {
+      path: '/accounting/reports/cash-flow',
+      name: 'accounting-report-cash-flow',
+      component: FinancialReportsView,
+      meta: { moduleId: 'accounting', permission: 'accounting.reports.read', report: 'cash-flow', tab: { viewId: 'report-cash-flow', title: 'Cash Flow Statement', icon: 'mdi-cash-multiple' } },
     },
     {
       path: '/accounting/reports/aged-balances',
@@ -1175,6 +1316,24 @@ const router = createRouter({
       name: 'pos-reporting',
       component: PosReportingView,
       meta: { moduleId: 'pos', permission: 'pos.reports.read', tab: { viewId: 'reporting', title: 'Reporting', icon: 'mdi-chart-box-outline' } },
+    },
+    {
+      path: '/pos/loyalty',
+      name: 'pos-loyalty',
+      component: PosLoyaltyView,
+      meta: { moduleId: 'pos', permission: 'pos.config.manage', tab: { viewId: 'loyalty', title: 'Loyalty', icon: 'mdi-gift-outline' } },
+    },
+    {
+      path: '/pos/loyalty/new',
+      name: 'pos-loyalty-new',
+      component: PosLoyaltyFormView,
+      meta: { moduleId: 'pos', permission: 'pos.config.manage', tab: { viewId: 'loyalty-new', title: 'New program', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/pos/loyalty/:id',
+      name: 'pos-loyalty-edit',
+      component: PosLoyaltyFormView,
+      meta: { moduleId: 'pos', permission: 'pos.config.manage', tab: { viewId: 'loyalty-edit', title: 'Loyalty program', icon: 'mdi-gift-outline' } },
     },
     {
       path: '/pos/configuration',
@@ -1287,6 +1446,61 @@ const router = createRouter({
       name: 'restaurant-table',
       component: RestaurantTableFormView,
       meta: { moduleId: 'restaurant', permission: 'restaurant.config.manage', tab: { viewId: 'table', title: 'Tables', icon: 'mdi-table-furniture' } },
+    },
+    { path: '/manufacturing', redirect: '/manufacturing/orders' },
+    {
+      path: '/manufacturing/orders',
+      name: 'manufacturing-orders',
+      component: ManufacturingOrdersView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.read', tab: { viewId: 'orders', title: 'Manufacturing Orders', icon: 'mdi-clipboard-list-outline' } },
+    },
+    {
+      path: '/manufacturing/orders/new',
+      name: 'manufacturing-order-new',
+      component: ManufacturingOrderView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.orders.manage', tab: { viewId: 'order-new', title: 'New order', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/manufacturing/orders/:id',
+      name: 'manufacturing-order',
+      component: ManufacturingOrderView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.read', tab: { viewId: 'order', title: 'Manufacturing Order', icon: 'mdi-clipboard-list-outline' } },
+    },
+    {
+      path: '/manufacturing/boms',
+      name: 'manufacturing-boms',
+      component: BomsListView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.read', tab: { viewId: 'boms', title: 'Bills of Materials', icon: 'mdi-file-tree-outline' } },
+    },
+    {
+      path: '/manufacturing/boms/new',
+      name: 'manufacturing-bom-new',
+      component: BomFormView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.boms.manage', tab: { viewId: 'bom-new', title: 'New bill of materials', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/manufacturing/boms/:id',
+      name: 'manufacturing-bom',
+      component: BomFormView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.read', tab: { viewId: 'bom', title: 'Bill of Materials', icon: 'mdi-file-tree-outline' } },
+    },
+    {
+      path: '/manufacturing/work-centers',
+      name: 'manufacturing-work-centers',
+      component: WorkCentersView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.read', tab: { viewId: 'work-centers', title: 'Work Centers', icon: 'mdi-account-hard-hat-outline' } },
+    },
+    {
+      path: '/manufacturing/work-centers/new',
+      name: 'manufacturing-work-center-new',
+      component: WorkCenterFormView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.config.manage', tab: { viewId: 'work-center-new', title: 'New work center', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/manufacturing/work-centers/:id',
+      name: 'manufacturing-work-center',
+      component: WorkCenterFormView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.config.manage', tab: { viewId: 'work-center', title: 'Work Center', icon: 'mdi-account-hard-hat-outline' } },
     },
     { path: '/garment', redirect: '/garment/models' },
     {

@@ -26,6 +26,9 @@ export type AccountRole =
   | 'CASH'
   | 'BANK'
   | 'STOCK_PURCHASE_CLEARING'
+  | 'LANDED_COST_CLEARING'
+  | 'WIP'
+  | 'PRODUCTION_ABSORBED'
   | 'PAYABLE'
   | 'CUSTOMER_DOWN_PAYMENT'
   | 'SALES_REVENUE'
@@ -51,6 +54,8 @@ export const DEFAULT_ACCOUNTS: Array<{ role: AccountRole; code: string; name: st
   { role: 'RECEIVABLE', code: '1100', name: 'Piutang Usaha', type: 'ASSET', reportGroup: 'CURRENT_ASSET', reconcilable: false },
   { role: 'INVENTORY_ASSET', code: '1200', name: 'Persediaan Barang Dagang', type: 'ASSET', reportGroup: 'CURRENT_ASSET', reconcilable: false },
   { role: 'STOCK_PURCHASE_CLEARING', code: '1300', name: 'Pembelian Persediaan (Belum Dinilai)', type: 'ASSET', reportGroup: 'CURRENT_ASSET', reconcilable: false },
+  { role: 'WIP', code: '1250', name: 'Barang Dalam Proses (WIP)', type: 'ASSET', reportGroup: 'CURRENT_ASSET', reconcilable: false },
+  { role: 'LANDED_COST_CLEARING', code: '1310', name: 'Akrual Biaya Masuk (Clearing)', type: 'ASSET', reportGroup: 'CURRENT_ASSET', reconcilable: false },
   // PPN (Phase 17.2): input tax is credited against output tax in the monthly settlement (a manual entry)
   { role: 'VAT_INPUT', code: '1410', name: 'PPN Masukan', type: 'ASSET', reportGroup: 'CURRENT_ASSET', reconcilable: false },
   // PPh Prepaid / Creditable Withholding (Phase 18.4a): withheld by customers from our sales invoices
@@ -70,6 +75,7 @@ export const DEFAULT_ACCOUNTS: Array<{ role: AccountRole; code: string; name: st
   { role: 'CASH_ROUNDING', code: '4910', name: 'Selisih Pembulatan Kas', type: 'INCOME', reportGroup: 'OTHER_INCOME', reconcilable: false },
   { role: 'COGS', code: '5000', name: 'Harga Pokok Penjualan (HPP)', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
   { role: 'PURCHASE_EXPENSE', code: '5100', name: 'Beban Pembelian', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
+  { role: 'PRODUCTION_ABSORBED', code: '5400', name: 'Biaya Produksi Dibebankan', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
   { role: 'INVENTORY_ADJUSTMENT', code: '5300', name: 'Selisih & Penyesuaian Persediaan', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
 ];
 

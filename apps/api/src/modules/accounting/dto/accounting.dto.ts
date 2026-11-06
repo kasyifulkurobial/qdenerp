@@ -57,6 +57,10 @@ export class CreateAccountDto {
   @IsOptional()
   @IsBoolean()
   reconcilable?: boolean;
+
+  @IsOptional()
+  @IsIn(['OPERATING', 'INVESTING', 'FINANCING'], { message: 'Invalid cash flow activity' })
+  cashFlowActivity?: 'OPERATING' | 'INVESTING' | 'FINANCING' | null;
 }
 
 export class UpdateAccountDto {
@@ -85,6 +89,10 @@ export class UpdateAccountDto {
   @IsOptional()
   @IsBoolean()
   reconcilable?: boolean;
+
+  @IsOptional()
+  @IsIn(['OPERATING', 'INVESTING', 'FINANCING'], { message: 'Invalid cash flow activity' })
+  cashFlowActivity?: 'OPERATING' | 'INVESTING' | 'FINANCING' | null;
 
   @IsOptional()
   @IsBoolean()

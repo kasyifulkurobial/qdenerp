@@ -1,4 +1,5 @@
 import {
+  IsObject,
   IsString,
   IsOptional,
   IsNotEmpty,
@@ -58,6 +59,12 @@ export class CreateSalesOrderLineDto {
   unitPrice?: number;
 
   @IsOptional()
+  @IsNumber({}, { message: 'Cost price must be a number' })
+  @Min(0, { message: 'Cost price cannot be negative' })
+  @Type(() => Number)
+  costPrice?: number;
+
+  @IsOptional()
   @IsNumber({}, { message: 'Discount must be a percentage' })
   @Min(0, { message: 'Discount must be at least 0%' })
   @Max(100, { message: 'Discount must be at most 100%' })
@@ -68,6 +75,11 @@ export class CreateSalesOrderLineDto {
   @IsOptional()
   @IsUUID('all', { message: 'Invalid tax code' })
   taxCodeId?: string | null;
+
+  /** Analytic distribution { analyticAccountId: percent } (Phase 18.8) */
+  @IsOptional()
+  @IsObject({ message: 'Invalid analytic distribution' })
+  analyticDistribution?: Record<string, number> | null;
 }
 
 export class CreateSalesOrderDto {
@@ -159,6 +171,14 @@ export class CreateSalesOrderDto {
   @IsOptional()
   @IsString()
   termsAndConditions?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isSubscription?: boolean;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid subscription plan ID' })
+  subscriptionPlanId?: string | null;
 
   @IsArray({ message: 'Order lines must be an array' })
   @ValidateNested({ each: true })
@@ -255,6 +275,14 @@ export class UpdateSalesOrderDto {
   @IsOptional()
   @IsString()
   termsAndConditions?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isSubscription?: boolean;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid subscription plan ID' })
+  subscriptionPlanId?: string | null;
 
   @IsOptional()
   @IsArray({ message: 'Order lines must be an array' })

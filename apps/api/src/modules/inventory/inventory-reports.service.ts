@@ -9,12 +9,13 @@ import type {
   StockOperationType,
   StockValuationLayerDto,
   StockValuationResponseDto,
+  StockMovesAnalysisDto,
 } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import { StockOperationsRepository } from './stock-operations.repository';
 import { InventoryValuationService } from './inventory-valuation.service';
-import { QueryMovementsDto, QueryStockDto, QueryValuationDto, QueryValuationLayersDto } from './dto/inventory.dto';
+import { QueryMovementsDto, QueryStockDto, QueryValuationDto, QueryValuationLayersDto, QueryMovesAnalysisDto } from './dto/inventory.dto';
 import { buildOperationCards } from './operation-dashboard';
 
 @Injectable()
@@ -170,4 +171,148 @@ export class InventoryReportsService {
   valuationLayers(tenantId: string, companyId: string, q: QueryValuationLayersDto): Promise<PaginatedResult<StockValuationLayerDto>> {
     return this.valuation.getValuationLayers(tenantId, companyId, q);
   }
+
+  async movesAnalysis(tenantId: string, companyId: string, q: QueryMovesAnalysisDto): Promise<StockMovesAnalysisDto> {
+    const where: any = {
+      tenantId,
+      companyId,
+      ...(q.startDate ? { effectiveAt: { gte: new Date(q.startDate) } } : {}),
+      ...(q.endDate ? { effectiveAt: { lte: new Date(q.endDate) } } : {}),
+      ...(q.warehouseId
+        ? {
+            OR: [
+              { sourceLocation: { warehouseId: q.warehouseId } },
+              { destinationLocation: { warehouseId: q.warehouseId } },
+            ],
+          }
+        : {}),
+    };
+
+    const movements = await this.prisma.stockMovement.findMany({
+      where,
+      include: {
+        product: { select: { id: true, name: true, internalReference: true, categoryId: true, category: { select: { id: true, name: true } } } },
+        sourceLocation: { select: { type: true, warehouseId: true, warehouse: { select: { id: true, name: true, code: true } } } },
+        destinationLocation: { select: { type: true, warehouseId: true, warehouse: { select: { id: true, name: true, code: true } } } },
+      },
+      orderBy: { effectiveAt: 'asc' },
+    });
+
+    let totalInQty = 0;
+    let totalOutQty = 0;
+    const monthlyMap = new Map<string, { inQty: number; outQty: number; netQty: number }>();
+    const categoryMap = new Map<string, { categoryId: string; categoryName: string; totalMovements: number; inQty: number; outQty: number; totalQty: number }>();
+    const productMap = new Map<string, { productId: string; productName: string; sku: string | null; inQty: number; outQty: number; netQty: number }>();
+    const warehouseMap = new Map<string, { warehouseId: string; warehouseName: string; warehouseCode: string; totalMovements: number; inQty: number; outQty: number }>();
+
+    for (const m of movements) {
+      if (q.categoryId && m.product.categoryId !== q.categoryId) continue;
+
+      const isInternalSource = m.sourceLocation.type === 'INTERNAL';
+      const isInternalDest = m.destinationLocation.type === 'INTERNAL';
+      const qty = Number(m.baseQuantity);
+
+      let isIn = false;
+      let isOut = false;
+      if (isInternalDest && !isInternalSource) {
+        isIn = true;
+        totalInQty += qty;
+      } else if (isInternalSource && !isInternalDest) {
+        isOut = true;
+        totalOutQty += qty;
+      } else {
+        // internal movement
+        isIn = true;
+        isOut = true;
+      }
+
+      // 1. Monthly
+      const period = m.effectiveAt.toISOString().slice(0, 7); // YYYY-MM
+      const mon = monthlyMap.get(period) ?? { inQty: 0, outQty: 0, netQty: 0 };
+      if (isIn) mon.inQty += qty;
+      if (isOut) mon.outQty += qty;
+      mon.netQty = mon.inQty - mon.outQty;
+      monthlyMap.set(period, mon);
+
+      // 2. Category
+      const catId = m.product.category?.id || 'uncategorized';
+      const catName = m.product.category?.name || 'Uncategorized';
+      const cat = categoryMap.get(catId) ?? { categoryId: catId, categoryName: catName, totalMovements: 0, inQty: 0, outQty: 0, totalQty: 0 };
+      cat.totalMovements += 1;
+      if (isIn) cat.inQty += qty;
+      if (isOut) cat.outQty += qty;
+      cat.totalQty += qty;
+      categoryMap.set(catId, cat);
+
+      // 3. Product
+      const prod = productMap.get(m.productId) ?? {
+        productId: m.productId,
+        productName: m.product.name,
+        sku: m.product.internalReference,
+        inQty: 0,
+        outQty: 0,
+        netQty: 0,
+      };
+      if (isIn) prod.inQty += qty;
+      if (isOut) prod.outQty += qty;
+      prod.netQty = prod.inQty - prod.outQty;
+      productMap.set(m.productId, prod);
+
+      // 4. Warehouse
+      const wh = m.destinationLocation.warehouse || m.sourceLocation.warehouse;
+      if (wh) {
+        const wEntry = warehouseMap.get(wh.id) ?? {
+          warehouseId: wh.id,
+          warehouseName: wh.name,
+          warehouseCode: wh.code,
+          totalMovements: 0,
+          inQty: 0,
+          outQty: 0,
+        };
+        wEntry.totalMovements += 1;
+        if (isIn) wEntry.inQty += qty;
+        if (isOut) wEntry.outQty += qty;
+        warehouseMap.set(wh.id, wEntry);
+      }
+    }
+
+    const netChangeQty = totalInQty - totalOutQty;
+    const turnoverRate = totalInQty + totalOutQty > 0
+      ? Math.round((totalOutQty / (totalInQty + totalOutQty)) * 100)
+      : 0;
+
+    const monthlyTrajectory = Array.from(monthlyMap.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([period, d]) => ({ period, inQty: Math.round(d.inQty), outQty: Math.round(d.outQty), netQty: Math.round(d.netQty) }));
+
+    const totalCatQty = Array.from(categoryMap.values()).reduce((sum, c) => sum + c.totalQty, 0);
+    const categoryBreakdown = Array.from(categoryMap.values())
+      .map((c) => ({
+        ...c,
+        percentage: totalCatQty > 0 ? Math.round((c.totalQty / totalCatQty) * 100) : 0,
+      }))
+      .sort((a, b) => b.totalQty - a.totalQty);
+
+    const productBreakdown = Array.from(productMap.values())
+      .sort((a, b) => (b.inQty + b.outQty) - (a.inQty + a.outQty))
+      .slice(0, 50);
+
+    const warehouseBreakdown = Array.from(warehouseMap.values())
+      .sort((a, b) => b.totalMovements - a.totalMovements);
+
+    return {
+      kpis: {
+        totalMovements: movements.length,
+        totalInQty: Math.round(totalInQty),
+        totalOutQty: Math.round(totalOutQty),
+        netChangeQty: Math.round(netChangeQty),
+        turnoverRate,
+      },
+      monthlyTrajectory,
+      categoryBreakdown,
+      productBreakdown,
+      warehouseBreakdown,
+    };
+  }
+
 }

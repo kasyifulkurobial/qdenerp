@@ -6,6 +6,7 @@ import type {
   LotSerialDto,
   LotTraceabilityReportDto,
   LotTraceabilityRowDto,
+  LotTraceEventDto,
   PaginatedResult,
 } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -201,8 +202,8 @@ export class LotsService {
     const movements = await this.prisma.stockMovement.findMany({
       where: { companyId: actor.companyId, lotId: id },
       include: {
-        sourceLocation: { select: { code: true } },
-        destinationLocation: { select: { code: true } },
+        sourceLocation: { select: { code: true, type: true } },
+        destinationLocation: { select: { code: true, type: true } },
         uom: { select: { symbol: true } },
         operation: {
           select: {
@@ -234,12 +235,33 @@ export class LotsService {
         uomSymbol: m.uom.symbol,
         originDocumentNumber: originDoc,
         partnerName: m.operation.partner?.name ?? null,
+        direction: (m.sourceLocation.type === 'SUPPLIER' ? 'IN' : m.destinationLocation.type === 'CUSTOMER' ? 'OUT' : 'INTERNAL') as 'IN' | 'OUT' | 'INTERNAL',
       };
     });
+
+    // Upstream: receipts from suppliers (vendor, purchase order, where it was put away). Downstream: deliveries to customers.
+    const eventOf = (m: (typeof movements)[number], locationCode: string): LotTraceEventDto => ({
+      operationId: m.operationId,
+      operationNumber: m.operation.documentNumber,
+      effectiveAt: m.effectiveAt.toISOString(),
+      partnerName: m.operation.partner?.name ?? null,
+      originDocumentNumber: null,
+      quantity: m.quantity.toString(),
+      uomSymbol: m.uom.symbol,
+      locationCode,
+    });
+    const upstream = movements
+      .filter((m) => m.sourceLocation.type === 'SUPPLIER')
+      .map((m) => ({ ...eventOf(m, m.destinationLocation.code), originDocumentNumber: m.operation.purchaseOrder?.documentNumber ?? null }));
+    const downstream = movements
+      .filter((m) => m.destinationLocation.type === 'CUSTOMER')
+      .map((m) => ({ ...eventOf(m, m.sourceLocation.code), originDocumentNumber: m.operation.salesOrder?.documentNumber ?? null }));
 
     return {
       lot,
       movements: rows,
+      upstream,
+      downstream,
     };
   }
 

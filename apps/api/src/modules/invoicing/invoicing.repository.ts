@@ -12,6 +12,7 @@ import type {
   WithholdingCertificateDto,
 } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { readDistribution } from '../../core/analytics/analytic-distribution';
 import { taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
 import { QueryInvoicesDto, QueryPaymentsDto } from './dto/invoicing.dto';
 
@@ -150,6 +151,7 @@ export class InvoicingRepository {
         discountAmount: l.discountAmount.toFixed(2),
         totalAmount: l.totalAmount.toFixed(2),
         ...taxedLineDto(l),
+        analyticDistribution: readDistribution(l.analyticDistribution),
         salesOrderLineId: l.salesOrderLineId,
         purchaseOrderLineId: l.purchaseOrderLineId,
         downPaymentInvoiceId: l.downPaymentInvoiceId,

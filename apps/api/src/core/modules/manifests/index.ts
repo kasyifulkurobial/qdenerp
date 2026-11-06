@@ -10,6 +10,7 @@ import { accountingManifest } from './accounting.manifest';
 import { posManifest } from './pos.manifest';
 import { garmentManifest, restaurantManifest, retailManifest, serviceProjectsManifest } from './umkm.manifests';
 import { analyticsManifest } from './analytics.manifest';
+import { manufacturingManifest } from './manufacturing.manifest';
 
 export {
   contactsManifest,
@@ -26,6 +27,7 @@ export {
   garmentManifest,
   serviceProjectsManifest,
   analyticsManifest,
+  manufacturingManifest,
 };
 
 export const BUNDLED_MANIFESTS: ModuleManifest[] = [
@@ -43,4 +45,5 @@ export const BUNDLED_MANIFESTS: ModuleManifest[] = [
   garmentManifest,
   serviceProjectsManifest,
   analyticsManifest,
+  manufacturingManifest,
 ];

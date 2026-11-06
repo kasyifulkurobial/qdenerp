@@ -14,6 +14,7 @@ import { StockOperationsService } from '../inventory/stock-operations.service';
 import { StockLedgerRepository } from '../inventory/stock-ledger.repository';
 import { PosActor } from './pos-access';
 import { PosConfigService } from './pos-config.service';
+import { PosLoyaltyService } from './pos-loyalty.service';
 import { PosSessionsService } from './pos-sessions.service';
 import { CONCURRENCY, TX, ledgerDate, localDayStart, addDays, nextDocumentNumber, requestHash } from './pos.constants';
 import { CancelOrderDto, CheckoutDto, QueryCatalogDto, QueryOrdersDto, VerifyPaymentDto } from './dto/pos.dto';
@@ -32,6 +33,8 @@ const detailInclude = {
   company: {
     select: { name: true, legalName: true, street: true, street2: true, city: true, province: true, postalCode: true, phone: true, npwp: true, isPkp: true, receiptHeader: true, receiptFooter: true },
   },
+  customer: { select: { name: true, loyaltyPoints: true } },
+  loyaltyProgram: { select: { name: true } },
   stockOperation: { select: { documentNumber: true } },
   lines: { orderBy: { sequence: 'asc' } },
   payments: { orderBy: { createdAt: 'asc' }, include: { verifiedBy: { select: { fullName: true } } } },
@@ -102,6 +105,7 @@ export class PosOrdersService {
     private readonly sessions: PosSessionsService,
     private readonly config: PosConfigService,
     private readonly pricing: PriceResolverService,
+    private readonly loyalty: PosLoyaltyService,
   ) {}
 
   // -------------------------------------------------------------
@@ -340,6 +344,13 @@ export class PosOrdersService {
         journalEntries: entries.filter((e) => e.id === r.journalEntryId || e.reversalOfId === r.journalEntryId).map((e) => entryDtos.get(e.id)!),
       })),
       journalEntries: entries.filter((e) => e.id === o.journalEntryId || (o.journalEntryId && e.reversalOfId === o.journalEntryId)).map((e) => entryDtos.get(e.id)!),
+      loyaltyProgramId: o.loyaltyProgramId,
+      loyaltyProgramName: o.loyaltyProgram?.name ?? null,
+      couponCode: o.couponCode,
+      loyaltyPointsEarned: o.loyaltyPointsEarned,
+      loyaltyPointsSpent: o.loyaltyPointsSpent,
+      loyaltyDiscountAmount: o.loyaltyDiscountAmount.toFixed(2),
+      customerLoyaltyPoints: o.loyaltyBalanceAfter ?? o.customer?.loyaltyPoints ?? null,
     };
   }
 
@@ -353,7 +364,7 @@ export class PosOrdersService {
    * transaction (stock + ledger); unverified transfer/QRIS lines leave a DRAFT with no effects.
    */
   async checkout(actor: PosActor, dto: CheckoutDto): Promise<PosOrderDetailDto> {
-    const hash = requestHash({ sessionId: dto.sessionId, customerId: dto.customerId ?? null, lines: dto.lines, payments: dto.payments });
+    const hash = requestHash({ sessionId: dto.sessionId, customerId: dto.customerId ?? null, lines: dto.lines, payments: dto.payments, couponCode: dto.couponCode?.trim().toUpperCase() ?? null, pointsSpent: dto.loyaltyPointsSpent ?? 0 });
     const replay = await this.replay(actor, dto.idempotencyKey, hash);
     if (replay) return replay;
 
@@ -373,12 +384,39 @@ export class PosOrdersService {
     const customerId = dto.customerId ?? session.register.defaultCustomerId ?? null;
 
     await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
-    const lines = await this.priceLines(actor, dto, session.register.maxDiscountPercent, session.registerId);
+    const maxDiscount = session.register.maxDiscountPercent;
+    let lines = await this.priceLines(actor, dto, maxDiscount, session.registerId);
     // totalAmount = untaxed + PPN (documentTotals, shared with every other document)
-    const { subtotal, discountTotal, taxTotal, totalAmount: total } = documentTotals(lines);
-    if (!total.gt(0)) throw new BadRequestException('The order total must be greater than 0');
-    const rounding = await this.cashRounding(actor, dto, total, session.register.cashRoundingStep);
-    const payable = total.add(rounding);
+    const before = documentTotals(lines);
+    if (!before.totalAmount.gt(0)) throw new BadRequestException('The order total must be greater than 0');
+
+    // Loyalty (Odoo pos_loyalty): promotion, voucher code and points are always computed here, never taken from the client
+    const couponCode = dto.couponCode?.trim() ? dto.couponCode.trim().toUpperCase() : null;
+    const requestedPoints = dto.loyaltyPointsSpent ?? 0;
+    if (requestedPoints > 0 && !customerId) throw new BadRequestException('Select a member to redeem points');
+    if (customerId && requestedPoints > 0) {
+      const member = await this.prisma.contact.findFirst({ where: { id: customerId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { loyaltyPoints: true } });
+      if ((member?.loyaltyPoints ?? 0) < requestedPoints) throw new BadRequestException(`The member only has ${member?.loyaltyPoints ?? 0} points (${requestedPoints} requested)`);
+    }
+    const rewards = await this.loyalty.calculateRewards(actor.tenantId, actor.companyId, { subtotal: Number(before.totalAmount), customerId, promoCode: couponCode, pointsToRedeem: requestedPoints });
+    // Same basis as the register preview: the voucher is checked after the automatic promotion
+    if (couponCode && !rewards.appliedCoupon) throw new BadRequestException(rewards.couponMessage ?? 'The voucher is not valid');
+    if (rewards.totalDiscount > 0) {
+      // The reward lowers every line by the same share, so revenue, PPN and the ledger entry stay consistent
+      const share = new Prisma.Decimal(Math.min(rewards.totalDiscount, Number(before.totalAmount) - 1)).div(before.totalAmount).mul(100).toDecimalPlaces(6);
+      lines = await this.priceLines(actor, dto, maxDiscount, session.registerId, share);
+    }
+    const { subtotal, discountTotal: effectiveDiscountTotal, taxTotal, totalAmount: effectiveTotal } = documentTotals(lines);
+    if (!effectiveTotal.gt(0)) throw new BadRequestException('The order total must be greater than 0');
+    const loyaltyDiscount = before.totalAmount.sub(effectiveTotal);
+    const pointsSpent = rewards.pointsToRedeem;
+    const rates = await this.loyalty.rates(actor.tenantId, actor.companyId);
+    const pointsEarned = customerId ? Math.floor(Number(effectiveTotal) / rates.spendPerPoint) : 0;
+    const loyaltyProgramId = rewards.appliedCoupon?.programId ?? rewards.appliedPromo?.programId ?? null;
+    const appliedCode = rewards.appliedCoupon?.code ?? null;
+
+    const rounding = await this.cashRounding(actor, dto, effectiveTotal, session.register.cashRoundingStep);
+    const payable = effectiveTotal.add(rounding);
     const payments = await this.planPayments(actor, dto, payable);
     const allVerified = payments.every((p) => p.verified);
 
@@ -387,6 +425,17 @@ export class PosOrdersService {
       orderId = await this.prisma.$transaction(async (tx) => {
         const locked = await this.sessions.lock(tx, actor, session.id);
         if (locked.status !== 'OPEN') throw new BadRequestException('The session is not open for selling');
+        // Voucher limits are counted under a per-program lock, so two sales at once cannot both take the last use
+        const limits = loyaltyProgramId ? await tx.loyaltyProgram.findUnique({ where: { id: loyaltyProgramId }, select: { usageLimit: true, perCustomerLimit: true } }) : null;
+        if (loyaltyProgramId && limits && (limits.usageLimit !== null || limits.perCustomerLimit !== null)) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${loyaltyProgramId}))`;
+          const used = await tx.posOrder.count({ where: { loyaltyProgramId, status: { not: 'CANCELLED' } } });
+          if (limits.usageLimit !== null && used >= limits.usageLimit) throw new BadRequestException('The voucher has reached its usage limit');
+          if (limits.perCustomerLimit !== null && customerId) {
+            const byMember = await tx.posOrder.count({ where: { loyaltyProgramId, customerId, status: { not: 'CANCELLED' } } });
+            if (byMember >= limits.perCustomerLimit) throw new BadRequestException('This member already used the voucher the maximum number of times');
+          }
+        }
         const now = new Date();
         const order = await tx.posOrder.create({
           data: {
@@ -399,13 +448,18 @@ export class PosOrdersService {
             customerId,
             status: 'DRAFT',
             subtotal,
-            discountTotal,
+            discountTotal: effectiveDiscountTotal,
             taxTotal,
-            totalAmount: total,
+            totalAmount: effectiveTotal,
             roundingAmount: rounding,
             paidAmount: payable,
             changeAmount: sum(payments.map((p) => p.change)),
             createdById: actor.userId,
+            loyaltyProgramId,
+            couponCode: appliedCode,
+            loyaltyPointsEarned: pointsEarned,
+            loyaltyPointsSpent: pointsSpent,
+            loyaltyDiscountAmount: loyaltyDiscount,
             lines: { create: lines.map((l, i) => ({ ...l, tenantId: actor.tenantId, companyId: actor.companyId, sequence: i + 1 })) },
             payments: {
               create: payments.map((p) => ({
@@ -464,7 +518,7 @@ export class PosOrdersService {
     return new Prisma.Decimal(cashRoundingOf(total.toFixed(2), step));
   }
 
-  private async priceLines(actor: PosActor, dto: CheckoutDto, maxDiscount: Prisma.Decimal, registerId: string) {
+  private async priceLines(actor: PosActor, dto: CheckoutDto, maxDiscount: Prisma.Decimal, registerId: string, rewardShare: Prisma.Decimal = ZERO) {
     const products = await this.prisma.product.findMany({
       where: { id: { in: dto.lines.map((l) => l.productId) }, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, canBeSold: true },
       include: { baseUom: true, saleTaxCode: true },
@@ -485,7 +539,8 @@ export class PosOrdersService {
       const unitPrice = unitPriceFor(resolved?.price ?? p.salePrice, uom.conversionFactor, p.baseUom.conversionFactor);
       return {
         // Amounts and PPN from the shared calculator (the product's sale tax; register prices usually include it)
-        ...taxedLine(quantity, unitPrice, pct, this.lineTaxCode(p, isPkp)),
+        // Amounts use the cashier's discount plus the loyalty share; the stored percent stays the cashier's own
+        ...taxedLine(quantity, unitPrice, new Prisma.Decimal(100).sub(new Prisma.Decimal(100).sub(pct).mul(new Prisma.Decimal(100).sub(rewardShare)).div(100)), this.lineTaxCode(p, isPkp)),
         productId: p.id,
         productNameSnapshot: p.name,
         productSkuSnapshot: p.internalReference,
@@ -655,6 +710,18 @@ export class PosOrdersService {
       data: { status: 'COMPLETED', orderNumber, completedAt: new Date(), stockOperationId, journalEntryId, version: { increment: 1 } },
     });
     if (res.count === 0) throw new ConflictException(CONCURRENCY);
+
+    // Member points move once, when the sale completes. The guarded update makes two sales that were both pending
+    // unable to spend the same points: the second one fails instead of driving the balance below zero.
+    if (order.customerId && (order.loyaltyPointsEarned > 0 || order.loyaltyPointsSpent > 0)) {
+      const moved = await tx.contact.updateMany({
+        where: { id: order.customerId, loyaltyPoints: { gte: order.loyaltyPointsSpent } },
+        data: { loyaltyPoints: { increment: order.loyaltyPointsEarned - order.loyaltyPointsSpent } },
+      });
+      if (moved.count === 0) throw new ConflictException('The member no longer has enough points for this order. Cancel it and charge it again.');
+      const balance = await tx.contact.findUniqueOrThrow({ where: { id: order.customerId }, select: { loyaltyPoints: true } });
+      await tx.posOrder.update({ where: { id: order.id }, data: { loyaltyBalanceAfter: balance.loyaltyPoints } });
+    }
   }
 
   private async activeRegister(actor: PosActor, registerId: string) {

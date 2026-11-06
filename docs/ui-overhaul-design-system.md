@@ -1,27 +1,31 @@
 # Nusa ERP — Design System (UI overhaul standard)
 
-Direction: **Business Desktop** — a calm, dense, precise work surface. Sage & Ivory identity, one sans family, borders instead of
+Direction: **Business Desktop** — a calm, dense, precise work surface. Sage & Charcoal identity (Qdencraft palette), one sans family, borders instead of
 shadows, colour reserved for state and action. Source of truth: `apps/web/src/styles/tokens.css` (CSS variables) and
 `apps/web/src/plugins/vuetify.ts` (Vuetify theme and component defaults). Page classes: `styles/workspace-pages.css` (`wp-*`).
 Project skill: `.claude/skills/nusa-erp-design-quality/SKILL.md`.
 
 ## Colour
 
+Palette (from Qdencraft, colours only): Charcoal `#1F2926`, Sage `#8FAF9D`, Soft Sage `#C6D8CB`, Off-White `#F5F7F3`,
+White `#FFFFFF`. Text-safe sage tones are derived from Sage-deep `#5E7F6D`. Sage itself is 2.4:1 on white: never text.
+
 | Token | Value | Use |
 |---|---|---|
-| `--erp-primary` | `#79A88B` Primary Sage | brand mark, selected/active indicators, focus ring, progress — never as text on white |
-| `--erp-action` | `#50785F` | filled primary buttons (white text 5.0:1), Vuetify `primary` |
-| `--erp-link` | `#4A7359` | links and text buttons (5.4:1 on white) |
-| `--erp-primary-soft` | `#EAF3EB` Soft Sage | selected rows/tabs, active menu item background |
-| `--erp-background` | `#FAFAF6` Ivory | app background, toolbars, table headers |
+| `--erp-primary` | `#8FAF9D` Sage | brand mark, selected/active indicators, progress — never as text on white |
+| `--erp-action` | `#567564` deep sage | filled primary buttons (white text 5.1:1), Vuetify `primary` |
+| `--erp-link` | `#567564` | links and text buttons (5.1:1 on white, 4.7:1 on the canvas) |
+| `--erp-focus-ring` | `#5E7F6D` Sage-deep | focus outlines (4.4:1) |
+| `--erp-primary-soft` | `#EFF4F1` sage tint | selected rows/tabs, active menu item background, table headers |
+| `--erp-background` | `#F5F7F3` Off-White | app background, toolbars |
 | `--erp-surface` | `#FFFFFF` | content surfaces |
-| `--erp-text-primary` | `#344C40` Deep Sage | body text, titles (9.3:1) |
-| `--erp-text-secondary` | `#536659` | labels, secondary text (≥5.9:1) |
-| `--erp-text-muted` | `#63776B` | metadata, placeholders (≥4.5:1 on ivory) |
+| `--erp-border` / `-strong` | `#DDE7E0` / `#C6D8CB` Soft Sage | borders |
+| `--erp-text-primary` | `#1F2926` Charcoal | body text, titles (15:1) |
+| `--erp-text-secondary` | `#4C5451` Charcoal 80% | labels, secondary text (7.8:1) |
+| `--erp-text-muted` | `#676D6B` Charcoal 68% | metadata, placeholders (≥4.9:1 on the canvas) |
 | `--erp-status-{success,warning,error,info}` | `#2F7050`, `#8A6420`, `#A84848`, `#3A6E8C` | status text/icons on their `-bg` tints (≥4.98:1) |
 
-Status is never colour alone: chips carry a text label (and, in status bars, a step icon). Muted text is not placed on Soft Sage
-(4.23:1); use secondary text there.
+Status is never colour alone: chips carry a text label (and, in status bars, a step icon). Use secondary text, not muted, on sage tints.
 
 ## Typography (Inter, existing stack)
 
@@ -61,31 +65,47 @@ density (48px) in forms, `compact` (40px) in toolbars. Required fields marked wi
 ## Layout
 
 - **List page:** `PageHeader` (title, one-line purpose, primary action) → toolbar (filters, search, view switcher) → DataTable.
-- **Document page:** title + status bar → workflow actions → Smart Buttons → main facts (definition grid, no box per section) →
-  lines table → totals aligned under the amount column → audit metadata.
+- **Document / record page:** `components/common/RecordHeader.vue` → main facts (definition grid, no box per section) →
+  lines table → totals aligned under the amount column → audit metadata. RecordHeader rows:
+  1. breadcrumb (when the tab drilled here) above the title; title + status chip; Smart Buttons on the right;
+  2. control bar: action buttons on the left (the next workflow step is the one filled `primary` button, at most two),
+     stage bar on the right (clickable when the record can move, e.g. CRM stages). Destructive and rare actions go to
+     "More" (`danger` / `secondary`). Below 960px only primary actions stay visible and the stage bar becomes one
+     current-stage control (a menu when stages are clickable).
 - **Form page:** full page in a workspace tab, grouped fields in a two-column grid on desktop, Save/Discard in the header.
 - **Operational screens** (POS, kitchen, floor, kanban, size matrix) use their own layouts; do not force the list template.
 
 ## Shell
 
-Row 1 — contextual topbar (48px): launcher button (brand mark), current module name, module menu (overflow "Lainnya" when it does
-not fit), company selector, search/command palette (Ctrl+K), account menu. Row 2 — workspace tabs (36px). No sidebar, no second
-breadcrumb, no page-level repetition of the module name.
+Row 1 — contextual topbar (48px): launcher button (brand mark), current app name, app menu (overflow "More" when it does
+not fit), company selector, search/command palette (Ctrl+K), account menu. Row 2 — workspace tabs (36px). No sidebar. The only
+breadcrumb is the active tab's trail, rendered by `PageHeader` above the page title.
+
+The app in the topbar belongs to the **tab**, not to the URL: a quotation opened from a CRM opportunity stays in the CRM app,
+with the CRM menu item it started from highlighted. The launcher and Ctrl+K search the menus of every installed app
+("warehouse" → Inventory / Warehouses) and open the match like a menu click.
 
 ## Workspace tabs
 
 - Tab width 120–220px; the strip scrolls horizontally, the active tab is scrolled into view, scroll buttons appear on overflow.
 - A truncated title shows a tooltip with the **full original title** on hover and keyboard focus (only when truncated;
   re-measured on resize and when tabs change); the close button sits outside the tooltip activator.
-- Overflow menu lists all tabs with complete titles (touch alternative) plus "Tutup tab lain" / "Tutup semua".
+- Overflow menu lists all tabs with complete titles (touch alternative) plus "Close other tabs" / "Close all tabs".
 - Keyboard: ←/→ move between tabs, Home/End, Enter opens, Delete closes. Closing the active tab selects its right neighbour, else left.
-- Opening an existing record focuses its tab; each record has its own tab. Persisted per user in `sessionStorage`; record tabs are
-  stored without their titles.
+- **Menus open tabs; pages drill inside the tab.** A menu item, the launcher, Ctrl+K or a direct URL opens (or focuses) a tab
+  (`openTab(…, { root: true })`). Everything opened from inside a page — a record from a list or kanban, a Smart Button, New,
+  Edit — moves the active tab there (`openTab` default) and adds the previous page to the tab's breadcrumb. Navigating to a
+  page already in the trail returns to it; leaving a create/edit form replaces it instead of stacking it; browser back pops
+  one step. Forms leave with `useTabBack()`; view modes of one menu (kanban ↔ list) switch in place with `useViewModeSwitch()`.
+- Persisted per user in `sessionStorage` (app and breadcrumb paths included); record titles are not stored.
 
 ## Smart Buttons
 
-Height 44px, icon 18px, count on top (tabular), label below, 1px border, hover tint, focus ring; count `…` while loading,
-never a fabricated number; hidden when the module is not installed or not permitted.
+Height 44px (36px one-line `compact` variant in RecordHeader), icon 18px, count + label, 1px border, hover tint, focus ring.
+A button exists only when there is something behind it: hidden while its count is unknown, when the count is 0, when the
+module is not installed or not permitted (e.g. no Delivery button before a sales order is confirmed, no Quotations button
+on an opportunity without quotations). One related document opens its form directly; several open the list filtered to
+this record. Both drill inside the current tab, so the user stays in the same app.
 
 ## Responsive
 

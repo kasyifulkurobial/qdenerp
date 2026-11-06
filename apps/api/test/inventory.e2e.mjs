@@ -6,6 +6,7 @@
 // Every run creates its own products and warehouses (unique tag), so runs are repeatable without resets.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { moduleToggler } from './support/modules.mjs';
 import { PrismaClient } from '@prisma/client';
 
 const BASE_URL = process.env.API_URL || 'http://127.0.0.1:4100/api/v1';
@@ -646,21 +647,22 @@ test('Nusa ERP — Inventory & Warehouse Management E2E (Phase 10)', async (t) =
   });
 
   await t.test('19. Disabled Inventory module blocks access; Sales keeps working without it', async () => {
-    const pos = await prisma.moduleInstallation.findFirst({ where: { tenantId: ctx.tenantId, moduleId: 'pos', status: 'INSTALLED' } });
-    if (pos) ok(await api('POST', '/modules/pos/disable', { token: ctx.admin }), 'disable POS (depends on this module)');
-    ok(await api('POST', '/modules/inventory/disable', { token: ctx.admin }), 'disable inventory');
-    assert.equal((await api('GET', '/inventory/overview', { token: ctx.admin })).status, 403);
+    const mods = moduleToggler((method, path) => api(method, path, { token: ctx.admin }));
+    let so;
+    try {
+      ok(await mods.disableWithDependents('inventory'), 'disable inventory (and the modules that depend on it)');
+      assert.equal((await api('GET', '/inventory/overview', { token: ctx.admin })).status, 403);
 
-    const so = await api('POST', '/sales/orders', {
-      token: ctx.admin,
-      body: { customerId: ctx.partnerId, lines: [{ productId: ctx.productP, quantity: 1, uomId: ctx.pcs, unitPrice: 1000 }] },
-    });
-    ok(so, 'create SO while inventory disabled');
-    ok(await api('POST', `/sales/orders/${so.data.id}/confirm`, { token: ctx.admin }), 'confirm SO while inventory disabled');
-    assert.equal(await prisma.stockOperation.count({ where: { salesOrderId: so.data.id } }), 0, 'no delivery generated');
-
-    ok(await api('POST', '/modules/inventory/enable', { token: ctx.admin }), 'enable inventory');
-    if (pos) ok(await api('POST', '/modules/pos/enable', { token: ctx.admin }), 'enable POS');
+      so = await api('POST', '/sales/orders', {
+        token: ctx.admin,
+        body: { customerId: ctx.partnerId, lines: [{ productId: ctx.productP, quantity: 1, uomId: ctx.pcs, unitPrice: 1000 }] },
+      });
+      ok(so, 'create SO while inventory disabled');
+      ok(await api('POST', `/sales/orders/${so.data.id}/confirm`, { token: ctx.admin }), 'confirm SO while inventory disabled');
+      assert.equal(await prisma.stockOperation.count({ where: { salesOrderId: so.data.id } }), 0, 'no delivery generated');
+    } finally {
+      await mods.restore();
+    }
     ok(await api('GET', '/inventory/overview', { token: ctx.admin }), 'access restored');
     const late = await api('POST', `/inventory/integrations/sales-orders/${so.data.id}/delivery`, { token: ctx.admin });
     ok(late, 'delivery can be generated after enabling');

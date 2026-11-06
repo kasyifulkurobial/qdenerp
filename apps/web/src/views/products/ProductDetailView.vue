@@ -211,6 +211,14 @@ onMounted(() => {
               <dt>Purchase billing policy</dt>
               <dd>{{ product.purchasePolicy === 'RECEIVED' ? 'On received quantities' : 'On ordered quantities' }}</dd>
             </div>
+            <div v-if="product.landedCostOk">
+              <dt>Landed cost</dt>
+              <dd>Yes, split {{ ({ EQUAL: 'equally', BY_QUANTITY: 'by quantity', BY_CURRENT_COST: 'by current cost', BY_WEIGHT: 'by weight', BY_VOLUME: 'by volume' } as Record<string, string>)[product.landedCostSplitMethod ?? 'EQUAL'] }}</dd>
+            </div>
+            <div v-if="product.productType === 'GOODS' && (Number(product.weight) > 0 || Number(product.volume) > 0)">
+              <dt>Weight / volume</dt>
+              <dd>{{ Number(product.weight) }} / {{ Number(product.volume) }} <span class="wp-muted">per {{ product.baseUomSymbol }}</span></dd>
+            </div>
           </dl>
         </section>
 

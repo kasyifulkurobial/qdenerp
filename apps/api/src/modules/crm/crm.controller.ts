@@ -46,6 +46,45 @@ export class CrmController {
     return companyId;
   }
 
+
+  // -------------------------------------------------------------
+  // RULE-BASED LEAD ASSIGNMENT (Odoo 19 crm_assignment parity)
+  // -------------------------------------------------------------
+
+  @Post('assignment/run')
+  @RequirePermissions('crm.manage')
+  async runAutoAssignment(
+    @CurrentUser() user: TenantContext,
+    @Body() body: { leadIds?: string[] },
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.crmService.autoAssignLeads(user.tenantId, companyId, body.leadIds);
+  }
+
+  @Post('records/:id/auto-assign')
+  @RequirePermissions('crm.manage')
+  async autoAssignSingleLead(
+    @CurrentUser() user: TenantContext,
+    @Param('id') id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    const result = await this.crmService.autoAssignLeads(user.tenantId, companyId, [id]);
+    return result.assignments[0] || { message: 'No eligible salesperson or team found' };
+  }
+
+  // -------------------------------------------------------------
+  // SALES FORECAST & PROBABILITY REPORTING
+  // -------------------------------------------------------------
+
+  @Get('reports/forecast')
+  @RequirePermissions('crm.read')
+  async getSalesForecast(
+    @CurrentUser() user: TenantContext,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.crmService.getSalesForecast(user.tenantId, companyId);
+  }
+
   // -------------------------------------------------------------
   // DUPLICATE DETECTION
   // -------------------------------------------------------------

@@ -8,6 +8,7 @@ import { invoicingManifest } from '../modules/manifests/invoicing.manifest';
 import { accountingManifest } from '../modules/manifests/accounting.manifest';
 import { posManifest } from '../modules/manifests/pos.manifest';
 import { analyticsManifest } from '../modules/manifests/analytics.manifest';
+import { manufacturingManifest } from '../modules/manifests/manufacturing.manifest';
 import { garmentManifest, restaurantManifest, retailManifest, serviceProjectsManifest } from '../modules/manifests/umkm.manifests';
 
 @Injectable()
@@ -306,7 +307,7 @@ export class BootstrapService implements OnApplicationBootstrap {
         category: 'Pengadaan',
         description: 'Melihat metrik pengadaan dan perbandingan harga vendor',
       },
-      ...[...inventoryManifest.permissions, ...invoicingManifest.permissions, ...accountingManifest.permissions, ...posManifest.permissions, ...[retailManifest, restaurantManifest, garmentManifest, serviceProjectsManifest, analyticsManifest].flatMap((m) => m.permissions)].map((p) => ({
+      ...[...inventoryManifest.permissions, ...invoicingManifest.permissions, ...accountingManifest.permissions, ...posManifest.permissions, ...[retailManifest, restaurantManifest, garmentManifest, serviceProjectsManifest, analyticsManifest, manufacturingManifest].flatMap((m) => m.permissions)].map((p) => ({
         code: p.code,
         name: p.name,
         category: p.category || 'Inventori',
@@ -424,6 +425,10 @@ export class BootstrapService implements OnApplicationBootstrap {
           CORE_PERMISSIONS.RESTAURANT_ORDERS_MANAGE,
           CORE_PERMISSIONS.RESTAURANT_KITCHEN,
           CORE_PERMISSIONS.RESTAURANT_CONFIG_MANAGE,
+          CORE_PERMISSIONS.MANUFACTURING_READ,
+          CORE_PERMISSIONS.MANUFACTURING_BOMS_MANAGE,
+          CORE_PERMISSIONS.MANUFACTURING_ORDERS_MANAGE,
+          CORE_PERMISSIONS.MANUFACTURING_CONFIG_MANAGE,
           CORE_PERMISSIONS.GARMENT_READ,
           CORE_PERMISSIONS.GARMENT_MODELS_MANAGE,
           CORE_PERMISSIONS.GARMENT_ORDERS_CREATE,
@@ -480,6 +485,7 @@ export class BootstrapService implements OnApplicationBootstrap {
           CORE_PERMISSIONS.RESTAURANT_ORDERS_MANAGE,
           CORE_PERMISSIONS.RESTAURANT_KITCHEN,
           CORE_PERMISSIONS.GARMENT_READ,
+          CORE_PERMISSIONS.MANUFACTURING_READ,
           CORE_PERMISSIONS.PROJECTS_READ,
           CORE_PERMISSIONS.PROJECTS_TASKS_UPDATE,
           CORE_PERMISSIONS.PROJECTS_TIME_LOG,

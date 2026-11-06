@@ -31,6 +31,7 @@ const columns: DataTableColumn[] = [
 const STATUS_LABELS: Record<PurchaseOrderStatus, string> = {
   DRAFT: 'Draft RFQ',
   RFQ_SENT: 'RFQ sent',
+  TO_APPROVE: 'To approve',
   CONFIRMED: 'Purchase order',
   CANCELLED: 'Cancelled',
 };

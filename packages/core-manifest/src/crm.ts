@@ -90,6 +90,8 @@ export interface CrmRecordListItemDto {
   utmSourceName?: string | null;
   tags?: Array<{ id: string; name: string; colorHex: string | null }>;
   version: number;
+  autoAssigned?: boolean;
+  assignedAt?: string | null;
   pendingActivitiesCount?: number;
   createdAt: string;
   updatedAt: string;
@@ -213,4 +215,45 @@ export interface LeadConversionRequestDto {
   expectedRevenue?: number | string;
   probability?: number;
   expectedClosingDate?: string;
+}
+
+export interface AutoAssignLeadsResultDto {
+  totalProcessed: number;
+  totalAssigned: number;
+  skippedCount: number;
+  assignments: Array<{
+    leadId: string;
+    leadTitle: string;
+    teamId: string;
+    teamName: string;
+    salespersonId: string;
+    salespersonName: string;
+  }>;
+}
+
+export interface CrmForecastTrajectoryPoint {
+  period: string; // e.g. "2026-11"
+  unweightedRevenue: number;
+  weightedRevenue: number;
+  dealCount: number;
+}
+
+export interface CrmForecastStageBreakdown {
+  stageId: string;
+  stageName: string;
+  probability: number;
+  count: number;
+  totalRevenue: number;
+  weightedRevenue: number;
+}
+
+export interface CrmForecastReportDto {
+  kpis: {
+    totalPipelineRevenue: number;
+    weightedForecastRevenue: number;
+    totalOpenOpportunities: number;
+    avgWinProbability: number;
+  };
+  trajectory: CrmForecastTrajectoryPoint[];
+  stageBreakdown: CrmForecastStageBreakdown[];
 }

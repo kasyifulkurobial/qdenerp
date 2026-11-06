@@ -11,6 +11,9 @@ import {
   Max,
   IsUUID,
   IsBoolean,
+  IsObject,
+  ArrayMinSize,
+  ArrayMaxSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -65,6 +68,11 @@ export class CreatePurchaseOrderLineDto {
   @IsOptional()
   @IsUUID('all', { message: 'Invalid withholding tax code' })
   withholdingTaxCodeId?: string | null;
+
+  /** Analytic distribution { analyticAccountId: percent } (Phase 18.8) */
+  @IsOptional()
+  @IsObject({ message: 'Invalid analytic distribution' })
+  analyticDistribution?: Record<string, number> | null;
 }
 
 export class CreatePurchaseOrderDto {
@@ -244,4 +252,26 @@ export class UpdateVendorProductPriceDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+}
+
+export class PurchaseSettingsDto {
+  @IsBoolean()
+  doubleValidation: boolean;
+
+  @Type(() => Number)
+  @IsNumber({}, { message: 'The approval amount must be a number' })
+  @Min(0, { message: 'The approval amount cannot be negative' })
+  doubleValidationAmount: number;
+}
+
+export class PurchaseBulkActionDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Select at least one order' })
+  @ArrayMaxSize(100, { message: 'You can act on at most 100 orders at a time' })
+  @IsUUID('all', { each: true, message: 'Invalid order ID' })
+  ids: string[];
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }

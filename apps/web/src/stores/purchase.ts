@@ -168,6 +168,23 @@ export const usePurchaseStore = defineStore('purchase', () => {
     }
   }
 
+  async function approveOrder(id: string) {
+    isLoading.value = true;
+    error.value = null;
+    try {
+      const res = await purchaseApiService.approveOrder(id);
+      if (currentOrder.value && currentOrder.value.id === id) {
+        currentOrder.value = res;
+      }
+      return res;
+    } catch (err: any) {
+      error.value = err.message || 'The purchase order could not be approved.';
+      throw err;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
   async function cancelOrder(id: string, reason: string) {
     isLoading.value = true;
     error.value = null;
@@ -291,6 +308,7 @@ export const usePurchaseStore = defineStore('purchase', () => {
     deleteOrder,
     markAsSent,
     confirmOrder,
+    approveOrder,
     cancelOrder,
     fetchPricelists,
     createPricelist,

@@ -1,5 +1,9 @@
 import { apiClient } from '@/lib/api-client';
 import type {
+  CalculateRewardsPayload,
+  CalculateRewardsResultDto,
+  PosLoyaltyProgramDto,
+  PosLoyaltyProgramPayload,
   CloseSessionPayload,
   OpenSessionPayload,
   PosCatalogDto,
@@ -71,6 +75,11 @@ export const posApi = {
   getOrders: (params: PosOrderQuery = {}) => apiClient.get<PosOrderPage>(`/pos/orders${qs({ ...params })}`),
   getOrder: (id: string) => apiClient.get<PosOrderDetailDto>(`/pos/orders/${id}`),
   getOrderByKey: (key: string) => apiClient.get<PosOrderDetailDto>(`/pos/orders/by-key/${key}`),
+  getLoyaltyManage: () => apiClient.get<Array<PosLoyaltyProgramDto & { uses: number }>>('/pos/loyalty/manage'),
+  getLoyaltyProgram: (id: string) => apiClient.get<PosLoyaltyProgramDto>(`/pos/loyalty/manage/${id}`),
+  createLoyaltyProgram: (payload: PosLoyaltyProgramPayload) => apiClient.post<PosLoyaltyProgramDto>('/pos/loyalty/manage', payload),
+  updateLoyaltyProgram: (id: string, payload: PosLoyaltyProgramPayload) => apiClient.put<PosLoyaltyProgramDto>(`/pos/loyalty/manage/${id}`, payload),
+  calculateRewards: (payload: CalculateRewardsPayload) => apiClient.post<CalculateRewardsResultDto>('/pos/loyalty/calculate-rewards', payload),
   checkout: (payload: PosCheckoutPayload) => apiClient.post<PosOrderDetailDto>('/pos/orders', payload),
   verifyPayment: (orderId: string, paymentId: string, version: number, reference: string) =>
     apiClient.post<PosOrderDetailDto>(`/pos/orders/${orderId}/payments/${paymentId}/verify`, { version, reference }),

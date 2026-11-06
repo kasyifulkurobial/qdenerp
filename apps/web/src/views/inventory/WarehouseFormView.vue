@@ -6,6 +6,7 @@ import { useTabBack } from '@/composables/useTabNavigation';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
+import type { ReceptionSteps, DeliverySteps } from '@nusa-erp/core-manifest';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
 
@@ -22,6 +23,9 @@ const name = ref('');
 const code = ref('');
 const address = ref('');
 const isActive = ref(true);
+const receptionSteps = ref<ReceptionSteps>('one_step');
+const deliverySteps = ref<DeliverySteps>('ship_only');
+
 const loading = ref(false);
 const saving = ref(false);
 const error = ref<string | null>(null);
@@ -39,6 +43,8 @@ onMounted(async () => {
     code.value = w.code;
     address.value = w.address ?? '';
     isActive.value = w.isActive;
+    receptionSteps.value = w.receptionSteps ?? 'one_step';
+    deliverySteps.value = w.deliverySteps ?? 'ship_only';
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'Could not load the warehouse';
   } finally {
@@ -47,7 +53,7 @@ onMounted(async () => {
   }
 });
 
-watch([name, code, address, isActive], () => (isDirty.value = true));
+watch([name, code, address, isActive, receptionSteps, deliverySteps], () => (isDirty.value = true));
 
 async function save() {
   errors.value = {};
@@ -59,8 +65,20 @@ async function save() {
   saving.value = true;
   try {
     const saved = isEdit.value
-      ? await inventoryApi.updateWarehouse(id.value!, { name: name.value.trim(), address: address.value.trim() || null, isActive: isActive.value })
-      : await inventoryApi.createWarehouse({ name: name.value.trim(), code: code.value.trim(), address: address.value.trim() || null });
+      ? await inventoryApi.updateWarehouse(id.value!, {
+          name: name.value.trim(),
+          address: address.value.trim() || null,
+          isActive: isActive.value,
+          receptionSteps: receptionSteps.value,
+          deliverySteps: deliverySteps.value,
+        })
+      : await inventoryApi.createWarehouse({
+          name: name.value.trim(),
+          code: code.value.trim(),
+          address: address.value.trim() || null,
+          receptionSteps: receptionSteps.value,
+          deliverySteps: deliverySteps.value,
+        });
     isDirty.value = false;
     nav.openWarehouse(saved);
   } catch (err) {
@@ -126,6 +144,35 @@ function stayOnForm() {
         />
       </div>
       <v-textarea v-model="address" label="Address" rows="2" auto-grow density="comfortable" variant="outlined" class="mt-2" />
+
+      <v-divider class="my-4" />
+
+      <!-- Shipment Routing (Odoo 19 stock.warehouse parity) -->
+      <div class="mb-4">
+        <h3 class="text-subtitle-1 font-weight-bold mb-1">Shipment Routing & Steps</h3>
+        <p class="text-caption text-medium-emphasis mb-3">
+          Configure multi-step routing rules for incoming and outgoing shipments (Odoo 19 stock.warehouse parity)
+        </p>
+
+        <div class="mb-4">
+          <label class="text-subtitle-2 font-weight-medium d-block mb-1">Incoming Shipments</label>
+          <v-radio-group v-model="receptionSteps" density="comfortable" hide-details>
+            <v-radio value="one_step" label="Receive and Store (1 step) — Receive goods directly in Stock" color="primary" />
+            <v-radio value="two_steps" label="Receive then Store (2 steps) — Unload in Input, then transfer to Stock" color="primary" />
+            <v-radio value="three_steps" label="Receive, Quality Control, then Store (3 steps) — Input -> Quality Check -> Stock" color="primary" />
+          </v-radio-group>
+        </div>
+
+        <div>
+          <label class="text-subtitle-2 font-weight-medium d-block mb-1">Outgoing Shipments</label>
+          <v-radio-group v-model="deliverySteps" density="comfortable" hide-details>
+            <v-radio value="ship_only" label="Deliver (1 step) — Deliver goods directly from Stock" color="primary" />
+            <v-radio value="pick_ship" label="Pick then Deliver (2 steps) — Pick from Stock to Output, then deliver to Customer" color="primary" />
+            <v-radio value="pick_pack_ship" label="Pick, Pack, then Deliver (3 steps) — Pick to Packing, Pack to Output, then deliver" color="primary" />
+          </v-radio-group>
+        </div>
+      </div>
+
       <v-switch
         v-if="isEdit"
         v-model="isActive"

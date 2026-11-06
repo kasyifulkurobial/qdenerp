@@ -1,4 +1,5 @@
 import {
+  IsIn,
   ValidateIf,
   IsString,
   IsNotEmpty,
@@ -39,6 +40,26 @@ export class CreateProductDto {
   @IsOptional()
   @IsEnum(PurchaseBillingPolicy, { message: 'Purchase billing policy must be ORDERED or RECEIVED' })
   purchasePolicy?: PurchaseBillingPolicy;
+
+  @IsOptional()
+  @IsBoolean()
+  landedCostOk?: boolean;
+
+  @IsOptional()
+  @IsIn(['EQUAL', 'BY_QUANTITY', 'BY_CURRENT_COST', 'BY_WEIGHT', 'BY_VOLUME'], { message: 'Invalid landed cost split method' })
+  landedCostSplitMethod?: 'EQUAL' | 'BY_QUANTITY' | 'BY_CURRENT_COST' | 'BY_WEIGHT' | 'BY_VOLUME';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 }, { message: 'Weight must be a number' })
+  @Min(0)
+  weight?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 }, { message: 'Volume must be a number' })
+  @Min(0)
+  volume?: number;
 
   @IsOptional()
   @IsEnum(TrackingMethod, { message: 'Tracking method must be NONE, LOT, or SERIAL' })

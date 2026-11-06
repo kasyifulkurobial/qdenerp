@@ -14,6 +14,17 @@ test('Nusa ERP Core — Module Registry & Installation Engine E2E Suite', async 
   });
 
   t.after(async () => {
+    // The suite starts from a clean slate and may uninstall these apps; put them back for the suites that run next
+    const tenants = await prisma.tenant.findMany({ select: { id: true } });
+    for (const { id: tenantId } of tenants) {
+      for (const moduleId of ['inventory', 'purchase', 'crm']) {
+        await prisma.moduleInstallation.upsert({
+          where: { tenantId_moduleId: { tenantId, moduleId } },
+          update: { status: 'INSTALLED' },
+          create: { tenantId, moduleId, installedVersion: '1.0.0', status: 'INSTALLED' },
+        });
+      }
+    }
     await prisma.$disconnect();
   });
 

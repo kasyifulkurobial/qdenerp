@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAnalyticAccounts } from '@/composables/useAnalyticAccounts';
 import { useTabBack } from '@/composables/useTabNavigation';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -34,6 +35,7 @@ import type {
   QuotationTemplateDto,
   CreateSalesOrderInput,
   UpdateSalesOrderInput,
+  SubscriptionPlanDto,
 } from '@nusa-erp/core-manifest';
 
 const route = useRoute();
@@ -61,6 +63,11 @@ const currencyCode = ref<string>('IDR');
 const priceListId = ref<string | null>(null);
 const templateId = ref<string | null>(null);
 const quotationTemplates = ref<QuotationTemplateDto[]>([]);
+// Form state - Subscription (Odoo 19 sale_subscription)
+const isSubscription = ref(false);
+const subscriptionPlanId = ref<string | null>(null);
+const subscriptionPlans = ref<SubscriptionPlanDto[]>([]);
+
 
 // Form state - Other Info
 const salespersonId = ref<string | null>(null);
@@ -86,6 +93,7 @@ const termsAndConditions = ref<string>(
 // Form state - Lines
 const lines = ref<EditableOrderLine[]>([]);
 const companyTaxes = useCompanyTaxes();
+const analytic = useAnalyticAccounts();
 
 // Commercial & System metadata
 const companyUsers = ref<Array<{ id: string; fullName: string }>>([]);
@@ -109,7 +117,7 @@ const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 
 onMounted(async () => {
   isLoadingOrder.value = isEditMode.value;
-  await companyTaxes.load('SALE');
+  await Promise.all([companyTaxes.load('SALE'), analytic.load()]);
 
   // 1. Fetch contacts
   if (contactsStore.contacts.length === 0) {
@@ -156,6 +164,13 @@ onMounted(async () => {
     // Quotation templates optional
   }
 
+  try {
+    const plans = await salesApiService.getSubscriptionPlans();
+    subscriptionPlans.value = plans.filter((p) => p.isActive);
+  } catch (err) {
+    console.error('Failed to load subscription plans:', err);
+  }
+
   // 4. If edit mode, load existing order
   if (isEditMode.value) {
     try {
@@ -170,6 +185,8 @@ onMounted(async () => {
         currencyCode.value = existing.currencyCode || 'IDR';
         priceListId.value = existing.priceListId || null;
         templateId.value = (existing as any).templateId || null;
+        isSubscription.value = Boolean(existing.isSubscription);
+        subscriptionPlanId.value = existing.subscriptionPlanId || null;
 
         salespersonId.value = existing.salespersonId || null;
         teamId.value = existing.teamId || null;
@@ -201,6 +218,7 @@ onMounted(async () => {
           unitPrice: Number(l.unitPrice),
           discountPercent: Number(l.discountPercent),
           taxCodeId: l.taxCodeId,
+          analyticDistribution: l.analyticDistribution ?? null,
         }));
       }
     } catch (err: any) {
@@ -212,6 +230,8 @@ onMounted(async () => {
     // "New quotation" from a CRM opportunity: customer and opportunity come preset
     const q = route.query;
     if (typeof q.opportunityId === 'string') opportunityId.value = q.opportunityId;
+    if (q.subscription === 'true' || q.isSubscription === 'true') isSubscription.value = true;
+    if (typeof q.planId === 'string') subscriptionPlanId.value = q.planId;
     if (typeof q.customerId === 'string') {
       customerId.value = q.customerId;
       if (typeof q.customerName === 'string') currentCustomer.value = { id: q.customerId, name: q.customerName };
@@ -235,6 +255,10 @@ onMounted(async () => {
   }
   setTimeout(() => (isDirty.value = false));
 });
+
+/** Customer named on the CRM opportunity but not linked to a contact; offered as a new customer when no contact matches. */
+const unmatchedCustomer = ref<string | null>(null);
+const creatingCustomer = ref(false);
 
 // Auto-fill addresses & check credit limit when customer is selected
 const customerCreditSummary = ref<ContactInvoicingSummaryDto | null>(null);
@@ -319,9 +343,6 @@ const customerOptions = computed(() => {
   return options;
 });
 
-/** Customer named on the CRM opportunity but not linked to a contact; offered as a new customer when no contact matches. */
-const unmatchedCustomer = ref<string | null>(null);
-const creatingCustomer = ref(false);
 
 async function matchCustomerByName(name: string) {
   try {
@@ -366,6 +387,29 @@ const opportunityOptions = computed(() => {
 
 // Live totals with the server's calculation (lines, DPP nilai lain, PPN)
 const totals = computed(() => companyTaxes.previewTotals(lines.value));
+
+// Gross Profit Margin computation (Odoo 19 sale_margin parity)
+const orderMargin = computed(() => {
+  let totalCost = 0;
+  let totalSubtotal = 0;
+  for (const line of lines.value) {
+    if (line.lineType === 'SECTION' || line.lineType === 'NOTE' || line.isOptional) continue;
+    const qty = Number(line.quantity) || 0;
+    const unitPrice = Number(line.unitPrice) || 0;
+    const discountPercent = Number(line.discountPercent) || 0;
+    const subtotal = qty * unitPrice * (1 - discountPercent / 100);
+    totalSubtotal += subtotal;
+
+    let cost = 0;
+    if (line.costPrice !== undefined && line.costPrice !== null && line.costPrice !== '') {
+      cost = Number(line.costPrice) || 0;
+    }
+    totalCost += cost * qty;
+  }
+  const margin = totalSubtotal - totalCost;
+  const marginPercent = totalSubtotal > 0 ? (margin / totalSubtotal) * 100 : 0;
+  return { margin, marginPercent, isNegative: margin < 0 && totalSubtotal > 0 };
+});
 
 const creditLimitWarning = computed(() => {
   const s = customerCreditSummary.value;
@@ -431,6 +475,11 @@ async function handleTemplateSelected(val: string | null) {
 function validateForm(): boolean {
   formError.value = null;
 
+  if (isSubscription.value && !subscriptionPlanId.value) {
+    formError.value = 'Please select a subscription plan for recurring orders.';
+    return false;
+  }
+
   if (!customerId.value) {
     formError.value = 'Select a customer.';
     return false;
@@ -487,6 +536,7 @@ async function handleSave(sendAfterSave = false) {
       unitPrice: l.unitPrice,
       discountPercent: l.discountPercent,
       taxCodeId: l.taxCodeId ?? null,
+      analyticDistribution: l.analyticDistribution ?? null,
     }));
 
     const commonPayload = {
@@ -510,6 +560,8 @@ async function handleSave(sendAfterSave = false) {
       expirationDate: expirationDate.value || null,
       currencyCode: currencyCode.value,
       templateId: templateId.value || null,
+      isSubscription: isSubscription.value,
+      subscriptionPlanId: isSubscription.value ? (subscriptionPlanId.value || null) : null,
       notes: notes.value,
       termsAndConditions: termsAndConditions.value,
       lines: lineInputs,
@@ -732,7 +784,7 @@ function openCustomerContact(id: string | null) {
         <!-- Tab 1: Order Lines -->
         <v-window-item value="lines">
           <section class="wp-doc-section" aria-labelledby="so-lines">
-            <SalesOrderLines v-model="lines" :tax-codes="companyTaxes.codes.value" :price-list-id="priceListId" />
+            <SalesOrderLines v-model="lines" :tax-codes="companyTaxes.codes.value" :analytic-accounts="analytic.accounts.value" :price-list-id="priceListId" />
             <dl class="doc-totals">
               <div><dt>Subtotal</dt><dd>{{ formatIdr(Number(totals.subtotal)) }}</dd></div>
               <div v-if="Number(totals.discountTotal)"><dt>Discount</dt><dd>− {{ formatIdr(Number(totals.discountTotal)) }}</dd></div>
@@ -741,6 +793,30 @@ function openCustomerContact(id: string | null) {
                 <div><dt>VAT</dt><dd>{{ formatIdr(Number(totals.taxTotal)) }}</dd></div>
               </template>
               <div class="grand"><dt>Total</dt><dd>{{ formatIdr(Number(totals.totalAmount)) }}</dd></div>
+              <div class="border-t pt-2 mt-2">
+                <dt>Gross Margin</dt>
+                <dd>
+                  <v-chip
+                    v-if="orderMargin.isNegative"
+                    size="x-small"
+                    color="error"
+                    variant="flat"
+                    prepend-icon="mdi-alert-circle"
+                  >
+                    {{ formatIdr(orderMargin.margin) }} ({{ orderMargin.marginPercent.toFixed(1) }}%)
+                  </v-chip>
+                  <span
+                    v-else
+                    class="wp-num font-weight-medium"
+                    :class="orderMargin.margin > 0 ? 'text-success' : 'wp-muted'"
+                  >
+                    {{ formatIdr(orderMargin.margin) }}
+                    <span v-if="orderMargin.margin > 0" class="text-caption wp-muted">
+                      ({{ orderMargin.marginPercent.toFixed(1) }}%)
+                    </span>
+                  </span>
+                </dd>
+              </div>
             </dl>
           </section>
         </v-window-item>
@@ -824,6 +900,41 @@ function openCustomerContact(id: string | null) {
               </div>
             </section>
 
+            
+            <!-- Subscription & Recurring Billing Section -->
+            <section class="wp-doc-section mb-6">
+              <div class="d-flex align-center justify-space-between mb-3">
+                <div>
+                  <h2 class="wp-doc-section-title mb-0">Subscription & Recurring Billing</h2>
+                  <p class="text-caption text-medium-emphasis mb-0">Turn this quotation into a recurring subscription contract (Odoo 19 sale_subscription parity)</p>
+                </div>
+                <v-switch
+                  v-model="isSubscription"
+                  color="primary"
+                  density="compact"
+                  hide-details
+                  label="Recurring Subscription"
+                />
+              </div>
+              <div v-if="isSubscription" class="wp-form-grid">
+                <v-autocomplete
+                  v-model="subscriptionPlanId"
+                  :items="subscriptionPlans"
+                  item-title="name"
+                  item-value="id"
+                  label="Subscription Plan *"
+                  placeholder="Select recurring billing plan (e.g. Monthly, Annually)"
+                  variant="outlined"
+                  density="comfortable"
+                  hide-details="auto"
+                  clearable
+                >
+                  <template #item="{ props: itemProps, item }">
+                    <v-list-item v-bind="itemProps" :subtitle="`Billed every ${item.raw.billingPeriodValue} ${item.raw.billingPeriodUnit.toLowerCase()}`" />
+                  </template>
+                </v-autocomplete>
+              </div>
+            </section>
             <!-- Invoicing & Delivery Section -->
             <section class="wp-doc-section mb-6">
               <h2 class="wp-doc-section-title">Invoicing & Delivery</h2>

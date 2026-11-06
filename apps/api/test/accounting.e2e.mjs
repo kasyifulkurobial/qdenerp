@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { moduleToggler } from './support/modules.mjs';
 import { PrismaClient } from '@prisma/client';
 
 const BASE_URL = process.env.API_URL || 'http://127.0.0.1:4100/api/v1';
@@ -506,14 +507,15 @@ test('Nusa ERP — Accounting, Ledger, Reconciliation & Bill Matching E2E (Phase
     const po = await api('POST', '/purchase/orders', { ...A(), body: { vendorId: ctx.partner, lines: [{ productId: ctx.goods, quantity: 3, uomId: ctx.pcs, unitPrice: 500 }] } });
     ok(await api('POST', `/purchase/orders/${po.data.id}/confirm`, A()), 'confirm');
     const bill = await api('POST', `/invoicing/integrations/purchase-orders/${po.data.id}/bill`, { ...A(), body: { requestKey: randomUUID() } });
-    const pos = await prisma.moduleInstallation.findFirst({ where: { tenantId: ctx.tenantId, moduleId: 'pos', status: 'INSTALLED' } });
-    if (pos) ok(await api('POST', '/modules/pos/disable', A()), 'disable POS (depends on this module)');
-    ok(await api('POST', '/modules/accounting/disable', A()), 'disable accounting');
-    assert.equal((await api('GET', '/accounting/overview', A())).status, 403);
-    ok(await invoicePost(bill.data.invoice.id), 'without Accounting, Invoicing posts as in Phase 11');
-    ok(await api('POST', '/modules/accounting/enable', A()), 'enable');
+    const mods = moduleToggler((method, path) => api(method, path, A()));
+    try {
+      ok(await mods.disableWithDependents('accounting'), 'disable accounting (and the modules that depend on it)');
+      assert.equal((await api('GET', '/accounting/overview', A())).status, 403);
+      ok(await invoicePost(bill.data.invoice.id), 'without Accounting, Invoicing posts as in Phase 11');
+    } finally {
+      await mods.restore();
+    }
     ok(await api('GET', '/accounting/overview', A()), 'restored');
-    if (pos) ok(await api('POST', '/modules/pos/enable', A()), 'enable POS');
   });
 
   await t.test('18. Audit trail and overall ledger integrity', async () => {

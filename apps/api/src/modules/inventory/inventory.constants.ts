@@ -12,6 +12,7 @@ export const VIRTUAL_LOCATIONS: Array<{ code: string; name: string; type: StockL
   { code: 'VIRTUAL/SUPPLIER', name: 'Pemasok (Virtual)', type: 'SUPPLIER' },
   { code: 'VIRTUAL/CUSTOMER', name: 'Pelanggan (Virtual)', type: 'CUSTOMER' },
   { code: 'VIRTUAL/ADJUSTMENT', name: 'Penyesuaian Stok (Virtual)', type: 'INVENTORY_ADJUSTMENT' },
+  { code: 'VIRTUAL/PRODUCTION', name: 'Produksi (Virtual)', type: 'PRODUCTION' },
   { code: 'VIRTUAL/SCRAP', name: 'Barang Rusak / Scrap (Virtual)', type: 'INVENTORY_ADJUSTMENT' },
 ];
 
@@ -20,6 +21,7 @@ export const OPERATION_SEQUENCE: Record<StockOperationType, { sequenceType: stri
   DELIVERY: { sequenceType: 'STOCK_DELIVERY', prefix: 'OUT' },
   INTERNAL_TRANSFER: { sequenceType: 'STOCK_TRANSFER', prefix: 'INT' },
   ADJUSTMENT: { sequenceType: 'STOCK_ADJUSTMENT', prefix: 'ADJ' },
+  PRODUCTION: { sequenceType: 'STOCK_PRODUCTION', prefix: 'PRD' },
 };
 
 export type OperationAction = 'create' | 'validate' | 'cancel';
@@ -30,6 +32,7 @@ export const OPERATION_PERMISSIONS: Record<StockOperationType, Record<OperationA
   DELIVERY: { create: 'inventory.deliveries.create', validate: 'inventory.deliveries.create', cancel: 'inventory.manage' },
   INTERNAL_TRANSFER: { create: 'inventory.transfers.create', validate: 'inventory.transfers.validate', cancel: 'inventory.manage' },
   ADJUSTMENT: { create: 'inventory.adjustments.manage', validate: 'inventory.adjustments.manage', cancel: 'inventory.manage' },
+  PRODUCTION: { create: 'inventory.manage', validate: 'inventory.manage', cancel: 'inventory.manage' },
 };
 
 const ZERO = new Prisma.Decimal(0);

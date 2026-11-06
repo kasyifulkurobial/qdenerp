@@ -18,6 +18,7 @@ const isOwned = (type: StockLocationType): boolean => OWNED_LOCATION_TYPES.inclu
 function counterpartRoleForExternalLocation(externalType: StockLocationType): AccountRole {
   if (externalType === 'SUPPLIER') return 'STOCK_PURCHASE_CLEARING';
   if (externalType === 'CUSTOMER') return 'COGS';
+  if (externalType === 'PRODUCTION') return 'WIP';
   return 'INVENTORY_ADJUSTMENT';
 }
 
@@ -110,7 +111,8 @@ export class InventoryValuationService {
       const direction: 'IN' | 'OUT' = dstOwned ? 'IN' : 'OUT';
       const externalType = dstOwned ? m.sourceLocation.type : m.destinationLocation.type;
       const costingMethod = m.product.category?.costingMethod ?? 'AVCO';
-      const valuationMode = m.product.category?.valuationMode ?? 'AUTOMATED';
+      // Movements to/from the Production location always journal through WIP, so it nets to zero whatever the category says
+      const valuationMode = externalType === 'PRODUCTION' ? 'AUTOMATED' : (m.product.category?.valuationMode ?? 'AUTOMATED');
       const baseQty = new Prisma.Decimal(m.baseQuantity);
       const oldQty = onHandMap.get(m.productId) ?? ZERO;
       const oldAvg = avgCostMap.get(m.productId) ?? ZERO;
@@ -136,8 +138,22 @@ export class InventoryValuationService {
       let unitCost = ZERO;
       let absValue = ZERO;
       let remainingQty = ZERO;
+      // Finished goods of a manufacturing order enter stock at the cost the order accumulated (components + work orders)
+      const productionCost = externalType === 'PRODUCTION' && direction === 'IN' ? { unitCost: new Prisma.Decimal(m.unitCost), total: new Prisma.Decimal(m.totalValue) } : null;
 
-      if (costingMethod === 'STANDARD') {
+      if (productionCost) {
+        unitCost = productionCost.unitCost;
+        absValue = money(productionCost.total);
+        remainingQty = baseQty;
+        if (costingMethod === 'AVCO') {
+          const newAvg = oldQty.gt(0)
+            ? (oldAvg.gt(0) ? oldAvg : unitCost).mul(oldQty).add(absValue).div(oldQty.add(baseQty)).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
+            : unitCost.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+          avgCostMap.set(m.productId, newAvg);
+          await tx.product.update({ where: { id: m.productId }, data: { averageCost: newAvg } });
+        }
+        onHandMap.set(m.productId, oldQty.add(baseQty));
+      } else if (costingMethod === 'STANDARD') {
         unitCost = new Prisma.Decimal(m.product.purchasePrice ?? 0).toDecimalPlaces(
           4,
           Prisma.Decimal.ROUND_HALF_UP,
@@ -398,6 +414,35 @@ export class InventoryValuationService {
   // -------------------------------------------------------------
   // VALUATION REPORTS
   // -------------------------------------------------------------
+
+  /**
+   * Work-order cost of a manufacturing order: Dr WIP / Cr Production Absorbed. Returns the entry id, or null when
+   * Invoicing is not installed (the cost is still carried by the finished goods' valuation layer).
+   */
+  async postProductionLabor(tx: Prisma.TransactionClient, actor: InventoryActor, operationId: string, reference: string, amount: Prisma.Decimal): Promise<string | null> {
+    const { tenantId, companyId } = actor;
+    const installed = await tx.moduleInstallation.findUnique({ where: { tenantId_moduleId: { tenantId, moduleId: 'invoicing' } }, select: { status: true } });
+    if (installed?.status !== 'INSTALLED') return null;
+    await this.ledgerService.ensureDefaults(tenantId, companyId);
+    const [journal, wip, absorbed] = await Promise.all([
+      this.ledgerService.journalByCode(tx, companyId, 'STK'),
+      this.ledgerService.accountByRole(tx, companyId, 'WIP'),
+      this.ledgerService.accountByRole(tx, companyId, 'PRODUCTION_ABSORBED'),
+    ]);
+    return this.ledgerService.post(tx, {
+      tenantId,
+      companyId,
+      journalId: journal.id,
+      sourceKey: `mrp:labor:${operationId}`,
+      date: new Date(),
+      reference,
+      createdById: actor.userId,
+      lines: [
+        { accountId: wip.id, label: `Biaya produksi ${reference}`, debit: amount },
+        { accountId: absorbed.id, label: `Biaya produksi dibebankan ${reference}`, credit: amount },
+      ],
+    });
+  }
 
   async getValuationReport(
     tenantId: string,

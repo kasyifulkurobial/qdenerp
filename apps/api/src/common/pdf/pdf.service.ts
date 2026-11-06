@@ -105,8 +105,100 @@ export function taxRowsFor(
 /** "Rp 1.234.567" or "Rp 2.601,80": cents only when present. */
 const idr = (amount: number) => `Rp ${amount.toLocaleString('id-ID', { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;
 
+export interface ReminderLetterData {
+  company: { name: string; address: string | null; phone: string | null; email: string | null; npwp: string | null; logo: Buffer | null };
+  recipientName: string;
+  dateLabel: string;
+  levelName: string;
+  subject: string;
+  /** Letter text before and after the invoice table (the template splits at the invoices placeholder) */
+  bodyBefore: string;
+  bodyAfter: string;
+  invoices: Array<{ number: string; dueDate: string; daysOverdue: number; amountDue: number }>;
+  total: number;
+}
+
 @Injectable()
 export class PdfService {
+  /** Payment reminder letter (surat pengingat), Indonesian, one or two A4 pages. */
+  async generateReminderLetterPdf(d: ReminderLetterData): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 50, info: { Title: d.subject, Author: d.company.name } });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', (e: Error) => reject(e));
+
+      const primary = '#344C40';
+      const muted = '#63776B';
+      doc.rect(50, 40, 495, 4).fill('#79A88B');
+
+      let x = 50;
+      if (d.company.logo) {
+        try {
+          doc.image(d.company.logo, 50, 54, { fit: [60, 42] });
+          x = 120;
+        } catch {
+          // An unreadable logo never blocks the letter
+        }
+      }
+      doc.font('Helvetica-Bold').fontSize(15).fillColor(primary).text(d.company.name, x, 54, { width: 425 });
+      doc.font('Helvetica').fontSize(9).fillColor(muted);
+      for (const line of [d.company.npwp ? `NPWP: ${d.company.npwp}` : null, d.company.address, [d.company.phone ? `Telp: ${d.company.phone}` : null, d.company.email].filter(Boolean).join(', ') || null]) {
+        if (line) doc.text(line, x, doc.y + 1, { width: 425 });
+      }
+      const top = Math.max(doc.y, 100) + 10;
+      doc.rect(50, top, 495, 1).fill('#E4EAE3');
+
+      doc.font('Helvetica').fontSize(10).fillColor('#1A2E24').text(d.dateLabel, 50, top + 16, { align: 'right', width: 495 });
+      doc.font('Helvetica-Bold').text(`Perihal: ${d.subject}`, 50, top + 36, { width: 495 });
+      doc.moveDown(1);
+      doc.font('Helvetica').fontSize(10).fillColor('#1A2E24').text(d.bodyBefore.trim(), 50, doc.y, { width: 495, align: 'left', lineGap: 2 });
+      doc.moveDown(1);
+
+      // Invoice table
+      const col = [50, 190, 330, 420];
+      const header = (y: number) => {
+        doc.rect(50, y - 4, 495, 18).fill('#EAF3EB');
+        doc.font('Helvetica-Bold').fontSize(9).fillColor(primary);
+        doc.text('No. Faktur', col[0]! + 4, y, { width: 135 });
+        doc.text('Jatuh Tempo', col[1]!, y, { width: 135 });
+        doc.text('Terlambat', col[2]!, y, { width: 85 });
+        doc.text('Sisa Tagihan', col[3]!, y, { width: 120 });
+      };
+      let y = doc.y + 4;
+      header(y);
+      y += 20;
+      doc.font('Helvetica').fontSize(9).fillColor('#1A2E24');
+      for (const inv of d.invoices) {
+        if (y > 740) {
+          doc.addPage();
+          y = 60;
+          header(y);
+          y += 20;
+          doc.font('Helvetica').fontSize(9).fillColor('#1A2E24');
+        }
+        doc.text(inv.number, col[0]! + 4, y, { width: 135 });
+        doc.text(inv.dueDate, col[1]!, y, { width: 135 });
+        doc.text(`${inv.daysOverdue} hari`, col[2]!, y, { width: 85 });
+        doc.text(idr(inv.amountDue), col[3]!, y, { width: 120 });
+        y += 16;
+      }
+      doc.rect(50, y, 495, 1).fill('#E4EAE3');
+      doc.font('Helvetica-Bold').fontSize(10).fillColor(primary).text('Total tunggakan', col[0]! + 4, y + 8, { width: 270 });
+      doc.text(idr(d.total), col[3]!, y + 8, { width: 120 });
+      doc.y = y + 34;
+      if (d.bodyAfter.trim()) {
+        doc.font('Helvetica').fontSize(10).fillColor('#1A2E24').text(d.bodyAfter.trim(), 50, doc.y, { width: 495, align: 'left', lineGap: 2 });
+      }
+
+      // The footer sits inside the bottom margin; without this pdfkit would start an empty second page for it
+      doc.page.margins.bottom = 0;
+      doc.font('Helvetica').fontSize(8).fillColor(muted).text(`Surat ini dibuat otomatis oleh sistem (${d.levelName}).`, 50, 800, { width: 495, align: 'center' });
+      doc.end();
+    });
+  }
+
   /**
    * Generates a professional A4 commercial document PDF buffer
    */

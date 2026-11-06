@@ -8,6 +8,7 @@ import { useContactsStore } from '@/stores/contacts';
 import { useWorkspaceStore } from '@/stores/workspace';
 import PurchaseOrderLines, { type EditablePurchaseOrderLine } from './PurchaseOrderLines.vue';
 import { useCompanyTaxes } from '@/features/taxes/useCompanyTaxes';
+import { useAnalyticAccounts } from '@/composables/useAnalyticAccounts';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
@@ -56,8 +57,10 @@ const isDiscardConfirmOpen = ref(false);
 // Menu, tab and route changes ask before unsaved changes are lost
 const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 
+const analytic = useAnalyticAccounts();
+
 onMounted(async () => {
-  await companyTaxes.load('PURCHASE');
+  await Promise.all([companyTaxes.load('PURCHASE'), analytic.load()]);
   // 1. Fetch vendors
   if (contactsStore.contacts.length === 0) {
     await contactsStore.fetchContacts({ isVendor: true, isActive: true, limit: 100 });
@@ -95,6 +98,7 @@ onMounted(async () => {
           discountPercent: Number(l.discountPercent),
           leadTimeDays: l.leadTimeDays ? Number(l.leadTimeDays) : undefined,
           taxCodeId: l.taxCodeId,
+          analyticDistribution: l.analyticDistribution ?? null,
         }));
       }
     } catch (err: any) {
@@ -231,6 +235,7 @@ async function handleSave() {
           discountPercent: Number(l.discountPercent) || 0,
           leadTimeDays: l.leadTimeDays || 1,
           taxCodeId: l.taxCodeId ?? null,
+          analyticDistribution: l.analyticDistribution ?? null,
         })),
       };
 
@@ -265,6 +270,7 @@ async function handleSave() {
           discountPercent: Number(l.discountPercent) || 0,
           leadTimeDays: l.leadTimeDays || 1,
           taxCodeId: l.taxCodeId ?? null,
+          analyticDistribution: l.analyticDistribution ?? null,
         })),
       };
 
@@ -359,7 +365,7 @@ async function handleSave() {
 
       <section class="wp-doc-section" aria-labelledby="po-lines">
         <h2 id="po-lines" class="wp-doc-section-title">Lines</h2>
-        <PurchaseOrderLines v-model="lines" :vendor-id="vendorId" :tax-codes="companyTaxes.codes.value" @update:model-value="onFormChanged" />
+        <PurchaseOrderLines v-model="lines" :vendor-id="vendorId" :tax-codes="companyTaxes.codes.value" :analytic-accounts="analytic.accounts.value" @update:model-value="onFormChanged" />
         <dl class="doc-totals">
           <div><dt>Subtotal</dt><dd>{{ formatIdr(Number(totals.subtotal)) }}</dd></div>
           <div v-if="Number(totals.discountTotal)"><dt>Discount</dt><dd>− {{ formatIdr(Number(totals.discountTotal)) }}</dd></div>

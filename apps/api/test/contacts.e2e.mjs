@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { moduleToggler } from './support/modules.mjs';
 import { PrismaClient } from '@prisma/client';
 
 const BASE_URL = process.env.API_URL || 'http://localhost:4000/api/v1';
@@ -351,49 +352,25 @@ test('Nusa ERP Core — Contacts Management E2E Suite', async (t) => {
   });
 
   await t.test('18. Module disabled guard: Disabling contacts blocks API access', async () => {
-    // 1. Disable all active dependent modules first (sales, crm, purchase, invoicing)
-    for (const dep of ['pos', 'accounting', 'sales', 'crm', 'purchase', 'invoicing']) {
-      await fetch(`${BASE_URL}/modules/${dep}/disable`, {
-        method: 'POST',
-        headers: adminHeaders,
-      });
+    // Every module that depends on Contacts is disabled first and put back afterwards, whatever is installed
+    const mods = moduleToggler(async (method, path) => {
+      const res = await fetch(`${BASE_URL}${path}`, { method, headers: adminHeaders });
+      return { status: res.status, data: await res.json().catch(() => null) };
+    });
+    try {
+      const disableContactsRes = await mods.disableWithDependents('contacts');
+      assert.equal(disableContactsRes.status, 200, 'Disable contacts should succeed when all dependents are disabled');
+
+      const blockedRes = await fetch(`${BASE_URL}/contacts`, { headers: adminHeaders });
+      assert.ok(
+        blockedRes.status === 400 || blockedRes.status === 403,
+        `Accessing contacts when disabled must be blocked (got ${blockedRes.status})`
+      );
+    } finally {
+      await mods.restore();
     }
 
-    // 2. Disable contacts module
-    const disableContactsRes = await fetch(`${BASE_URL}/modules/contacts/disable`, {
-      method: 'POST',
-      headers: adminHeaders,
-    });
-    assert.equal(disableContactsRes.status, 200, 'Disable contacts should succeed when all dependents are disabled');
-
-    // 3. Attempt to access /contacts while disabled
-    const blockedRes = await fetch(`${BASE_URL}/contacts`, {
-      headers: adminHeaders,
-    });
-    assert.ok(
-      blockedRes.status === 400 || blockedRes.status === 403,
-      `Accessing contacts when disabled must be blocked (got ${blockedRes.status})`
-    );
-
-    // 4. Re-enable contacts module first
-    const enableContactsRes = await fetch(`${BASE_URL}/modules/contacts/enable`, {
-      method: 'POST',
-      headers: adminHeaders,
-    });
-    assert.equal(enableContactsRes.status, 200, 'Re-enabling contacts must succeed');
-
-    // 5. Re-enable dependent modules
-    for (const dep of ['invoicing', 'purchase', 'crm', 'sales', 'accounting', 'pos']) {
-      await fetch(`${BASE_URL}/modules/${dep}/enable`, {
-        method: 'POST',
-        headers: adminHeaders,
-      });
-    }
-
-    // 6. Confirm access restored
-    const restoredRes = await fetch(`${BASE_URL}/contacts`, {
-      headers: adminHeaders,
-    });
+    const restoredRes = await fetch(`${BASE_URL}/contacts`, { headers: adminHeaders });
     assert.equal(restoredRes.status, 200, 'Access restored after re-enabling');
   });
 });

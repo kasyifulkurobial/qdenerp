@@ -128,6 +128,7 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
           children: [
             { id: 'sales-quotations', label: 'Quotations', path: '/sales/quotations', icon: 'mdi-file-document-outline', order: 10, permissions: ['sales.read'] },
             { id: 'sales-orders', label: 'Sales Orders', path: '/sales/orders', icon: 'mdi-clipboard-list-outline', order: 20, permissions: ['sales.read'] },
+            { id: 'sales-subscriptions', label: 'Subscriptions', path: '/sales/subscriptions', icon: 'mdi-autorenew', order: 22, permissions: ['sales.read'] },
             { id: 'sales-teams-orders', label: 'Sales Teams', path: '/sales/teams', icon: 'mdi-account-group-outline', order: 25, permissions: ['sales.read'] },
             { id: 'sales-customers', label: 'Customers', path: '/sales/customers', icon: 'mdi-account-box-multiple-outline', order: 30, permissions: ['sales.read'] },
           ],
@@ -183,6 +184,8 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
             { id: 'sales-teams', label: 'Sales Teams', path: '/sales/teams', icon: 'mdi-account-group-outline', order: 10, permissions: ['sales.manage'] },
             { id: 'sales-tags', label: 'Tags', path: '/sales/tags', icon: 'mdi-tag-multiple-outline', order: 20, permissions: ['sales.manage'] },
             { id: 'sales-quotation-templates', label: 'Quotation Templates', path: '/sales/quotation-templates', icon: 'mdi-file-document-edit-outline', order: 25, permissions: ['sales.manage'] },
+            { id: 'sales-subscription-plans', label: 'Subscription Plans', path: '/sales/subscription-plans', icon: 'mdi-calendar-sync-outline', order: 26, permissions: ['sales.manage'] },
+            { id: 'sales-subscription-close-reasons', label: 'Subscription Close Reasons', path: '/sales/subscription-close-reasons', icon: 'mdi-close-octagon-outline', order: 27, permissions: ['sales.manage'] },
             { id: 'sales-payment-terms', label: 'Payment Terms', path: '/invoicing/payment-terms', icon: 'mdi-calendar-clock-outline', order: 30, permissions: ['sales.manage'] },
             { id: 'sales-activity-types', label: 'Activity Types', path: '/sales/activity-types', icon: 'mdi-format-list-checks', order: 35, permissions: ['sales.manage'] },
           ],
@@ -279,6 +282,17 @@ export const useModuleRegistryStore = defineStore('moduleRegistry', () => {
         { id: 'inventory-replenishment', label: 'Replenishment', path: '/inventory/replenishment', icon: 'mdi-cart-arrow-down', order: 44 },
         { id: 'inventory-reordering-rules', label: 'Reordering Rules', path: '/inventory/reordering-rules', icon: 'mdi-repeat', order: 46 },
         { id: 'inventory-scraps', label: 'Scrap Orders', path: '/inventory/scraps', icon: 'mdi-delete-alert', order: 48 },
+        {
+          id: 'inventory-reporting-group',
+          label: 'Reporting',
+          icon: 'mdi-chart-box-outline',
+          path: '/inventory/reports/moves',
+          order: 49,
+          children: [
+            { id: 'inventory-moves-analysis', label: 'Moves Analysis', path: '/inventory/reports/moves', icon: 'mdi-chart-timeline-variant', order: 10 },
+            { id: 'inventory-valuation-report', label: 'Stock Valuation', path: '/inventory/valuation', icon: 'mdi-calculator-variant-outline', order: 20 },
+          ],
+        },
         {
           id: 'inventory-configuration-group',
           label: 'Configuration',

@@ -1,0 +1,133 @@
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { AuthGuard } from '../../core/auth/guards/auth.guard';
+import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
+import { CurrentUser, type AuthenticatedRequestUser } from '../../core/auth/decorators/current-user.decorator';
+import { RequirePermissions } from '../../core/auth/decorators/require-permissions.decorator';
+import { ModuleActiveGuard, moduleActor } from '../../core/modules/module-active.guard';
+import { BomService } from './bom.service';
+import { ProductionsService } from './productions.service';
+import { BomDto, CancelProductionDto, CreateProductionDto, DoneProductionDto, QueryBomsDto, QueryProductionsDto, UpdateProductionDto, VersionDto, WorkCenterDto, WorkOrderActionDto } from './dto/manufacturing.dto';
+
+export const ManufacturingActiveGuard = ModuleActiveGuard('manufacturing', 'Manufacturing');
+const uuid = new ParseUUIDPipe();
+type User = AuthenticatedRequestUser;
+
+@Controller('manufacturing')
+@UseGuards(AuthGuard, PermissionsGuard, ManufacturingActiveGuard)
+export class ManufacturingController {
+  constructor(
+    private readonly boms: BomService,
+    private readonly productions: ProductionsService,
+  ) {}
+
+  // ---- work centers ----
+  @Get('work-centers')
+  @RequirePermissions('manufacturing.read')
+  workCenters(@CurrentUser() user: User) {
+    return this.boms.workCenters(moduleActor(user));
+  }
+
+  @Post('work-centers')
+  @RequirePermissions('manufacturing.config.manage')
+  createWorkCenter(@CurrentUser() user: User, @Body() dto: WorkCenterDto) {
+    return this.boms.saveWorkCenter(moduleActor(user), null, dto);
+  }
+
+  @Put('work-centers/:id')
+  @RequirePermissions('manufacturing.config.manage')
+  updateWorkCenter(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: WorkCenterDto) {
+    return this.boms.saveWorkCenter(moduleActor(user), id, dto);
+  }
+
+  // ---- bills of materials ----
+  @Get('boms')
+  @RequirePermissions('manufacturing.read')
+  listBoms(@CurrentUser() user: User, @Query() q: QueryBomsDto) {
+    return this.boms.list(moduleActor(user), q);
+  }
+
+  @Get('boms/:id')
+  @RequirePermissions('manufacturing.read')
+  getBom(@CurrentUser() user: User, @Param('id', uuid) id: string) {
+    return this.boms.get(moduleActor(user), id);
+  }
+
+  @Post('boms')
+  @RequirePermissions('manufacturing.boms.manage')
+  createBom(@CurrentUser() user: User, @Body() dto: BomDto) {
+    return this.boms.save(moduleActor(user), null, dto);
+  }
+
+  @Put('boms/:id')
+  @RequirePermissions('manufacturing.boms.manage')
+  updateBom(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: BomDto) {
+    return this.boms.save(moduleActor(user), id, dto);
+  }
+
+  // ---- manufacturing orders ----
+  @Get('productions')
+  @RequirePermissions('manufacturing.read')
+  list(@CurrentUser() user: User, @Query() q: QueryProductionsDto) {
+    return this.productions.list(moduleActor(user), q);
+  }
+
+  @Get('productions/cost-analysis/:productId')
+  @RequirePermissions('manufacturing.read')
+  costAnalysis(@CurrentUser() user: User, @Param('productId', uuid) productId: string) {
+    return this.productions.costAnalysis(moduleActor(user), productId);
+  }
+
+  @Get('productions/:id')
+  @RequirePermissions('manufacturing.read')
+  get(@CurrentUser() user: User, @Param('id', uuid) id: string) {
+    return this.productions.get(moduleActor(user), id);
+  }
+
+  @Post('productions')
+  @RequirePermissions('manufacturing.orders.manage')
+  create(@CurrentUser() user: User, @Body() dto: CreateProductionDto) {
+    return this.productions.create(moduleActor(user), dto);
+  }
+
+  @Put('productions/:id')
+  @RequirePermissions('manufacturing.orders.manage')
+  update(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: UpdateProductionDto) {
+    return this.productions.update(moduleActor(user), id, dto);
+  }
+
+  @Post('productions/:id/confirm')
+  @RequirePermissions('manufacturing.orders.manage')
+  confirm(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: VersionDto) {
+    return this.productions.confirm(moduleActor(user), id, dto);
+  }
+
+  @Post('productions/:id/start')
+  @RequirePermissions('manufacturing.orders.manage')
+  start(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: VersionDto) {
+    return this.productions.start(moduleActor(user), id, dto);
+  }
+
+  @Post('productions/:id/work-orders/:workOrderId/start')
+  @RequirePermissions('manufacturing.orders.manage')
+  startWorkOrder(@CurrentUser() user: User, @Param('id', uuid) id: string, @Param('workOrderId', uuid) workOrderId: string, @Body() dto: WorkOrderActionDto) {
+    return this.productions.workOrder(moduleActor(user), id, workOrderId, 'start', dto);
+  }
+
+  @Post('productions/:id/work-orders/:workOrderId/finish')
+  @RequirePermissions('manufacturing.orders.manage')
+  finishWorkOrder(@CurrentUser() user: User, @Param('id', uuid) id: string, @Param('workOrderId', uuid) workOrderId: string, @Body() dto: WorkOrderActionDto) {
+    return this.productions.workOrder(moduleActor(user), id, workOrderId, 'finish', dto);
+  }
+
+  @Post('productions/:id/done')
+  @RequirePermissions('manufacturing.orders.manage')
+  done(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: DoneProductionDto) {
+    return this.productions.done(moduleActor(user), id, dto);
+  }
+
+  @Post('productions/:id/cancel')
+  @RequirePermissions('manufacturing.orders.manage')
+  cancel(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: CancelProductionDto) {
+    return this.productions.cancel(moduleActor(user), id, dto);
+  }
+}

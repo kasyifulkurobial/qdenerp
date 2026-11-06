@@ -161,10 +161,22 @@ export class PosRefundsService {
         }
         const lines = await tx.posOrderLine.findMany({ where: { orderId }, select: { quantity: true, refundedQuantity: true } });
         const fully = lines.every((l) => l.refundedQuantity.gte(l.quantity));
-        await tx.posOrder.update({
+        const updated = await tx.posOrder.update({
           where: { id: orderId },
           data: { status: fully ? 'REFUNDED' : 'PARTIALLY_REFUNDED', refundedAmount: { increment: amount }, version: { increment: 1 } },
         });
+        // Member points follow the refunded share: earned points are taken back, redeemed points handed back
+        if (updated.customerId && (updated.loyaltyPointsEarned > 0 || updated.loyaltyPointsSpent > 0)) {
+          const share = fully ? 1 : Math.min(1, Number(updated.refundedAmount) / Number(updated.totalAmount));
+          const reverse = Math.round(updated.loyaltyPointsEarned * share) - updated.loyaltyPointsReversed;
+          const restore = Math.round(updated.loyaltyPointsSpent * share) - updated.loyaltyPointsRestored;
+          if (reverse !== 0 || restore !== 0) {
+            const member = await tx.contact.findUniqueOrThrow({ where: { id: updated.customerId }, select: { loyaltyPoints: true } });
+            // A balance never goes below zero: points the member already spent elsewhere cannot be taken back twice
+            await tx.contact.update({ where: { id: updated.customerId }, data: { loyaltyPoints: Math.max(0, member.loyaltyPoints - reverse + restore) } });
+            await tx.posOrder.update({ where: { id: orderId }, data: { loyaltyPointsReversed: { increment: reverse }, loyaltyPointsRestored: { increment: restore } } });
+          }
+        }
         return refund.id;
       }, TX);
     } catch (err) {

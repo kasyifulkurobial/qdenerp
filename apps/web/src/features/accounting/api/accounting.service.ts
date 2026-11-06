@@ -7,6 +7,7 @@ import type {
   ApproveMatchPayload,
   BalanceSheetDto,
   BillMatchDto,
+  CashFlowReportDto,
   BillMatchPolicyDto,
   CreateAccountPayload,
   CreateManualEntryPayload,
@@ -97,6 +98,10 @@ export const accountingApi = {
   getProfitLoss: (dateFrom?: string, dateTo?: string, compare = false) =>
     apiClient.get<ProfitLossDto>(`/accounting/reports/profit-loss${qs({ dateFrom, dateTo, compare: compare || undefined })}`),
   getBalanceSheet: (asOf?: string) => apiClient.get<BalanceSheetDto>(`/accounting/reports/balance-sheet${qs({ asOf })}`),
+  getCashFlow: (params: { dateFrom?: string; dateTo?: string; journalIds?: string[] } = {}) =>
+    apiClient.get<CashFlowReportDto>(`/accounting/reports/cash-flow${qs({ dateFrom: params.dateFrom, dateTo: params.dateTo, journalIds: params.journalIds?.join(',') })}`),
+  cashFlowExportUrl: (params: { dateFrom?: string; dateTo?: string; journalIds?: string[] } = {}) =>
+    `${(import.meta.env.VITE_API_BASE_URL as string) || 'http://localhost:4000/api/v1'}/accounting/reports/cash-flow/export${qs({ dateFrom: params.dateFrom, dateTo: params.dateTo, journalIds: params.journalIds?.join(',') })}`,
   getAgedBalances: (side: 'CUSTOMER' | 'VENDOR', asOf?: string) =>
     apiClient.get<AgedPartnerBalanceDto>(`/accounting/reports/aged-balances${qs({ side, asOf })}`),
   getPartnerLedger: (params: { side?: 'CUSTOMER' | 'VENDOR' | 'ALL'; partnerId?: string; dateFrom?: string; dateTo?: string } = {}) =>

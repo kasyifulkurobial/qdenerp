@@ -5,7 +5,7 @@ import { CurrentUser, type AuthenticatedRequestUser } from '../../core/auth/deco
 import { RequirePermissions } from '../../core/auth/decorators/require-permissions.decorator';
 import { ModuleActiveGuard, moduleActor } from '../../core/modules/module-active.guard';
 import { RestaurantService } from './restaurant.service';
-import { AreaDto, CancelRestaurantOrderDto, CreateOrderDto, OrderLinesDto, PayOrderDto, QueryRestaurantOrdersDto, SendToKitchenDto, TableDto, TicketStatusDto } from './dto/restaurant.dto';
+import { AreaDto, CancelRestaurantOrderDto, CreateOrderDto, OrderLinesDto, PayOrderDto, QueryRestaurantOrdersDto, SendToKitchenDto, MergeOrderDto, SplitOrderDto, TableDto, TicketStatusDto, TransferTableDto } from './dto/restaurant.dto';
 
 export const RestaurantActiveGuard = ModuleActiveGuard('restaurant', 'Restaurant');
 const uuid = new ParseUUIDPipe();
@@ -74,6 +74,24 @@ export class RestaurantController {
   @RequirePermissions('restaurant.orders.manage')
   send(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: SendToKitchenDto) {
     return this.restaurant.send(moduleActor(user), id, dto);
+  }
+
+  @Post('orders/:id/transfer')
+  @RequirePermissions('restaurant.orders.manage')
+  transfer(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: TransferTableDto) {
+    return this.restaurant.transferTable(moduleActor(user), id, dto);
+  }
+
+  @Post('orders/:id/split')
+  @RequirePermissions('restaurant.orders.manage')
+  split(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: SplitOrderDto) {
+    return this.restaurant.split(moduleActor(user), id, dto);
+  }
+
+  @Post('orders/:id/merge')
+  @RequirePermissions('restaurant.orders.manage')
+  merge(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: MergeOrderDto) {
+    return this.restaurant.merge(moduleActor(user), id, dto);
   }
 
   @Post('orders/:id/pay')

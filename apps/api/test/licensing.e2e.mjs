@@ -428,7 +428,7 @@ test('Phase 15 — Enterprise licensing E2E', async (t) => {
     const renewed = h.body.items.find((i) => i.action === 'LICENSE_RENEWED');
     assert.equal(renewed.licenseId, L1.licenseId);
     assert.equal(renewed.actorName, adminName);
-    assert.ok(renewed.summary.includes('Perpanjangan'));
+    assert.ok(renewed.summary.startsWith('Renewal of'));
     assert.ok(!h.text.includes(l1r.split('\n')[3]), 'no artifact content in history');
 
     const filtered = (await call('GET', '/licensing/history?action=LICENSE_RENEWED', { cookie: admin })).body;

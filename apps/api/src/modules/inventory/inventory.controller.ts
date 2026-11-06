@@ -16,6 +16,7 @@ import {
   OperationVersionDto,
   QueryLocationsDto,
   QueryMovementsDto,
+  QueryMovesAnalysisDto,
   QueryOperationsDto,
   QueryStockDto,
   QueryValuationDto,
@@ -73,6 +74,13 @@ export class InventoryController {
   movements(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryMovementsDto) {
     const a = toActor(user);
     return this.reports.movements(a.tenantId, a.companyId, q);
+  }
+
+  @Get('reports/moves-analysis')
+  @RequirePermissions('inventory.reports.read')
+  movesAnalysis(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryMovesAnalysisDto) {
+    const a = toActor(user);
+    return this.reports.movesAnalysis(a.tenantId, a.companyId, q);
   }
 
   @Get('products/:id/stock-summary')

@@ -28,6 +28,7 @@ import { RetailModule } from './modules/retail/retail.module';
 import { RestaurantModule } from './modules/restaurant/restaurant.module';
 import { GarmentModule } from './modules/garment/garment.module';
 import { ProjectsModule } from './modules/projects/projects.module';
+import { ManufacturingModule } from './modules/manufacturing/manufacturing.module';
 import { DomainEventsModule } from './core/events/domain-events.module';
 import { LicensingModule } from './core/licensing/licensing.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
@@ -74,6 +75,7 @@ import { AnalyticsModule } from './modules/analytics/analytics.module';
     RestaurantModule,
     GarmentModule,
     ProjectsModule,
+    ManufacturingModule,
     AnalyticsModule,
   ],
 })

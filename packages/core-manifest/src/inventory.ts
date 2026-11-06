@@ -1,10 +1,14 @@
+export type ReceptionSteps = 'one_step' | 'two_steps' | 'three_steps';
+export type DeliverySteps = 'ship_only' | 'pick_ship' | 'pick_pack_ship';
+
 // =============================================================
 // INVENTORY MODULE CONTRACTS (Phase 10)
 // Quantities are serialized as decimal strings to preserve precision.
 // =============================================================
 
-export type StockLocationType = 'INTERNAL' | 'TRANSIT' | 'SUPPLIER' | 'CUSTOMER' | 'INVENTORY_ADJUSTMENT';
-export type StockOperationType = 'RECEIPT' | 'DELIVERY' | 'INTERNAL_TRANSFER' | 'ADJUSTMENT';
+export type StockLocationType = 'INTERNAL' | 'TRANSIT' | 'SUPPLIER' | 'CUSTOMER' | 'INVENTORY_ADJUSTMENT' | 'PRODUCTION';
+/** PRODUCTION is posted only by the Manufacturing module; it cannot be created from the stock screens */
+export type StockOperationType = 'RECEIPT' | 'DELIVERY' | 'INTERNAL_TRANSFER' | 'ADJUSTMENT' | 'PRODUCTION';
 export type StockOperationStatus = 'DRAFT' | 'READY' | 'DONE' | 'CANCELLED';
 export type StockAdjustmentReason = 'INITIAL_STOCK' | 'COUNT_CORRECTION' | 'DAMAGED' | 'LOSS' | 'OTHER';
 export type StockReportGroupBy = 'product' | 'warehouse' | 'location';
@@ -28,6 +32,16 @@ export interface WarehouseDto {
   isActive: boolean;
   stockLocationId: string | null;
   stockLocationCode: string | null;
+  receptionSteps: ReceptionSteps;
+  deliverySteps: DeliverySteps;
+  inputLocationId: string | null;
+  inputLocationCode?: string | null;
+  qualityLocationId: string | null;
+  qualityLocationCode?: string | null;
+  packingLocationId: string | null;
+  packingLocationCode?: string | null;
+  outputLocationId: string | null;
+  outputLocationCode?: string | null;
   locationCount: number;
   createdAt: string;
   updatedAt: string;
@@ -37,12 +51,16 @@ export interface CreateWarehousePayload {
   name: string;
   code: string;
   address?: string | null;
+  receptionSteps?: ReceptionSteps;
+  deliverySteps?: DeliverySteps;
 }
 
 export interface UpdateWarehousePayload {
   name?: string;
   address?: string | null;
   isActive?: boolean;
+  receptionSteps?: ReceptionSteps;
+  deliverySteps?: DeliverySteps;
 }
 
 export interface StockLocationDto {
@@ -139,6 +157,11 @@ export interface StockOperationDetailDto extends StockOperationListItemDto {
   backorders: LinkedOperationRef[];
   returnOf?: LinkedOperationRef | null;
   returns?: LinkedOperationRef[];
+  chainedPredecessorId?: string | null;
+  chainedPredecessor?: LinkedOperationRef | null;
+  chainedSuccessors?: LinkedOperationRef[];
+  stepNumber?: number;
+  totalSteps?: number;
   adjustmentReason: StockAdjustmentReason | null;
   notes: string | null;
   cancelReason: string | null;
@@ -197,6 +220,8 @@ export interface ValidateStockOperationPayload {
     expirationDate?: string | null;
   }>;
   createBackorder?: boolean;
+  /** Confirms delivering expired lots or lots past their removal date */
+  confirmExpired?: boolean;
 }
 
 export interface StockOperationVersionPayload {
@@ -418,11 +443,30 @@ export interface LotTraceabilityRowDto {
   uomSymbol: string;
   originDocumentNumber: string | null;
   partnerName: string | null;
+  /** IN = received from a supplier, OUT = delivered to a customer, INTERNAL = moved inside the company */
+  direction?: 'IN' | 'OUT' | 'INTERNAL';
+}
+
+/** One end of the chain of a lot: where it came from, or where it went (Odoo traceability upstream / downstream). */
+export interface LotTraceEventDto {
+  operationId: string;
+  operationNumber: string;
+  effectiveAt: string;
+  /** Vendor (upstream) or customer (downstream) */
+  partnerName: string | null;
+  /** Purchase order (upstream) or sales order (downstream) */
+  originDocumentNumber: string | null;
+  quantity: string;
+  uomSymbol: string;
+  /** Where it was put away (upstream) or taken from (downstream) */
+  locationCode: string;
 }
 
 export interface LotTraceabilityReportDto {
   lot: LotSerialDto;
   movements: LotTraceabilityRowDto[];
+  upstream?: LotTraceEventDto[];
+  downstream?: LotTraceEventDto[];
 }
 
 // -------------------------------------------------------------
@@ -655,4 +699,64 @@ export interface UpdateOperationTypeConfigPayload {
   showOnDashboard?: boolean;
   isActive?: boolean;
   sequence?: number;
+}
+
+// Stock Moves Analysis & Reporting (Odoo 19 stock parity)
+export interface QueryMovesAnalysisParams {
+  startDate?: string;
+  endDate?: string;
+  warehouseId?: string;
+  categoryId?: string;
+  groupBy?: 'month' | 'category' | 'warehouse' | 'product';
+}
+
+export interface InventoryAnalysisKpis {
+  totalMovements: number;
+  totalInQty: number;
+  totalOutQty: number;
+  netChangeQty: number;
+  turnoverRate: number;
+}
+
+export interface InventoryTrajectoryPoint {
+  period: string; // e.g. "2026-06"
+  inQty: number;
+  outQty: number;
+  netQty: number;
+}
+
+export interface InventoryCategoryBreakdown {
+  categoryId: string;
+  categoryName: string;
+  totalMovements: number;
+  inQty: number;
+  outQty: number;
+  totalQty: number;
+  percentage: number;
+}
+
+export interface InventoryProductBreakdown {
+  productId: string;
+  productName: string;
+  sku: string | null;
+  inQty: number;
+  outQty: number;
+  netQty: number;
+}
+
+export interface InventoryWarehouseBreakdown {
+  warehouseId: string;
+  warehouseName: string;
+  warehouseCode: string;
+  totalMovements: number;
+  inQty: number;
+  outQty: number;
+}
+
+export interface StockMovesAnalysisDto {
+  kpis: InventoryAnalysisKpis;
+  monthlyTrajectory: InventoryTrajectoryPoint[];
+  categoryBreakdown: InventoryCategoryBreakdown[];
+  productBreakdown: InventoryProductBreakdown[];
+  warehouseBreakdown: InventoryWarehouseBreakdown[];
 }

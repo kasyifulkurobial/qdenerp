@@ -142,7 +142,9 @@ export class StockLedgerRepository {
       SELECT ${col} AS "orderLineId", SUM(m."baseQuantity") AS qty
       FROM mod_inventory_movements m
       JOIN mod_inventory_operation_lines l ON l.id = m."operationLineId"
+      JOIN mod_inventory_operations o ON o.id = m."operationId"
       WHERE ${col} IN (${Prisma.join(orderLineIds)})
+        AND (o.type = 'DELIVERY' OR o.type = 'RECEIPT')
       GROUP BY ${col}`;
     for (const r of rows) result.set(r.orderLineId, new Prisma.Decimal(r.qty ?? 0));
     return result;

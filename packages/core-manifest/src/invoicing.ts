@@ -29,6 +29,7 @@ export interface InvoiceRef {
 
 /** Tax fields (Phase 17.2) come from TaxedLineFields: a snapshot of the code when the line was entered. */
 export interface InvoiceLineDto extends TaxedLineFields {
+  analyticDistribution?: Record<string, number> | null;
   id: string;
   sequence: number;
   lineKind: InvoiceLineKind;
@@ -153,6 +154,8 @@ export interface InvoiceLinePayload {
   taxCodeId?: string | null;
   /** PPh Withholding code (Phase 18.4a); null = no withholding */
   withholdingTaxCodeId?: string | null;
+  /** Analytic distribution (Phase 18.8) */
+  analyticDistribution?: Record<string, number> | null;
 }
 
 export interface CreateInvoicePayload {

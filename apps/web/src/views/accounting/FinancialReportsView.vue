@@ -11,13 +11,14 @@ import type {
 } from '@nusa-erp/core-manifest';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
+import CashFlowPanel from './CashFlowPanel.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
 import { useRequest } from '@/composables/useRequest';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
 import { useAccountingNavigation } from '@/features/accounting/composables/useAccountingNavigation';
 import { GROUP_LABELS, formatDate, formatIdr, monthStartIso, todayIso, yearStartIso } from '@/features/accounting/accounting.meta';
 
-type Report = 'trial-balance' | 'profit-loss' | 'balance-sheet' | 'aged-balances' | 'partner-ledger';
+type Report = 'trial-balance' | 'profit-loss' | 'balance-sheet' | 'cash-flow' | 'aged-balances' | 'partner-ledger';
 const route = useRoute();
 const nav = useAccountingNavigation();
 const report = computed(() => (route.meta.report as Report) ?? 'trial-balance');
@@ -37,6 +38,11 @@ const REPORTS: Record<Report, { title: string; subtitle: string; icon: string }>
     title: 'Balance Sheet',
     subtitle: 'Assets, liabilities and equity as of a date. Current earnings not yet closed are shown under equity.',
     icon: 'mdi-bank-outline',
+  },
+  'cash-flow': {
+    title: 'Cash Flow Statement',
+    subtitle: 'Cash received and paid in the period by operating, investing and financing activity, with the liquidity trend per month.',
+    icon: 'mdi-cash-multiple',
   },
   'aged-balances': {
     title: 'Aged Receivable & Payable',
@@ -89,7 +95,14 @@ const active = computed(() =>
           : plg,
 );
 
-watch([report, dateFrom, dateTo, compare, agedSide, ledgerSide, ledgerPartnerId], () => active.value.run(), { immediate: true });
+watch(
+  [report, dateFrom, dateTo, compare, agedSide, ledgerSide, ledgerPartnerId],
+  () => {
+    // The cash flow panel loads its own data
+    if (report.value !== 'cash-flow') active.value.run();
+  },
+  { immediate: true },
+);
 
 const tbData = computed(() => tb.data.value as TrialBalanceDto | null);
 const plData = computed(() => pl.data.value as ProfitLossDto | null);
@@ -133,7 +146,9 @@ function drillPartnerLedger(partnerId: string, partnerName: string, side: 'CUSTO
 
     <FilterToolbar :model-value="report" :options="switcher" class="mb-4" @update:model-value="switchReport" />
 
-    <section class="wp-card mb-4" aria-label="Report period">
+    <CashFlowPanel v-if="report === 'cash-flow'" />
+
+    <section v-else class="wp-card mb-4" aria-label="Report period">
       <div class="wp-toolbar">
         <v-select
           v-if="report === 'aged-balances'"
@@ -205,8 +220,8 @@ function drillPartnerLedger(partnerId: string, partnerName: string, side: 'CUSTO
       </p>
     </section>
 
-    <v-alert v-if="active.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ active.error.value }}</v-alert>
-    <LoadingState v-if="active.loading.value && !active.data.value" :rows="6" :columns="4" />
+    <v-alert v-if="report !== 'cash-flow' && active.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ active.error.value }}</v-alert>
+    <LoadingState v-if="report !== 'cash-flow' && active.loading.value && !active.data.value" :rows="6" :columns="4" />
 
     <!-- TRIAL BALANCE -->
     <template v-else-if="report === 'trial-balance' && tbData">

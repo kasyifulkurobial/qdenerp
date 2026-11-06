@@ -32,6 +32,8 @@ import {
   PaginatedCrmActivitiesResponse,
   CrmActivityDto,
   CrmStageDto,
+  AutoAssignLeadsResultDto,
+  CrmForecastReportDto,
 } from '@nusa-erp/core-manifest';
 
 function normalizePriority(
@@ -1638,6 +1640,8 @@ export class CrmService {
       utmSourceName: record.utmSource?.name || null,
       tags: (record.tags || []).map((t: any) => t.tag),
       version: record.version,
+      autoAssigned: record.autoAssigned ?? false,
+      assignedAt: record.assignedAt ? record.assignedAt.toISOString() : null,
       createdById: record.createdById,
       updatedById: record.updatedById,
       createdAt: record.createdAt.toISOString(),
@@ -1675,6 +1679,247 @@ export class CrmService {
         updatedAt: act.updatedAt.toISOString(),
         isOverdue: act.status === 'PENDING' && act.dueAt < now,
       })),
+    };
+  }
+
+  // -------------------------------------------------------------
+  // 9. RULE-BASED LEAD ASSIGNMENT (Odoo 19 crm_assignment parity)
+  // -------------------------------------------------------------
+
+  async autoAssignLeads(
+    tenantId: string,
+    companyId: string,
+    leadIds?: string[],
+  ): Promise<AutoAssignLeadsResultDto> {
+    await this.assertModuleActive(tenantId);
+
+    // 1. Fetch active teams with assignmentEnabled: true and their members
+    const teams = await this.prisma.salesTeam.findMany({
+      where: { tenantId, companyId, isActive: true, assignmentEnabled: true },
+      include: {
+        members: {
+          include: { user: { select: { id: true, fullName: true, isActive: true } } },
+        },
+      },
+      orderBy: { sequence: 'asc' },
+    });
+
+    if (teams.length === 0) {
+      return {
+        totalProcessed: 0,
+        totalAssigned: 0,
+        skippedCount: 0,
+        assignments: [],
+      };
+    }
+
+    // 2. Fetch unassigned active leads
+    const whereClause: Prisma.CrmRecordWhereInput = {
+      tenantId,
+      companyId,
+      status: 'ACTIVE',
+      ownerId: null,
+    };
+    if (leadIds && leadIds.length > 0) {
+      whereClause.id = { in: leadIds };
+    }
+
+    const unassignedLeads = await this.prisma.crmRecord.findMany({
+      where: whereClause,
+      include: { tags: { include: { tag: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const assignments: Array<{
+      leadId: string;
+      leadTitle: string;
+      teamId: string;
+      teamName: string;
+      salespersonId: string;
+      salespersonName: string;
+    }> = [];
+
+    let skippedCount = 0;
+
+    for (const lead of unassignedLeads) {
+      // Find matching team based on assignmentDomain (if any)
+      let matchedTeam = teams.find((t) => {
+        if (!t.assignmentDomain) return true;
+        try {
+          const domain = JSON.parse(t.assignmentDomain);
+          if (domain.city && lead.city && !lead.city.toLowerCase().includes(domain.city.toLowerCase())) {
+            return false;
+          }
+          if (domain.source && lead.source && lead.source !== domain.source) {
+            return false;
+          }
+          if (domain.tagId) {
+            const hasTag = (lead.tags || []).some((lt) => lt.tagId === domain.tagId);
+            if (!hasTag) return false;
+          }
+          return true;
+        } catch {
+          if (t.assignmentDomain && lead.city) {
+            return lead.city.toLowerCase().includes(t.assignmentDomain.toLowerCase());
+          }
+          return true;
+        }
+      });
+
+      if (!matchedTeam) {
+        matchedTeam = teams[0];
+      }
+
+      if (!matchedTeam || !matchedTeam.members.length) {
+        skippedCount++;
+        continue;
+      }
+
+      const eligibleMembers = matchedTeam.members
+        .filter((m) => m.user.isActive && m.leadsAssignedMonth < (m.assignmentMax || 30))
+        .sort((a, b) => a.leadsAssignedMonth - b.leadsAssignedMonth);
+
+      if (eligibleMembers.length === 0) {
+        skippedCount++;
+        continue;
+      }
+
+      const assignedMember = eligibleMembers[0];
+
+      await this.prisma.crmRecord.update({
+        where: { id: lead.id },
+        data: {
+          teamId: matchedTeam.id,
+          ownerId: assignedMember.userId,
+          autoAssigned: true,
+          assignedAt: new Date(),
+        },
+      });
+
+      await this.prisma.salesTeamMember.update({
+        where: { id: assignedMember.id },
+        data: { leadsAssignedMonth: { increment: 1 } },
+      });
+      assignedMember.leadsAssignedMonth += 1;
+
+      assignments.push({
+        leadId: lead.id,
+        leadTitle: lead.title,
+        teamId: matchedTeam.id,
+        teamName: matchedTeam.name,
+        salespersonId: assignedMember.userId,
+        salespersonName: assignedMember.user.fullName,
+      });
+    }
+
+    return {
+      totalProcessed: unassignedLeads.length,
+      totalAssigned: assignments.length,
+      skippedCount,
+      assignments,
+    };
+  }
+
+  // -------------------------------------------------------------
+  // 10. SALES FORECAST & PROBABILITY REPORTING
+  // -------------------------------------------------------------
+
+  async getSalesForecast(
+    tenantId: string,
+    companyId: string,
+  ): Promise<CrmForecastReportDto> {
+    await this.assertModuleActive(tenantId);
+
+    const [opps, stages] = await Promise.all([
+      this.prisma.crmRecord.findMany({
+        where: {
+          tenantId,
+          companyId,
+          recordType: 'OPPORTUNITY',
+          status: 'ACTIVE',
+        },
+        include: {
+          stage: true,
+        },
+      }),
+      this.prisma.crmStage.findMany({
+        where: { tenantId, companyId, isActive: true },
+        orderBy: { sequence: 'asc' },
+      }),
+    ]);
+
+    let totalPipelineRevenue = 0;
+    let weightedForecastRevenue = 0;
+    let totalProbabilitySum = 0;
+
+    const monthlyMap = new Map<string, { unweighted: number; weighted: number; count: number }>();
+    const stageMap = new Map<string, { stageId: string; stageName: string; probability: number; count: number; totalRevenue: number; weightedRevenue: number }>();
+
+    for (const stage of stages) {
+      stageMap.set(stage.id, {
+        stageId: stage.id,
+        stageName: stage.name,
+        probability: stage.isWonStage ? 100 : Math.min(100, Math.max(10, stage.sequence * 20)),
+        count: 0,
+        totalRevenue: 0,
+        weightedRevenue: 0,
+      });
+    }
+
+    for (const opp of opps) {
+      const revenue = Number(opp.expectedRevenue) || 0;
+      let prob = opp.probability;
+      if (prob === 0 && opp.stage) {
+        prob = opp.stage.isWonStage ? 100 : Math.min(100, Math.max(10, opp.stage.sequence * 20));
+      }
+      const weighted = Math.round(revenue * (prob / 100));
+
+      totalPipelineRevenue += revenue;
+      weightedForecastRevenue += weighted;
+      totalProbabilitySum += prob;
+
+      const date = opp.expectedClosingDate || opp.createdAt;
+      const period = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      const mEntry = monthlyMap.get(period) ?? { unweighted: 0, weighted: 0, count: 0 };
+      mEntry.unweighted += revenue;
+      mEntry.weighted += weighted;
+      mEntry.count += 1;
+      monthlyMap.set(period, mEntry);
+
+      if (opp.stageId) {
+        const sEntry = stageMap.get(opp.stageId);
+        if (sEntry) {
+          sEntry.count += 1;
+          sEntry.totalRevenue += revenue;
+          sEntry.weightedRevenue += weighted;
+          stageMap.set(opp.stageId, sEntry);
+        }
+      }
+    }
+
+    const trajectory = Array.from(monthlyMap.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([period, d]) => ({
+        period,
+        unweightedRevenue: d.unweighted,
+        weightedRevenue: d.weighted,
+        dealCount: d.count,
+      }));
+
+    const stageBreakdown = Array.from(stageMap.values())
+      .filter((s) => s.count > 0 || stages.length <= 6);
+
+    const avgWinProbability = opps.length > 0 ? Math.round(totalProbabilitySum / opps.length) : 0;
+
+    return {
+      kpis: {
+        totalPipelineRevenue,
+        weightedForecastRevenue,
+        totalOpenOpportunities: opps.length,
+        avgWinProbability,
+      },
+      trajectory,
+      stageBreakdown,
     };
   }
 }

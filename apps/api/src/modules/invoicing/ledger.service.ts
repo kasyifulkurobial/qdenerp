@@ -11,6 +11,8 @@ export interface PostingLine {
   label: string;
   debit?: Prisma.Decimal;
   credit?: Prisma.Decimal;
+  /** Analytic split of this line (Phase 18.8): { analyticAccountId: percent } */
+  analyticDistribution?: Record<string, number> | null;
 }
 
 export interface PostingRequest {
@@ -169,6 +171,7 @@ export class LedgerService {
           },
         },
       });
+      await this.postAnalyticLines(tx, req, entry.id, lines);
       return entry.id;
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
@@ -176,6 +179,52 @@ export class LedgerService {
       }
       throw err;
     }
+  }
+
+  /**
+   * Analytic rows for the lines that carry a distribution: amount = (credit - debit) x percent, so income is
+   * positive and expense negative. Rows are insert-only; a reversal mirrors them (see `reverseEntries`).
+   */
+  private async postAnalyticLines(
+    tx: Prisma.TransactionClient,
+    req: PostingRequest,
+    entryId: string,
+    lines: Array<PostingLine & { debit: Prisma.Decimal; credit: Prisma.Decimal }>,
+  ): Promise<void> {
+    if (!lines.some((l) => l.analyticDistribution && Object.keys(l.analyticDistribution).length)) return;
+    const accountIds = Array.from(new Set(lines.flatMap((l) => Object.keys(l.analyticDistribution ?? {}))));
+    const accounts = await tx.analyticAccount.findMany({
+      where: { id: { in: accountIds }, tenantId: req.tenantId, companyId: req.companyId },
+      select: { id: true, planId: true },
+    });
+    const planOf = new Map(accounts.map((a) => [a.id, a.planId]));
+    const typeOf = new Map(
+      (await tx.financialAccount.findMany({ where: { id: { in: Array.from(new Set(lines.map((l) => l.accountId))) } }, select: { id: true, type: true } })).map((a) => [a.id, a.type]),
+    );
+    const saved = await tx.journalEntryLine.findMany({ where: { entryId }, orderBy: { sequence: 'asc' }, select: { id: true } });
+    const rows: Prisma.AnalyticLineCreateManyInput[] = [];
+    lines.forEach((l, i) => {
+      for (const [accountId, percent] of Object.entries(l.analyticDistribution ?? {})) {
+        const planId = planOf.get(accountId);
+        if (!planId) throw new BadRequestException('An analytic account is missing or belongs to another company');
+        rows.push({
+          tenantId: req.tenantId,
+          companyId: req.companyId,
+          accountId,
+          planId,
+          entryId,
+          entryLineId: saved[i]?.id ?? null,
+          invoiceId: req.invoiceId ?? null,
+          partnerId: l.partnerId ?? null,
+          date: req.date,
+          label: l.label.slice(0, 255),
+          kind: typeOf.get(l.accountId) === 'INCOME' ? 'INCOME' : typeOf.get(l.accountId) === 'EXPENSE' ? 'EXPENSE' : l.credit.gt(l.debit) ? 'INCOME' : 'EXPENSE',
+          percent: new Prisma.Decimal(percent),
+          amount: l.credit.sub(l.debit).mul(percent).div(100).toDecimalPlaces(2),
+        });
+      }
+    });
+    if (rows.length) await tx.analyticLine.createMany({ data: rows });
   }
 
   /** Post the exact mirror of every non-reversed entry with the given source prefix. */
@@ -188,7 +237,8 @@ export class LedgerService {
       include: { lines: true },
     });
     for (const e of entries) {
-      await this.post(tx, {
+      const analytic = await tx.analyticLine.findMany({ where: { entryId: e.id } });
+      const mirrorId = await this.post(tx, {
         tenantId: params.tenantId,
         companyId: params.companyId,
         journalId: e.journalId,
@@ -201,6 +251,29 @@ export class LedgerService {
         createdById: params.createdById,
         lines: e.lines.map((l) => ({ accountId: l.accountId, partnerId: l.partnerId, label: `Pembalikan: ${l.label}`, debit: l.credit, credit: l.debit })),
       });
+      if (analytic.length) {
+        // The mirror keeps the line order, so the analytic rows follow the same sequence numbers
+        const bySeq = new Map(e.lines.map((l) => [l.id, l.sequence]));
+        const mirrorLines = await tx.journalEntryLine.findMany({ where: { entryId: mirrorId }, select: { id: true, sequence: true } });
+        const idBySeq = new Map(mirrorLines.map((m) => [m.sequence, m.id]));
+        await tx.analyticLine.createMany({
+          data: analytic.map((a) => ({
+            tenantId: a.tenantId,
+            companyId: a.companyId,
+            accountId: a.accountId,
+            planId: a.planId,
+            entryId: mirrorId,
+            entryLineId: (a.entryLineId && idBySeq.get(bySeq.get(a.entryLineId) ?? -1)) || null,
+            invoiceId: a.invoiceId,
+            partnerId: a.partnerId,
+            date: params.date,
+            label: `Pembalikan: ${a.label}`.slice(0, 255),
+            kind: a.kind,
+            percent: a.percent,
+            amount: a.amount.neg(),
+          })),
+        });
+      }
     }
     return entries.length;
   }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { PosCheckoutPaymentPayload, PosPaymentMethodDto, ProductListItemDto, RestaurantOrderDetailDto } from '@nusa-erp/core-manifest';
+import type { CalculateRewardsResultDto, ContactListItemDto, PosCheckoutPaymentPayload, PosPaymentMethodDto, ProductListItemDto, RestaurantOrderDetailDto, RestaurantOrderListItemDto, RestaurantTableDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
@@ -9,8 +9,10 @@ import RecordHeader, { type RecordAction, type RecordStep } from '@/components/c
 import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import ToneChip from '@/components/common/ToneChip.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
+import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { contactsApiService } from '@/features/contacts/contacts.service';
 import { productsApiService } from '@/features/products/products.service';
 import { restaurantApi } from '@/features/restaurant/restaurant.service';
 import { TICKET_STATUS } from '@/features/restaurant/restaurant.meta';
@@ -31,6 +33,7 @@ interface DraftLine {
 const route = useRoute();
 const auth = useAuthStore();
 const workspace = useWorkspaceStore();
+const openTabPath = useTabNavigation('restaurant');
 
 const order = ref<RestaurantOrderDetailDto | null>(null);
 const lines = ref<DraftLine[]>([]);
@@ -125,7 +128,7 @@ async function openPay() {
   payOpen.value = true;
 }
 async function pay(payments: PosCheckoutPaymentPayload[]) {
-  if (await run(() => restaurantApi.pay(order.value!.id, { version: order.value!.version, sessionId: sessionId.value!, payments }))) payOpen.value = false;
+  if (await run(() => restaurantApi.pay(order.value!.id, { version: order.value!.version, sessionId: sessionId.value!, payments, ...(memberId.value ? { customerId: memberId.value } : {}), ...(rewards.value?.appliedCoupon ? { couponCode: rewards.value.appliedCoupon.code } : {}), ...(redeemPoints.value > 0 && rewards.value?.pointsToRedeem ? { loyaltyPointsSpent: rewards.value.pointsToRedeem } : {}) }))) payOpen.value = false;
   else payProblem.value = error.value;
 }
 
@@ -136,7 +139,136 @@ async function cancel() {
   if (await run(() => restaurantApi.cancel(order.value!.id, order.value!.version, reason.value.trim()))) cancelOpen.value = false;
 }
 
-const totalCents = computed(() => Math.round(Number(order.value?.estimatedTotal ?? 0) * 100));
+// Transfer table: move the whole order to a free table at once
+const transferOpen = ref(false);
+const freeTables = ref<RestaurantTableDto[]>([]);
+const targetTableId = ref<string | null>(null);
+async function openTransfer() {
+  if (dirty.value && !(await saveLines())) return;
+  targetTableId.value = null;
+  try {
+    freeTables.value = (await restaurantApi.getTables()).filter((t) => t.isActive && !t.activeOrder && t.id !== order.value!.tableId);
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'The tables could not be loaded';
+    return;
+  }
+  transferOpen.value = true;
+}
+async function transfer() {
+  if (!targetTableId.value) return;
+  if (await run(() => restaurantApi.transferTable(order.value!.id, order.value!.version, targetTableId.value!))) transferOpen.value = false;
+}
+const tableOptions = computed(() => freeTables.value.map((t) => ({ value: t.id, title: `${t.name} (${t.areaName}, ${t.capacity} seats)` })));
+
+// Split bill: equal parts, or pick the quantities that go to a new bill
+const splitOpen = ref(false);
+const splitMode = ref<'EQUAL' | 'LINES'>('EQUAL');
+const splitParts = ref(2);
+const splitQty = ref<Record<string, number>>({});
+const splitResult = ref<Array<{ id: string; orderNumber: string }>>([]);
+async function openSplit() {
+  if (dirty.value && !(await saveLines())) return;
+  splitMode.value = 'EQUAL';
+  splitParts.value = 2;
+  splitQty.value = {};
+  splitResult.value = [];
+  splitOpen.value = true;
+}
+const splitLines = computed(() => Object.entries(splitQty.value).filter(([, q]) => q > 0).map(([lineId, quantity]) => ({ lineId, quantity })));
+const splitInvalid = computed(() => {
+  if (splitMode.value === 'EQUAL') return splitParts.value < 2 || splitParts.value > 10;
+  const o = order.value;
+  if (!o || splitLines.value.length === 0) return true;
+  // The first bill must keep at least one item
+  return o.lines.every((l) => Number(splitQty.value[l.id] ?? 0) >= Number(l.quantity));
+});
+async function split() {
+  busy.value = true;
+  error.value = null;
+  try {
+    const res = await restaurantApi.split(order.value!.id, {
+      version: order.value!.version,
+      mode: splitMode.value,
+      ...(splitMode.value === 'EQUAL' ? { parts: splitParts.value } : { lines: splitLines.value }),
+    });
+    set(res.order);
+    splitResult.value = res.created;
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'The bill could not be split';
+  } finally {
+    busy.value = false;
+  }
+}
+const openSplitOrder = (o: { id: string; orderNumber: string }) => {
+  splitOpen.value = false;
+  openTabPath(`/restaurant/orders/${o.id}`, o.orderNumber, 'mdi-receipt-text-outline', 'order', o.id);
+};
+
+// Member, voucher and points: the preview comes from the server, which recomputes the reward when the bill is charged
+const members = ref<ContactListItemDto[]>([]);
+const memberId = ref<string | null>(null);
+const promoInput = ref('');
+const appliedCode = ref<string | null>(null);
+const redeemPoints = ref(0);
+const rewards = ref<CalculateRewardsResultDto | null>(null);
+const rewardNote = ref<string | null>(null);
+let rewardTimer: ReturnType<typeof setTimeout> | undefined;
+contactsApiService.getContacts({ isActive: true, isCustomer: true, limit: 100 }).then((c) => (members.value = c.data)).catch(() => (members.value = []));
+function refreshRewards() {
+  clearTimeout(rewardTimer);
+  const total = Number(order.value?.estimatedTotal ?? 0);
+  if (!order.value || order.value.status !== 'OPEN' || total <= 0) {
+    rewards.value = null;
+    return;
+  }
+  rewardTimer = setTimeout(async () => {
+    try {
+      rewards.value = await posApi.calculateRewards({ subtotal: total, customerId: memberId.value, promoCode: appliedCode.value, pointsToRedeem: memberId.value ? redeemPoints.value : 0 });
+      rewardNote.value = null;
+      if (appliedCode.value && !rewards.value.appliedCoupon) {
+        rewardNote.value = rewards.value.couponMessage ?? 'The voucher could not be applied';
+        appliedCode.value = null;
+      }
+    } catch {
+      rewards.value = null;
+    }
+  }, 250);
+}
+watch([() => order.value?.estimatedTotal, memberId, appliedCode, redeemPoints], refreshRewards);
+watch(memberId, () => (redeemPoints.value = 0));
+function applyVoucher() {
+  const code = promoInput.value.trim().toUpperCase();
+  if (!code) return;
+  rewardNote.value = null;
+  appliedCode.value = code;
+  promoInput.value = '';
+}
+const memberOptions = computed(() => members.value.map((c) => ({ value: c.id, title: c.name })));
+const rewardCents = computed(() => Math.round((rewards.value?.totalDiscount ?? 0) * 100));
+
+// Merge bills: the items and kitchen tickets of another open order of the same register move into this one
+const mergeOpen = ref(false);
+const mergeCandidates = ref<RestaurantOrderListItemDto[]>([]);
+const mergeSourceId = ref<string | null>(null);
+async function openMerge() {
+  if (dirty.value && !(await saveLines())) return;
+  mergeSourceId.value = null;
+  try {
+    const page = await restaurantApi.getOrders({ status: 'OPEN', limit: 100 });
+    mergeCandidates.value = page.items.filter((o) => o.id !== order.value!.id && o.registerName === order.value!.registerName);
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'The orders could not be loaded';
+    return;
+  }
+  mergeOpen.value = true;
+}
+async function merge() {
+  if (!mergeSourceId.value) return;
+  if (await run(() => restaurantApi.merge(order.value!.id, order.value!.version, mergeSourceId.value!))) mergeOpen.value = false;
+}
+const mergeOptions = computed(() => mergeCandidates.value.map((o) => ({ value: o.id, title: `${o.orderNumber}, ${o.type === 'DINE_IN' ? `table ${o.tableName}` : 'takeaway'}, ${formatIdr(o.estimatedTotal)}` })));
+
+const totalCents = computed(() => Math.max(0, Math.round(Number(order.value?.estimatedTotal ?? 0) * 100) - rewardCents.value));
 const smartButtons = computed<SmartButtonItem[]>(() => {
   const o = order.value;
   if (!o) return [];
@@ -165,6 +297,9 @@ const actions = computed<RecordAction[]>(() => {
   ];
   if (!o.posOrderId) {
     list.push({ id: 'charge', label: 'Charge', icon: 'mdi-cash-register', primary: unsentCount.value === 0, disabled: busy.value || lines.value.length === 0 || !auth.hasPermission('pos.sell'), onClick: openPay });
+    if (o.type === 'DINE_IN') list.push({ id: 'transfer', label: 'Transfer table', icon: 'mdi-swap-horizontal', disabled: busy.value, onClick: openTransfer });
+    list.push({ id: 'merge', label: 'Merge bill', icon: 'mdi-call-merge', disabled: busy.value, onClick: openMerge });
+    list.push({ id: 'split', label: 'Split bill', icon: 'mdi-call-split', disabled: busy.value || lines.value.length === 0, onClick: openSplit });
     list.push({ id: 'cancel', label: 'Cancel order', icon: 'mdi-cancel', danger: true, disabled: busy.value, onClick: () => (cancelOpen.value = true) });
   } else {
     list.push({ id: 'settle', label: 'Check payment', icon: 'mdi-refresh', primary: true, loading: busy.value, onClick: () => run(() => restaurantApi.settle(o.id)) });
@@ -231,6 +366,23 @@ const actions = computed<RecordAction[]>(() => {
             <v-spacer />
             <v-btn size="small" color="primary" elevation="0" class="text-none" :loading="busy" @click="saveLines">Save order</v-btn>
           </div>
+          <div v-if="editable" class="loyalty-box mt-4" aria-label="Member and voucher">
+            <h3 class="wp-section-title">Member and voucher</h3>
+            <div class="wp-form-grid">
+              <v-autocomplete v-model="memberId" :items="memberOptions" label="Member (optional)" clearable density="compact" variant="outlined" hide-details />
+              <v-text-field v-if="memberId" v-model.number="redeemPoints" type="number" min="0" :max="rewards?.customerPoints ?? 0" :label="`Redeem points (has ${rewards?.customerPoints ?? 0})`" density="compact" variant="outlined" hide-details />
+            </div>
+            <form class="voucher-row mt-3" @submit.prevent="applyVoucher">
+              <v-text-field v-model="promoInput" label="Voucher code" density="compact" variant="outlined" hide-details autocomplete="off" />
+              <v-btn variant="outlined" color="primary" class="text-none" type="submit" :disabled="!promoInput.trim()">Apply</v-btn>
+            </form>
+            <p v-if="rewardNote" class="wp-hint mt-2">{{ rewardNote }}</p>
+            <div v-if="rewards?.appliedPromo || rewards?.appliedCoupon" class="mt-3 chips">
+              <v-chip v-if="rewards?.appliedPromo" size="small" variant="tonal" color="primary">{{ rewards.appliedPromo.programName }} −{{ formatIdr(rewards.appliedPromo.discountAmount) }}</v-chip>
+              <v-chip v-if="rewards?.appliedCoupon" size="small" variant="tonal" color="primary" closable @click:close="appliedCode = null">{{ rewards.appliedCoupon.code }} −{{ formatIdr(rewards.appliedCoupon.discountAmount) }}</v-chip>
+            </div>
+            <p v-if="rewardCents > 0" class="wp-strong mt-3">To pay {{ formatIdr(totalCents / 100) }} after rewards</p>
+          </div>
           <p class="wp-hint mt-2">Items already sent to the kitchen cannot be reduced; cancel their ticket from the kitchen screen if needed.</p>
         </section>
       </div>
@@ -255,6 +407,79 @@ const actions = computed<RecordAction[]>(() => {
         :disabled-reason="payProblem"
         @submit="pay"
       />
+      <v-dialog v-model="mergeOpen" max-width="460">
+        <v-card rounded="lg">
+          <v-card-title class="pt-5 px-6">Merge another bill into this one</v-card-title>
+          <v-card-text>
+            <p class="wp-hint mb-3">Its items and kitchen tickets move here and the other order is closed. Only unpaid orders of this register are listed.</p>
+            <v-select v-model="mergeSourceId" :items="mergeOptions" label="Order to merge *" density="compact" variant="outlined" hide-details="auto" no-data-text="No other open order" />
+          </v-card-text>
+          <v-card-actions class="px-6 pb-4">
+            <v-spacer />
+            <v-btn variant="text" class="text-none" @click="mergeOpen = false">Back</v-btn>
+            <v-btn color="primary" variant="flat" class="text-none" :loading="busy" :disabled="!mergeSourceId" @click="merge">Merge</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <v-dialog v-model="transferOpen" max-width="460">
+        <v-card rounded="lg">
+          <v-card-title class="pt-5 px-6">Transfer to another table</v-card-title>
+          <v-card-text>
+            <p class="wp-hint mb-3">The whole order, its kitchen tickets and its bill move to the table you choose. Only free tables are listed.</p>
+            <v-select v-model="targetTableId" :items="tableOptions" label="New table *" density="compact" variant="outlined" hide-details="auto" :no-data-text="'No free table'" />
+          </v-card-text>
+          <v-card-actions class="px-6 pb-4">
+            <v-spacer />
+            <v-btn variant="text" class="text-none" @click="transferOpen = false">Back</v-btn>
+            <v-btn color="primary" variant="flat" class="text-none" :loading="busy" :disabled="!targetTableId" @click="transfer">Transfer</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
+      <v-dialog v-model="splitOpen" max-width="600">
+        <v-card rounded="lg">
+          <v-card-title class="pt-5 px-6">Split bill</v-card-title>
+          <v-card-text v-if="splitResult.length === 0">
+            <v-btn-toggle v-model="splitMode" mandatory density="comfortable" variant="outlined" divided color="primary" class="mb-4 split-toggle" aria-label="Split method">
+              <v-btn value="EQUAL" class="text-none">Equal parts</v-btn>
+              <v-btn value="LINES" class="text-none">By item</v-btn>
+            </v-btn-toggle>
+            <template v-if="splitMode === 'EQUAL'">
+              <p class="wp-hint mb-3">Every item is divided into equal parts. The order keeps the first part; each other part becomes a new bill at the same table.</p>
+              <v-text-field v-model.number="splitParts" type="number" min="2" max="10" step="1" label="Number of bills" density="compact" variant="outlined" hide-details="auto" style="max-width: 200px" />
+            </template>
+            <template v-else>
+              <p class="wp-hint mb-3">Enter how many of each item move to the new bill. The rest stays on this order.</p>
+              <div class="wp-table-scroll">
+              <table class="wp-table split-table">
+                <thead><tr><th>Menu</th><th>Ordered</th><th style="width: 110px">Move</th></tr></thead>
+                <tbody>
+                  <tr v-for="l in order.lines" :key="l.id">
+                    <td class="wp-strong">{{ l.productName }}</td>
+                    <td>{{ formatQty(l.quantity) }}</td>
+                    <td><input v-model.number="splitQty[l.id]" class="qty" type="number" min="0" :max="Number(l.quantity)" step="1" :aria-label="`Quantity to move ${l.productName}`" /></td>
+                  </tr>
+                </tbody>
+              </table>
+              </div>
+            </template>
+          </v-card-text>
+          <v-card-text v-else>
+            <p class="mb-3">The bill was split. Each new bill is charged on its own and prints its own receipt.</p>
+            <div v-for="c in splitResult" :key="c.id" class="ticket">
+              <span class="wp-code">{{ c.orderNumber }}</span>
+              <v-btn size="small" variant="text" color="primary" class="text-none" @click="openSplitOrder(c)">Open</v-btn>
+            </div>
+          </v-card-text>
+          <v-card-actions class="px-6 pb-4">
+            <v-spacer />
+            <v-btn variant="text" class="text-none" @click="splitOpen = false">{{ splitResult.length ? 'Close' : 'Back' }}</v-btn>
+            <v-btn v-if="splitResult.length === 0" color="primary" variant="flat" class="text-none" :loading="busy" :disabled="splitInvalid" @click="split">Split</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
       <ConfirmDialog v-model="cancelOpen" title="Cancel this order?" message="Kitchen tickets that are not served yet are cancelled too and the table is freed." confirm-text="Cancel order" cancel-text="Back" color="error" icon="mdi-cancel" :loading="busy" @confirm="cancel">
         <v-textarea v-model="reason" label="Reason *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" />
       </ConfirmDialog>
@@ -263,6 +488,33 @@ const actions = computed<RecordAction[]>(() => {
 </template>
 
 <style scoped>
+.loyalty-box {
+  padding-top: 12px;
+  border-top: 1px solid var(--erp-divider);
+}
+
+.voucher-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.split-table {
+  min-width: 0;
+}
+
+.split-toggle :deep(.v-btn--active) {
+  background-color: var(--erp-action);
+  color: #fff;
+  font-weight: 600;
+}
+
 .workspace {
   display: grid;
   grid-template-columns: minmax(260px, 1fr) minmax(360px, 2fr);

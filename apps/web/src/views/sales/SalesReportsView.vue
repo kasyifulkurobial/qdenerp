@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import type { SalesOrderListItemDto } from '@nusa-erp/core-manifest';
 import { useSalesStore } from '@/stores/sales';
@@ -23,6 +23,14 @@ const activeChartType = ref<ViewMode>('bar');
 const breakdownLoading = ref(false);
 const breakdownData = ref<any[]>([]);
 const selectedCompareIds = ref<string[]>([]);
+const hoveredIdx = ref<number | null>(null);
+
+// Responsive dynamic container tracking for 100% full-width and full-height charts
+const chartWrapperRef = ref<HTMLElement | null>(null);
+const containerWidth = ref(
+  typeof window !== 'undefined' && window.innerWidth > 0 ? Math.max(800, window.innerWidth - 80) : 1200,
+);
+const CHART_HEIGHT = 580; // Expanded, prominent vertical dimension (hero visualization)
 
 // Sage & Charcoal Business Desktop palette (Qdencraft)
 const CHART_PALETTE = [
@@ -95,16 +103,63 @@ const totalAggregateRevenue = computed(() => {
   return data.reduce((sum: number, d: any) => sum + (d.totalRevenue || 0), 0);
 });
 
-// Processed bar chart items
-const barChartItems = computed(() => {
+// Dynamic Container-Aware Bar Chart Geometry (100% full width and 580px full height)
+const barChartGeometry = computed(() => {
   const data = filteredReportData.value;
+  const width = Math.max(720, containerWidth.value);
+  const height = CHART_HEIGHT;
+  const padLeft = 130;
+  const padRight = 40;
+  const padTop = 50;
+  const padBottom = 80;
+  const baselineY = height - padBottom; // 500
+  const maxBarH = baselineY - padTop; // 450px vertical amplitude!
+
+  if (!data.length) {
+    return {
+      items: [],
+      maxChartValue: 100,
+      width,
+      height,
+      padLeft,
+      padRight,
+      padTop,
+      baselineY,
+      maxBarH,
+    };
+  }
+
   const max = maxChartValue.value || 1;
   const total = totalAggregateRevenue.value || 1;
+  const count = data.length;
+  const availableW = width - padLeft - padRight;
+  const slotW = availableW / count;
 
-  return data.map((item: any, i: number) => {
+  // Adaptive substantive bar widths across full width: Never look thin or empty
+  let barW: number;
+  if (count === 1) {
+    barW = Math.min(280, slotW * 0.45);
+  } else if (count === 2) {
+    barW = Math.min(240, slotW * 0.5);
+  } else if (count <= 4) {
+    barW = Math.min(200, Math.max(100, slotW * 0.58));
+  } else if (count <= 8) {
+    barW = Math.min(160, Math.max(80, slotW * 0.65));
+  } else if (count <= 12) {
+    barW = Math.min(120, Math.max(50, slotW * 0.72));
+  } else {
+    barW = Math.max(28, slotW * 0.82);
+  }
+
+  const items = data.map((item: any, i: number) => {
     const val = activeTab.value === 'sales' ? (item.revenue || 0) : (item.totalRevenue || 0);
-    const relativePct = Math.min(100, Math.max(6, Math.round((val / max) * 100)));
+    const relativePct = Math.min(100, Math.max(4, Math.round((val / max) * 100)));
     const sharePct = Math.round((val / total) * 100);
+    const center = padLeft + (i + 0.5) * slotW;
+    const x = center - barW / 2;
+    const barH = Math.max(12, (val / max) * maxBarH);
+    const y = baselineY - barH;
+
     return {
       id: item.id || item.month || i,
       name: item.name || item.month,
@@ -112,11 +167,20 @@ const barChartItems = computed(() => {
       relativePct,
       sharePct,
       color: CHART_PALETTE[i % CHART_PALETTE.length] || '#567564',
+      center,
+      x,
+      y,
+      barW,
+      barH,
     };
   });
+
+  return { items, maxChartValue: max, width, height, padLeft, padRight, padTop, baselineY, maxBarH };
 });
 
-// Donut slices computation (Circumference = 2 * PI * 70 = 439.823)
+const barChartItems = computed(() => barChartGeometry.value.items);
+
+// Donut slices computation (Circumference = 2 * PI * 180 = 1130.97)
 interface DonutSlice {
   name: string;
   value: number;
@@ -126,7 +190,7 @@ interface DonutSlice {
   dashOffset: number;
 }
 
-const CIRCUMFERENCE = 439.823;
+const CIRCUMFERENCE = 1130.97;
 
 const donutSlices = computed<DonutSlice[]>(() => {
   const data = filteredReportData.value;
@@ -153,30 +217,32 @@ const donutSlices = computed<DonutSlice[]>(() => {
   });
 });
 
-// Line graph coordinates computation
+// Dynamic Container-Aware Line graph coordinates (100% full width and 580px full height)
 const lineChartData = computed(() => {
   const data = filteredReportData.value;
-  if (!data.length) return { lineD: '', areaD: '', points: [], isSingle: false };
-
-  const width = 800;
-  const height = 240;
-  const padLeft = 85;
+  const width = Math.max(720, containerWidth.value);
+  const height = CHART_HEIGHT;
+  const padLeft = 130;
   const padRight = 40;
-  const padTop = 30;
-  const padBottom = 40;
-
+  const padTop = 50;
+  const padBottom = 80;
+  const baseline = height - padBottom; // 500
   const chartW = width - padLeft - padRight;
-  const chartH = height - padTop - padBottom;
+  const chartH = baseline - padTop; // 450
   const max = maxChartValue.value || 1;
+
+  if (!data.length) {
+    return { lineD: '', areaD: '', points: [], isSingle: false, width, height, padLeft, padRight, padTop, baseline, chartH };
+  }
 
   if (data.length === 1) {
     const item = data[0];
     const val = activeTab.value === 'sales' ? (item.revenue || 0) : (item.totalRevenue || 0);
-    const x = width / 2;
-    const y = padTop + chartH - (val / max) * chartH;
+    const x = padLeft + chartW / 2;
+    const y = baseline - (val / max) * chartH;
     return {
       lineD: `M ${padLeft} ${y} L ${width - padRight} ${y}`,
-      areaD: `M ${padLeft} ${y} L ${width - padRight} ${y} L ${width - padRight} ${padTop + chartH} L ${padLeft} ${padTop + chartH} Z`,
+      areaD: `M ${padLeft} ${y} L ${width - padRight} ${y} L ${width - padRight} ${baseline} L ${padLeft} ${baseline} Z`,
       points: [{
         x,
         y,
@@ -185,13 +251,20 @@ const lineChartData = computed(() => {
         color: CHART_PALETTE[0] || '#567564',
       }],
       isSingle: true,
+      width,
+      height,
+      padLeft,
+      padRight,
+      padTop,
+      baseline,
+      chartH,
     };
   }
 
   const points = data.map((item: any, i: number) => {
     const val = activeTab.value === 'sales' ? (item.revenue || 0) : (item.totalRevenue || 0);
     const x = padLeft + (i / (data.length - 1)) * chartW;
-    const y = padTop + chartH - (val / max) * chartH;
+    const y = baseline - (val / max) * chartH;
     return {
       x,
       y,
@@ -201,12 +274,12 @@ const lineChartData = computed(() => {
     };
   });
 
-  const lineD = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+  const lineD = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
   const lastPt = points[points.length - 1]!;
   const firstPt = points[0]!;
-  const areaD = `${lineD} L ${lastPt.x} ${padTop + chartH} L ${firstPt.x} ${padTop + chartH} Z`;
+  const areaD = `${lineD} L ${lastPt.x.toFixed(1)} ${baseline} L ${firstPt.x.toFixed(1)} ${baseline} Z`;
 
-  return { lineD, areaD, points, isSingle: false };
+  return { lineD, areaD, points, isSingle: false, width, height, padLeft, padRight, padTop, baseline, chartH };
 });
 
 // Summary stats
@@ -324,8 +397,82 @@ function openOrderDetail(order: SalesOrderListItemDto) {
   router.push(`/sales/orders/${order.id}`);
 }
 
+function measureContainerWidth() {
+  if (chartWrapperRef.value) {
+    const w = chartWrapperRef.value.clientWidth || chartWrapperRef.value.getBoundingClientRect().width;
+    if (w > 0) {
+      containerWidth.value = Math.round(w);
+    }
+  }
+}
+
+let resizeObserver: ResizeObserver | null = null;
+
+function setupObserver(el: HTMLElement | null) {
+  if (resizeObserver) {
+    resizeObserver.disconnect();
+    resizeObserver = null;
+  }
+  if (!el) return;
+
+  const updateWidth = () => {
+    if (el) {
+      const w = el.clientWidth || el.getBoundingClientRect().width;
+      if (w > 0) {
+        containerWidth.value = Math.round(w);
+      }
+    }
+  };
+
+  updateWidth();
+
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = entry.contentRect.width;
+        if (w > 0) {
+          containerWidth.value = Math.round(w);
+        }
+      }
+    });
+    resizeObserver.observe(el);
+  }
+}
+
+watch(chartWrapperRef, (newEl) => {
+  if (newEl) {
+    nextTick(() => setupObserver(newEl));
+  }
+});
+
+onMounted(() => {
+  loadTabData();
+  nextTick(() => {
+    measureContainerWidth();
+    if (chartWrapperRef.value) {
+      setupObserver(chartWrapperRef.value);
+    }
+  });
+  window.addEventListener('resize', measureContainerWidth);
+});
+
+onUnmounted(() => {
+  if (resizeObserver) {
+    resizeObserver.disconnect();
+    resizeObserver = null;
+  }
+  window.removeEventListener('resize', measureContainerWidth);
+});
+
+watch(activeChartType, () => {
+  nextTick(measureContainerWidth);
+});
+
+watch(activeTab, () => {
+  nextTick(measureContainerWidth);
+});
+
 watch(() => route.path, loadTabData);
-onMounted(loadTabData);
 </script>
 
 <template>
@@ -437,292 +584,569 @@ onMounted(loadTabData);
 
     <!-- Chart & Table Views -->
     <div v-else-if="filteredReportData.length > 0">
+      <div ref="chartWrapperRef" class="chart-wrapper">
 
-      <!-- ================= 1. BAR CHART ================= -->
-      <section v-if="activeChartType === 'bar'" class="wp-card mb-4">
-        <div class="chart-header">
-          <h2 class="wp-section-title mb-0">Distribution bar chart</h2>
-          <span class="wp-muted text-caption">
-            Peak: <strong class="wp-num text-primary">{{ formatIdr(maxChartValue) }}</strong>
-          </span>
-        </div>
+        <!-- ================= 1. BAR CHART ================= -->
+        <section v-if="activeChartType === 'bar'" class="wp-card mb-4">
+          <div class="chart-header">
+            <h2 class="wp-section-title mb-0">Distribution bar chart</h2>
+            <span class="wp-muted text-caption">
+              Peak: <strong class="wp-num text-primary">{{ formatIdr(maxChartValue) }}</strong>
+            </span>
+          </div>
 
-        <!-- Clean SVG Bar Chart with Guide Lines -->
-        <div class="chart-scroll-box py-2">
-          <svg
-            :viewBox="`0 0 ${Math.max(650, barChartItems.length * 90 + 100)} 240`"
-            class="chart-svg"
-            :style="{ minWidth: `${Math.max(650, barChartItems.length * 90 + 100)}px`, height: '240px' }"
-          >
-            <!-- Guide Lines -->
-            <line x1="75" y1="20" :x2="Math.max(650, barChartItems.length * 90 + 100) - 20" y2="20" stroke="var(--erp-divider)" stroke-dasharray="3" />
-            <text x="70" y="24" text-anchor="end" font-size="10" fill="var(--erp-text-muted)" class="wp-num">{{ formatIdr(maxChartValue) }}</text>
-
-            <line x1="75" y1="105" :x2="Math.max(650, barChartItems.length * 90 + 100) - 20" y2="105" stroke="var(--erp-divider)" stroke-dasharray="3" />
-            <text x="70" y="109" text-anchor="end" font-size="10" fill="var(--erp-text-muted)" class="wp-num">{{ formatIdr(maxChartValue / 2) }}</text>
-
-            <line x1="75" y1="190" :x2="Math.max(650, barChartItems.length * 90 + 100) - 20" y2="190" stroke="var(--erp-border)" stroke-width="1.5" />
-            <text x="70" y="194" text-anchor="end" font-size="10" fill="var(--erp-text-muted)" class="wp-num">Rp 0</text>
-
-            <!-- Bars -->
-            <g
-              v-for="(item, idx) in barChartItems"
-              :key="item.id || idx"
-              class="bar-group"
+          <!-- Full-Width Responsive SVG Bar Chart -->
+          <div class="chart-container py-2">
+            <svg
+              :viewBox="`0 0 ${barChartGeometry.width} ${barChartGeometry.height}`"
+              class="chart-svg"
+              preserveAspectRatio="none"
             >
-              <!-- Bar Column (proportional height, capped max height 160) -->
-              <rect
-                :x="100 + idx * Math.max(90, (Math.max(650, barChartItems.length * 90 + 100) - 140) / Math.max(1, barChartItems.length))"
-                :y="190 - Math.max(8, (item.relativePct / 100) * 160)"
-                :width="barChartItems.length === 1 ? 56 : Math.min(48, Math.max(28, 500 / barChartItems.length))"
-                :height="Math.max(8, (item.relativePct / 100) * 160)"
-                :fill="item.color"
-                rx="4"
-                class="bar-rect"
-              >
-                <title>{{ item.name }}: {{ formatIdr(item.value) }} ({{ item.sharePct }}%)</title>
-              </rect>
+              <defs>
+                <linearGradient
+                  v-for="(item, idx) in barChartGeometry.items"
+                  :id="`barGrad-${idx}`"
+                  :key="`grad-${idx}`"
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  <stop offset="0%" :stop-color="item.color" stop-opacity="1" />
+                  <stop offset="100%" :stop-color="item.color" stop-opacity="0.88" />
+                </linearGradient>
+              </defs>
 
-              <!-- Value Above Bar -->
+              <!-- Guide Lines spanning padLeft to width - padRight -->
+              <line
+                :x1="barChartGeometry.padLeft"
+                :y1="barChartGeometry.padTop"
+                :x2="barChartGeometry.width - barChartGeometry.padRight"
+                :y2="barChartGeometry.padTop"
+                stroke="var(--erp-divider)"
+                stroke-dasharray="3"
+              />
               <text
-                :x="100 + idx * Math.max(90, (Math.max(650, barChartItems.length * 90 + 100) - 140) / Math.max(1, barChartItems.length)) + (barChartItems.length === 1 ? 28 : Math.min(48, Math.max(28, 500 / barChartItems.length)) / 2)"
-                :y="190 - Math.max(8, (item.relativePct / 100) * 160) - 8"
-                text-anchor="middle"
-                font-size="10"
-                font-weight="600"
-                fill="var(--erp-text-primary)"
-                class="wp-num"
-              >
-                {{ formatIdr(item.value) }}
-              </text>
-
-              <!-- Label Below Baseline -->
-              <text
-                :x="100 + idx * Math.max(90, (Math.max(650, barChartItems.length * 90 + 100) - 140) / Math.max(1, barChartItems.length)) + (barChartItems.length === 1 ? 28 : Math.min(48, Math.max(28, 500 / barChartItems.length)) / 2)"
-                y="210"
-                text-anchor="middle"
+                :x="barChartGeometry.padLeft - 14"
+                :y="barChartGeometry.padTop + 4"
+                text-anchor="end"
                 font-size="11"
-                font-weight="500"
-                fill="var(--erp-text-secondary)"
-              >
-                {{ item.name.length > 14 ? item.name.slice(0, 12) + '…' : item.name }}
-              </text>
-
-              <!-- Percentage Share -->
-              <text
-                :x="100 + idx * Math.max(90, (Math.max(650, barChartItems.length * 90 + 100) - 140) / Math.max(1, barChartItems.length)) + (barChartItems.length === 1 ? 28 : Math.min(48, Math.max(28, 500 / barChartItems.length)) / 2)"
-                y="226"
-                text-anchor="middle"
-                font-size="10"
                 fill="var(--erp-text-muted)"
                 class="wp-num"
               >
-                {{ item.sharePct }}%
+                {{ formatIdr(maxChartValue) }}
               </text>
-            </g>
-          </svg>
-        </div>
 
-        <!-- Facts Summary Bar -->
-        <dl v-if="summaryStats" class="wp-facts mt-4 pt-3 border-t">
-          <div>
-            <dt>Total plotted</dt>
-            <dd class="wp-num wp-strong">{{ formatIdr(summaryStats.total) }}</dd>
-          </div>
-          <div>
-            <dt>Average per entity</dt>
-            <dd class="wp-num">{{ formatIdr(summaryStats.avg) }}</dd>
-          </div>
-          <div>
-            <dt>Highest contribution</dt>
-            <dd class="wp-num text-primary">{{ formatIdr(summaryStats.peak?.value) }}</dd>
-            <dd class="wp-muted">{{ summaryStats.peak?.name }}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <!-- ================= 2. LINE GRAPH ================= -->
-      <section v-else-if="activeChartType === 'line'" class="wp-card mb-4">
-        <div class="chart-header">
-          <h2 class="wp-section-title mb-0">Trend & trajectory line graph</h2>
-          <span class="wp-muted text-caption">
-            {{ lineChartData.points.length }} period(s) plotted
-          </span>
-        </div>
-
-        <div class="chart-scroll-box py-2">
-          <svg viewBox="0 0 800 240" class="chart-svg w-100" style="min-width: 600px; height: 240px;">
-            <!-- Guide Lines -->
-            <line x1="85" y1="30" x2="760" y2="30" stroke="var(--erp-divider)" stroke-dasharray="3" />
-            <text x="80" y="34" text-anchor="end" font-size="10" fill="var(--erp-text-muted)" class="wp-num">{{ formatIdr(maxChartValue) }}</text>
-
-            <line x1="85" y1="110" x2="760" y2="110" stroke="var(--erp-divider)" stroke-dasharray="3" />
-            <text x="80" y="114" text-anchor="end" font-size="10" fill="var(--erp-text-muted)" class="wp-num">{{ formatIdr(maxChartValue / 2) }}</text>
-
-            <line x1="85" y1="190" x2="760" y2="190" stroke="var(--erp-border)" stroke-width="1.5" />
-            <text x="80" y="194" text-anchor="end" font-size="10" fill="var(--erp-text-muted)" class="wp-num">Rp 0</text>
-
-            <!-- Subtle Gradient Area Fill -->
-            <path :d="lineChartData.areaD" fill="rgba(86, 117, 100, 0.08)" />
-
-            <!-- Main Curve Stroke -->
-            <path
-              :d="lineChartData.lineD"
-              fill="none"
-              stroke="#567564"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-
-            <!-- Points & Tooltip Callouts -->
-            <g v-for="(p, idx) in lineChartData.points" :key="idx">
-              <!-- Pulse circle for single point -->
-              <circle
-                v-if="lineChartData.isSingle"
-                :cx="p.x"
-                :cy="p.y"
-                r="12"
-                fill="rgba(86, 117, 100, 0.15)"
-              />
-              <circle
-                :cx="p.x"
-                :cy="p.y"
-                r="5"
-                fill="#FFFFFF"
-                stroke="#567564"
-                stroke-width="2.5"
-              />
-              <!-- Value badge above -->
-              <rect
-                :x="p.x - 42"
-                :y="p.y - 26"
-                width="84"
-                height="18"
-                rx="3"
-                fill="var(--erp-surface)"
-                stroke="var(--erp-border)"
+              <!-- 75% level -->
+              <line
+                :x1="barChartGeometry.padLeft"
+                :y1="barChartGeometry.padTop + barChartGeometry.maxBarH * 0.25"
+                :x2="barChartGeometry.width - barChartGeometry.padRight"
+                :y2="barChartGeometry.padTop + barChartGeometry.maxBarH * 0.25"
+                stroke="var(--erp-divider)"
+                stroke-dasharray="3"
               />
               <text
-                :x="p.x"
-                :y="p.y - 13"
-                text-anchor="middle"
-                font-size="10"
-                font-weight="600"
-                fill="var(--erp-text-primary)"
+                :x="barChartGeometry.padLeft - 14"
+                :y="barChartGeometry.padTop + barChartGeometry.maxBarH * 0.25 + 4"
+                text-anchor="end"
+                font-size="11"
+                fill="var(--erp-text-muted)"
                 class="wp-num"
               >
-                {{ formatIdr(p.val) }}
+                {{ formatIdr(maxChartValue * 0.75) }}
               </text>
-              <!-- Label below -->
-              <text :x="p.x" y="210" text-anchor="middle" font-size="11" font-weight="500" fill="var(--erp-text-secondary)">
-                {{ p.label }}
-              </text>
-            </g>
-          </svg>
-        </div>
 
-        <dl v-if="summaryStats" class="wp-facts mt-4 pt-3 border-t">
-          <div>
-            <dt>Total plotted</dt>
-            <dd class="wp-num wp-strong">{{ formatIdr(summaryStats.total) }}</dd>
-          </div>
-          <div>
-            <dt>Average</dt>
-            <dd class="wp-num">{{ formatIdr(summaryStats.avg) }}</dd>
-          </div>
-          <div>
-            <dt>Peak period</dt>
-            <dd class="wp-num text-primary">{{ formatIdr(summaryStats.peak?.value) }}</dd>
-            <dd class="wp-muted">{{ summaryStats.peak?.name }}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <!-- ================= 3. DONUT / PIE CHART ================= -->
-      <section v-else-if="activeChartType === 'pie'" class="wp-card mb-4">
-        <div class="chart-header mb-3">
-          <h2 class="wp-section-title mb-0">Share ratio donut chart</h2>
-          <span class="wp-muted text-caption">
-            Total: <strong class="wp-num text-primary">{{ formatIdr(totalAggregateRevenue) }}</strong>
-          </span>
-        </div>
-
-        <div class="donut-layout">
-          <!-- Left: SVG Donut Ring (Circumference calculation prevents single-slice collapse) -->
-          <div class="donut-canvas-container">
-            <svg viewBox="0 0 180 180" class="donut-svg">
-              <!-- Background Ring Track -->
-              <circle
-                cx="90"
-                cy="90"
-                r="70"
-                fill="transparent"
-                stroke="var(--erp-primary-soft)"
-                stroke-width="22"
+              <!-- 50% level -->
+              <line
+                :x1="barChartGeometry.padLeft"
+                :y1="barChartGeometry.padTop + barChartGeometry.maxBarH * 0.5"
+                :x2="barChartGeometry.width - barChartGeometry.padRight"
+                :y2="barChartGeometry.padTop + barChartGeometry.maxBarH * 0.5"
+                stroke="var(--erp-divider)"
+                stroke-dasharray="3"
               />
-              <!-- Colored Proportional Arc Slices -->
-              <circle
-                v-for="(slice, sIdx) in donutSlices"
-                :key="sIdx"
-                cx="90"
-                cy="90"
-                r="70"
-                fill="transparent"
-                :stroke="slice.color"
-                stroke-width="22"
-                :stroke-dasharray="`${Math.max(1, slice.dashLength)} ${CIRCUMFERENCE}`"
-                :stroke-dashoffset="`${-slice.dashOffset}`"
-                stroke-linecap="butt"
-                class="donut-segment"
+              <text
+                :x="barChartGeometry.padLeft - 14"
+                :y="barChartGeometry.padTop + barChartGeometry.maxBarH * 0.5 + 4"
+                text-anchor="end"
+                font-size="11"
+                fill="var(--erp-text-muted)"
+                class="wp-num"
               >
-                <title>{{ slice.name }}: {{ formatIdr(slice.value) }} ({{ slice.percent }}%)</title>
-              </circle>
+                {{ formatIdr(maxChartValue * 0.5) }}
+              </text>
+
+              <!-- 25% level -->
+              <line
+                :x1="barChartGeometry.padLeft"
+                :y1="barChartGeometry.padTop + barChartGeometry.maxBarH * 0.75"
+                :x2="barChartGeometry.width - barChartGeometry.padRight"
+                :y2="barChartGeometry.padTop + barChartGeometry.maxBarH * 0.75"
+                stroke="var(--erp-divider)"
+                stroke-dasharray="3"
+              />
+              <text
+                :x="barChartGeometry.padLeft - 14"
+                :y="barChartGeometry.padTop + barChartGeometry.maxBarH * 0.75 + 4"
+                text-anchor="end"
+                font-size="11"
+                fill="var(--erp-text-muted)"
+                class="wp-num"
+              >
+                {{ formatIdr(maxChartValue * 0.25) }}
+              </text>
+
+              <!-- Baseline 0% -->
+              <line
+                :x1="barChartGeometry.padLeft"
+                :y1="barChartGeometry.baselineY"
+                :x2="barChartGeometry.width - barChartGeometry.padRight"
+                :y2="barChartGeometry.baselineY"
+                stroke="var(--erp-border)"
+                stroke-width="1.5"
+              />
+              <text
+                :x="barChartGeometry.padLeft - 14"
+                :y="barChartGeometry.baselineY + 4"
+                text-anchor="end"
+                font-size="11"
+                fill="var(--erp-text-muted)"
+                class="wp-num"
+              >
+                Rp 0
+              </text>
+
+              <!-- Bars -->
+              <g
+                v-for="(item, idx) in barChartGeometry.items"
+                :key="item.id || idx"
+                class="bar-group"
+                @mouseenter="hoveredIdx = idx"
+                @mouseleave="hoveredIdx = null"
+              >
+                <!-- Subtle column hover guide -->
+                <rect
+                  v-if="hoveredIdx === idx"
+                  :x="item.center - item.barW / 2 - 8"
+                  :y="barChartGeometry.padTop"
+                  :width="item.barW + 16"
+                  :height="barChartGeometry.maxBarH"
+                  fill="rgba(86, 117, 100, 0.05)"
+                  rx="6"
+                />
+
+                <!-- Bar Column -->
+                <rect
+                  :x="item.x"
+                  :y="item.y"
+                  :width="item.barW"
+                  :height="item.barH"
+                  :fill="`url(#barGrad-${idx})`"
+                  rx="6"
+                  ry="6"
+                  class="bar-rect"
+                  :class="{ 'bar-rect-hovered': hoveredIdx === idx }"
+                >
+                  <title>{{ item.name }}: {{ formatIdr(item.value) }} ({{ item.sharePct }}%)</title>
+                </rect>
+
+                <!-- Value Above Bar -->
+                <text
+                  :x="item.center"
+                  :y="item.y - 12"
+                  text-anchor="middle"
+                  font-size="12"
+                  font-weight="600"
+                  fill="var(--erp-text-primary)"
+                  class="wp-num"
+                >
+                  {{ formatIdr(item.value) }}
+                </text>
+
+                <!-- Label Below Baseline -->
+                <text
+                  :x="item.center"
+                  :y="barChartGeometry.baselineY + 26"
+                  text-anchor="middle"
+                  font-size="12"
+                  font-weight="600"
+                  fill="var(--erp-text-secondary)"
+                >
+                  {{ item.name.length > 26 ? item.name.slice(0, 24) + '…' : item.name }}
+                </text>
+
+                <!-- Percentage Share -->
+                <text
+                  :x="item.center"
+                  :y="barChartGeometry.baselineY + 48"
+                  text-anchor="middle"
+                  font-size="11"
+                  fill="var(--erp-text-muted)"
+                  class="wp-num"
+                >
+                  {{ item.sharePct }}%
+                </text>
+              </g>
             </svg>
-            <!-- Center Total Metric -->
-            <div class="donut-center-metric">
-              <span class="text-caption text-muted">Total</span>
-              <span class="wp-num font-weight-bold" style="font-size: 13px;">{{ formatIdr(totalAggregateRevenue) }}</span>
-              <span class="text-caption text-muted">{{ donutSlices.length }} item(s)</span>
+          </div>
+
+          <!-- Facts Summary Bar -->
+          <dl v-if="summaryStats" class="wp-facts mt-4 pt-3 border-t">
+            <div>
+              <dt>Total plotted</dt>
+              <dd class="wp-num wp-strong">{{ formatIdr(summaryStats.total) }}</dd>
+            </div>
+            <div>
+              <dt>Average per entity</dt>
+              <dd class="wp-num">{{ formatIdr(summaryStats.avg) }}</dd>
+            </div>
+            <div>
+              <dt>Highest contribution</dt>
+              <dd class="wp-num text-primary">{{ formatIdr(summaryStats.peak?.value) }}</dd>
+              <dd class="wp-muted">{{ summaryStats.peak?.name }}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <!-- ================= 2. LINE GRAPH ================= -->
+        <section v-else-if="activeChartType === 'line'" class="wp-card mb-4">
+          <div class="chart-header">
+            <h2 class="wp-section-title mb-0">Trend & trajectory line graph</h2>
+            <span class="wp-muted text-caption">
+              {{ lineChartData.points.length }} period(s) plotted
+            </span>
+          </div>
+
+          <div class="chart-container py-2">
+            <svg
+              :viewBox="`0 0 ${lineChartData.width} ${lineChartData.height}`"
+              class="chart-svg"
+              preserveAspectRatio="none"
+            >
+              <defs>
+                <linearGradient id="lineAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#567564" stop-opacity="0.22" />
+                  <stop offset="100%" stop-color="#567564" stop-opacity="0.02" />
+                </linearGradient>
+              </defs>
+
+              <!-- Guide Lines spanning padLeft to width - padRight -->
+              <line
+                :x1="lineChartData.padLeft"
+                :y1="lineChartData.padTop"
+                :x2="lineChartData.width - lineChartData.padRight"
+                :y2="lineChartData.padTop"
+                stroke="var(--erp-divider)"
+                stroke-dasharray="3"
+              />
+              <text
+                :x="lineChartData.padLeft - 14"
+                :y="lineChartData.padTop + 4"
+                text-anchor="end"
+                font-size="11"
+                fill="var(--erp-text-muted)"
+                class="wp-num"
+              >
+                {{ formatIdr(maxChartValue) }}
+              </text>
+
+              <!-- 75% level -->
+              <line
+                :x1="lineChartData.padLeft"
+                :y1="lineChartData.padTop + lineChartData.chartH * 0.25"
+                :x2="lineChartData.width - lineChartData.padRight"
+                :y2="lineChartData.padTop + lineChartData.chartH * 0.25"
+                stroke="var(--erp-divider)"
+                stroke-dasharray="3"
+              />
+              <text
+                :x="lineChartData.padLeft - 14"
+                :y="lineChartData.padTop + lineChartData.chartH * 0.25 + 4"
+                text-anchor="end"
+                font-size="11"
+                fill="var(--erp-text-muted)"
+                class="wp-num"
+              >
+                {{ formatIdr(maxChartValue * 0.75) }}
+              </text>
+
+              <!-- 50% level -->
+              <line
+                :x1="lineChartData.padLeft"
+                :y1="lineChartData.padTop + lineChartData.chartH * 0.5"
+                :x2="lineChartData.width - lineChartData.padRight"
+                :y2="lineChartData.padTop + lineChartData.chartH * 0.5"
+                stroke="var(--erp-divider)"
+                stroke-dasharray="3"
+              />
+              <text
+                :x="lineChartData.padLeft - 14"
+                :y="lineChartData.padTop + lineChartData.chartH * 0.5 + 4"
+                text-anchor="end"
+                font-size="11"
+                fill="var(--erp-text-muted)"
+                class="wp-num"
+              >
+                {{ formatIdr(maxChartValue * 0.5) }}
+              </text>
+
+              <!-- 25% level -->
+              <line
+                :x1="lineChartData.padLeft"
+                :y1="lineChartData.padTop + lineChartData.chartH * 0.75"
+                :x2="lineChartData.width - lineChartData.padRight"
+                :y2="lineChartData.padTop + lineChartData.chartH * 0.75"
+                stroke="var(--erp-divider)"
+                stroke-dasharray="3"
+              />
+              <text
+                :x="lineChartData.padLeft - 14"
+                :y="lineChartData.padTop + lineChartData.chartH * 0.75 + 4"
+                text-anchor="end"
+                font-size="11"
+                fill="var(--erp-text-muted)"
+                class="wp-num"
+              >
+                {{ formatIdr(maxChartValue * 0.25) }}
+              </text>
+
+              <!-- Baseline 0% -->
+              <line
+                :x1="lineChartData.padLeft"
+                :y1="lineChartData.baseline"
+                :x2="lineChartData.width - lineChartData.padRight"
+                :y2="lineChartData.baseline"
+                stroke="var(--erp-border)"
+                stroke-width="1.5"
+              />
+              <text
+                :x="lineChartData.padLeft - 14"
+                :y="lineChartData.baseline + 4"
+                text-anchor="end"
+                font-size="11"
+                fill="var(--erp-text-muted)"
+                class="wp-num"
+              >
+                Rp 0
+              </text>
+
+              <!-- Gradient Area Fill -->
+              <path :d="lineChartData.areaD" fill="url(#lineAreaGrad)" />
+
+              <!-- Main Curve Stroke -->
+              <path
+                :d="lineChartData.lineD"
+                fill="none"
+                stroke="#567564"
+                stroke-width="4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+
+              <!-- Points & Tooltip Callouts -->
+              <g
+                v-for="(p, idx) in lineChartData.points"
+                :key="idx"
+                class="point-group"
+                @mouseenter="hoveredIdx = idx"
+                @mouseleave="hoveredIdx = null"
+              >
+                <!-- Vertical guide on hover -->
+                <line
+                  v-if="hoveredIdx === idx"
+                  :x1="p.x"
+                  :y1="lineChartData.padTop"
+                  :x2="p.x"
+                  :y2="lineChartData.baseline"
+                  stroke="#567564"
+                  stroke-width="1.5"
+                  stroke-dasharray="4"
+                  opacity="0.6"
+                />
+
+                <circle
+                  v-if="lineChartData.isSingle"
+                  :cx="p.x"
+                  :cy="p.y"
+                  r="18"
+                  fill="rgba(86, 117, 100, 0.15)"
+                />
+                <circle
+                  :cx="p.x"
+                  :cy="p.y"
+                  :r="hoveredIdx === idx ? 8 : 6"
+                  fill="#FFFFFF"
+                  stroke="#567564"
+                  stroke-width="3"
+                />
+                <!-- Value badge above -->
+                <rect
+                  :x="p.x - 60"
+                  :y="p.y - 34"
+                  width="120"
+                  height="24"
+                  rx="5"
+                  fill="var(--erp-surface)"
+                  stroke="var(--erp-border)"
+                  stroke-width="1"
+                />
+                <text
+                  :x="p.x"
+                  :y="p.y - 18"
+                  text-anchor="middle"
+                  font-size="11"
+                  font-weight="600"
+                  fill="var(--erp-text-primary)"
+                  class="wp-num"
+                >
+                  {{ formatIdr(p.val) }}
+                </text>
+                <!-- Label below -->
+                <text
+                  :x="p.x"
+                  :y="lineChartData.baseline + 26"
+                  text-anchor="middle"
+                  font-size="12"
+                  font-weight="600"
+                  fill="var(--erp-text-secondary)"
+                >
+                  {{ p.label }}
+                </text>
+              </g>
+            </svg>
+          </div>
+
+          <dl v-if="summaryStats" class="wp-facts mt-4 pt-3 border-t">
+            <div>
+              <dt>Total plotted</dt>
+              <dd class="wp-num wp-strong">{{ formatIdr(summaryStats.total) }}</dd>
+            </div>
+            <div>
+              <dt>Average</dt>
+              <dd class="wp-num">{{ formatIdr(summaryStats.avg) }}</dd>
+            </div>
+            <div>
+              <dt>Peak period</dt>
+              <dd class="wp-num text-primary">{{ formatIdr(summaryStats.peak?.value) }}</dd>
+              <dd class="wp-muted">{{ summaryStats.peak?.name }}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <!-- ================= 3. DONUT / PIE CHART ================= -->
+        <section v-else-if="activeChartType === 'pie'" class="wp-card mb-4">
+          <div class="chart-header mb-3">
+            <h2 class="wp-section-title mb-0">Share ratio donut chart</h2>
+            <span class="wp-muted text-caption">
+              Total: <strong class="wp-num text-primary">{{ formatIdr(totalAggregateRevenue) }}</strong>
+            </span>
+          </div>
+
+          <div class="donut-grid">
+            <!-- Left: Large SVG Donut Ring -->
+            <div class="donut-canvas-container">
+              <svg viewBox="0 0 500 500" class="donut-svg">
+                <!-- Background Ring Track -->
+                <circle
+                  cx="250"
+                  cy="250"
+                  r="180"
+                  fill="transparent"
+                  stroke="var(--erp-primary-soft)"
+                  stroke-width="54"
+                />
+                <!-- Colored Proportional Arc Slices -->
+                <circle
+                  v-for="(slice, sIdx) in donutSlices"
+                  :key="sIdx"
+                  cx="250"
+                  cy="250"
+                  r="180"
+                  fill="transparent"
+                  :stroke="slice.color"
+                  :stroke-width="hoveredIdx === sIdx ? 62 : 54"
+                  :stroke-dasharray="`${Math.max(1, slice.dashLength)} ${CIRCUMFERENCE}`"
+                  :stroke-dashoffset="`${-slice.dashOffset}`"
+                  stroke-linecap="butt"
+                  class="donut-segment"
+                  @mouseenter="hoveredIdx = sIdx"
+                  @mouseleave="hoveredIdx = null"
+                >
+                  <title>{{ slice.name }}: {{ formatIdr(slice.value) }} ({{ slice.percent }}%)</title>
+                </circle>
+              </svg>
+              <!-- Center Total Metric -->
+              <div class="donut-center-metric">
+                <span class="text-caption text-muted font-weight-medium text-uppercase" style="letter-spacing: 0.5px;">Total Plotted</span>
+                <span class="wp-num font-weight-bold my-1" style="font-size: 26px; color: var(--erp-text-primary); line-height: 1.2;">
+                  {{ formatIdr(totalAggregateRevenue) }}
+                </span>
+                <v-chip size="x-small" variant="tonal" color="primary">
+                  {{ donutSlices.length }} item(s) plotted
+                </v-chip>
+              </div>
+            </div>
+
+            <!-- Right: Clean Proportion Breakdown Table -->
+            <div class="donut-breakdown-table">
+              <table class="wp-table">
+                <thead>
+                  <tr>
+                    <th style="width: 36px;"></th>
+                    <th>Entity</th>
+                    <th style="min-width: 220px;">Share ratio</th>
+                    <th style="width: 220px;">Total revenue (IDR)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(slice, sIdx) in donutSlices"
+                    :key="slice.name"
+                    :class="{ 'row-hovered': hoveredIdx === sIdx }"
+                    @mouseenter="hoveredIdx = sIdx"
+                    @mouseleave="hoveredIdx = null"
+                  >
+                    <td>
+                      <span class="color-badge" :style="{ backgroundColor: slice.color }" />
+                    </td>
+                    <td>
+                      <span class="wp-strong">{{ slice.name }}</span>
+                    </td>
+                    <td>
+                      <div class="d-flex align-center gap-3">
+                        <div class="mini-progress-track flex-grow-1">
+                          <div class="mini-progress-fill" :style="{ width: `${slice.percent}%`, backgroundColor: slice.color }" />
+                        </div>
+                        <span class="wp-num text-caption font-weight-medium" style="min-width: 44px;">{{ slice.percent }}%</span>
+                      </div>
+                    </td>
+                    <td>
+                      <span class="wp-num wp-strong">{{ formatIdr(slice.value) }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </div>
 
-          <!-- Right: Clean Proportion Breakdown Table -->
-          <div class="donut-breakdown-table">
-            <table class="wp-table">
-              <thead>
-                <tr>
-                  <th style="width: 32px;"></th>
-                  <th>Entity</th>
-                  <th style="width: 120px;">Share</th>
-                  <th style="width: 160px;">Total (IDR)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="slice in donutSlices" :key="slice.name">
-                  <td>
-                    <span class="color-badge" :style="{ backgroundColor: slice.color }" />
-                  </td>
-                  <td>
-                    <span class="wp-strong">{{ slice.name }}</span>
-                  </td>
-                  <td>
-                    <div class="d-flex align-center gap-2">
-                      <div class="mini-progress-track">
-                        <div class="mini-progress-fill" :style="{ width: `${slice.percent}%`, backgroundColor: slice.color }" />
-                      </div>
-                      <span class="wp-num text-caption">{{ slice.percent }}%</span>
-                    </div>
-                  </td>
-                  <td>
-                    <span class="wp-num wp-strong">{{ formatIdr(slice.value) }}</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
+          <dl v-if="summaryStats" class="wp-facts mt-4 pt-3 border-t">
+            <div>
+              <dt>Total plotted</dt>
+              <dd class="wp-num wp-strong">{{ formatIdr(summaryStats.total) }}</dd>
+            </div>
+            <div>
+              <dt>Average</dt>
+              <dd class="wp-num">{{ formatIdr(summaryStats.avg) }}</dd>
+            </div>
+            <div>
+              <dt>Top contributor</dt>
+              <dd class="wp-num text-primary">{{ formatIdr(summaryStats.peak?.value) }}</dd>
+              <dd class="wp-muted">{{ summaryStats.peak?.name }}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
 
       <!-- ================= 4. DETAILED DATA TABLE ================= -->
       <!-- Appears either when Table mode is selected or as the data companion below charts -->
@@ -899,45 +1323,63 @@ onMounted(loadTabData);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
-.chart-scroll-box {
-  overflow-x: auto;
+.chart-wrapper {
   width: 100%;
+}
+.chart-container {
+  width: 100%;
+  height: 580px;
+  min-height: 580px;
+  position: relative;
+  overflow: hidden;
 }
 .chart-svg {
   display: block;
+  width: 100%;
+  height: 100%;
 }
 .bar-rect {
-  transition: opacity 0.2s ease;
+  transition: opacity 0.2s ease, filter 0.2s ease;
   cursor: pointer;
 }
-.bar-rect:hover {
-  opacity: 0.85;
+.bar-rect:hover,
+.bar-rect-hovered {
+  filter: brightness(1.08);
 }
-.donut-layout {
-  display: flex;
+.donut-grid {
+  display: grid;
+  grid-template-columns: minmax(480px, 540px) 1fr;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 24px;
-  padding: 8px 0;
+  gap: 40px;
+  min-height: 580px;
+  padding: 24px 16px;
+}
+@media (max-width: 1100px) {
+  .donut-grid {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    gap: 32px;
+  }
 }
 .donut-canvas-container {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 180px;
-  height: 180px;
+  width: 500px;
+  height: 500px;
   flex-shrink: 0;
+  margin: 0 auto;
 }
 .donut-svg {
-  width: 180px;
-  height: 180px;
+  width: 500px;
+  height: 500px;
   transform: rotate(-90deg);
 }
 .donut-segment {
-  transition: stroke-dasharray 0.3s ease, stroke-dashoffset 0.3s ease;
+  transition: stroke-dasharray 0.3s ease, stroke-dashoffset 0.3s ease, stroke-width 0.2s ease, filter 0.2s ease;
   cursor: pointer;
 }
 .donut-segment:hover {
@@ -951,26 +1393,30 @@ onMounted(loadTabData);
   justify-content: center;
   pointer-events: none;
   text-align: center;
+  max-width: 280px;
 }
 .donut-breakdown-table {
-  flex: 1 1 360px;
+  width: 100%;
   min-width: 0;
+}
+.donut-breakdown-table .row-hovered {
+  background-color: var(--erp-primary-soft, #EFF4F1);
 }
 .color-badge {
   display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
 }
 .mini-progress-track {
-  width: 64px;
-  height: 6px;
+  height: 8px;
   background-color: var(--erp-primary-soft, #EFF4F1);
-  border-radius: 3px;
+  border-radius: 4px;
   overflow: hidden;
 }
 .mini-progress-fill {
   height: 100%;
-  border-radius: 3px;
+  border-radius: 4px;
+  transition: width 0.3s ease;
 }
 </style>

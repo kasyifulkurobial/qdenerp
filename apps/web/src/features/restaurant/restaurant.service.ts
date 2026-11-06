@@ -9,6 +9,7 @@ import type {
   RestaurantOrderPage,
   RestaurantOrderStatus,
   RestaurantPayPayload,
+  RestaurantSplitResultDto,
   RestaurantTableDto,
 } from '@nusa-erp/core-manifest';
 
@@ -32,6 +33,10 @@ export const restaurantApi = {
   send: (id: string, version: number, sendKey: string) => apiClient.post<RestaurantOrderDetailDto>(`/restaurant/orders/${id}/send`, { version, sendKey }),
   pay: (id: string, payload: RestaurantPayPayload) => apiClient.post<RestaurantOrderDetailDto>(`/restaurant/orders/${id}/pay`, payload),
   settle: (id: string) => apiClient.post<RestaurantOrderDetailDto>(`/restaurant/orders/${id}/settle`),
+  transferTable: (id: string, version: number, tableId: string) => apiClient.post<RestaurantOrderDetailDto>(`/restaurant/orders/${id}/transfer`, { version, tableId }),
+  split: (id: string, payload: { version: number; mode: 'LINES' | 'EQUAL'; lines?: Array<{ lineId: string; quantity: number }>; parts?: number }) =>
+    apiClient.post<RestaurantSplitResultDto>(`/restaurant/orders/${id}/split`, payload),
+  merge: (id: string, version: number, sourceId: string) => apiClient.post<RestaurantOrderDetailDto>(`/restaurant/orders/${id}/merge`, { version, sourceId }),
   cancel: (id: string, version: number, reason: string) => apiClient.post<RestaurantOrderDetailDto>(`/restaurant/orders/${id}/cancel`, { version, reason }),
   getKitchen: () => apiClient.get<KitchenTicketDto[]>('/restaurant/kitchen'),
   setTicketStatus: (id: string, version: number, status: Exclude<KitchenTicketStatus, 'QUEUED'>) => apiClient.post<KitchenTicketDto>(`/restaurant/tickets/${id}/status`, { version, status }),

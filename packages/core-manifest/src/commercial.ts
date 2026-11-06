@@ -8,6 +8,8 @@ export interface SalesTeamMemberDto {
   userId: string;
   userName: string;
   userEmail?: string;
+  assignmentMax?: number;
+  leadsAssignedMonth?: number;
   createdAt: string;
 }
 
@@ -21,6 +23,9 @@ export interface SalesTeamDto {
   currencyCode: string;
   sequence: number;
   isActive: boolean;
+  assignmentEnabled?: boolean;
+  assignmentDomain?: string | null;
+  assignmentMax?: number;
   memberCount?: number;
   members?: SalesTeamMemberDto[];
   createdAt: string;
@@ -33,6 +38,9 @@ export interface CreateSalesTeamDto {
   invoicingTarget?: number | string;
   sequence?: number;
   isActive?: boolean;
+  assignmentEnabled?: boolean;
+  assignmentDomain?: string | null;
+  assignmentMax?: number;
   memberIds?: string[];
 }
 

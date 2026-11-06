@@ -20,6 +20,8 @@ import type {
   PaginatedResult,
   ProductStockSummaryDto,
   QueryScrapOrdersPayload,
+  QueryMovesAnalysisParams,
+  StockMovesAnalysisDto,
   ReorderingRuleDto,
   ReplenishmentSuggestionDto,
   RunReplenishmentPayload,
@@ -204,6 +206,8 @@ export const inventoryApi = {
     apiClient.put<OperationTypeConfigDto>(`/inventory/operation-types/${id}`, payload),
 
   // Reporting
+  getMovesAnalysis: (params: QueryMovesAnalysisParams = {}) =>
+    apiClient.get<StockMovesAnalysisDto>(`/inventory/reports/moves-analysis${qs({ ...params })}`),
   getMovements: (params: MovementQuery = {}) =>
     apiClient.get<PaginatedResult<StockMovementDto>>(`/inventory/movements${qs({ ...params })}`),
   getStock: (params: StockQuery = {}) => apiClient.get<PaginatedResult<StockBalanceRowDto>>(`/inventory/stock${qs({ ...params })}`),

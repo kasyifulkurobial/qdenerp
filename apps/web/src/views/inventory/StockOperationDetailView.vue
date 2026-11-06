@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ApiError } from '@/lib/api-client';
+import { lotsFefoApi } from '@/features/inventory/api/lots-fefo.service';
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { LinkedOperationRef, StockOperationDetailDto } from '@nusa-erp/core-manifest';
@@ -33,6 +35,9 @@ const lineLots = ref<Record<string, string>>({});
 const lineExpDates = ref<Record<string, string>>({});
 const createBackorder = ref(true);
 const validateOpen = ref(false);
+const expiredOpen = ref(false);
+const expiredMessage = ref('');
+const notice = ref<string | null>(null);
 const cancelOpen = ref(false);
 const cancelReason = ref('');
 const isReturnModalOpen = ref(false);
@@ -112,11 +117,15 @@ async function run(action: () => Promise<StockOperationDetailDto>) {
 const markReady = () => run(() => inventoryApi.markReady(op.value!.id, op.value!.version));
 const unreserve = () => run(() => inventoryApi.unreserve(op.value!.id, op.value!.version));
 
-async function validate() {
+async function validate(confirmExpired = false) {
   const current = op.value!;
+  let expiredWarning: string | null = null;
   const ok = await run(async () => {
-    const res = await inventoryApi.validate(current.id, {
-      version: current.version,
+    let res;
+    try {
+      res = await inventoryApi.validate(current.id, {
+        version: current.version,
+        ...(confirmExpired ? { confirmExpired: true } : {}),
       lines: isAdjustment.value
         ? undefined
         : current.lines.map((l) => ({
@@ -126,11 +135,44 @@ async function validate() {
             expirationDate: lineExpDates.value[l.id] || undefined,
           })),
       createBackorder: createBackorder.value,
-    });
+      });
+    } catch (err) {
+      // Odoo's expiry confirmation: expired lots need an explicit yes before they are delivered
+      if (err instanceof ApiError && err.code === 'EXPIRED_LOTS') expiredWarning = err.message;
+      throw err;
+    }
     lastBackorder.value = res.backorder;
     return res.operation;
   });
-  if (ok) validateOpen.value = false;
+  if (!ok && expiredWarning) {
+    actionError.value = null;
+    validateOpen.value = false;
+    expiredMessage.value = expiredWarning;
+    expiredOpen.value = true;
+  }
+  if (ok) {
+    validateOpen.value = false;
+    expiredOpen.value = false;
+  }
+}
+
+/** FEFO: one line per lot, earliest removal date first, expired lots left out */
+async function assignLots() {
+  busy.value = true;
+  actionError.value = null;
+  notice.value = null;
+  try {
+    const res = await lotsFefoApi.assign(op.value!.id);
+    await load();
+    const short = res.lines.filter((l) => Number(l.shortage) > 0);
+    notice.value = res.assignedLines === 0 && res.lines.length === 0
+      ? 'No line needs lots: every tracked line already has one.'
+      : `Lots assigned to ${res.assignedLines} line(s), earliest removal date first.${short.length ? ` No lot covers ${short.map((l) => `${l.shortage} of ${l.productName}`).join(', ')}.` : ''}`;
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'The lots could not be assigned';
+  } finally {
+    busy.value = false;
+  }
 }
 
 async function cancelOperation() {
@@ -278,6 +320,9 @@ const actions = computed<RecordAction[]>(() => {
       onClick: markReady,
     });
   }
+  if (draftEditable && isOutgoing.value) {
+    list.push({ id: 'fefo', label: 'Assign lots (FEFO)', icon: 'mdi-sort-calendar-ascending', loading: busy.value, onClick: assignLots });
+  }
   if (o.status === 'READY' && canEdit.value) {
     list.push({
       id: 'unreserve',
@@ -337,6 +382,7 @@ const actions = computed<RecordAction[]>(() => {
       <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">
         {{ actionError }}
       </v-alert>
+      <v-alert v-if="notice" type="success" variant="tonal" density="compact" class="mb-4" closable @click:close="notice = null">{{ notice }}</v-alert>
       <v-alert v-if="lastBackorder" type="info" variant="tonal" density="compact" class="mb-4">
         The remaining quantities were moved to backorder
         <button type="button" class="inline-link" @click="nav.openOperation(lastBackorder)">{{ lastBackorder.documentNumber }}</button>.
@@ -503,13 +549,24 @@ const actions = computed<RecordAction[]>(() => {
       </section>
 
       <ConfirmDialog
+        v-model="expiredOpen"
+        title="Deliver expired products?"
+        :message="expiredMessage"
+        confirm-text="Deliver anyway"
+        cancel-text="Back"
+        color="warning"
+        icon="mdi-calendar-alert"
+        :loading="busy"
+        @confirm="validate(true)"
+      />
+      <ConfirmDialog
         v-model="validateOpen"
         :title="isAdjustment ? 'Post the inventory adjustment?' : `Validate this ${meta.singular.toLowerCase()}?`"
         :message="validateMessage"
         :confirm-text="isAdjustment ? 'Post adjustment' : 'Validate and post stock'"
         icon="mdi-check-decagram-outline"
         :loading="busy"
-        @confirm="validate"
+        @confirm="validate(false)"
       >
         <v-checkbox
           v-if="!isAdjustment && remainingLines > 0"

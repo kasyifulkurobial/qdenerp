@@ -1,3 +1,4 @@
+import { readDistribution } from '../../core/analytics/analytic-distribution';
 import { Injectable } from '@nestjs/common';
 import { taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
 import { Prisma } from '@prisma/client';
@@ -92,6 +93,12 @@ export class SalesRepository {
           select: { id: true, name: true },
         },
         template: {
+          select: { id: true, name: true },
+        },
+        subscriptionPlan: {
+          select: { id: true, name: true, billingPeriodValue: true, billingPeriodUnit: true },
+        },
+        closeReason: {
           select: { id: true, name: true },
         },
         lockedBy: {
@@ -197,6 +204,7 @@ export class SalesRepository {
           priceList: { select: { name: true } },
           warehouse: { select: { name: true } },
           template: { select: { name: true } },
+          subscriptionPlan: { select: { name: true } },
           tags: { include: { tag: true } },
           createdBy: { select: { fullName: true } },
           _count: { select: { lines: true } },
@@ -248,6 +256,14 @@ export class SalesRepository {
       totalAmount: r.totalAmount.toFixed(2),
       linesCount: r._count.lines,
       version: r.version,
+      isSubscription: Boolean(r.isSubscription),
+      subscriptionPlanId: r.subscriptionPlanId || null,
+      subscriptionPlanName: r.subscriptionPlan?.name || null,
+      subscriptionState: r.subscriptionState || null,
+      subscriptionStartDate: r.subscriptionStartDate ? r.subscriptionStartDate.toISOString() : null,
+      nextInvoiceDate: r.nextInvoiceDate ? r.nextInvoiceDate.toISOString() : null,
+      subscriptionEndDate: r.subscriptionEndDate ? r.subscriptionEndDate.toISOString() : null,
+      recurringMonthly: r.recurringMonthly != null ? Number(r.recurringMonthly).toFixed(2) : null,
       createdById: r.createdById,
       creatorName: r.createdBy?.fullName || null,
       createdAt: r.createdAt.toISOString(),
@@ -375,7 +391,11 @@ export class SalesRepository {
       subtotal: l.subtotal ? l.subtotal.toFixed(2) : '0.00',
       discountAmount: l.discountAmount ? l.discountAmount.toFixed(2) : '0.00',
       totalAmount: l.totalAmount ? l.totalAmount.toFixed(2) : '0.00',
+      costPrice: l.costPrice != null ? Number(l.costPrice).toFixed(2) : '0.00',
+      margin: l.margin != null ? Number(l.margin).toFixed(2) : '0.00',
+      marginPercent: l.marginPercent != null ? Number(l.marginPercent).toFixed(2) : '0.00',
       ...taxedLineDto(l),
+      analyticDistribution: readDistribution(l.analyticDistribution),
       createdAt: l.createdAt.toISOString(),
       updatedAt: l.updatedAt.toISOString(),
     }));
@@ -424,9 +444,24 @@ export class SalesRepository {
       subtotal: order.subtotal.toFixed(2),
       discountTotal: order.discountTotal.toFixed(2),
       totalAmount: order.totalAmount.toFixed(2),
+      margin: order.margin != null ? Number(order.margin).toFixed(2) : '0.00',
+      marginPercent: order.marginPercent != null ? Number(order.marginPercent).toFixed(2) : '0.00',
       ...taxedDocumentDto(order),
       linesCount: lines.length,
       version: order.version,
+      isSubscription: Boolean(order.isSubscription),
+      subscriptionPlanId: order.subscriptionPlanId || null,
+      subscriptionPlanName: order.subscriptionPlan?.name || null,
+      subscriptionPlan: order.subscriptionPlan || null,
+      subscriptionState: order.subscriptionState || null,
+      subscriptionStartDate: order.subscriptionStartDate ? order.subscriptionStartDate.toISOString() : null,
+      nextInvoiceDate: order.nextInvoiceDate ? order.nextInvoiceDate.toISOString() : null,
+      subscriptionEndDate: order.subscriptionEndDate ? order.subscriptionEndDate.toISOString() : null,
+      recurringMonthly: order.recurringMonthly != null ? Number(order.recurringMonthly).toFixed(2) : null,
+      closeReasonId: order.closeReasonId || null,
+      closeReasonName: order.closeReason?.name || null,
+      closeReasonDetail: order.closeReasonDetail || null,
+      subscriptionParentId: order.subscriptionParentId || null,
       createdById: order.createdById,
       creatorName: order.createdBy?.fullName || null,
       createdAt: order.createdAt.toISOString(),

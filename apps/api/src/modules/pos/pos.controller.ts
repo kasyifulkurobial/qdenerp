@@ -10,7 +10,11 @@ import { PosSessionsService } from './pos-sessions.service';
 import { PosOrdersService } from './pos-orders.service';
 import { PosRefundsService } from './pos-refunds.service';
 import { PosReportsService } from './pos-reports.service';
+import { PosLoyaltyService } from './pos-loyalty.service';
+import { PosLoyaltyAdminService } from './pos-loyalty-admin.service';
 import {
+  CalculateRewardsDto,
+  LoyaltyProgramDto,
   CancelOrderDto,
   CheckoutDto,
   CloseSessionDto,
@@ -25,6 +29,7 @@ import {
   RefundDto,
   RegisterDto,
   SessionVersionDto,
+  ValidateCouponDto,
   VerifyPaymentDto,
 } from './dto/pos.dto';
 
@@ -40,6 +45,8 @@ export class PosController {
     private readonly orders: PosOrdersService,
     private readonly refunds: PosRefundsService,
     private readonly reports: PosReportsService,
+    private readonly loyalty: PosLoyaltyService,
+    private readonly loyaltyAdmin: PosLoyaltyAdminService,
   ) {}
 
   @Get('overview')
@@ -104,6 +111,55 @@ export class PosController {
   @RequirePermissions('pos.config.manage')
   updatePaymentMethod(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: PaymentMethodDto) {
     return this.config.updatePaymentMethod(posActor(user), id, dto);
+  }
+
+  // -------------------------------------------------------------
+  // LOYALTY & REWARDS (Odoo 19 pos_loyalty parity)
+  // -------------------------------------------------------------
+
+  @Get('loyalty/programs')
+  @RequirePermissions('pos.read')
+  loyaltyPrograms(@CurrentUser() user: User) {
+    const actor = posActor(user);
+    return this.loyalty.getPrograms(actor.tenantId, actor.companyId);
+  }
+
+  @Get('loyalty/manage')
+  @RequirePermissions('pos.config.manage')
+  manageList(@CurrentUser() user: User) {
+    return this.loyaltyAdmin.list(posActor(user));
+  }
+
+  @Get('loyalty/manage/:id')
+  @RequirePermissions('pos.config.manage')
+  manageGet(@CurrentUser() user: User, @Param('id', uuid) id: string) {
+    return this.loyaltyAdmin.get(posActor(user), id);
+  }
+
+  @Post('loyalty/manage')
+  @RequirePermissions('pos.config.manage')
+  manageCreate(@CurrentUser() user: User, @Body() dto: LoyaltyProgramDto) {
+    return this.loyaltyAdmin.save(posActor(user), null, dto);
+  }
+
+  @Put('loyalty/manage/:id')
+  @RequirePermissions('pos.config.manage')
+  manageUpdate(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: LoyaltyProgramDto) {
+    return this.loyaltyAdmin.save(posActor(user), id, dto);
+  }
+
+  @Post('loyalty/validate-coupon')
+  @RequirePermissions('pos.sell')
+  validateCoupon(@CurrentUser() user: User, @Body() dto: ValidateCouponDto) {
+    const actor = posActor(user);
+    return this.loyalty.validateCoupon(actor.tenantId, actor.companyId, dto);
+  }
+
+  @Post('loyalty/calculate-rewards')
+  @RequirePermissions('pos.sell')
+  calculateRewards(@CurrentUser() user: User, @Body() dto: CalculateRewardsDto) {
+    const actor = posActor(user);
+    return this.loyalty.calculateRewards(actor.tenantId, actor.companyId, dto);
   }
 
   // -------------------------------------------------------------

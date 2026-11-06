@@ -1,3 +1,4 @@
+import { readDistribution } from '../../core/analytics/analytic-distribution';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Invoice, InvoiceLine, Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -25,6 +26,8 @@ export interface OrderLineInfo {
   baseFactor: Prisma.Decimal | null;
   /** The order line's tax snapshot, carried onto invoice lines (Phase 17.2) */
   tax: TaxSnapshot;
+  /** Analytic tags of a purchase order line, copied onto the vendor bill line (Phase 18.8) */
+  analyticDistribution: Record<string, number> | null;
 }
 
 const ACTIVE = ['DRAFT', 'POSTED'] as const;
@@ -72,6 +75,7 @@ export class OrderQuantitiesService {
       uomFactor: l.uom!.conversionFactor,
       baseFactor: l.product?.baseUom.conversionFactor ?? null,
       tax: snapshotOfLine(l),
+      analyticDistribution: readDistribution(l.analyticDistribution),
     }));
   }
 

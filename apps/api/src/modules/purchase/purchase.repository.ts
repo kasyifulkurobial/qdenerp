@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { readDistribution } from '../../core/analytics/analytic-distribution';
 import { taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
 import { PrismaService } from '../../core/prisma/prisma.service.js';
 import { Prisma, PurchaseOrderStatus } from '@prisma/client';
@@ -9,6 +10,10 @@ import type {
   PurchaseOverviewKpiDto,
   PriceComparisonGroupDto,
   PriceComparisonItemDto,
+  PurchaseSettingsDto,
+  PurchaseAnalysisDto,
+  PurchaseAnalysisRowDto,
+  PurchaseAnalysisGroupBy,
 } from '@nusa-erp/core-manifest';
 
 @Injectable()
@@ -160,6 +165,9 @@ export class PurchaseRepository {
       confirmedAt: order.confirmedAt?.toISOString() || null,
       cancelledAt: order.cancelledAt?.toISOString() || null,
       cancelReason: order.cancelReason,
+      approvalRequestedAt: order.approvalRequestedAt?.toISOString() || null,
+      approvedAt: order.approvedAt?.toISOString() || null,
+      approvedById: order.approvedById,
       currencyCode: order.currencyCode,
       vendorNameSnapshot: order.vendorNameSnapshot,
       vendorAddressSnapshot: order.vendorAddressSnapshot,
@@ -195,6 +203,7 @@ export class PurchaseRepository {
         discountAmount: l.discountAmount.toString(),
         totalAmount: l.totalAmount.toString(),
         ...taxedLineDto(l),
+        analyticDistribution: readDistribution(l.analyticDistribution),
         leadTimeDays: l.leadTimeDays,
         receivedQuantity: (receivedMap.get(l.id) ?? new Prisma.Decimal(0)).toString(),
         billedQuantity: (billedMap.get(l.id) ?? new Prisma.Decimal(0)).toString(),
@@ -231,7 +240,7 @@ export class PurchaseRepository {
       where.status = params.status;
     } else if (params.isRfq !== undefined) {
       if (params.isRfq) {
-        where.status = { in: ['DRAFT', 'RFQ_SENT'] };
+        where.status = { in: ['DRAFT', 'RFQ_SENT', 'TO_APPROVE'] };
       } else {
         where.status = { in: ['CONFIRMED', 'CANCELLED'] };
       }
@@ -360,6 +369,9 @@ export class PurchaseRepository {
       confirmedAt?: Date;
       cancelledAt?: Date;
       cancelReason?: string;
+      approvalRequestedAt?: Date;
+      approvedAt?: Date;
+      approvedById?: string;
       updatedById?: string;
     } = {},
     tx?: Prisma.TransactionClient,
@@ -373,6 +385,110 @@ export class PurchaseRepository {
         version: { increment: 1 },
       },
     });
+  }
+
+  async getSettings(tenantId: string, companyId: string): Promise<PurchaseSettingsDto> {
+    const row = await this.prisma.purchaseSettings.findUnique({ where: { companyId } });
+    return {
+      doubleValidation: row?.doubleValidation ?? false,
+      doubleValidationAmount: (row?.doubleValidationAmount ?? new Prisma.Decimal(20000000)).toString(),
+    };
+  }
+
+  async saveSettings(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    data: { doubleValidation: boolean; doubleValidationAmount: number },
+  ): Promise<PurchaseSettingsDto> {
+    const row = await this.prisma.purchaseSettings.upsert({
+      where: { companyId },
+      create: { tenantId, companyId, updatedById: userId, ...data },
+      update: { updatedById: userId, ...data },
+    });
+    return {
+      doubleValidation: row.doubleValidation,
+      doubleValidationAmount: row.doubleValidationAmount.toString(),
+    };
+  }
+
+  /** Confirmed purchase analysis (Odoo 19 purchase.report): PPN is excluded from `untaxedTotal`. */
+  async getAnalysis(
+    tenantId: string,
+    companyId: string,
+    query: { groupBy?: PurchaseAnalysisGroupBy; startDate?: string; endDate?: string },
+  ): Promise<PurchaseAnalysisDto> {
+    const groupBy: PurchaseAnalysisGroupBy = query.groupBy ?? 'purchase';
+    const orderWhere: Prisma.PurchaseOrderWhereInput = { tenantId, companyId, status: 'CONFIRMED' };
+    if (query.startDate || query.endDate) {
+      orderWhere.orderDate = {};
+      if (query.startDate) orderWhere.orderDate.gte = new Date(query.startDate);
+      if (query.endDate) orderWhere.orderDate.lte = new Date(query.endDate);
+    }
+
+    type Acc = { id: string; name: string; subtitle: string; orders: Set<string>; quantity: number; untaxed: number; total: number };
+    const map = new Map<string, Acc>();
+    const bump = (key: string, name: string, subtitle: string, orderId: string, qty: number, untaxed: number, total: number) => {
+      const cur = map.get(key) ?? { id: key, name, subtitle, orders: new Set<string>(), quantity: 0, untaxed: 0, total: 0 };
+      cur.orders.add(orderId);
+      cur.quantity += qty;
+      cur.untaxed += untaxed;
+      cur.total += total;
+      map.set(key, cur);
+    };
+    const untaxedOf = (o: { totalAmount: Prisma.Decimal; taxTotal: Prisma.Decimal; withholdingTaxTotal: Prisma.Decimal }) =>
+      Number(o.totalAmount) - Number(o.taxTotal) + Number(o.withholdingTaxTotal);
+
+    const orders = await this.prisma.purchaseOrder.findMany({
+      where: orderWhere,
+      include: {
+        createdBy: { select: { id: true, fullName: true, email: true } },
+        lines: groupBy === 'product',
+      },
+      orderBy: { orderDate: 'asc' },
+    });
+
+    let orderCount = 0;
+    let untaxedTotal = 0;
+    let total = 0;
+    for (const o of orders) {
+      const untaxed = untaxedOf(o);
+      orderCount += 1;
+      untaxedTotal += untaxed;
+      total += Number(o.totalAmount);
+      if (groupBy === 'product') {
+        for (const l of o.lines ?? []) {
+          const key = l.productId ?? l.productNameSnapshot;
+          bump(key, l.productNameSnapshot, l.productSkuSnapshot ?? '-', o.id, Number(l.quantity), Number(l.subtotal) - Number(l.discountAmount), Number(l.totalAmount));
+        }
+      } else if (groupBy === 'vendor') {
+        bump(o.vendorId, o.vendorNameSnapshot, o.vendorEmailSnapshot ?? '-', o.id, 0, untaxed, Number(o.totalAmount));
+      } else if (groupBy === 'buyer') {
+        bump(o.createdById ?? 'unassigned', o.createdBy?.fullName ?? 'Unassigned', o.createdBy?.email ?? '-', o.id, 0, untaxed, Number(o.totalAmount));
+      } else {
+        const month = o.orderDate.toISOString().slice(0, 7);
+        bump(month, month, '-', o.id, 0, untaxed, Number(o.totalAmount));
+      }
+    }
+
+    const rows: PurchaseAnalysisRowDto[] = Array.from(map.values()).map((a) => ({
+      id: a.id,
+      name: a.name,
+      subtitle: a.subtitle,
+      orderCount: a.orders.size,
+      quantity: a.quantity,
+      untaxedTotal: a.untaxed,
+      total: a.total,
+      avgOrderValue: a.orders.size > 0 ? a.untaxed / a.orders.size : 0,
+    }));
+    if (groupBy === 'purchase') rows.sort((x, y) => x.id.localeCompare(y.id));
+    else rows.sort((x, y) => y.untaxedTotal - x.untaxedTotal);
+
+    return {
+      groupBy,
+      totals: { orderCount, untaxedTotal, total, avgOrderValue: orderCount > 0 ? untaxedTotal / orderCount : 0 },
+      rows,
+    };
   }
 
   async getKpis(tenantId: string, companyId: string): Promise<PurchaseOverviewKpiDto> {

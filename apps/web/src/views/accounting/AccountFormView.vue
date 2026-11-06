@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { AccountDto, FinancialAccountType, ReportGroup } from '@nusa-erp/core-manifest';
+import type { AccountDto, CashFlowActivity, FinancialAccountType, ReportGroup } from '@nusa-erp/core-manifest';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import { useTabBack } from '@/composables/useTabNavigation';
@@ -24,6 +24,7 @@ const type = ref<FinancialAccountType>('EXPENSE');
 const reportGroup = ref<ReportGroup | null>(REPORT_GROUPS.EXPENSE[1]!);
 const parentId = ref<string | null>(null);
 const reconcilable = ref(false);
+const cashFlowActivity = ref<CashFlowActivity | null>(null);
 
 const loading = ref(true);
 const saving = ref(false);
@@ -42,6 +43,7 @@ onMounted(async () => {
       reportGroup.value = a.reportGroup;
       parentId.value = a.parentId;
       reconcilable.value = a.reconcilable;
+      cashFlowActivity.value = a.cashFlowActivity;
     }
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'The account could not be loaded';
@@ -57,6 +59,13 @@ watch(type, (t) => {
   const parent = accounts.value.find((a) => a.id === parentId.value);
   if (parent && parent.type !== t) parentId.value = null;
 });
+
+const activityOptions = [
+  { value: null, title: 'Default (follows the report group)' },
+  { value: 'OPERATING', title: 'Operating activities' },
+  { value: 'INVESTING', title: 'Investing activities' },
+  { value: 'FINANCING', title: 'Financing activities' },
+];
 
 const frozen = computed(() => Boolean(existing.value?.hasPostings || existing.value?.role));
 const typeOptions = (Object.keys(ACCOUNT_TYPE_LABELS) as FinancialAccountType[]).map((t) => ({ value: t, title: ACCOUNT_TYPE_LABELS[t] }));
@@ -83,6 +92,7 @@ async function save() {
     reportGroup: reportGroup.value,
     parentId: parentId.value,
     reconcilable: type.value === 'ASSET' ? reconcilable.value : false,
+    cashFlowActivity: cashFlowActivity.value,
     ...(frozen.value ? {} : { code: code.value.trim(), type: type.value }),
   };
   try {
@@ -127,6 +137,15 @@ function cancel() {
           <v-text-field v-model="name" label="Account name *" :error-messages="fieldErrors.name" density="comfortable" variant="outlined" maxlength="120" />
           <v-select v-model="type" :items="typeOptions" label="Type *" :disabled="frozen" density="comfortable" variant="outlined" />
           <v-select v-model="reportGroup" :items="groupOptions" label="Report group" hint="Sets the position in the Profit and Loss or the Balance Sheet" persistent-hint density="comfortable" variant="outlined" />
+          <v-select
+            v-model="cashFlowActivity"
+            :items="activityOptions"
+            label="Cash flow activity"
+            hint="Where cash moved through this account appears in the Cash Flow Statement"
+            persistent-hint
+            density="comfortable"
+            variant="outlined"
+          />
           <v-autocomplete v-model="parentId" :items="parentOptions" label="Parent account" clearable hint="For grouping only; entries still post to this account" persistent-hint density="comfortable" variant="outlined" />
         </div>
         <v-checkbox

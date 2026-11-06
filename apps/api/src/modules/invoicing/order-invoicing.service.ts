@@ -250,6 +250,7 @@ export class OrderInvoicingService {
         unitPrice: l.unitPrice,
         discountPercent: l.discountPercent,
         ...l.tax,
+        ...(l.analyticDistribution ? { analyticDistribution: l.analyticDistribution } : {}),
         ...taxedLineAmounts(quantity, l.unitPrice, l.discountPercent, taxRuleOfLine(l.tax), withholdingRuleOfLine(l.tax)),
         ...(kind === 'sales' ? { salesOrderLineId: l.id } : { purchaseOrderLineId: l.id }),
       });

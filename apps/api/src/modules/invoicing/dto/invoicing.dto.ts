@@ -1,4 +1,5 @@
 import {
+  IsObject,
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
@@ -67,6 +68,11 @@ export class InvoiceLineDto {
   @IsOptional()
   @IsUUID('all', { message: 'Invalid withholding tax code' })
   withholdingTaxCodeId?: string | null;
+
+  /** Analytic distribution { analyticAccountId: percent } (Phase 18.8); null clears it */
+  @IsOptional()
+  @IsObject({ message: 'Invalid analytic distribution' })
+  analyticDistribution?: Record<string, number> | null;
 }
 
 export class CreateInvoiceDto {

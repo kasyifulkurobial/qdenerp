@@ -1,8 +1,9 @@
 import type { TaxedDocumentFields, TaxedLineFields } from './tax-calc.js';
-export type PurchaseOrderStatus = 'DRAFT' | 'RFQ_SENT' | 'CONFIRMED' | 'CANCELLED';
+export type PurchaseOrderStatus = 'DRAFT' | 'RFQ_SENT' | 'TO_APPROVE' | 'CONFIRMED' | 'CANCELLED';
 
 /** Tax fields (Phase 17.2) via TaxedLineFields. */
 export interface PurchaseOrderLineDto extends TaxedLineFields {
+  analyticDistribution?: Record<string, number> | null;
   id: string;
   purchaseOrderId: string;
   sequence: number;
@@ -54,6 +55,9 @@ export interface PurchaseOrderDetailDto extends TaxedDocumentFields {
   confirmedAt: string | null;
   cancelledAt: string | null;
   cancelReason: string | null;
+  approvalRequestedAt?: string | null;
+  approvedAt?: string | null;
+  approvedById?: string | null;
   currencyCode: string;
   vendorNameSnapshot: string;
   vendorAddressSnapshot: string | null;
@@ -86,6 +90,8 @@ export interface CreatePurchaseOrderLinePayload {
   taxCodeId?: string | null;
   /** PPh Withholding code (Phase 18.4a); null = no withholding */
   withholdingTaxCodeId?: string | null;
+  /** Analytic distribution (Phase 18.8) */
+  analyticDistribution?: Record<string, number> | null;
 }
 
 export interface CreatePurchaseOrderPayload {
@@ -108,6 +114,46 @@ export interface UpdatePurchaseOrderPayload {
   notes?: string | null;
   termsAndConditions?: string | null;
   lines?: CreatePurchaseOrderLinePayload[];
+}
+
+export interface PurchaseSettingsDto {
+  doubleValidation: boolean;
+  /** Orders with a total at or above this amount need approval (company currency) */
+  doubleValidationAmount: number | string;
+}
+
+export type PurchaseBulkAction = 'send' | 'confirm' | 'approve' | 'cancel';
+
+export interface PurchaseBulkActionPayload {
+  ids: string[];
+  /** Required for `cancel` */
+  reason?: string;
+}
+
+export interface PurchaseBulkActionResultDto {
+  action: PurchaseBulkAction;
+  succeeded: Array<{ id: string; documentNumber: string; status: PurchaseOrderStatus }>;
+  failed: Array<{ id: string; documentNumber: string | null; message: string }>;
+}
+
+export type PurchaseAnalysisGroupBy = 'purchase' | 'vendor' | 'product' | 'buyer';
+
+export interface PurchaseAnalysisRowDto {
+  id: string;
+  name: string;
+  /** Extra label (SKU, email); '-' when none */
+  subtitle: string;
+  orderCount: number;
+  quantity: number;
+  untaxedTotal: number;
+  total: number;
+  avgOrderValue: number;
+}
+
+export interface PurchaseAnalysisDto {
+  groupBy: PurchaseAnalysisGroupBy;
+  totals: { orderCount: number; untaxedTotal: number; total: number; avgOrderValue: number };
+  rows: PurchaseAnalysisRowDto[];
 }
 
 export interface CancelPurchaseOrderPayload {

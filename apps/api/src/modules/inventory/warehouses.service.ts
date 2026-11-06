@@ -46,7 +46,14 @@ export class WarehousesService {
   async listWarehouses(tenantId: string, companyId: string, includeInactive = false): Promise<WarehouseDto[]> {
     const rows = await this.prisma.warehouse.findMany({
       where: { tenantId, companyId, ...(includeInactive ? {} : { isActive: true }) },
-      include: { stockLocation: { select: { code: true } }, _count: { select: { locations: true } } },
+      include: {
+        stockLocation: { select: { code: true } },
+        inputLocation: { select: { code: true } },
+        qualityLocation: { select: { code: true } },
+        packingLocation: { select: { code: true } },
+        outputLocation: { select: { code: true } },
+        _count: { select: { locations: true } },
+      },
       orderBy: { code: 'asc' },
     });
     return rows.map((w) => this.toWarehouseDto(w));
@@ -55,7 +62,14 @@ export class WarehousesService {
   async getWarehouse(tenantId: string, companyId: string, id: string): Promise<WarehouseDto> {
     const w = await this.prisma.warehouse.findFirst({
       where: { id, tenantId, companyId },
-      include: { stockLocation: { select: { code: true } }, _count: { select: { locations: true } } },
+      include: {
+        stockLocation: { select: { code: true } },
+        inputLocation: { select: { code: true } },
+        qualityLocation: { select: { code: true } },
+        packingLocation: { select: { code: true } },
+        outputLocation: { select: { code: true } },
+        _count: { select: { locations: true } },
+      },
     });
     if (!w) throw new NotFoundException('Warehouse not found');
     return this.toWarehouseDto(w);
@@ -75,12 +89,35 @@ export class WarehousesService {
     try {
       id = await this.prisma.$transaction(async (tx) => {
         const warehouse = await tx.warehouse.create({
-          data: { tenantId, companyId, name: dto.name.trim(), code, address: dto.address?.trim() || null },
+          data: {
+            tenantId,
+            companyId,
+            name: dto.name.trim(),
+            code,
+            address: dto.address?.trim() || null,
+            receptionSteps: dto.receptionSteps || 'one_step',
+            deliverySteps: dto.deliverySteps || 'ship_only',
+          },
         });
         const stock = await tx.stockLocation.create({
           data: { tenantId, companyId, warehouseId: warehouse.id, name: 'Stok', code: stockCode, type: 'INTERNAL' },
         });
-        await tx.warehouse.update({ where: { id: warehouse.id }, data: { stockLocationId: stock.id } });
+        const routingLocs = await this.syncWarehouseRoutingLocations(
+          tx,
+          tenantId,
+          companyId,
+          warehouse.id,
+          code,
+          dto.receptionSteps,
+          dto.deliverySteps,
+        );
+        await tx.warehouse.update({
+          where: { id: warehouse.id },
+          data: {
+            stockLocationId: stock.id,
+            ...routingLocs,
+          },
+        });
         return warehouse.id;
       });
     } catch (err) {
@@ -106,13 +143,27 @@ export class WarehousesService {
       await this.assertLocationsCanBeArchived(companyId, locations.map((l) => l.id), `Warehouse "${existing.code}"`);
     }
 
-    await this.prisma.warehouse.update({
-      where: { id },
-      data: {
-        name: dto.name?.trim(),
-        address: dto.address !== undefined ? dto.address?.trim() || null : undefined,
-        isActive: dto.isActive,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      const routingLocs = await this.syncWarehouseRoutingLocations(
+        tx,
+        tenantId,
+        companyId,
+        id,
+        existing.code,
+        dto.receptionSteps,
+        dto.deliverySteps,
+      );
+      await tx.warehouse.update({
+        where: { id },
+        data: {
+          name: dto.name?.trim(),
+          address: dto.address !== undefined ? dto.address?.trim() || null : undefined,
+          isActive: dto.isActive,
+          receptionSteps: dto.receptionSteps,
+          deliverySteps: dto.deliverySteps,
+          ...routingLocs,
+        },
+      });
     });
     await this.audit.log({
       tenantId, companyId, userId, action: 'inventory.warehouse.updated', entity: 'Warehouse', entityId: id,
@@ -265,8 +316,8 @@ export class WarehousesService {
   }
 
   /** Idempotently create the company's system counterpart locations. */
-  async ensureVirtualLocations(db: Db, tenantId: string, companyId: string): Promise<Record<'SUPPLIER' | 'CUSTOMER' | 'INVENTORY_ADJUSTMENT', string>> {
-    const ids = {} as Record<'SUPPLIER' | 'CUSTOMER' | 'INVENTORY_ADJUSTMENT', string>;
+  async ensureVirtualLocations(db: Db, tenantId: string, companyId: string): Promise<Record<'SUPPLIER' | 'CUSTOMER' | 'INVENTORY_ADJUSTMENT' | 'PRODUCTION', string>> {
+    const ids = {} as Record<'SUPPLIER' | 'CUSTOMER' | 'INVENTORY_ADJUSTMENT' | 'PRODUCTION', string>;
     for (const v of VIRTUAL_LOCATIONS) {
       let row = await db.stockLocation.findUnique({ where: { companyId_code: { companyId, code: v.code } }, select: { id: true } });
       if (!row) {
@@ -362,6 +413,7 @@ export class WarehousesService {
       DELIVERY: owned(src.type) && (dst.type === 'CUSTOMER' || dst.type === 'SUPPLIER'),
       INTERNAL_TRANSFER: owned(src.type) && owned(dst.type),
       ADJUSTMENT: src.type === 'INVENTORY_ADJUSTMENT' && owned(dst.type),
+      PRODUCTION: false, // only the Manufacturing module posts these
     };
     if (!rules[type]) throw new BadRequestException('The location combination does not match the operation type');
 
@@ -428,10 +480,69 @@ export class WarehousesService {
     }
   }
 
-  private toWarehouseDto(w: {
-    id: string; name: string; code: string; address: string | null; isActive: boolean; stockLocationId: string | null;
-    createdAt: Date; updatedAt: Date; stockLocation: { code: string } | null; _count: { locations: number };
-  }): WarehouseDto {
+
+  private async syncWarehouseRoutingLocations(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    companyId: string,
+    warehouseId: string,
+    code: string,
+    receptionSteps?: string,
+    deliverySteps?: string,
+  ): Promise<{
+    inputLocationId?: string | null;
+    qualityLocationId?: string | null;
+    packingLocationId?: string | null;
+    outputLocationId?: string | null;
+  }> {
+    const updates: {
+      inputLocationId?: string | null;
+      qualityLocationId?: string | null;
+      packingLocationId?: string | null;
+      outputLocationId?: string | null;
+    } = {};
+
+    const ensureLoc = async (suffix: string, name: string): Promise<string> => {
+      const locCode = `${code}/${suffix}`;
+      const existing = await tx.stockLocation.findFirst({
+        where: { companyId, code: locCode },
+        select: { id: true },
+      });
+      if (existing) return existing.id;
+      const created = await tx.stockLocation.create({
+        data: {
+          tenantId,
+          companyId,
+          warehouseId,
+          name,
+          code: locCode,
+          type: 'INTERNAL',
+        },
+        select: { id: true },
+      });
+      return created.id;
+    };
+
+    // Reception multi-step routing
+    if (receptionSteps === 'two_steps' || receptionSteps === 'three_steps') {
+      updates.inputLocationId = await ensureLoc('INPUT', 'Input / Penerimaan');
+    }
+    if (receptionSteps === 'three_steps') {
+      updates.qualityLocationId = await ensureLoc('QC', 'Quality Control');
+    }
+
+    // Delivery multi-step routing
+    if (deliverySteps === 'pick_ship' || deliverySteps === 'pick_pack_ship') {
+      updates.outputLocationId = await ensureLoc('OUTPUT', 'Output / Pengeluaran');
+    }
+    if (deliverySteps === 'pick_pack_ship') {
+      updates.packingLocationId = await ensureLoc('PACK', 'Packing Zone');
+    }
+
+    return updates;
+  }
+
+  private toWarehouseDto(w: any): WarehouseDto {
     return {
       id: w.id,
       name: w.name,
@@ -440,9 +551,19 @@ export class WarehousesService {
       isActive: w.isActive,
       stockLocationId: w.stockLocationId,
       stockLocationCode: w.stockLocation?.code ?? null,
-      locationCount: w._count.locations,
-      createdAt: w.createdAt.toISOString(),
-      updatedAt: w.updatedAt.toISOString(),
+      receptionSteps: w.receptionSteps || 'one_step',
+      deliverySteps: w.deliverySteps || 'ship_only',
+      inputLocationId: w.inputLocationId ?? null,
+      inputLocationCode: w.inputLocation?.code ?? null,
+      qualityLocationId: w.qualityLocationId ?? null,
+      qualityLocationCode: w.qualityLocation?.code ?? null,
+      packingLocationId: w.packingLocationId ?? null,
+      packingLocationCode: w.packingLocation?.code ?? null,
+      outputLocationId: w.outputLocationId ?? null,
+      outputLocationCode: w.outputLocation?.code ?? null,
+      locationCount: w._count?.locations ?? 0,
+      createdAt: w.createdAt instanceof Date ? w.createdAt.toISOString() : w.createdAt,
+      updatedAt: w.updatedAt instanceof Date ? w.updatedAt.toISOString() : w.updatedAt,
     };
   }
 

@@ -14,6 +14,7 @@ import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import PriorityStars from '@/components/erp/PriorityStars.vue';
 import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 import { useOpportunitySalesButtons } from '@/features/sales/composables/useSalesSmartButtons';
+import { crmApiService } from '@/features/crm/api/crm.service';
 import ConvertLeadModal from './ConvertLeadModal.vue';
 import OpportunityLostModal from './OpportunityLostModal.vue';
 import RecordChatter from '@/components/common/RecordChatter.vue';
@@ -76,6 +77,9 @@ const actions = computed<RecordAction[]>(() => {
   const list: RecordAction[] = [];
   if (isLead.value && r.status === 'ACTIVE' && canUpdate.value) {
     list.push({ id: 'convert', label: 'Convert to opportunity', icon: 'mdi-transit-connection-variant', primary: true, onClick: () => (isConvertModalOpen.value = true) });
+    if (!r.ownerId) {
+      list.push({ id: 'auto-assign', label: 'Auto-Assign', icon: 'mdi-account-arrow-right-outline', onClick: handleAutoAssign });
+    }
   }
   if (canQuote.value) list.push({ id: 'quote', label: 'New quotation', icon: 'mdi-file-document-plus-outline', primary: true, onClick: newQuotation });
   if (isOpportunity.value && canUpdate.value) {
@@ -172,6 +176,20 @@ async function handleReopen() {
   if (!record.value) return;
   await crmStore.reopenOpportunity(record.value.id);
   await loadRecord();
+}
+
+const isAutoAssigning = ref(false);
+async function handleAutoAssign() {
+  if (!record.value) return;
+  isAutoAssigning.value = true;
+  try {
+    await crmApiService.autoAssignSingleLead(record.value.id);
+    await loadRecord();
+  } catch (err: any) {
+    console.error('Failed to auto-assign lead', err);
+  } finally {
+    isAutoAssigning.value = false;
+  }
 }
 
 async function toggleActivityComplete(act: CrmActivityDto) {

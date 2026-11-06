@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
+import { moduleToggler } from './support/modules.mjs';
 import { PrismaClient } from '@prisma/client';
 
 const BASE_URL = process.env.API_URL || 'http://127.0.0.1:4100/api/v1';
@@ -621,18 +622,16 @@ test('Nusa ERP — Invoicing, Vendor Bills & Payments E2E (Phase 11)', async (t)
   });
 
   await t.test('19. Disabled Invoicing module blocks access; Sales keeps working', async () => {
-    // Accounting (Phase 12) depends on Invoicing and must be disabled first when installed
-    const accounting = await prisma.moduleInstallation.findFirst({ where: { tenantId: ctx.tenantId, moduleId: 'accounting', status: 'INSTALLED' } });
-    const pos = await prisma.moduleInstallation.findFirst({ where: { tenantId: ctx.tenantId, moduleId: 'pos', status: 'INSTALLED' } });
-    if (pos) ok(await api('POST', '/modules/pos/disable', A()), 'disable POS (depends on this module)');
-    if (accounting) ok(await api('POST', '/modules/accounting/disable', A()), 'disable accounting');
-    ok(await api('POST', '/modules/invoicing/disable', A()), 'disable');
-    assert.equal((await api('GET', '/invoicing/overview', A())).status, 403);
-    const so = await api('POST', '/sales/orders', { ...A(), body: { customerId: ctx.partner, lines: [{ productId: ctx.service, quantity: 1, uomId: ctx.serviceUom, unitPrice: 10 }] } });
-    ok(await api('POST', `/sales/orders/${so.data.id}/confirm`, A()), 'sales works without invoicing');
-    ok(await api('POST', '/modules/invoicing/enable', A()), 'enable');
+    // Accounting, POS, Retail... depend on Invoicing: the helper disables them first and puts them back afterwards
+    const mods = moduleToggler((method, path) => api(method, path, A()));
+    try {
+      ok(await mods.disableWithDependents('invoicing'), 'disable');
+      assert.equal((await api('GET', '/invoicing/overview', A())).status, 403);
+      const so = await api('POST', '/sales/orders', { ...A(), body: { customerId: ctx.partner, lines: [{ productId: ctx.service, quantity: 1, uomId: ctx.serviceUom, unitPrice: 10 }] } });
+      ok(await api('POST', `/sales/orders/${so.data.id}/confirm`, A()), 'sales works without invoicing');
+    } finally {
+      await mods.restore();
+    }
     ok(await api('GET', '/invoicing/overview', A()), 'restored');
-    if (accounting) ok(await api('POST', '/modules/accounting/enable', A()), 'enable accounting');
-    if (pos) ok(await api('POST', '/modules/pos/enable', A()), 'enable POS');
   });
 });

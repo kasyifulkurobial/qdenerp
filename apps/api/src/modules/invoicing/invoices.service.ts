@@ -11,6 +11,7 @@ import { TaxesService, taxRuleOfLine, taxSnapshotOf, withholdingRuleOfLine } fro
 import { documentTotals } from '../../core/taxes/tax-amounts';
 import { CancelDto, CreateInvoiceDto, InvoiceLineDto, QueryInvoicesDto, UpdateInvoiceDto } from './dto/invoicing.dto';
 import { OrderQuantitiesService } from './order-quantities.service';
+import { validateDistribution, distributionJson, readDistribution } from '../../core/analytics/analytic-distribution';
 import { PostingHooksService } from '../../core/events/posting-hooks.service';
 
 export interface InvoicingActor {
@@ -367,6 +368,7 @@ export class InvoicesService {
       withholdingTaxObjectCode: l.withholdingTaxObjectCode,
       withholdingTaxRate: l.withholdingTaxRate,
       withholdingTaxAmount: l.withholdingTaxAmount,
+      analyticDistribution: l.analyticDistribution ?? Prisma.DbNull,
     }));
     const created = await this.prisma.invoice.create({
       data: {
@@ -458,6 +460,7 @@ export class InvoicesService {
       }),
       this.prisma.uom.findMany({ where: { id: { in: uomIds }, tenantId: actor.tenantId, isActive: true } }),
     ]);
+    const distributions = await Promise.all(input.map((l) => validateDistribution(this.prisma, actor.tenantId, actor.companyId, l.analyticDistribution)));
     return input.map((l, i) => {
       const product = l.productId ? products.find((p) => p.id === l.productId) : undefined;
       if (l.productId && !product) throw new BadRequestException('Product not found, inactive, or belongs to another company');
@@ -489,6 +492,7 @@ export class InvoicesService {
         uomNameSnapshot: uom?.name ?? null,
         unitPrice,
         discountPercent,
+        analyticDistribution: distributionJson(distributions[i]!),
         ...tax,
         ...taxedLineAmounts(quantity, unitPrice, discountPercent, taxRuleOfLine(tax), withholdingRuleOfLine(tax)),
       };
@@ -521,13 +525,21 @@ export class InvoicesService {
       this.taxes.resolveWithholdingForLines(this.prisma, actor.tenantId, actor.companyId, changedWht, scope),
     ]);
 
+    // Analytic tags stay editable on generated documents (they never change amounts)
+    const distributions = await Promise.all(
+      input.map((e, i) =>
+        e.analyticDistribution === undefined || existing[i]!.lineKind !== 'PRODUCT'
+          ? Promise.resolve(undefined)
+          : validateDistribution(this.prisma, actor.tenantId, actor.companyId, e.analyticDistribution),
+      ),
+    );
     return existing.map((line, i) => {
       const edit = input[i]!;
       const keep = line.lineKind === 'DOWN_PAYMENT_DEDUCTION';
       const quantity = keep ? line.quantity : new Prisma.Decimal(edit.quantity);
       const unitPrice = keep ? line.unitPrice : new Prisma.Decimal(edit.unitPrice);
       const discountPercent = keep ? line.discountPercent : new Prisma.Decimal(edit.discountPercent ?? 0);
-      const { id: _id, invoiceId: _inv, accountId: _acc, ...rest } = line;
+      const { id: _id, invoiceId: _inv, accountId: _acc, analyticDistribution: keptDistribution, ...rest } = line;
       const wantT = wantedTax(i);
       const wantW = wantedWht(i);
       const ppnPart = wantT === line.taxCodeId
@@ -564,6 +576,7 @@ export class InvoicesService {
         tenantId: actor.tenantId,
         companyId: actor.companyId,
         description: keep ? line.description : edit.description?.trim() || null,
+        analyticDistribution: distributions[i] === undefined ? (keptDistribution ?? Prisma.DbNull) : distributionJson(distributions[i]!),
         quantity,
         unitPrice,
         discountPercent,
@@ -576,8 +589,15 @@ export class InvoicesService {
   /** Account per line follows docs/phase-11-invoicing-plan.md §4; the partner line carries the net document total. */
   private async buildEntryLines(tx: Prisma.TransactionClient, companyId: string, inv: Invoice & { lines: InvoiceLine[] }) {
     const meta = DOCUMENT_TYPES[inv.documentType];
+    // Lines of landed cost products (freight, insurance, duty) wait on 1310 until a landed cost spreads them over receipts
+    const landedProductIds = new Set(
+      meta.side === 'VENDOR'
+        ? (await tx.product.findMany({ where: { id: { in: inv.lines.map((l) => l.productId).filter((v): v is string => Boolean(v)) }, landedCostOk: true }, select: { id: true } })).map((p) => p.id)
+        : [],
+    );
     const roleFor = (line: InvoiceLine): AccountRole => {
       if (meta.side === 'CUSTOMER') return line.lineKind === 'PRODUCT' ? 'SALES_REVENUE' : 'CUSTOMER_DOWN_PAYMENT';
+      if (line.productId && landedProductIds.has(line.productId)) return 'LANDED_COST_CLEARING';
       return line.productTypeSnapshot === 'GOODS' ? 'STOCK_PURCHASE_CLEARING' : 'PURCHASE_EXPENSE';
     };
     const whtRoleFor = (type: WithholdingTaxType): AccountRole => {
@@ -609,15 +629,21 @@ export class InvoicesService {
     const lineOnCredit = (meta.side === 'CUSTOMER') !== meta.isCreditNote;
     const entryLines: PostingLine[] = [];
     const lineAccounts = new Map<string, string>();
-    const push = (account: string, label: string, amount: Prisma.Decimal) => {
+    const push = (account: string, label: string, amount: Prisma.Decimal, analyticDistribution?: Record<string, number> | null) => {
       if (amount.isZero()) return;
       const credit = amount.gte(0) === lineOnCredit;
-      entryLines.push({ accountId: account, partnerId: inv.partnerId, label, ...(credit ? { credit: amount.abs() } : { debit: amount.abs() }) });
+      entryLines.push({
+        accountId: account,
+        partnerId: inv.partnerId,
+        label,
+        ...(credit ? { credit: amount.abs() } : { debit: amount.abs() }),
+        ...(analyticDistribution ? { analyticDistribution } : {}),
+      });
     };
     for (const line of inv.lines) {
       const id = await accountId(roleFor(line));
       lineAccounts.set(line.id, id);
-      push(id, line.productNameSnapshot, lineUntaxed(line));
+      push(id, line.productNameSnapshot, lineUntaxed(line), readDistribution(line.analyticDistribution));
     }
     // PPN: output tax on the customer side, creditable input tax on the vendor side
     const taxTotal = sum(inv.lines.map((l) => l.taxAmount));

@@ -351,6 +351,7 @@ export class OperationTypesService {
         DELIVERY: owned(src.type),
         INTERNAL_TRANSFER: owned(src.type),
         ADJUSTMENT: src.type === 'INVENTORY_ADJUSTMENT',
+        PRODUCTION: false,
       };
       if (!validSrc[type]) {
         throw new BadRequestException(`Default source location "${src.code}" is not valid for ${type}`);
@@ -367,6 +368,7 @@ export class OperationTypesService {
         DELIVERY: dst.type === 'CUSTOMER' || dst.type === 'SUPPLIER',
         INTERNAL_TRANSFER: owned(dst.type),
         ADJUSTMENT: owned(dst.type),
+        PRODUCTION: false,
       };
       if (!validDst[type]) {
         throw new BadRequestException(`Default destination location "${dst.code}" is not valid for ${type}`);

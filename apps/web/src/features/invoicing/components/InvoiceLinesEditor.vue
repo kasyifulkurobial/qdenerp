@@ -8,6 +8,8 @@ import {
   type TaxCodeDto,
   type WithholdingTaxCodeDto,
 } from '@nusa-erp/core-manifest';
+import type { AnalyticAccountDto } from '@nusa-erp/core-manifest';
+import AnalyticDistributionField from '@/features/accounting/components/AnalyticDistributionField.vue';
 import { formatIdr } from '../invoicing.meta';
 
 export interface EditableInvoiceLine {
@@ -24,6 +26,8 @@ export interface EditableInvoiceLine {
   taxCodeId: string | null;
   /** PPh Withholding code (Phase 18.4a); null = no withholding */
   withholdingTaxCodeId: string | null;
+  /** Analytic distribution { accountId: percent } (Phase 18.8) */
+  analyticDistribution?: Record<string, number> | null;
 }
 
 interface Option {
@@ -42,6 +46,8 @@ const props = defineProps<{
   taxCodes?: TaxCodeDto[];
   /** Withholding tax codes (PPh 23/4(2)/21/22) available for all companies */
   withholdingTaxCodes?: WithholdingTaxCodeDto[];
+  /** Analytic accounts for the Analytic column (hidden when empty) */
+  analyticAccounts?: AnalyticAccountDto[];
 }>();
 
 const emit = defineEmits<{
@@ -68,7 +74,8 @@ const showTax = computed(() => (props.taxCodes?.length ?? 0) > 0 || props.modelV
 const showWithholding = computed(
   () => (props.withholdingTaxCodes?.length ?? 0) > 0 || props.modelValue.some((l) => l.withholdingTaxCodeId),
 );
-const totalLabelColspan = computed(() => 6 + (showTax.value ? 1 : 0) + (showWithholding.value ? 1 : 0));
+const showAnalytic = computed(() => (props.analyticAccounts?.length ?? 0) > 0 || props.modelValue.some((l) => l.analyticDistribution));
+const totalLabelColspan = computed(() => 6 + (showTax.value ? 1 : 0) + (showWithholding.value ? 1 : 0) + (showAnalytic.value ? 1 : 0));
 
 /** Same calculation as the server (core-manifest tax-calc); the server result is what gets stored. */
 function amountsOf(l: EditableInvoiceLine): LineAmounts {
@@ -112,6 +119,7 @@ function addLine() {
       discountPercent: 0,
       taxCodeId: null,
       withholdingTaxCodeId: null,
+      analyticDistribution: null,
     },
   ]);
 }
@@ -140,6 +148,7 @@ function onProduct(key: number, productId: string | null) {
             <th class="disc">Discount %</th>
             <th v-if="showTax" class="tax">Tax (PPN)</th>
             <th v-if="showWithholding" class="tax">Withholding (PPh)</th>
+            <th v-if="showAnalytic" class="tax">Analytic</th>
             <th class="num">Amount</th>
             <th v-if="!linked" class="act"><span class="sr-only">Actions</span></th>
           </tr>
@@ -250,6 +259,15 @@ function onProduct(key: number, productId: string | null) {
               <div v-if="line.withholdingTaxCodeId && Number(amountsOf(line).withholdingTaxAmount)" class="tax-amount">
                 − PPh {{ formatIdr(amountsOf(line).withholdingTaxAmount) }}
               </div>
+            </td>
+            <td v-if="showAnalytic" class="tax">
+              <AnalyticDistributionField
+                v-if="line.lineKind === 'PRODUCT'"
+                :model-value="line.analyticDistribution"
+                :accounts="analyticAccounts ?? []"
+                @update:model-value="(v: Record<string, number> | null) => update(line.key, { analyticDistribution: v })"
+              />
+              <span v-else class="muted">—</span>
             </td>
             <td class="num amount">{{ formatIdr(amountsOf(line).totalAmount) }}</td>
             <td v-if="!linked" class="act">

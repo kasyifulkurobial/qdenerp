@@ -244,6 +244,65 @@ export class CheckoutDto {
   @ValidateNested({ each: true })
   @Type(() => CheckoutPaymentDto)
   payments: CheckoutPaymentDto[];
+
+  @IsOptional()
+  @IsUUID('all')
+  loyaltyProgramId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  couponCode?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  loyaltyPointsSpent?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber(MONEY)
+  @Min(0)
+  loyaltyDiscountAmount?: number;
+}
+
+export class ValidateCouponDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(50)
+  promoCode: string;
+
+  @Type(() => Number)
+  @IsNumber(MONEY)
+  @Min(0)
+  subtotal: number;
+
+  @IsOptional()
+  @IsUUID('all')
+  customerId?: string | null;
+}
+
+export class CalculateRewardsDto {
+  @Type(() => Number)
+  @IsNumber(MONEY)
+  @Min(0)
+  subtotal: number;
+
+  @IsOptional()
+  @IsUUID('all')
+  customerId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  promoCode?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  pointsToRedeem?: number;
 }
 
 export class VerifyPaymentDto {
@@ -404,4 +463,68 @@ export class QueryReportDto {
   @IsOptional()
   @IsUUID('all')
   registerId?: string;
+}
+
+export class LoyaltyProgramDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(200)
+  name: string;
+
+  @IsIn(['LOYALTY_CARD', 'PROMOTION', 'COUPON'])
+  programType: 'LOYALTY_CARD' | 'PROMOTION' | 'COUPON';
+
+  @IsIn(['PERCENT', 'FIXED', 'POINTS'])
+  rewardType: 'PERCENT' | 'FIXED' | 'POINTS';
+
+  @Type(() => Number)
+  @IsNumber(MONEY)
+  @Min(0)
+  rewardValue: number;
+
+  @Type(() => Number)
+  @IsNumber(MONEY)
+  @Min(0)
+  minPurchase: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  @Matches(/^[A-Za-z0-9_-]*$/, { message: 'The code may only contain letters, digits, - and _' })
+  promoCode?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  usageLimit?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  perCustomerLimit?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber(MONEY)
+  @Min(1)
+  spendPerPoint?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber(MONEY)
+  @Min(1)
+  pointValue?: number;
+
+  @IsOptional()
+  @IsDateString()
+  startDate?: string | null;
+
+  @IsOptional()
+  @IsDateString()
+  endDate?: string | null;
+
+  @IsBoolean()
+  isActive: boolean;
 }

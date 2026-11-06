@@ -9,6 +9,11 @@ import type {
   UpdatePurchaseOrderPayload,
   CreateVendorProductPricePayload,
   CreateAlternativeRfqPayload,
+  PurchaseSettingsDto,
+  PurchaseBulkAction,
+  PurchaseBulkActionResultDto,
+  PurchaseAnalysisDto,
+  PurchaseAnalysisGroupBy,
 } from '@nusa-erp/core-manifest';
 
 export interface PurchaseQueryParams {
@@ -87,6 +92,29 @@ export const purchaseApiService = {
 
   async confirmOrder(id: string): Promise<PurchaseOrderDetailDto> {
     return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/confirm`);
+  },
+
+  async approveOrder(id: string): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/approve`);
+  },
+
+  async bulkAction(action: PurchaseBulkAction, ids: string[], reason?: string): Promise<PurchaseBulkActionResultDto> {
+    return apiClient.post<PurchaseBulkActionResultDto>(`/purchase/orders-bulk/${action}`, { ids, reason });
+  },
+
+  async getSettings(): Promise<PurchaseSettingsDto> {
+    return apiClient.get<PurchaseSettingsDto>('/purchase/settings');
+  },
+
+  async saveSettings(payload: { doubleValidation: boolean; doubleValidationAmount: number }): Promise<PurchaseSettingsDto> {
+    return apiClient.put<PurchaseSettingsDto>('/purchase/settings', payload);
+  },
+
+  async getAnalysis(params: { groupBy: PurchaseAnalysisGroupBy; startDate?: string; endDate?: string }): Promise<PurchaseAnalysisDto> {
+    const q = new URLSearchParams({ groupBy: params.groupBy });
+    if (params.startDate) q.append('startDate', params.startDate);
+    if (params.endDate) q.append('endDate', params.endDate);
+    return apiClient.get<PurchaseAnalysisDto>(`/purchase/reports/analysis?${q.toString()}`);
   },
 
   async cancelOrder(id: string, reason: string): Promise<PurchaseOrderDetailDto> {

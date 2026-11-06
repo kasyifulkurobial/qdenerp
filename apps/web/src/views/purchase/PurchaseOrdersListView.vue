@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { PurchaseOrderListItemDto, PurchaseOrderStatus } from '@nusa-erp/core-manifest';
+import type { PurchaseOrderListItemDto, PurchaseOrderStatus, PurchaseBulkAction, PurchaseBulkActionResultDto } from '@nusa-erp/core-manifest';
 import { usePurchaseStore } from '@/stores/purchase';
+import { purchaseApiService } from '@/features/purchase/api/purchase.service';
 import { useAuthStore } from '@/stores/auth';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
@@ -24,7 +25,7 @@ const authStore = useAuthStore();
 
 const currentViewMode = ref<ViewMode>('list');
 
-type FilterPreset = 'all' | 'rfq' | 'orders' | 'DRAFT' | 'RFQ_SENT' | 'CONFIRMED' | 'CANCELLED';
+type FilterPreset = 'all' | 'rfq' | 'orders' | 'DRAFT' | 'RFQ_SENT' | 'TO_APPROVE' | 'CONFIRMED' | 'CANCELLED';
 const presetFromRoute = (): FilterPreset => (route.path.includes('/rfqs') ? 'rfq' : route.path.includes('/orders') ? 'orders' : 'all');
 const activePreset = ref<FilterPreset>(presetFromRoute());
 
@@ -32,6 +33,7 @@ const activePreset = ref<FilterPreset>(presetFromRoute());
 const filterOptions: FilterOption[] = [
   { id: 'all', label: 'All' },
   { id: 'rfq', label: 'RFQ' },
+  { id: 'TO_APPROVE', label: 'To approve' },
   { id: 'orders', label: 'Purchase order' },
   { id: 'CANCELLED', label: 'Cancelled' },
 ];
@@ -49,6 +51,54 @@ const selectedOrder = ref<PurchaseOrderListItemDto | null>(null);
 
 const canCreate = computed(() => authStore.hasPermission('purchase.create'));
 const canCancel = computed(() => authStore.hasPermission('purchase.cancel'));
+const canSend = computed(() => authStore.hasPermission('purchase.update'));
+const canConfirm = computed(() => authStore.hasPermission('purchase.confirm'));
+const canApprove = computed(() => authStore.hasPermission('purchase.approve'));
+
+// Mass actions (Odoo list "Actions"): checked rows, per-order result summary
+const selectedIds = ref<string[]>([]);
+const bulkBusy = ref(false);
+const bulkResult = ref<PurchaseBulkActionResultDto | null>(null);
+const isBulkCancelOpen = ref(false);
+const bulkCancelReason = ref('');
+
+const bulkActions = computed(() =>
+  [
+    { id: 'send' as const, label: 'Mark as sent', icon: 'mdi-send-outline', show: canSend.value },
+    { id: 'confirm' as const, label: 'Confirm', icon: 'mdi-check-decagram-outline', show: canConfirm.value },
+    { id: 'approve' as const, label: 'Approve', icon: 'mdi-shield-check-outline', show: canApprove.value },
+    { id: 'cancel' as const, label: 'Cancel', icon: 'mdi-cancel', show: canCancel.value },
+  ].filter((a) => a.show),
+);
+
+async function runBulk(action: PurchaseBulkAction, reason?: string) {
+  bulkBusy.value = true;
+  try {
+    bulkResult.value = await purchaseApiService.bulkAction(action, selectedIds.value, reason);
+    selectedIds.value = bulkResult.value.failed.map((f) => f.id).filter(Boolean);
+    await loadData();
+  } catch (e: any) {
+    bulkResult.value = { action, succeeded: [], failed: [{ id: '', documentNumber: null, message: e?.message || 'The action failed' }] };
+  } finally {
+    bulkBusy.value = false;
+  }
+}
+
+function onBulkAction(action: PurchaseBulkAction) {
+  bulkResult.value = null;
+  if (action === 'cancel') {
+    bulkCancelReason.value = '';
+    isBulkCancelOpen.value = true;
+    return;
+  }
+  runBulk(action);
+}
+
+async function confirmBulkCancel() {
+  if (bulkCancelReason.value.trim().length < 3) return;
+  isBulkCancelOpen.value = false;
+  await runBulk('cancel', bulkCancelReason.value.trim());
+}
 
 const columns: DataTableColumn[] = [
   { key: 'documentNumber', label: 'Number', sortable: true, width: '160px' },
@@ -157,6 +207,8 @@ function getStatusLabel(status: PurchaseOrderStatus): string {
       return 'Purchase order';
     case 'RFQ_SENT':
       return 'RFQ sent';
+    case 'TO_APPROVE':
+      return 'To approve';
     case 'CANCELLED':
       return 'Cancelled';
     case 'DRAFT':
@@ -194,6 +246,7 @@ async function handleConfirmCancel(reason: string) {
 const kanbanColumns = [
   { key: 'DRAFT', label: 'Draft RFQ', tone: 'var(--erp-text-secondary)' },
   { key: 'RFQ_SENT', label: 'RFQ sent', tone: 'var(--erp-status-info)' },
+  { key: 'TO_APPROVE', label: 'To approve', tone: 'var(--erp-status-warning)' },
   { key: 'CONFIRMED', label: 'Purchase order', tone: 'var(--erp-status-success)' },
   { key: 'CANCELLED', label: 'Cancelled', tone: 'var(--erp-status-error)' },
 ];
@@ -219,8 +272,42 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdF
 
     <v-alert v-if="purchaseStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ purchaseStore.error }}</v-alert>
 
+    <div v-if="selectedIds.length" class="bulk-bar mb-3" role="toolbar" aria-label="Mass actions">
+      <span class="bulk-count">{{ selectedIds.length }} selected</span>
+      <v-btn
+        v-for="a in bulkActions"
+        :key="a.id"
+        size="small"
+        variant="tonal"
+        class="text-none"
+        :prepend-icon="a.icon"
+        :loading="bulkBusy"
+        @click="onBulkAction(a.id)"
+      >
+        {{ a.label }}
+      </v-btn>
+      <v-btn size="small" variant="text" class="text-none" @click="selectedIds = []">Clear</v-btn>
+    </div>
+
+    <v-alert
+      v-if="bulkResult"
+      :type="bulkResult.failed.length ? (bulkResult.succeeded.length ? 'warning' : 'error') : 'success'"
+      variant="tonal"
+      density="compact"
+      closable
+      class="mb-3"
+      @click:close="bulkResult = null"
+    >
+      <div>{{ bulkResult.succeeded.length }} done<span v-if="bulkResult.failed.length">, {{ bulkResult.failed.length }} skipped</span>.</div>
+      <ul v-if="bulkResult.failed.length" class="bulk-failures">
+        <li v-for="(f, i) in bulkResult.failed" :key="i">{{ f.documentNumber || f.id || 'Request' }}: {{ f.message }}</li>
+      </ul>
+    </v-alert>
+
     <DataTable
       v-if="currentViewMode === 'list'"
+      v-model:selected="selectedIds"
+      selectable
       :rows="purchaseStore.orders"
       :columns="columns"
       :loading="purchaseStore.isLoading"
@@ -298,6 +385,20 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdF
       />
     </template>
 
+    <v-dialog v-model="isBulkCancelOpen" max-width="440">
+      <v-card>
+        <v-card-title class="text-subtitle-1">Cancel {{ selectedIds.length }} document(s)</v-card-title>
+        <v-card-text>
+          <v-textarea v-model="bulkCancelReason" label="Reason" rows="2" auto-grow hide-details="auto" :rules="[(v: string) => (v || '').trim().length >= 3 || 'At least 3 characters']" />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" class="text-none" @click="isBulkCancelOpen = false">Keep</v-btn>
+          <v-btn color="error" variant="flat" class="text-none" :disabled="bulkCancelReason.trim().length < 3" @click="confirmBulkCancel">Cancel documents</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <CancelPurchaseOrderModal
       v-if="selectedOrder"
       v-model="isCancelModalOpen"
@@ -309,6 +410,27 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdF
 </template>
 
 <style scoped>
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-lg);
+}
+
+.bulk-count {
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.bulk-failures {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 .kcard {
   display: flex;
   flex-direction: column;

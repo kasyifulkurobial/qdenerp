@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, useSlots } from 'vue';
 import LoadingState from './LoadingState.vue';
 import EmptyState from './EmptyState.vue';
 import PaginationControl from '../fragments/PaginationControl.vue';
@@ -28,6 +29,9 @@ const props = withDefaults(
     emptyActionLabel?: string;
     hidePagination?: boolean;
     clickableRows?: boolean;
+    /** Adds a checkbox column; ids of the checked rows are two-way bound via `v-model:selected` (mass actions) */
+    selectable?: boolean;
+    selected?: string[];
   }>(),
   {
     loading: false,
@@ -42,16 +46,34 @@ const props = withDefaults(
     emptyActionLabel: undefined,
     hidePagination: false,
     clickableRows: true,
+    selectable: false,
+    selected: () => [],
   },
 );
 
+const slots = useSlots();
 const emit = defineEmits<{
   (e: 'update:page', page: number): void;
   (e: 'update:limit', limit: number): void;
   (e: 'sort', columnKey: string): void;
   (e: 'row-click', item: any): void;
+  (e: 'update:selected', ids: string[]): void;
   (e: 'empty-action'): void;
 }>();
+
+const rowIds = computed(() => props.rows.map((r) => r.id as string).filter(Boolean));
+const allSelected = computed(() => rowIds.value.length > 0 && rowIds.value.every((id) => props.selected.includes(id)));
+const someSelected = computed(() => !allSelected.value && rowIds.value.some((id) => props.selected.includes(id)));
+const extraCols = computed(() => (props.selectable ? 1 : 0) + (slots.actions ? 1 : 0));
+
+function toggleAll(checked: boolean) {
+  const others = props.selected.filter((id) => !rowIds.value.includes(id));
+  emit('update:selected', checked ? [...others, ...rowIds.value] : others);
+}
+
+function toggleRow(id: string, checked: boolean) {
+  emit('update:selected', checked ? [...props.selected, id] : props.selected.filter((x) => x !== id));
+}
 
 function ariaSort(col: DataTableColumn) {
   if (!col.sortable) return undefined;
@@ -78,21 +100,31 @@ function onRowKey(e: KeyboardEvent, item: any) {
     <div class="table-scroll-container">
       <table class="erp-data-table">
         <colgroup>
+          <col v-if="selectable" style="width: 44px" />
           <col v-for="col in columns" :key="col.key" :style="col.width ? { width: col.width } : undefined" />
           <col v-if="$slots.actions" style="width: 88px" />
         </colgroup>
         <thead>
           <tr>
+            <th v-if="selectable" scope="col" class="select-cell">
+              <input
+                type="checkbox"
+                aria-label="Select all rows"
+                :checked="allSelected"
+                :indeterminate.prop="someSelected"
+                @change="toggleAll(($event.target as HTMLInputElement).checked)"
+              />
+            </th>
             <th v-for="col in columns" :key="col.key" scope="col" :aria-sort="ariaSort(col)">
               <button v-if="col.sortable" type="button" class="sort-btn" :class="{ sorted: sortBy === col.key }" @click="emit('sort', col.key)">
-                <span>{{ col.label }}</span>
+                <span><slot :name="`header:${col.key}`" :column="col">{{ col.label }}</slot></span>
                 <v-icon
                   :icon="sortBy === col.key ? (sortOrder === 'asc' ? 'mdi-arrow-up' : 'mdi-arrow-down') : 'mdi-unfold-more-horizontal'"
                   size="14"
                   class="sort-icon"
                 />
               </button>
-              <slot :name="`header:${col.key}`" :column="col">
+              <slot v-else :name="`header:${col.key}`" :column="col">
                 {{ col.label }}
               </slot>
             </th>
@@ -102,7 +134,7 @@ function onRowKey(e: KeyboardEvent, item: any) {
 
         <tbody v-if="loading && rows.length === 0">
           <tr>
-            <td :colspan="columns.length + ($slots.actions ? 1 : 0)" class="state-cell">
+            <td :colspan="columns.length + extraCols" class="state-cell">
               <LoadingState :rows="5" :columns="columns.length" />
             </td>
           </tr>
@@ -110,7 +142,7 @@ function onRowKey(e: KeyboardEvent, item: any) {
 
         <tbody v-else-if="rows.length === 0">
           <tr>
-            <td :colspan="columns.length + ($slots.actions ? 1 : 0)" class="state-cell">
+            <td :colspan="columns.length + extraCols" class="state-cell">
               <slot name="empty">
                 <EmptyState
                   :icon="emptyIcon"
@@ -133,6 +165,14 @@ function onRowKey(e: KeyboardEvent, item: any) {
             @click="onRowClick(item)"
             @keydown="onRowKey($event, item)"
           >
+            <td v-if="selectable" class="select-cell" @click.stop>
+              <input
+                type="checkbox"
+                :aria-label="`Select row ${index + 1}`"
+                :checked="selected.includes(item.id)"
+                @change="toggleRow(item.id, ($event.target as HTMLInputElement).checked)"
+              />
+            </td>
             <td v-for="col in columns" :key="col.key">
               <slot :name="`cell:${col.key}`" :item="item" :value="item[col.key]">
                 {{ item[col.key] !== null && item[col.key] !== undefined && item[col.key] !== '' ? item[col.key] : '—' }}
@@ -159,6 +199,18 @@ function onRowKey(e: KeyboardEvent, item: any) {
 </template>
 
 <style scoped>
+.select-cell {
+  width: 44px;
+  padding-right: 0;
+}
+
+.select-cell input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: var(--erp-action);
+}
+
 .erp-data-table-wrapper {
   display: flex;
   flex-direction: column;

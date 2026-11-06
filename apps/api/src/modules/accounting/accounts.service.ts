@@ -55,6 +55,7 @@ export class AccountsService {
         parentId: a.parentId,
         parentCode: a.parent?.code ?? null,
         reconcilable: a.reconcilable,
+        cashFlowActivity: a.cashFlowActivity,
         isActive: a.isActive,
         isControlAccount: isControlRole(a.role),
         hasPostings: (s?._count._all ?? 0) > 0,
@@ -84,6 +85,7 @@ export class AccountsService {
           reportGroup,
           parentId: dto.parentId ?? null,
           reconcilable: dto.reconcilable ?? false,
+          cashFlowActivity: dto.cashFlowActivity ?? null,
         },
       });
       await this.log(actor, 'accounting.account.created', created.id, { code: dto.code, type: dto.type });
@@ -134,6 +136,7 @@ export class AccountsService {
           reportGroup,
           parentId: dto.parentId,
           reconcilable: dto.reconcilable,
+          cashFlowActivity: dto.cashFlowActivity,
           isActive: dto.isActive,
         },
       });

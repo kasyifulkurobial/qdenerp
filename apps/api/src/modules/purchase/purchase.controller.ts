@@ -9,15 +9,19 @@ import {
   Body,
   UseGuards,
   BadRequestException,
+  ForbiddenException,
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import type { PurchaseBulkAction } from '@nusa-erp/core-manifest';
 import { TenantContext } from '@nusa-erp/core-manifest';
 import { PurchaseService } from './purchase.service.js';
 import {
   CreatePurchaseOrderDto,
   UpdatePurchaseOrderDto,
   CancelPurchaseOrderDto,
+  PurchaseSettingsDto,
+  PurchaseBulkActionDto,
   CreateAlternativeRfqDto,
   CreateVendorProductPriceDto,
   UpdateVendorProductPriceDto,
@@ -38,6 +42,14 @@ export class PurchaseController {
       throw new BadRequestException('No active company was found in your session.');
     }
     return companyId;
+  }
+
+  private hasPermission(user: TenantContext, code: string): boolean {
+    return user.permissions.includes(code) || user.permissions.includes('purchase.manage') || user.permissions.includes('*');
+  }
+
+  private canApprove(user: TenantContext): boolean {
+    return this.hasPermission(user, 'purchase.approve');
   }
 
   // -------------------------------------------------------------
@@ -136,7 +148,70 @@ export class PurchaseController {
     @Param('id') id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.purchaseService.confirmOrder(user.tenantId, companyId, user.userId, id);
+    return this.purchaseService.confirmOrder(user.tenantId, companyId, user.userId, id, this.canApprove(user));
+  }
+
+  @Post('orders/:id/approve')
+  @RequirePermissions('purchase.approve')
+  async approveOrder(
+    @CurrentUser() user: TenantContext,
+    @Param('id') id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.purchaseService.approveOrder(user.tenantId, companyId, user.userId, id);
+  }
+
+  /** Mass action from the list: send | confirm | approve | cancel. Per-order results; permission checked per action. */
+  @Post('orders-bulk/:action')
+  @RequirePermissions('purchase.read')
+  async bulkAction(
+    @CurrentUser() user: TenantContext,
+    @Param('action') action: string,
+    @Body() body: PurchaseBulkActionDto,
+  ) {
+    const required: Record<string, string> = {
+      send: 'purchase.update',
+      confirm: 'purchase.confirm',
+      approve: 'purchase.approve',
+      cancel: 'purchase.cancel',
+    };
+    const permission = required[action];
+    if (!permission) throw new BadRequestException('Unknown mass action');
+    if (!this.hasPermission(user, permission)) {
+      throw new ForbiddenException('You do not have permission to run this action');
+    }
+    if (action === 'cancel' && (!body.reason || body.reason.trim().length < 3)) {
+      throw new BadRequestException('The cancellation reason must be at least 3 characters');
+    }
+    const companyId = this.getActiveCompanyId(user);
+    return this.purchaseService.bulkAction(user.tenantId, companyId, user.userId, action as PurchaseBulkAction, body.ids, {
+      reason: body.reason,
+      canApprove: this.canApprove(user),
+    });
+  }
+
+  @Get('settings')
+  @RequirePermissions('purchase.read')
+  async getSettings(@CurrentUser() user: TenantContext) {
+    return this.purchaseService.getSettings(user.tenantId, this.getActiveCompanyId(user));
+  }
+
+  @Put('settings')
+  @RequirePermissions('purchase.manage')
+  async saveSettings(@CurrentUser() user: TenantContext, @Body() body: PurchaseSettingsDto) {
+    return this.purchaseService.saveSettings(user.tenantId, this.getActiveCompanyId(user), user.userId, body);
+  }
+
+  /** Purchase analysis (Odoo purchase.report): groupBy purchase (monthly) | vendor | product | buyer */
+  @Get('reports/analysis')
+  @RequirePermissions('purchase.reports.read')
+  async getAnalysis(
+    @CurrentUser() user: TenantContext,
+    @Query('groupBy') groupBy?: 'purchase' | 'vendor' | 'product' | 'buyer',
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    return this.purchaseService.getAnalysis(user.tenantId, this.getActiveCompanyId(user), { groupBy, startDate, endDate });
   }
 
   @Post('orders/:id/cancel')

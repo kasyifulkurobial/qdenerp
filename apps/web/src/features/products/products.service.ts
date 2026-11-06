@@ -30,6 +30,7 @@ export const productsApiService = {
       if (params.isActive !== undefined) query.append('isActive', String(params.isActive));
       if (params.canBeSold !== undefined) query.append('canBeSold', String(params.canBeSold));
       if (params.canBePurchased !== undefined) query.append('canBePurchased', String(params.canBePurchased));
+      if (params.landedCostOk !== undefined) query.append('landedCostOk', String(params.landedCostOk));
       if (params.sortBy) query.append('sortBy', params.sortBy);
       if (params.sortOrder) query.append('sortOrder', params.sortOrder);
       if (params.page) query.append('page', String(params.page));

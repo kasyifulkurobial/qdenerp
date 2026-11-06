@@ -26,6 +26,18 @@ const barcode = ref('');
 const description = ref('');
 const productType = ref<ProductType>('GOODS');
 const purchasePolicy = ref<PurchaseBillingPolicy>('ORDERED');
+type SplitMethod = 'EQUAL' | 'BY_QUANTITY' | 'BY_CURRENT_COST' | 'BY_WEIGHT' | 'BY_VOLUME';
+const landedCostOk = ref(false);
+const landedCostSplitMethod = ref<SplitMethod>('EQUAL');
+const weight = ref<number | null>(null);
+const volume = ref<number | null>(null);
+const splitMethodItems = [
+  { value: 'EQUAL', title: 'Equal' },
+  { value: 'BY_QUANTITY', title: 'By Quantity' },
+  { value: 'BY_CURRENT_COST', title: 'By Current Cost' },
+  { value: 'BY_WEIGHT', title: 'By Weight' },
+  { value: 'BY_VOLUME', title: 'By Volume' },
+];
 const trackingMethod = ref<TrackingMethod>('NONE');
 const useExpirationDate = ref(false);
 const expirationTimeDays = ref<number | null>(null);
@@ -84,6 +96,10 @@ onMounted(async () => {
         description.value = prod.description || '';
         productType.value = prod.productType;
         purchasePolicy.value = prod.purchasePolicy || 'ORDERED';
+        landedCostOk.value = prod.landedCostOk ?? false;
+        landedCostSplitMethod.value = (prod.landedCostSplitMethod as SplitMethod | null) ?? 'EQUAL';
+        weight.value = prod.weight ? Number(prod.weight) : null;
+        volume.value = prod.volume ? Number(prod.volume) : null;
         trackingMethod.value = prod.trackingMethod || 'NONE';
         useExpirationDate.value = prod.useExpirationDate ?? false;
         expirationTimeDays.value = prod.expirationTimeDays ?? null;
@@ -114,7 +130,7 @@ onMounted(async () => {
 
 watch(
   [
-    name, internalReference, barcode, description, productType, purchasePolicy,
+    name, internalReference, barcode, description, productType, purchasePolicy, landedCostOk, landedCostSplitMethod, weight, volume,
     trackingMethod, useExpirationDate, expirationTimeDays, useTimeDays, removalTimeDays, alertTimeDays,
     categoryId, baseUomId, purchaseUomId, salePrice, purchasePrice, canBeSold, canBePurchased, saleTaxCodeId, purchaseTaxCodeId
   ],
@@ -191,6 +207,10 @@ async function handleSave() {
         name: name.value.trim(),
         productType: productType.value,
         purchasePolicy: purchasePolicy.value,
+        landedCostOk: productType.value === 'SERVICE' ? landedCostOk.value : false,
+        landedCostSplitMethod: productType.value === 'SERVICE' && landedCostOk.value ? landedCostSplitMethod.value : undefined,
+        weight: productType.value === 'GOODS' ? weight.value ?? 0 : undefined,
+        volume: productType.value === 'GOODS' ? volume.value ?? 0 : undefined,
         trackingMethod: trackingMethod.value,
         useExpirationDate: useExpirationDate.value,
         expirationTimeDays: expirationTimeDays.value,
@@ -222,6 +242,10 @@ async function handleSave() {
         name: name.value.trim(),
         productType: productType.value,
         purchasePolicy: purchasePolicy.value,
+        landedCostOk: productType.value === 'SERVICE' ? landedCostOk.value : false,
+        landedCostSplitMethod: productType.value === 'SERVICE' && landedCostOk.value ? landedCostSplitMethod.value : undefined,
+        weight: productType.value === 'GOODS' ? weight.value ?? 0 : undefined,
+        volume: productType.value === 'GOODS' ? volume.value ?? 0 : undefined,
         trackingMethod: trackingMethod.value,
         useExpirationDate: useExpirationDate.value,
         expirationTimeDays: expirationTimeDays.value,
@@ -425,6 +449,43 @@ async function handleSave() {
             ]"
             label="Purchase billing control policy"
             hint="Controls whether vendor bills can be created on ordered or received quantities"
+            persistent-hint
+          />
+          <v-checkbox
+            v-if="productType === 'SERVICE' && canBePurchased"
+            v-model="landedCostOk"
+            label="Is a landed cost"
+            hint="Freight, insurance or duty: bill lines of this product can be spread over received goods"
+            persistent-hint
+            density="compact"
+            color="primary"
+          />
+          <v-select
+            v-if="productType === 'SERVICE' && canBePurchased && landedCostOk"
+            v-model="landedCostSplitMethod"
+            :items="splitMethodItems"
+            label="Default split method"
+            hint="Used when this product is a line of a landed cost"
+            persistent-hint
+          />
+          <v-text-field
+            v-if="productType === 'GOODS'"
+            v-model.number="weight"
+            type="number"
+            min="0"
+            step="any"
+            label="Weight"
+            hint="Per base unit, for the By Weight landed cost split"
+            persistent-hint
+          />
+          <v-text-field
+            v-if="productType === 'GOODS'"
+            v-model.number="volume"
+            type="number"
+            min="0"
+            step="any"
+            label="Volume"
+            hint="Per base unit, for the By Volume landed cost split"
             persistent-hint
           />
         </div>

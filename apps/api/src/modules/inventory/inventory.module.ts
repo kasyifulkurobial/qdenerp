@@ -2,9 +2,12 @@ import { Module } from '@nestjs/common';
 import { InventoryController } from './inventory.controller';
 import { LotsController } from './lots.controller';
 import { LotsService } from './lots.service';
+import { LotFefoService } from './lot-fefo.service';
 import { ReorderingRulesController } from './reordering-rules.controller';
 import { ReorderingRulesService } from './reordering-rules.service';
 import { ScrapController } from './scrap.controller';
+import { LandedCostsController } from './landed-costs.controller';
+import { LandedCostsService } from './landed-costs.service';
 import { ScrapService } from './scrap.service';
 import { OperationTypesController } from './operation-types.controller';
 import { OperationTypesService } from './operation-types.service';
@@ -22,12 +25,14 @@ import { PurchaseModule } from '../purchase/purchase.module';
 // PrismaModule, AuditModule and DomainEventsModule are global
 @Module({
   imports: [InvoicingModule, PurchaseModule],
-  controllers: [InventoryController, LotsController, ReorderingRulesController, ScrapController, OperationTypesController],
+  controllers: [InventoryController, LotsController, ReorderingRulesController, ScrapController, OperationTypesController, LandedCostsController],
   providers: [
     InventoryActiveGuard,
     LotsService,
+    LotFefoService,
     ReorderingRulesService,
     ScrapService,
+    LandedCostsService,
     OperationTypesService,
     WarehousesService,
     StockOperationsService,

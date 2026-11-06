@@ -244,6 +244,9 @@ export interface RestaurantLinesPayload {
 export interface RestaurantPayPayload {
   version: number;
   sessionId: string;
+  customerId?: string | null;
+  couponCode?: string | null;
+  loyaltyPointsSpent?: number;
   payments: Array<{ paymentMethodId: string; amount: number; reference?: string | null; verified?: boolean }>;
 }
 
@@ -450,3 +453,9 @@ export interface CompanyUserDto {
 export type ProjectPage = PageResult<ProjectListItemDto>;
 export type GarmentWorkOrderPage = PageResult<GarmentWorkOrderListItemDto>;
 export type RestaurantOrderPage = PageResult<RestaurantOrderListItemDto>;
+
+/** A bill split in two or more orders; each one is charged on its own and prints its own receipt. */
+export interface RestaurantSplitResultDto {
+  order: RestaurantOrderDetailDto;
+  created: Array<{ id: string; orderNumber: string }>;
+}

@@ -62,6 +62,33 @@ export interface ImmediateStockResult {
   lineIds: string[];
 }
 
+/** A manufacturing order finishing: components leave stock, finished goods enter it at the accumulated cost. */
+export interface ProductionStockRequest {
+  componentLocationId: string;
+  finishedLocationId: string;
+  /** Order number, used in the notes of both stock documents */
+  reference: string;
+  consume: Array<{ productId: string; uomId: string; quantity: Prisma.Decimal }>;
+  produce: { productId: string; uomId: string; quantity: Prisma.Decimal };
+  /** Other products that come out of the same run; each carries `costShare` percent of the total cost */
+  byProducts?: Array<{ productId: string; uomId: string; quantity: Prisma.Decimal; costShare: Prisma.Decimal }>;
+  /** Work-order cost added to the finished goods on top of the components */
+  laborCost: Prisma.Decimal;
+}
+
+export interface ProductionStockResult {
+  consumeOperationId: string;
+  produceOperationId: string;
+  laborEntryId: string | null;
+  materialCost: Prisma.Decimal;
+  totalCost: Prisma.Decimal;
+  unitCost: Prisma.Decimal;
+  /** Per request line, in order: what the stock valuation charged for the consumed quantity */
+  components: Array<{ productId: string; totalValue: Prisma.Decimal; unitCost: Prisma.Decimal }>;
+  /** Cost given to each by-product, in request order */
+  byProducts: Array<{ productId: string; totalValue: Prisma.Decimal; unitCost: Prisma.Decimal }>;
+}
+
 const CONCURRENCY_MESSAGE = 'Concurrency conflict: the document was changed by another user. Reload and try again.';
 const TX_OPTIONS = { timeout: 20000, maxWait: 10000 };
 
@@ -317,6 +344,8 @@ export class StockOperationsService {
         const doneByLine = new Map<string, Prisma.Decimal>();
         const lineLotUpdates = new Map<string, { lotId: string; lotNumber: string }>();
         const now = new Date();
+        // Expired lots or lots past their removal date taken by this operation (Odoo expiry confirmation)
+        const expiredLots: string[] = [];
 
         const resolveLotForLine = async (
           line: (typeof op.lines)[number],
@@ -405,6 +434,10 @@ export class StockOperationsService {
             }
           }
 
+          if (isOutgoing && ((lot.expirationDate && lot.expirationDate <= now) || (lot.removalDate && lot.removalDate <= now))) {
+            expiredLots.push(`${line.product.name}, ${lot.lotNumber}`);
+          }
+
           return { lotId: lot.id, lotNumber: lot.lotNumber };
         };
 
@@ -487,9 +520,16 @@ export class StockOperationsService {
           if (OUTGOING_TYPES.includes(op.type)) {
             await this.assertAvailable(tx, companyId, op.sourceLocationId, op.id, required, op.lines);
           }
-          if ((op.salesOrderId || op.purchaseOrderId) && !op.returnOfId) {
+          if ((op.salesOrderId || op.purchaseOrderId) && !op.returnOfId && (op.type === 'DELIVERY' || op.type === 'RECEIPT')) {
             await this.assertWithinOrder(tx, actor, op, movements);
           }
+        }
+
+        if (expiredLots.length > 0 && !dto.confirmExpired && op.type === 'DELIVERY') {
+          throw new ConflictException({
+            error: 'EXPIRED_LOTS',
+            message: `You are going to deliver expired products, or products that should have been removed from stock: ${Array.from(new Set(expiredLots)).join('; ')}. Confirm to proceed.`,
+          });
         }
 
         for (const [lineId, done] of doneByLine) {
@@ -585,6 +625,19 @@ export class StockOperationsService {
           validatedAt: now,
           validatedById: actor.userId,
         });
+
+        // Chained Multi-Step Routing: if this operation has chained successors waiting, advance them to READY
+        const successors = await tx.stockOperation.findMany({
+          where: { chainedPredecessorId: op.id, status: 'DRAFT' },
+          select: { id: true, documentNumber: true },
+        });
+        for (const succ of successors) {
+          await tx.stockOperation.update({
+            where: { id: succ.id },
+            data: { status: 'READY' },
+          });
+        }
+
         return { documentNumber: op.documentNumber, type: op.type, movements: movements.length, backorderId };
       }, TX_OPTIONS);
     } catch (err) {
@@ -699,6 +752,128 @@ export class StockOperationsService {
     return { operationId: op.id, documentNumber, lineIds: op.lines.map((l) => l.id) };
   }
 
+  /**
+   * Post the stock side of a finished manufacturing order inside the caller's transaction:
+   *   1. consume: components INTERNAL -> PRODUCTION (valued at their cost, Dr WIP / Cr Inventory),
+   *   2. work-order cost: Dr WIP / Cr Production Absorbed,
+   *   3. produce: PRODUCTION -> finished location at components + work-order cost (Dr Inventory / Cr WIP).
+   * WIP therefore nets to zero for the order. Only goods products of the company can be consumed or produced.
+   */
+  async postProduction(tx: Prisma.TransactionClient, actor: InventoryActor, req: ProductionStockRequest): Promise<ProductionStockResult> {
+    const { tenantId, companyId } = actor;
+    if (req.consume.length === 0) throw new BadRequestException('The order consumes no components');
+    if (!req.produce.quantity.gt(0)) throw new BadRequestException('The produced quantity must be greater than 0');
+    const [from, to] = await Promise.all([
+      tx.stockLocation.findFirst({ where: { id: req.componentLocationId, tenantId, companyId, isActive: true, type: 'INTERNAL' }, select: { id: true, warehouseId: true } }),
+      tx.stockLocation.findFirst({ where: { id: req.finishedLocationId, tenantId, companyId, isActive: true, type: 'INTERNAL' }, select: { id: true, warehouseId: true } }),
+    ]);
+    if (!from) throw new BadRequestException('The component location was not found, is inactive, or is not an internal location of this company');
+    if (!to) throw new BadRequestException('The finished goods location was not found, is inactive, or is not an internal location of this company');
+    const virtual = await this.warehouses.ensureVirtualLocations(tx, tenantId, companyId);
+
+    const extra = req.byProducts ?? [];
+    const productIds = Array.from(new Set([...req.consume.map((l) => l.productId), req.produce.productId, ...extra.map((x) => x.productId)]));
+    const [products, uoms] = await Promise.all([
+      tx.product.findMany({
+        where: { id: { in: productIds }, tenantId, companyId },
+        select: { id: true, name: true, productType: true, category: { select: { valuationMode: true } }, baseUom: { select: { symbol: true, categoryId: true, conversionFactor: true } } },
+      }),
+      tx.uom.findMany({ where: { id: { in: [...req.consume.map((l) => l.uomId), req.produce.uomId, ...extra.map((x) => x.uomId)] }, tenantId }, select: { id: true, categoryId: true, conversionFactor: true } }),
+    ]);
+    const prepare = (l: { productId: string; uomId: string; quantity: Prisma.Decimal }) => {
+      const product = products.find((p) => p.id === l.productId);
+      const uom = uoms.find((u) => u.id === l.uomId);
+      if (!product || product.productType !== 'GOODS') throw new BadRequestException('Only goods products of this company can be consumed or produced');
+      if (!uom || uom.categoryId !== product.baseUom.categoryId) throw new BadRequestException(`The unit does not match the product "${product.name}"`);
+      if (!l.quantity.gt(0)) throw new BadRequestException(`The quantity of "${product.name}" must be greater than 0`);
+      return { ...l, product, base: toBaseQuantity(l.quantity, uom.conversionFactor, product.baseUom.conversionFactor) };
+    };
+    const consume = req.consume.map(prepare);
+    const produce = prepare(req.produce);
+    const byProductLines = extra.map((x) => ({ ...prepare(x), costShare: x.costShare }));
+
+    await this.ledger.lockProducts(tx, companyId, productIds);
+    const required = new Map<string, Prisma.Decimal>();
+    for (const l of consume) required.set(l.productId, (required.get(l.productId) ?? ZERO).add(l.base));
+    await this.assertAvailable(tx, companyId, from.id, undefined, required, consume.map((l) => ({ productId: l.productId, product: l.product })));
+
+    const now = new Date();
+    const post = async (source: string, destination: string, warehouseId: string | null, notes: string, lines: Array<ReturnType<typeof prepare> & { unitCost?: Prisma.Decimal; totalValue?: Prisma.Decimal }>) => {
+      const documentNumber = await this.repo.generateDocumentNumber(tx, tenantId, companyId, 'PRODUCTION');
+      const op = await tx.stockOperation.create({
+        data: {
+          tenantId,
+          companyId,
+          documentNumber,
+          type: 'PRODUCTION',
+          status: 'DONE',
+          warehouseId,
+          sourceLocationId: source,
+          destinationLocationId: destination,
+          notes,
+          scheduledDate: now,
+          validatedAt: now,
+          validatedById: actor.userId,
+          createdById: actor.userId,
+          lines: { create: lines.map((l, i) => ({ tenantId, companyId, sequence: i + 1, productId: l.productId, uomId: l.uomId, plannedQuantity: l.quantity, doneQuantity: l.quantity })) },
+        },
+        include: { lines: { orderBy: { sequence: 'asc' }, select: { id: true } } },
+      });
+      await tx.stockMovement.createMany({
+        data: lines.map((l, i) => ({
+          tenantId,
+          companyId,
+          operationId: op.id,
+          operationLineId: op.lines[i]!.id,
+          productId: l.productId,
+          sourceLocationId: source,
+          destinationLocationId: destination,
+          quantity: l.quantity,
+          uomId: l.uomId,
+          baseQuantity: l.base,
+          effectiveAt: now,
+          createdById: actor.userId,
+          ...(l.unitCost ? { unitCost: l.unitCost, totalValue: l.totalValue ?? ZERO } : {}),
+        })),
+      });
+      return op;
+    };
+
+    // 1. Components leave stock for the Production location; the valuation prices them
+    const consumeOp = await post(from.id, virtual.PRODUCTION, from.warehouseId, `Konsumsi bahan ${req.reference}`, consume);
+    await this.valuation.recordOperationValuation(tx, actor, consumeOp.id);
+    const movements = await tx.stockMovement.findMany({ where: { operationId: consumeOp.id }, orderBy: { operationLine: { sequence: 'asc' } }, select: { productId: true, unitCost: true, totalValue: true } });
+    const components = movements.map((m) => ({ productId: m.productId, totalValue: new Prisma.Decimal(m.totalValue), unitCost: new Prisma.Decimal(m.unitCost) }));
+    const materialCost = components.reduce((a, c) => a.add(c.totalValue), ZERO);
+
+    // 2. Work-order cost goes into WIP as well
+    const laborCost = req.laborCost.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+    const laborEntryId = laborCost.gt(0) ? await this.valuation.postProductionLabor(tx, actor, consumeOp.id, req.reference, laborCost) : null;
+
+    // 3. Finished goods enter stock at the accumulated cost
+    const totalCost = materialCost.add(laborCost);
+    // By-products take their share; the finished product keeps the remainder, so WIP clears to the cent
+    const shares = byProductLines.map((x) => ({ x, total: totalCost.mul(x.costShare).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP) }));
+    const mainTotal = totalCost.sub(shares.reduce((a, s) => a.add(s.total), ZERO));
+    const per = (total: Prisma.Decimal, base: Prisma.Decimal) => total.div(base).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+    const unitCost = per(mainTotal, produce.base);
+    const produceOp = await post(virtual.PRODUCTION, to.id, to.warehouseId, `Hasil produksi ${req.reference}`, [
+      { ...produce, unitCost, totalValue: mainTotal },
+      ...shares.map(({ x, total }) => ({ ...x, unitCost: per(total, x.base), totalValue: total })),
+    ]);
+    await this.valuation.recordOperationValuation(tx, actor, produceOp.id);
+    return {
+      consumeOperationId: consumeOp.id,
+      produceOperationId: produceOp.id,
+      laborEntryId,
+      materialCost,
+      totalCost: mainTotal,
+      unitCost,
+      components,
+      byProducts: shares.map(({ x, total }) => ({ productId: x.productId, totalValue: total, unitCost: per(total, x.base) })),
+    };
+  }
+
   async cancel(actor: InventoryActor, id: string, dto: CancelStockOperationDto): Promise<StockOperationDetailDto> {
     const documentNumber = await this.prisma.$transaction(async (tx) => {
       const op = await this.lockAndLoad(tx, actor, id, dto.version);
@@ -751,12 +926,27 @@ export class StockOperationsService {
       let documentRef: string;
       let scheduledDate: Date;
       let orderLines: Array<{ id: string; productId: string | null; uomId: string | null; quantity: Prisma.Decimal; product: { productType: string; baseUom: { conversionFactor: Prisma.Decimal } } | null; uom: { conversionFactor: Prisma.Decimal } | null }>;
+      let salesWarehouse: any = null;
       if (kind === 'sales') {
-        const order = await tx.salesOrder.findUniqueOrThrow({ where: { id: orderId }, select: { customerId: true, documentNumber: true } });
+        const order = await tx.salesOrder.findUniqueOrThrow({
+          where: { id: orderId },
+          select: { customerId: true, documentNumber: true, warehouseId: true },
+        });
         partnerId = order.customerId;
         documentRef = order.documentNumber;
         scheduledDate = new Date();
         orderLines = await tx.salesOrderLine.findMany({ where: { salesOrderId: orderId, lineType: 'PRODUCT' }, include: lineInclude, orderBy: { sequence: 'asc' } });
+
+        if (order.warehouseId) {
+          salesWarehouse = await tx.warehouse.findUnique({
+            where: { id: order.warehouseId },
+            include: {
+              stockLocation: true,
+              outputLocation: true,
+              packingLocation: true,
+            },
+          });
+        }
       } else {
         const order = await tx.purchaseOrder.findUniqueOrThrow({
           where: { id: orderId },
@@ -791,6 +981,81 @@ export class StockOperationsService {
       }
       if (lines.length === 0) return { operation: null, created: false };
 
+      // Multi-step delivery routing for Sales Orders
+      if (kind === 'sales' && salesWarehouse && salesWarehouse.deliverySteps === 'pick_ship' && salesWarehouse.stockLocationId && salesWarehouse.outputLocationId) {
+        // Step 1: PICK (Stock -> Output)
+        const pickDocNum = await this.repo.generateDocumentNumber(tx, tenantId, companyId, 'INTERNAL_TRANSFER');
+        const pickOp = await tx.stockOperation.create({
+          data: {
+            tenantId,
+            companyId,
+            documentNumber: pickDocNum,
+            type: 'INTERNAL_TRANSFER',
+            status: 'READY',
+            warehouseId: salesWarehouse.id,
+            sourceLocationId: salesWarehouse.stockLocationId,
+            destinationLocationId: salesWarehouse.outputLocationId,
+            partnerId,
+            salesOrderId: orderId,
+            stepNumber: 1,
+            totalSteps: 2,
+            scheduledDate,
+            notes: `Pick untuk ${documentRef}`,
+            createdById: actor.userId,
+            lines: {
+              create: lines.map((l) => ({
+                tenantId: l.tenantId,
+                companyId: l.companyId,
+                sequence: l.sequence,
+                productId: l.productId,
+                uomId: l.uomId,
+                plannedQuantity: l.plannedQuantity,
+                salesOrderLineId: l.salesOrderLineId,
+              })),
+            },
+          },
+          select: { id: true, documentNumber: true, status: true, type: true },
+        });
+
+        // Step 2: OUT (Output -> Customer, waiting Pick)
+        const outDocNum = await this.repo.generateDocumentNumber(tx, tenantId, companyId, 'DELIVERY');
+        await tx.stockOperation.create({
+          data: {
+            tenantId,
+            companyId,
+            documentNumber: outDocNum,
+            type: 'DELIVERY',
+            status: 'DRAFT',
+            warehouseId: salesWarehouse.id,
+            sourceLocationId: salesWarehouse.outputLocationId,
+            destinationLocationId: locations.destinationLocationId,
+            partnerId,
+            salesOrderId: orderId,
+            stepNumber: 2,
+            totalSteps: 2,
+            chainedPredecessorId: pickOp.id,
+            scheduledDate,
+            notes: `Pengiriman pelanggan untuk ${documentRef}`,
+            createdById: actor.userId,
+            lines: {
+              create: lines.map((l) => ({
+                tenantId: l.tenantId,
+                companyId: l.companyId,
+                sequence: l.sequence,
+                productId: l.productId,
+                uomId: l.uomId,
+                plannedQuantity: l.plannedQuantity,
+                salesOrderLineId: l.salesOrderLineId,
+              })),
+            },
+          },
+          select: { id: true, documentNumber: true, status: true, type: true },
+        });
+
+        return { operation: pickOp, created: true };
+      }
+
+      // Default 1-step operation creation
       const documentNumber = await this.repo.generateDocumentNumber(tx, tenantId, companyId, type);
       const op = await tx.stockOperation.create({
         data: {

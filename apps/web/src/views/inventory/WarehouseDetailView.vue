@@ -135,6 +135,32 @@ const actions = computed<RecordAction[]>(() => {
         <dl class="facts">
           <div><dt>Main stock location</dt><dd>{{ warehouse.stockLocationCode || '—' }}</dd></div>
           <div><dt>Address</dt><dd>{{ warehouse.address || '—' }}</dd></div>
+          <div>
+            <dt>Incoming shipments</dt>
+            <dd>
+              {{
+                warehouse.receptionSteps === 'three_steps'
+                  ? 'Receive, Quality Control, then Store (3 steps)'
+                  : warehouse.receptionSteps === 'two_steps'
+                  ? 'Receive then Store (2 steps)'
+                  : 'Receive and Store (1 step)'
+              }}
+              <span v-if="warehouse.inputLocationCode" class="text-caption text-medium-emphasis ms-1">({{ warehouse.inputLocationCode }})</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Outgoing shipments</dt>
+            <dd>
+              {{
+                warehouse.deliverySteps === 'pick_pack_ship'
+                  ? 'Pick, Pack, then Deliver (3 steps)'
+                  : warehouse.deliverySteps === 'pick_ship'
+                  ? 'Pick then Deliver (2 steps)'
+                  : 'Deliver (1 step)'
+              }}
+              <span v-if="warehouse.outputLocationCode" class="text-caption text-medium-emphasis ms-1">({{ warehouse.outputLocationCode }})</span>
+            </dd>
+          </div>
         </dl>
       </section>
 
@@ -224,5 +250,12 @@ const actions = computed<RecordAction[]>(() => {
 .uom {
   font-size: 12px;
   color: var(--erp-text-muted);
+}
+
+a:focus-visible,
+button:focus-visible,
+.router-link:focus-visible {
+  outline: 2px solid var(--erp-primary, #567564);
+  outline-offset: 2px;
 }
 </style>

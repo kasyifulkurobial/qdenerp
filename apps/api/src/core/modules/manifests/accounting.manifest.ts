@@ -27,6 +27,8 @@ export const accountingManifest: ModuleManifest = {
     { code: 'accounting.journals.manage', name: 'Manage Journals & Policies', description: 'Configure journals and bill matching policies', category: 'Accounting' },
     { code: 'accounting.reconcile', name: 'Reconciliation & Matching', description: 'Record bank statement lines, reconcile and approve matching exceptions', category: 'Accounting' },
     { code: 'accounting.periods.manage', name: 'Manage Periods', description: 'Create, lock and reopen accounting periods', category: 'Accounting' },
+    { code: 'accounting.analytic.manage', name: 'Manage Analytic Accounts', description: 'Create and edit analytic plans and accounts', category: 'Accounting' },
+    { code: 'accounting.followups.manage', name: 'Manage Customer Follow-ups', description: 'Configure follow-up levels and send payment reminders', category: 'Accounting' },
     { code: 'accounting.reports.read', name: 'View Financial Reports', description: 'View trial balance, profit and loss and balance sheet', category: 'Accounting' },
   ],
   navigation: [
@@ -38,6 +40,9 @@ export const accountingManifest: ModuleManifest = {
     { id: 'accounting-reconciliation', label: 'Reconciliation', icon: 'mdi-check-all', path: '/accounting/reconciliation', order: 60, permissions: ['accounting.reconcile'] },
     { id: 'accounting-matching', label: 'Bill Matching', icon: 'mdi-compare-horizontal', path: '/accounting/matching', order: 70, permissions: READ },
     { id: 'accounting-reports', label: 'Financial Reports', icon: 'mdi-chart-box-outline', path: '/accounting/reports', order: 80, permissions: ['accounting.reports.read'] },
+    { id: 'accounting-analytic', label: 'Analytic Accounts', icon: 'mdi-chart-tree', path: '/accounting/analytic', order: 82, permissions: READ },
+    { id: 'accounting-analytic-report', label: 'Analytic Report', icon: 'mdi-chart-bar-stacked', path: '/accounting/analytic/report', order: 84, permissions: ['accounting.reports.read'] },
+    { id: 'accounting-follow-ups', label: 'Follow-ups', icon: 'mdi-bell-ring-outline', path: '/accounting/follow-ups', order: 86, permissions: READ },
     { id: 'accounting-periods', label: 'Accounting Periods', icon: 'mdi-calendar-lock-outline', path: '/accounting/periods', order: 90, permissions: READ },
     { id: 'accounting-configuration', label: 'Configuration', icon: 'mdi-cog-outline', path: '/accounting/configuration', order: 100, permissions: READ },
   ],

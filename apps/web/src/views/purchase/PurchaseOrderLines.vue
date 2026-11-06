@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useProductsStore } from '@/stores/products';
-import { computeTaxedLine, type TaxCodeDto } from '@nusa-erp/core-manifest';
+import { computeTaxedLine, type AnalyticAccountDto, type TaxCodeDto } from '@nusa-erp/core-manifest';
 import LineTaxCell from '@/components/erp/LineTaxCell.vue';
+import AnalyticDistributionField from '@/features/accounting/components/AnalyticDistributionField.vue';
 import { useProductSearch } from '@/features/products/useProductSearch';
 import { purchaseApiService } from '@/features/purchase/api/purchase.service';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
@@ -26,6 +27,8 @@ export interface EditablePurchaseOrderLine {
   taxCodeId?: string | null;
   taxName?: string | null;
   taxAmount?: string | number;
+  /** Analytic distribution { accountId: percent } (Phase 18.8) */
+  analyticDistribution?: Record<string, number> | null;
 }
 
 const props = withDefaults(
@@ -34,11 +37,14 @@ const props = withDefaults(
     vendorId?: string | null;
     /** Purchase tax codes (empty for a non-PKP company: no tax column) */
     taxCodes?: TaxCodeDto[];
+    /** Analytic accounts for the Analytic column (hidden when empty and no line is tagged) */
+    analyticAccounts?: AnalyticAccountDto[];
     readonly?: boolean;
   }>(),
   {
     vendorId: null,
     taxCodes: () => [],
+    analyticAccounts: () => [],
     readonly: false,
   },
 );
@@ -84,6 +90,7 @@ const uomOptions = computed(() => {
   }));
 });
 
+const showAnalytic = computed(() => props.analyticAccounts.length > 0 || props.modelValue.some((l) => l.analyticDistribution));
 const showTax = computed(() => props.taxCodes.length > 0 || props.modelValue.some((l) => l.taxCodeId));
 const showFulfillment = computed(() => props.readonly && props.modelValue.some((l) => l.receivedQuantity !== undefined || l.billedQuantity !== undefined));
 const codeById = computed(() => new Map(props.taxCodes.map((c) => [c.id, c])));
@@ -212,13 +219,14 @@ function removeLine(index: number) {
             <th class="col-price">Unit price{{ readonly ? '' : ' *' }}</th>
             <th class="col-disc">Discount %</th>
             <th v-if="showTax" class="col-tax">Tax</th>
+            <th v-if="showAnalytic" class="col-tax">Analytic</th>
             <th class="col-total">Amount</th>
             <th v-if="!readonly" class="col-action"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="modelValue.length === 0">
-            <td :colspan="(readonly ? 7 : 8) + (showTax ? 1 : 0) + (showFulfillment ? 2 : 0)" class="empty-cell">
+            <td :colspan="(readonly ? 7 : 8) + (showTax ? 1 : 0) + (showAnalytic ? 1 : 0) + (showFulfillment ? 2 : 0)" class="empty-cell">
               <span class="wp-muted">No lines yet.</span>
             </td>
           </tr>
@@ -365,6 +373,15 @@ function removeLine(index: number) {
                 :tax-name="line.taxName"
                 :tax-amount="readonly ? line.taxAmount : amountsOf(line).taxAmount"
                 @update:model-value="(v: string | null) => updateField(idx, 'taxCodeId', v)"
+              />
+            </td>
+
+            <td v-if="showAnalytic" class="col-tax">
+              <AnalyticDistributionField
+                :model-value="line.analyticDistribution"
+                :accounts="analyticAccounts"
+                :disabled="readonly"
+                @update:model-value="(v: Record<string, number> | null) => updateField(idx, 'analyticDistribution', v)"
               />
             </td>
 

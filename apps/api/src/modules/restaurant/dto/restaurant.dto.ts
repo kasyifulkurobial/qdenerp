@@ -117,6 +117,22 @@ export class PayOrderDto {
   @IsInt()
   version: number;
 
+  /** Member, voucher and points; the server recomputes the reward at checkout */
+  @IsOptional()
+  @IsUUID('all')
+  customerId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  couponCode?: string | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  loyaltyPointsSpent?: number;
+
   @IsUUID('all', { message: 'Choose a session' })
   sessionId: string;
 
@@ -156,4 +172,57 @@ export class QueryRestaurantOrdersDto {
   @Min(1)
   @Max(100)
   limit?: number;
+}
+
+export class TransferTableDto {
+  @Type(() => Number)
+  @IsInt()
+  version: number;
+
+  @IsUUID('all')
+  tableId: string;
+}
+
+export class SplitLineDto {
+  @IsUUID('all')
+  lineId: string;
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0.0001)
+  quantity: number;
+}
+
+/** Split bill: LINES moves the chosen quantities to one new order; EQUAL cuts every line into `parts` equal orders. */
+export class SplitOrderDto {
+  @Type(() => Number)
+  @IsInt()
+  version: number;
+
+  @IsIn(['LINES', 'EQUAL'])
+  mode: 'LINES' | 'EQUAL';
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => SplitLineDto)
+  lines?: SplitLineDto[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(2)
+  @Max(10)
+  parts?: number;
+}
+
+export class MergeOrderDto {
+  @Type(() => Number)
+  @IsInt()
+  version: number;
+
+  /** The open order whose items and kitchen tickets move into this one */
+  @IsUUID('all')
+  sourceId: string;
 }

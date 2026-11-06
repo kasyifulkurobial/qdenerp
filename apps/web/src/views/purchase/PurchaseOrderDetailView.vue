@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAnalyticAccounts } from '@/composables/useAnalyticAccounts';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { usePurchaseStore } from '@/stores/purchase';
@@ -77,16 +78,22 @@ const alternativeNotes = ref('');
 const canUpdate = computed(() => authStore.hasPermission('purchase.update'));
 const canConfirm = computed(() => authStore.hasPermission('purchase.confirm'));
 const canCancel = computed(() => authStore.hasPermission('purchase.cancel'));
+const canApprove = computed(() => authStore.hasPermission('purchase.approve'));
 const canCreate = computed(() => authStore.hasPermission('purchase.create'));
 
-const PO_STEPS = [
+const PO_STEPS = computed(() => [
   { key: 'DRAFT', label: 'RFQ' },
   { key: 'RFQ_SENT', label: 'RFQ sent' },
+  // The approval step appears only for orders that needed (or got) approval
+  ...(order.value?.status === 'TO_APPROVE' || order.value?.approvedAt ? [{ key: 'TO_APPROVE', label: 'To approve' }] : []),
   { key: 'CONFIRMED', label: 'Purchase order' },
-];
+]);
 const CANCELLED_TONE = { label: 'Cancelled', color: 'var(--erp-status-error)', bg: 'var(--erp-status-error-bg)' };
 
+const analytic = useAnalyticAccounts();
+
 onMounted(async () => {
+  analytic.load();
   await loadOrder();
   if (contactsStore.contacts.length === 0) {
     await contactsStore.fetchContacts({ isVendor: true, isActive: true, limit: 100 });
@@ -104,7 +111,7 @@ async function loadOrder() {
 }
 
 const isRfq = computed(() => {
-  return order.value?.status === 'DRAFT' || order.value?.status === 'RFQ_SENT';
+  return order.value?.status === 'DRAFT' || order.value?.status === 'RFQ_SENT' || order.value?.status === 'TO_APPROVE';
 });
 
 const headerSubtitle = computed(() =>
@@ -129,6 +136,7 @@ const readonlyLines = computed<EditablePurchaseOrderLine[]>(() => {
     taxCodeId: l.taxCodeId,
     taxName: l.taxName,
     taxAmount: l.taxAmount,
+    analyticDistribution: l.analyticDistribution ?? null,
     leadTimeDays: l.leadTimeDays ? Number(l.leadTimeDays) : undefined,
     receivedQuantity: !isRfq.value && l.receivedQuantity !== undefined ? Number(l.receivedQuantity) : undefined,
     billedQuantity: !isRfq.value && l.billedQuantity !== undefined ? Number(l.billedQuantity) : undefined,
@@ -203,6 +211,11 @@ async function handleMarkAsSent() {
   await purchaseStore.markAsSent(order.value.id);
 }
 
+async function handleApproveOrder() {
+  if (!order.value) return;
+  await purchaseStore.approveOrder(order.value.id);
+}
+
 async function handleConfirmOrder() {
   if (!order.value) return;
   await purchaseStore.confirmOrder(order.value.id);
@@ -263,7 +276,10 @@ const actions = computed<RecordAction[]>(() => {
   if (canUpdate.value && o.status === 'DRAFT') {
     list.push({ id: 'sent', label: 'Mark as sent', icon: 'mdi-send-outline', primary: true, loading: purchaseStore.isLoading, onClick: handleMarkAsSent });
   }
-  if (canConfirm.value && isRfq.value) {
+  if (canApprove.value && o.status === 'TO_APPROVE') {
+    list.push({ id: 'approve', label: 'Approve order', icon: 'mdi-shield-check-outline', primary: true, loading: purchaseStore.isLoading, onClick: handleApproveOrder });
+  }
+  if (canConfirm.value && (o.status === 'DRAFT' || o.status === 'RFQ_SENT')) {
     list.push({ id: 'confirm', label: 'Confirm order', icon: 'mdi-check-decagram-outline', primary: o.status === 'RFQ_SENT', onClick: () => (isConfirmDialogOpen.value = true) });
   }
   if (billing.canInvoice.value) {
@@ -278,7 +294,7 @@ const actions = computed<RecordAction[]>(() => {
   if (canCreate.value && isRfq.value) {
     list.push({ id: 'alternative', label: 'Create alternative', icon: 'mdi-content-copy', onClick: handleOpenAlternative });
   }
-  if (canUpdate.value && isRfq.value) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: navigateToEdit });
+  if (canUpdate.value && (o.status === 'DRAFT' || o.status === 'RFQ_SENT')) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: navigateToEdit });
   list.push({ id: 'pdf', label: isRfq.value ? 'Print RFQ (PDF)' : 'Print order (PDF)', icon: 'mdi-printer-outline', secondary: true, onClick: printDocumentPdf });
   if (canCancel.value && o.status !== 'CANCELLED') {
     list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, onClick: handleOpenCancel });
@@ -311,6 +327,9 @@ const actions = computed<RecordAction[]>(() => {
       <v-alert v-if="order.status === 'CANCELLED'" type="error" variant="tonal" density="compact" class="mb-4">
         This purchase document was cancelled{{ order.cancelReason ? `: ${order.cancelReason}` : '.' }}
       </v-alert>
+      <v-alert v-if="order.status === 'TO_APPROVE'" type="warning" variant="tonal" density="compact" class="mb-4">
+        This order is above the approval limit and waits for a purchase approver{{ canApprove ? '. You can approve it.' : '.' }}
+      </v-alert>
       <v-alert v-if="purchaseStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ purchaseStore.error }}</v-alert>
       <v-alert v-if="stock.error.value" type="warning" variant="tonal" density="compact" class="mb-4">{{ stock.error.value }}</v-alert>
 
@@ -339,7 +358,7 @@ const actions = computed<RecordAction[]>(() => {
 
         <section class="wp-doc-section" aria-labelledby="po-lines">
           <h2 id="po-lines" class="wp-doc-section-title">Products and services</h2>
-          <PurchaseOrderLines :model-value="readonlyLines" readonly />
+          <PurchaseOrderLines :model-value="readonlyLines" :analytic-accounts="analytic.accounts.value" readonly />
           <dl class="doc-totals">
             <div><dt>Subtotal</dt><dd>{{ formatIdr(order.subtotal) }}</dd></div>
             <div v-if="Number(order.discountTotal) > 0"><dt>Discount</dt><dd>− {{ formatIdr(order.discountTotal) }}</dd></div>

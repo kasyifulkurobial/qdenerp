@@ -47,6 +47,14 @@ export const OPERATION_TYPE_META: Record<StockOperationType, OperationTypeMeta> 
     createPermission: 'inventory.adjustments.manage',
     validatePermission: 'inventory.adjustments.manage',
   },
+  PRODUCTION: {
+    title: 'Production',
+    singular: 'Production',
+    icon: 'mdi-factory',
+    listPath: '/inventory/operations',
+    createPermission: 'inventory.manage',
+    validatePermission: 'inventory.manage',
+  },
 };
 
 export const OPERATION_TYPES = Object.keys(OPERATION_TYPE_META) as StockOperationType[];
@@ -72,6 +80,7 @@ export const LOCATION_TYPE_LABELS: Record<StockLocationType, string> = {
   SUPPLIER: 'Vendor (virtual)',
   CUSTOMER: 'Customer (virtual)',
   INVENTORY_ADJUSTMENT: 'Inventory adjustment (virtual)',
+  PRODUCTION: 'Production (virtual)',
 };
 
 const qtyFormatter = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 4 });

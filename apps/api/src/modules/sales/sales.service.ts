@@ -1,3 +1,4 @@
+import { validateDistribution, distributionJson } from '../../core/analytics/analytic-distribution';
 import {
   Injectable,
   NotFoundException,
@@ -19,6 +20,8 @@ import {
   SendOrderEmailDto,
 } from './dto/sales.dto';
 import {
+  calculateMrr,
+  computeNextInvoiceDate,
   SalesOrderDetailDto,
   PaginatedSalesOrdersResponse,
   SalesDashboardMetricsDto,
@@ -32,6 +35,12 @@ import { DomainEventsService } from '../../core/events/domain-events.service';
 import { TaxesService } from '../../core/taxes/taxes.service';
 import { documentTotals, taxFieldsOf, taxedLine } from '../../core/taxes/tax-amounts';
 import { taxRowsFor } from '../../common/pdf/pdf.service.js';
+
+/** margin percent columns are Decimal(5,2): a sale far below cost (e.g. 10 against a cost of 500) must not overflow them */
+const MARGIN_PERCENT_LIMIT = new Prisma.Decimal('999.99');
+function clampMarginPercent(value: Prisma.Decimal): Prisma.Decimal {
+  return Prisma.Decimal.max(MARGIN_PERCENT_LIMIT.neg(), Prisma.Decimal.min(MARGIN_PERCENT_LIMIT, value)).toDecimalPlaces(2);
+}
 
 @Injectable()
 export class SalesService {
@@ -206,8 +215,19 @@ export class SalesService {
     }
 
     // 3. Compute and Validate Order Lines
-    const { computedLines, docSubtotal, docDiscountTotal, docTaxTotal, docTotalAmount } =
+    const { computedLines, docSubtotal, docDiscountTotal, docTaxTotal, docTotalAmount, docMargin, docMarginPercent } =
       await this.computeOrderLines(tenantId, companyId, lines, dto.priceListId);
+
+    let recurringMonthly: number | null = null;
+    const isSubscription = dto.isSubscription ?? Boolean(dto.subscriptionPlanId);
+    if (dto.subscriptionPlanId) {
+      const plan = await this.prisma.subscriptionPlan.findFirst({
+        where: { id: dto.subscriptionPlanId, tenantId, companyId, isActive: true },
+      });
+      if (plan) {
+        recurringMonthly = calculateMrr(Number(docSubtotal), plan.billingPeriodValue, plan.billingPeriodUnit);
+      }
+    }
 
     // 4. Atomic Execution inside Transaction
     const currentYear = dto.quotationDate
@@ -257,8 +277,14 @@ export class SalesService {
           discountTotal: docDiscountTotal,
           taxTotal: docTaxTotal,
           totalAmount: docTotalAmount,
+          margin: docMargin,
+          marginPercent: docMarginPercent,
           notes,
           termsAndConditions,
+          isSubscription,
+          subscriptionPlanId: dto.subscriptionPlanId || null,
+          subscriptionState: isSubscription ? ('DRAFT' as any) : null,
+          recurringMonthly: recurringMonthly ? new Prisma.Decimal(recurringMonthly) : undefined,
           createdById: userId,
           lines: {
             create: computedLines.map((line, idx) => ({
@@ -276,9 +302,13 @@ export class SalesService {
               uomNameSnapshot: line.uomNameSnapshot,
               unitPrice: line.unitPrice,
               discountPercent: line.discountPercent,
+              costPrice: line.costPrice,
+              margin: line.margin,
+              marginPercent: line.marginPercent,
               subtotal: line.subtotal,
               discountAmount: line.discountAmount,
               totalAmount: line.totalAmount,
+              analyticDistribution: distributionJson(line.analyticDistribution),
               ...taxFieldsOf(line),
             })),
           },
@@ -388,6 +418,8 @@ export class SalesService {
       let docDiscountTotal = existing.discountTotal;
       let docTotalAmount = existing.totalAmount;
       let docTaxTotal = existing.taxTotal;
+      let docMargin = existing.margin;
+      let docMarginPercent = existing.marginPercent;
 
       const priceListIdToUse = dto.priceListId !== undefined ? dto.priceListId : existing.priceListId;
 
@@ -401,6 +433,8 @@ export class SalesService {
         docDiscountTotal = comp.docDiscountTotal;
         docTaxTotal = comp.docTaxTotal;
         docTotalAmount = comp.docTotalAmount;
+        docMargin = comp.docMargin;
+        docMarginPercent = comp.docMarginPercent;
 
         // Delete previous lines and recreate
         await tx.salesOrderLine.deleteMany({
@@ -424,9 +458,13 @@ export class SalesService {
             uomNameSnapshot: line.uomNameSnapshot,
             unitPrice: line.unitPrice,
             discountPercent: line.discountPercent,
+            costPrice: line.costPrice,
+            margin: line.margin,
+            marginPercent: line.marginPercent,
             subtotal: line.subtotal,
             discountAmount: line.discountAmount,
             totalAmount: line.totalAmount,
+            analyticDistribution: distributionJson(line.analyticDistribution),
             ...taxFieldsOf(line),
           })),
         });
@@ -470,7 +508,11 @@ export class SalesService {
           discountTotal: docDiscountTotal,
           taxTotal: docTaxTotal,
           totalAmount: docTotalAmount,
+          margin: docMargin,
+          marginPercent: docMarginPercent,
           templateId: dto.templateId !== undefined ? (dto.templateId || null) : existing.templateId,
+          isSubscription: dto.isSubscription !== undefined ? dto.isSubscription : existing.isSubscription,
+          subscriptionPlanId: dto.subscriptionPlanId !== undefined ? (dto.subscriptionPlanId || null) : existing.subscriptionPlanId,
           notes: dto.notes !== undefined ? dto.notes : existing.notes,
           termsAndConditions: dto.termsAndConditions !== undefined ? dto.termsAndConditions : existing.termsAndConditions,
           updatedById: userId,
@@ -567,6 +609,35 @@ export class SalesService {
       throw new BadRequestException('An order cannot be confirmed without product lines');
     }
 
+    let subscriptionStateUpdate: any = undefined;
+    let subscriptionStartDateUpdate: any = undefined;
+    let nextInvoiceDateUpdate: any = undefined;
+    let recurringMonthlyUpdate: any = undefined;
+
+    if (existing.isSubscription || existing.subscriptionPlanId) {
+      subscriptionStateUpdate = 'IN_PROGRESS';
+      const startDate = existing.subscriptionStartDate || new Date();
+      subscriptionStartDateUpdate = startDate;
+      if (existing.subscriptionPlanId) {
+        const plan = await this.prisma.subscriptionPlan.findFirst({
+          where: { id: existing.subscriptionPlanId, tenantId, companyId },
+        });
+        if (plan) {
+          nextInvoiceDateUpdate = computeNextInvoiceDate(
+            startDate,
+            plan.billingPeriodValue,
+            plan.billingPeriodUnit,
+          );
+          const mrr = calculateMrr(
+            Number(existing.subtotal),
+            plan.billingPeriodValue,
+            plan.billingPeriodUnit,
+          );
+          recurringMonthlyUpdate = new Prisma.Decimal(mrr);
+        }
+      }
+    }
+
     // Atomic update with optimistic concurrency control
     const updated = await this.prisma.salesOrder.updateMany({
       where: {
@@ -579,6 +650,10 @@ export class SalesService {
         status: 'CONFIRMED',
         confirmedAt: new Date(),
         invoiceStatus: 'TO_INVOICE',
+        subscriptionState: subscriptionStateUpdate,
+        subscriptionStartDate: subscriptionStartDateUpdate,
+        nextInvoiceDate: nextInvoiceDateUpdate,
+        recurringMonthly: recurringMonthlyUpdate,
         updatedById: userId,
         version: { increment: 1 },
       },
@@ -677,6 +752,8 @@ export class SalesService {
       'SALE',
     );
 
+    const distributions = await Promise.all(lines.map((l) => validateDistribution(this.prisma, tenantId, companyId, l.analyticDistribution)));
+
     let priceListItems: any[] = [];
     if (priceListId) {
       priceListItems = await this.prisma.priceListItem.findMany({
@@ -686,7 +763,7 @@ export class SalesService {
 
     const computedLines = [];
 
-    for (const line of lines) {
+    for (const [lineIndex, line] of lines.entries()) {
       const lineType = line.lineType || 'PRODUCT';
       const isOptional = Boolean(line.isOptional);
 
@@ -705,6 +782,9 @@ export class SalesService {
           uomNameSnapshot: null,
           unitPrice: new Prisma.Decimal(0),
           discountPercent: new Prisma.Decimal(0),
+          costPrice: new Prisma.Decimal(0),
+          margin: new Prisma.Decimal(0),
+          marginPercent: new Prisma.Decimal(0),
           subtotal: new Prisma.Decimal(0),
           discountAmount: new Prisma.Decimal(0),
           totalAmount: new Prisma.Decimal(0),
@@ -716,6 +796,7 @@ export class SalesService {
           taxPriceIncluded: false,
           taxBase: new Prisma.Decimal(0),
           taxAmount: new Prisma.Decimal(0),
+          analyticDistribution: null as Record<string, number> | null,
         });
         continue;
       }
@@ -733,6 +814,7 @@ export class SalesService {
           : new Prisma.Decimal(0);
 
       // 1. Validate Product if specified
+      let fetchedProduct: any = null;
       if (line.productId) {
         const product = await this.prisma.product.findFirst({
           where: {
@@ -745,6 +827,7 @@ export class SalesService {
             baseUom: true,
           },
         });
+        fetchedProduct = product;
         if (!product) {
           throw new BadRequestException(
             `Product "${line.productId}" not found or inactive`,
@@ -843,6 +926,24 @@ export class SalesService {
       // Amounts and PPN from the shared calculator (2-decimal lines, whole-Rupiah tax)
       const amounts = taxedLine(qty, unitPrice, discountPercent, line.taxCodeId ? taxCodes.get(line.taxCodeId)! : null);
 
+      // Margin calculation (Odoo 19 sale_margin parity)
+      let lineCostPrice = new Prisma.Decimal(0);
+      if (line.costPrice !== undefined && line.costPrice !== null) {
+        lineCostPrice = new Prisma.Decimal(line.costPrice);
+      } else if (fetchedProduct) {
+        if (fetchedProduct.averageCost && Number(fetchedProduct.averageCost) > 0) {
+          lineCostPrice = new Prisma.Decimal(fetchedProduct.averageCost);
+        } else if (fetchedProduct.purchasePrice) {
+          lineCostPrice = new Prisma.Decimal(fetchedProduct.purchasePrice);
+        }
+      }
+
+      const lineTotalCost = lineCostPrice.mul(qty);
+      const lineMargin = amounts.subtotal.sub(lineTotalCost);
+      const lineMarginPercent = clampMarginPercent(
+        amounts.subtotal.gt(0) ? lineMargin.div(amounts.subtotal).mul(100) : new Prisma.Decimal(0),
+      );
+
       computedLines.push({
         sequence: line.sequence,
         lineType,
@@ -856,6 +957,10 @@ export class SalesService {
         uomNameSnapshot: uomName,
         unitPrice,
         discountPercent,
+        costPrice: lineCostPrice,
+        margin: lineMargin,
+        marginPercent: lineMarginPercent,
+        analyticDistribution: distributions[lineIndex] ?? null,
         ...amounts,
       });
     }
@@ -864,12 +969,20 @@ export class SalesService {
       (l) => !l.isOptional && l.lineType !== 'SECTION' && l.lineType !== 'NOTE',
     );
     const totals = documentTotals(billableLines);
+    const totalMargin = billableLines.reduce((acc, l) => acc.add(l.margin), new Prisma.Decimal(0));
+    const totalUntaxed = totals.subtotal;
+    const totalMarginPercent = clampMarginPercent(
+      totalUntaxed.gt(0) ? totalMargin.div(totalUntaxed).mul(100) : new Prisma.Decimal(0),
+    );
+
     return {
       computedLines,
       docSubtotal: totals.subtotal,
       docDiscountTotal: totals.discountTotal,
       docTaxTotal: totals.taxTotal,
       docTotalAmount: totals.totalAmount,
+      docMargin: totalMargin,
+      docMarginPercent: totalMarginPercent,
     };
   }
 

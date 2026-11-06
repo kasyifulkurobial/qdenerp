@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { documentTotals, taxedLine } from '../../core/taxes/tax-amounts';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
-import type { DiningAreaDto, KitchenTicketDto, PageResult, RestaurantOrderDetailDto, RestaurantOrderListItemDto, RestaurantTableDto } from '@nusa-erp/core-manifest';
+import type { DiningAreaDto, KitchenTicketDto, PageResult, RestaurantOrderDetailDto, RestaurantOrderListItemDto, RestaurantSplitResultDto, RestaurantTableDto } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
 import { PriceResolverService } from '../../core/events/price-resolver.service';
@@ -10,7 +10,7 @@ import type { ModuleActor } from '../../core/modules/module-active.guard';
 import { money, sum } from '../invoicing/invoicing.constants';
 import { PosOrdersService } from '../pos/pos-orders.service';
 import { TX, nextDocumentNumber } from '../pos/pos.constants';
-import { AreaDto, CancelRestaurantOrderDto, CreateOrderDto, OrderLinesDto, PayOrderDto, QueryRestaurantOrdersDto, SendToKitchenDto, TableDto, TicketStatusDto } from './dto/restaurant.dto';
+import { AreaDto, CancelRestaurantOrderDto, CreateOrderDto, OrderLinesDto, PayOrderDto, MergeOrderDto, QueryRestaurantOrdersDto, SendToKitchenDto, SplitOrderDto, TableDto, TicketStatusDto, TransferTableDto } from './dto/restaurant.dto';
 
 const CONCURRENCY = 'The order was changed by another user. Reload and try again.';
 
@@ -374,7 +374,9 @@ export class RestaurantService {
     const posOrder = await this.pos.checkout(actor, {
       idempotencyKey: paymentKey,
       sessionId: dto.sessionId,
-      customerId: null,
+      customerId: dto.customerId ?? null,
+      couponCode: dto.couponCode ?? null,
+      loyaltyPointsSpent: dto.loyaltyPointsSpent ?? 0,
       lines: order.lines.sort((a, b) => a.sequence - b.sequence).map((l) => ({ productId: l.productId, quantity: Number(l.quantity) })),
       payments: dto.payments,
     });
@@ -391,7 +393,7 @@ export class RestaurantService {
       const posOrder = await tx.posOrder.findUniqueOrThrow({ where: { id: order.posOrderId }, select: { status: true } });
       if (posOrder.status === 'COMPLETED') {
         await tx.restaurantOrder.update({ where: { id }, data: { status: 'PAID', paidAt: new Date(), version: { increment: 1 } } });
-        await tx.restaurantTable.updateMany({ where: { activeOrderId: id }, data: { activeOrderId: null, version: { increment: 1 } } });
+        await this.releaseTable(tx, actor, id);
       } else if (posOrder.status === 'CANCELLED') {
         await tx.restaurantOrder.update({ where: { id }, data: { posOrderId: null, paymentKey: null, version: { increment: 1 } } });
       }
@@ -407,9 +409,170 @@ export class RestaurantService {
       if (order.posOrderId) throw new BadRequestException('The order is being paid in Point of Sale. Cancel its POS order first, then check the payment.');
       await tx.kitchenTicket.updateMany({ where: { orderId: id, status: { in: ['QUEUED', 'PREPARING', 'READY'] } }, data: { status: 'CANCELLED', version: { increment: 1 } } });
       await tx.restaurantOrder.update({ where: { id }, data: { status: 'CANCELLED', cancelReason: dto.reason.trim(), version: { increment: 1 } } });
-      await tx.restaurantTable.updateMany({ where: { activeOrderId: id }, data: { activeOrderId: null, version: { increment: 1 } } });
+      await this.releaseTable(tx, actor, id);
     }, TX);
     await this.log(actor, 'restaurant.order.cancelled', id, { reason: dto.reason.trim() });
+    return this.get(actor, id);
+  }
+
+  /**
+   * Frees the table an order sat at. When a split bill left other open orders at the same table, the table stays
+   * taken by the oldest of them, so it never looks free while guests still have a bill open.
+   */
+  private async releaseTable(tx: Prisma.TransactionClient, actor: ModuleActor, orderId: string, tableId?: string | null): Promise<void> {
+    const table = await tx.restaurantTable.findFirst({ where: { activeOrderId: orderId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true } });
+    if (!table) return;
+    const sibling = await tx.restaurantOrder.findFirst({
+      where: { tableId: tableId ?? table.id, status: 'OPEN', id: { not: orderId }, tenantId: actor.tenantId, companyId: actor.companyId },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true },
+    });
+    // The unique activeOrderId has to be cleared before it can be given to the sibling
+    await tx.restaurantTable.update({ where: { id: table.id }, data: { activeOrderId: null } });
+    if (sibling) await tx.restaurantTable.update({ where: { id: table.id }, data: { activeOrderId: sibling.id, version: { increment: 1 } } });
+    else await tx.restaurantTable.update({ where: { id: table.id }, data: { version: { increment: 1 } } });
+  }
+
+  /** Move an open order to another free table at once (Odoo pos_restaurant "Transfer"). Kitchen tickets follow the order. */
+  async transferTable(actor: ModuleActor, id: string, dto: TransferTableDto): Promise<RestaurantOrderDetailDto> {
+    await this.prisma.$transaction(async (tx) => {
+      const order = await this.lock(tx, actor, id);
+      if (order.status !== 'OPEN') throw new BadRequestException('The order is already closed');
+      if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
+      if (order.type !== 'DINE_IN' || !order.tableId) throw new BadRequestException('Only a dine-in order sits at a table');
+      if (order.tableId === dto.tableId) throw new BadRequestException('The order is already at this table');
+      const from = order.tableId;
+      // Give back the old table (or hand it to a split sibling) first: activeOrderId is unique, so one order cannot hold two tables
+      const old = await tx.restaurantTable.findFirst({ where: { id: from, activeOrderId: id } });
+      if (old) {
+        const sibling = await tx.restaurantOrder.findFirst({ where: { tableId: from, status: 'OPEN', id: { not: id }, tenantId: actor.tenantId, companyId: actor.companyId }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+        await tx.restaurantTable.update({ where: { id: from }, data: { activeOrderId: null } });
+        await tx.restaurantTable.update({ where: { id: from }, data: { activeOrderId: sibling?.id ?? null, version: { increment: 1 } } });
+      }
+      const taken = await tx.restaurantTable.updateMany({
+        where: { id: dto.tableId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, activeOrderId: null },
+        data: { activeOrderId: id, version: { increment: 1 } },
+      });
+      if (taken.count === 0) throw new ConflictException('The table is not available: it is used by another order or inactive');
+      await tx.restaurantOrder.update({ where: { id }, data: { tableId: dto.tableId, version: { increment: 1 } } });
+    }, TX);
+    await this.log(actor, 'restaurant.order.table-transferred', id, { tableId: dto.tableId });
+    return this.get(actor, id);
+  }
+
+  /**
+   * Split bill (Odoo pos_restaurant): quantities leave this order for new orders at the same table, so every guest group
+   * is charged separately. Quantities already sent to the kitchen are moved first from the part not yet sent.
+   */
+  async split(actor: ModuleActor, id: string, dto: SplitOrderDto): Promise<RestaurantSplitResultDto> {
+    const created: Array<{ id: string; orderNumber: string }> = [];
+    await this.prisma.$transaction(async (tx) => {
+      const order = await this.lock(tx, actor, id);
+      if (order.status !== 'OPEN') throw new BadRequestException('The order is already closed');
+      if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
+      if (order.posOrderId) throw new BadRequestException('Payment has started; the bill cannot be split');
+      const lines = await tx.restaurantOrderLine.findMany({ where: { orderId: id }, orderBy: { sequence: 'asc' } });
+      if (lines.length === 0) throw new BadRequestException('The order has no menu items yet');
+
+      // moves[i] = per source line, the quantity that goes to the i-th new order
+      const groups: Array<Array<{ line: (typeof lines)[number]; qty: Prisma.Decimal }>> = [];
+      if (dto.mode === 'EQUAL') {
+        const parts = dto.parts ?? 2;
+        for (let p = 1; p < parts; p++) {
+          groups.push(lines.map((line) => ({ line, qty: line.quantity.div(parts).toDecimalPlaces(4, Prisma.Decimal.ROUND_DOWN) })).filter((m) => m.qty.gt(0)));
+        }
+      } else {
+        const picked = new Map<string, Prisma.Decimal>();
+        for (const l of dto.lines ?? []) picked.set(l.lineId, (picked.get(l.lineId) ?? new Prisma.Decimal(0)).add(l.quantity));
+        const group: Array<{ line: (typeof lines)[number]; qty: Prisma.Decimal }> = [];
+        for (const [lineId, qty] of picked) {
+          const line = lines.find((x) => x.id === lineId);
+          if (!line) throw new BadRequestException('Order line not found');
+          if (qty.gt(line.quantity)) throw new BadRequestException('Cannot move more than the ordered quantity');
+          group.push({ line, qty });
+        }
+        if (group.length === 0) throw new BadRequestException('Choose the items to move to the new bill');
+        groups.push(group);
+      }
+      // The first bill must keep something to charge
+      const left = new Map(lines.map((l) => [l.id, l.quantity]));
+      for (const g of groups) for (const m of g) left.set(m.line.id, left.get(m.line.id)!.sub(m.qty));
+      if (!Array.from(left.values()).some((q) => q.gt(0))) throw new BadRequestException('Leave at least one item on this bill');
+      if (groups.every((g) => g.length === 0)) throw new BadRequestException('Nothing to split');
+
+      const sent = new Map(lines.map((l) => [l.id, l.sentQuantity]));
+      // A line moved whole keeps its identity (and its kitchen ticket lines), so it is re-parented instead of copied and deleted
+      const movedWhole = new Set<string>();
+      for (const g of groups) {
+        const orderNumber = await nextDocumentNumber(tx, actor.tenantId, actor.companyId, 'RESTAURANT_ORDER', 'RST');
+        const child = await tx.restaurantOrder.create({
+          data: {
+            tenantId: actor.tenantId,
+            companyId: actor.companyId,
+            orderNumber,
+            type: order.type,
+            registerId: order.registerId,
+            // Same table: the table stays seated by this order and is handed on when it closes (releaseTable)
+            tableId: order.tableId,
+            guestCount: 1,
+            customerName: order.customerName,
+            createdById: actor.userId,
+          },
+        });
+        for (const [i, m] of g.entries()) {
+          if (dto.mode === 'LINES' && m.qty.eq(m.line.quantity)) {
+            await tx.restaurantOrderLine.update({ where: { id: m.line.id }, data: { orderId: child.id, sequence: i + 1 } });
+            movedWhole.add(m.line.id);
+            continue;
+          }
+          const unsentLeft = Prisma.Decimal.max(new Prisma.Decimal(0), m.line.quantity.sub(sent.get(m.line.id)!));
+          const movedSent = Prisma.Decimal.max(new Prisma.Decimal(0), m.qty.sub(unsentLeft));
+          sent.set(m.line.id, sent.get(m.line.id)!.sub(movedSent));
+          await tx.restaurantOrderLine.create({
+            data: { orderId: child.id, sequence: i + 1, productId: m.line.productId, quantity: m.qty, sentQuantity: movedSent, note: m.line.note },
+          });
+        }
+        created.push({ id: child.id, orderNumber });
+      }
+      for (const l of lines) {
+        const quantity = left.get(l.id)!;
+        if (quantity.eq(l.quantity) || movedWhole.has(l.id)) continue;
+        const keptSent = sent.get(l.id)!;
+        if (quantity.lte(0)) await tx.restaurantOrderLine.delete({ where: { id: l.id } });
+        else await tx.restaurantOrderLine.update({ where: { id: l.id }, data: { quantity, sentQuantity: Prisma.Decimal.min(keptSent, quantity) } });
+      }
+      await tx.restaurantOrder.update({ where: { id }, data: { version: { increment: 1 } } });
+    }, TX);
+    await this.log(actor, 'restaurant.order.split', id, { mode: dto.mode, created: created.map((c) => c.orderNumber) });
+    return { order: await this.get(actor, id), created };
+  }
+
+  /**
+   * Merge bills: the items and kitchen tickets of another open order move into this one and the other order is closed.
+   * Both must still be unpaid, at the same register.
+   */
+  async merge(actor: ModuleActor, id: string, dto: MergeOrderDto): Promise<RestaurantOrderDetailDto> {
+    if (dto.sourceId === id) throw new BadRequestException('Choose a different order to merge');
+    await this.prisma.$transaction(async (tx) => {
+      // Lock in a fixed order so two merges in opposite directions cannot deadlock
+      const [first, second] = [id, dto.sourceId].sort();
+      await this.lock(tx, actor, first!);
+      await this.lock(tx, actor, second!);
+      const target = await tx.restaurantOrder.findUniqueOrThrow({ where: { id } });
+      const source = await tx.restaurantOrder.findUniqueOrThrow({ where: { id: dto.sourceId } });
+      if (target.status !== 'OPEN' || source.status !== 'OPEN') throw new BadRequestException('Both orders must be open');
+      if (target.version !== dto.version) throw new ConflictException(CONCURRENCY);
+      if (target.posOrderId || source.posOrderId) throw new BadRequestException('Payment has started on one of the orders; they cannot be merged');
+      if (target.registerId !== source.registerId) throw new BadRequestException('The orders belong to different registers');
+      const count = await tx.restaurantOrderLine.count({ where: { orderId: id } });
+      const moved = await tx.restaurantOrderLine.findMany({ where: { orderId: dto.sourceId }, orderBy: { sequence: 'asc' }, select: { id: true } });
+      for (const [i, l] of moved.entries()) await tx.restaurantOrderLine.update({ where: { id: l.id }, data: { orderId: id, sequence: count + i + 1 } });
+      await tx.kitchenTicket.updateMany({ where: { orderId: dto.sourceId }, data: { orderId: id } });
+      await tx.restaurantOrder.update({ where: { id: dto.sourceId }, data: { status: 'CANCELLED', cancelReason: `Merged into ${target.orderNumber}`, version: { increment: 1 } } });
+      await this.releaseTable(tx, actor, dto.sourceId);
+      await tx.restaurantOrder.update({ where: { id }, data: { guestCount: target.guestCount + source.guestCount, version: { increment: 1 } } });
+    }, TX);
+    await this.log(actor, 'restaurant.order.merged', id, { sourceId: dto.sourceId });
     return this.get(actor, id);
   }
 

@@ -11,6 +11,7 @@ type Kind = 'success' | 'warning' | 'error' | 'info' | 'neutral';
 const MAP: Record<string, [string, Kind]> = {
   DRAFT: ['Draft', 'neutral'],
   SENT: ['Sent', 'info'],
+  TO_APPROVE: ['To approve', 'warning'],
   CONFIRMED: ['Confirmed', 'success'],
   CANCELLED: ['Cancelled', 'error'],
   POSTED: ['Posted', 'info'],

@@ -89,6 +89,12 @@ export interface ProductListItemDto {
   purchasePrice: string; // Serialized Decimal string e.g. "950000.00"
   averageCost?: string; // Serialized Decimal string e.g. "950000.00" per Base UoM (Phase 18.4b)
   purchasePolicy?: PurchaseBillingPolicy; // ORDERED or RECEIVED (Phase 18.4d)
+  /** Landed cost product (Phase 18.10): its vendor bill lines can be spread over receipts */
+  landedCostOk?: boolean;
+  landedCostSplitMethod?: 'EQUAL' | 'BY_QUANTITY' | 'BY_CURRENT_COST' | 'BY_WEIGHT' | 'BY_VOLUME' | null;
+  /** Per base unit, for the By Weight / By Volume landed cost split */
+  weight?: string;
+  volume?: string;
   trackingMethod?: TrackingMethod; // NONE, LOT, or SERIAL (Phase 18.5a)
   useExpirationDate?: boolean;
   expirationTimeDays?: number | null;

@@ -37,6 +37,7 @@ export const posManifest: ModuleManifest = {
     { id: 'pos-sessions', label: 'Sessions', icon: 'mdi-account-clock-outline', path: '/pos/sessions', order: 40, permissions: READ },
     { id: 'pos-payments', label: 'Payments', icon: 'mdi-cash-multiple', path: '/pos/payments', order: 50, permissions: READ },
     { id: 'pos-reporting', label: 'Reporting', icon: 'mdi-chart-box-outline', path: '/pos/reporting', order: 60, permissions: ['pos.reports.read'] },
+    { id: 'pos-loyalty', label: 'Loyalty', icon: 'mdi-gift-outline', path: '/pos/loyalty', order: 65, permissions: ['pos.config.manage'] },
     { id: 'pos-configuration', label: 'Configuration', icon: 'mdi-cog-outline', path: '/pos/configuration', order: 70, permissions: READ },
   ],
 };

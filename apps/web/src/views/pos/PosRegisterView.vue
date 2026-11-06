@@ -3,6 +3,7 @@ import { computeTaxedLine, sumLineAmounts } from '@nusa-erp/core-manifest';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type {
+  CalculateRewardsResultDto,
   ContactListItemDto,
   PosCatalogItemDto,
   PosCheckoutPayload,
@@ -216,17 +217,96 @@ const maxDiscount = computed(() => Number(register.value?.maxDiscountPercent ?? 
 
 // Preview with the server's own calculation (core-manifest tax-calc: 2-decimal lines, whole-Rupiah PPN)
 const cents = (v: string | number) => Math.round(Number(v) * 100);
-function lineAmounts(l: CartLine) {
-  return computeTaxedLine({ quantity: l.quantity, unitPrice: l.unitPrice, discountPercent: Math.min(l.discountPercent, maxDiscount.value), tax: l.tax?.rule ?? null });
+function lineAmountsWith(l: CartLine, share: number) {
+  const pct = Math.min(l.discountPercent, maxDiscount.value);
+  // The loyalty share lowers every line the same way the server does (cashier discount first, then the reward share)
+  return computeTaxedLine({ quantity: l.quantity, unitPrice: l.unitPrice, discountPercent: 100 - ((100 - pct) * (100 - share)) / 100, tax: l.tax?.rule ?? null });
 }
-/** Totals in cents: total = untaxed + PPN (what the customer owes before cash rounding). */
-const totals = computed(() => {
-  const amounts = cart.value.map(lineAmounts);
+const lineAmounts = (l: CartLine) => lineAmountsWith(l, 0);
+function totalsWith(share: number) {
+  const amounts = cart.value.map((l) => lineAmountsWith(l, share));
   const t = sumLineAmounts(amounts);
   // PPN added on top of shelf prices (codes that exclude it); included PPN is already inside the subtotal
   const added = cart.value.reduce((acc, l, i) => acc + (l.tax && !l.tax.rule.priceIncluded ? cents(amounts[i]!.taxAmount) : 0), 0);
   return { subtotal: cents(t.subtotal), discount: cents(t.discountTotal), tax: cents(t.taxTotal), taxAdded: added, total: cents(t.totalAmount) };
+}
+/** Before any promotion, voucher or points: what the shelf prices add up to */
+const baseTotals = computed(() => totalsWith(0));
+
+// -------------------------------------------------------------
+// Loyalty: member points, voucher code and promotions (the server recomputes all of it at checkout)
+// -------------------------------------------------------------
+
+const promoInput = ref('');
+const appliedCode = ref<string | null>(null);
+const redeemPoints = ref(0);
+const rewards = ref<CalculateRewardsResultDto | null>(null);
+const rewardsLoading = ref(false);
+let rewardTimer: ReturnType<typeof setTimeout> | undefined;
+
+const rewardShare = computed(() => {
+  const d = rewards.value?.totalDiscount ?? 0;
+  const base = baseTotals.value.total / 100;
+  if (d <= 0 || base <= 1) return 0;
+  return Math.round((Math.min(d, base - 1) / base) * 100 * 1e6) / 1e6;
 });
+/** Totals in cents: total = untaxed + PPN (what the customer owes before cash rounding), after the reward. */
+const totals = computed(() => totalsWith(rewardShare.value));
+const rewardAmount = computed(() => baseTotals.value.total - totals.value.total);
+const memberPoints = computed(() => rewards.value?.customerPoints ?? 0);
+// Points redeemed and earned come from the server, which applies the company's loyalty card rates
+const pointsSpent = computed(() => rewards.value?.pointsToRedeem ?? 0);
+const pointsEarned = computed(() => (customerId.value ? (rewards.value?.pointsEarnable ?? 0) : 0));
+
+function refreshRewards() {
+  clearTimeout(rewardTimer);
+  if (cart.value.length === 0) {
+    rewards.value = null;
+    rewardsLoading.value = false;
+    return;
+  }
+  rewardsLoading.value = true;
+  rewardTimer = setTimeout(async () => {
+    try {
+      rewards.value = await posApi.calculateRewards({
+        subtotal: baseTotals.value.total / 100,
+        customerId: customerId.value,
+        promoCode: appliedCode.value,
+        pointsToRedeem: customerId.value ? redeemPoints.value : 0,
+      });
+      if (appliedCode.value && !rewards.value.appliedCoupon) {
+        notice.value = rewards.value.couponMessage ?? 'The voucher could not be applied';
+        appliedCode.value = null;
+      }
+    } catch {
+      // No loyalty service reachable: the sale goes on without a reward and the server decides at checkout
+      rewards.value = null;
+    } finally {
+      rewardsLoading.value = false;
+    }
+  }, 250);
+}
+watch([() => baseTotals.value.total, customerId, appliedCode, redeemPoints], refreshRewards, { immediate: true });
+watch(customerId, () => {
+  redeemPoints.value = 0;
+});
+
+function applyVoucher() {
+  const code = promoInput.value.trim().toUpperCase();
+  if (!code) return;
+  notice.value = null;
+  appliedCode.value = code;
+  promoInput.value = '';
+}
+function setRedeem(value: number) {
+  redeemPoints.value = Math.max(0, Math.min(Math.floor(Number.isFinite(value) ? value : 0), memberPoints.value));
+}
+function resetLoyalty() {
+  promoInput.value = '';
+  appliedCode.value = null;
+  redeemPoints.value = 0;
+  rewards.value = null;
+}
 const itemCount = computed(() => cart.value.reduce((s, l) => s + l.quantity, 0));
 
 // -------------------------------------------------------------
@@ -261,6 +341,8 @@ async function submitPayment(payments: PosCheckoutPaymentPayload[]) {
     idempotencyKey: crypto.randomUUID(),
     sessionId: session.value!.id,
     customerId: customerId.value,
+    ...(rewards.value?.appliedCoupon ? { couponCode: rewards.value.appliedCoupon.code } : {}),
+    ...(pointsSpent.value > 0 ? { loyaltyPointsSpent: pointsSpent.value } : {}),
     lines: cart.value.map((l) => ({ productId: l.productId, quantity: l.quantity, ...(l.discountPercent ? { discountPercent: l.discountPercent } : {}) })),
     payments,
   };
@@ -300,6 +382,7 @@ function finish(order: PosOrderDetailDto) {
   result.value = order;
   cart.value = [];
   customerId.value = null;
+  resetLoyalty();
   markOnline();
   refreshSession();
   loadCatalog();
@@ -504,6 +587,33 @@ const backToErp = () => router.push('/pos/overview');
             :disabled="locked"
             class="mb-3"
           />
+          <section v-if="cart.length" class="loyalty" aria-label="Loyalty and vouchers">
+            <div v-if="customerId" class="loyalty-row">
+              <span class="loyalty-label"><v-icon icon="mdi-star-circle-outline" size="16" /> Points {{ memberPoints }}</span>
+              <label class="loyalty-redeem">
+                Redeem
+                <input
+                  class="disc-input"
+                  type="number"
+                  min="0"
+                  :max="memberPoints"
+                  step="1"
+                  :value="redeemPoints"
+                  :disabled="locked || memberPoints === 0"
+                  aria-label="Points to redeem"
+                  @change="setRedeem(Number(($event.target as HTMLInputElement).value))"
+                />
+              </label>
+            </div>
+            <form class="loyalty-row" @submit.prevent="applyVoucher">
+              <input v-model="promoInput" class="voucher-input" type="text" placeholder="Voucher code" aria-label="Voucher code" :disabled="locked" autocomplete="off" />
+              <v-btn size="small" variant="outlined" color="primary" class="text-none" type="submit" :disabled="locked || !promoInput.trim()">Apply</v-btn>
+            </form>
+            <div v-if="rewards?.appliedPromo || rewards?.appliedCoupon" class="loyalty-chips">
+              <v-chip v-if="rewards?.appliedPromo" size="small" variant="tonal" color="primary">{{ rewards.appliedPromo.programName }} −{{ formatIdr(rewards.appliedPromo.discountAmount) }}</v-chip>
+              <v-chip v-if="rewards?.appliedCoupon" size="small" variant="tonal" color="primary" closable :disabled="locked" @click:close="appliedCode = null">{{ rewards.appliedCoupon.code }} −{{ formatIdr(rewards.appliedCoupon.discountAmount) }}</v-chip>
+            </div>
+          </section>
           <ul v-if="cart.length" class="lines">
             <li v-for="l in cart" :key="l.productId" class="line">
               <div class="line-head">
@@ -550,10 +660,12 @@ const backToErp = () => router.push('/pos/overview');
             </div>
           </v-alert>
           <dl class="sum">
-            <div><dt>Subtotal</dt><dd>{{ formatIdr(totals.subtotal / 100) }}</dd></div>
-            <div v-if="totals.discount"><dt>Discount</dt><dd>−{{ formatIdr(totals.discount / 100) }}</dd></div>
+            <div><dt>Subtotal</dt><dd>{{ formatIdr(baseTotals.subtotal / 100) }}</dd></div>
+            <div v-if="baseTotals.discount"><dt>Discount</dt><dd>−{{ formatIdr(baseTotals.discount / 100) }}</dd></div>
+            <div v-if="rewardAmount > 0"><dt>Promotion, voucher and points</dt><dd>−{{ formatIdr(rewardAmount / 100) }}</dd></div>
             <div v-if="totals.taxAdded"><dt>PPN added to prices</dt><dd>{{ formatIdr(totals.taxAdded / 100) }}</dd></div>
             <div class="grand"><dt>Total</dt><dd>{{ formatIdr(totals.total / 100) }}</dd></div>
+            <div v-if="customerId && pointsEarned > 0" class="tax-note"><dt>Points earned</dt><dd>+{{ pointsEarned }}</dd></div>
             <div v-if="totals.tax" class="tax-note"><dt>Includes PPN</dt><dd>{{ formatIdr(totals.tax / 100) }}</dd></div>
           </dl>
           <p class="sum-hint">Estimate; the final prices and total are calculated by the server.</p>
@@ -564,7 +676,7 @@ const backToErp = () => router.push('/pos/overview');
             size="x-large"
             class="text-none pay-btn"
             prepend-icon="mdi-cash-register"
-            :disabled="cart.length === 0 || locked || Boolean(checkoutBlocked)"
+            :disabled="cart.length === 0 || locked || rewardsLoading || Boolean(checkoutBlocked)"
             :title="checkoutBlocked ?? undefined"
             @click="openPayment"
           >
@@ -1007,6 +1119,48 @@ const backToErp = () => router.push('/pos/overview');
   margin-bottom: 12px;
   color: var(--erp-primary-active);
   font-variant-numeric: tabular-nums;
+}
+
+.loyalty {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px solid var(--erp-border);
+  border-radius: 6px;
+}
+
+.loyalty-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.loyalty-label,
+.loyalty-redeem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.voucher-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--erp-border);
+  border-radius: 4px;
+  background: var(--erp-surface);
+  color: inherit;
+  text-transform: uppercase;
+}
+
+.loyalty-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .receipt-frame {

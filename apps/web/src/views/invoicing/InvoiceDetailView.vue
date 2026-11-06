@@ -18,6 +18,7 @@ import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvo
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { useOrderStockButtons } from '@/features/inventory/composables/useInventorySmartButtons';
 import { useBillMatchButtons } from '@/features/accounting/composables/useAccountingSmartButtons';
+import { useBillLandedCosts } from '@/features/inventory/composables/useBillLandedCosts';
 import {
   DOCUMENT_META,
   PAYMENT_STATE_META,
@@ -55,6 +56,11 @@ const receipts = useOrderStockButtons(
 const billMatch = useBillMatchButtons(
   computed(() => inv.value?.id),
   isVendorBill,
+  computed(() => `${inv.value?.status}:${inv.value?.version}`),
+);
+const landedCosts = useBillLandedCosts(
+  computed(() => inv.value?.id),
+  computed(() => inv.value?.documentType === 'VENDOR_BILL' || inv.value?.documentType === 'VENDOR_CREDIT_NOTE'),
   computed(() => `${inv.value?.status}:${inv.value?.version}`),
 );
 const isCredit = computed(() => Boolean(inv.value?.documentType.endsWith('CREDIT_NOTE')));
@@ -145,7 +151,7 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
   if (d.purchaseOrderId) {
     items.push({ id: `po-${d.purchaseOrderId}`, icon: 'mdi-shopping-outline', label: 'Purchase Order', count: d.originDocumentNumber, to: `/purchase/orders/${d.purchaseOrderId}`, module: 'purchase', permission: 'purchase.read' });
   }
-  items.push(...receipts.buttons.value, ...billMatch.buttons.value);
+  items.push(...receipts.buttons.value, ...billMatch.buttons.value, ...landedCosts.buttons.value);
   if (d.reversedInvoice) {
     const r = d.reversedInvoice;
     items.push({ id: `orig-${r.id}`, icon: 'mdi-file-document-outline', label: 'Origin Document', count: r.documentNumber, onClick: () => nav.openInvoice(r) });
@@ -220,6 +226,7 @@ const actions = computed<RecordAction[]>(() => {
   if (d.status === 'POSTED' && !isCredit.value && auth.hasPermission('invoicing.create')) {
     list.push({ id: 'credit-note', label: 'Create credit note', icon: 'mdi-file-undo-outline', loading: busy.value, onClick: createCreditNote });
   }
+  if (landedCosts.action.value && d.status !== 'CANCELLED') list.push(landedCosts.action.value);
   list.push({ id: 'pdf', label: 'PDF', icon: 'mdi-printer-outline', secondary: true, onClick: openPdf });
   if (d.status !== 'CANCELLED' && auth.hasPermission('invoicing.cancel')) {
     list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, disabled: busy.value, onClick: () => (cancelOpen.value = true) });
@@ -248,6 +255,7 @@ const actions = computed<RecordAction[]>(() => {
         This document was cancelled{{ inv.postedAt ? ' and its journal entry reversed' : '' }}{{ inv.cancelReason ? `: ${inv.cancelReason}` : '.' }}
       </v-alert>
       <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">{{ actionError }}</v-alert>
+      <v-alert v-if="landedCosts.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ landedCosts.error.value }}</v-alert>
 
       <section class="card mb-4">
         <dl class="facts">

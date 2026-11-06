@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AnalyticDistributionField from '@/features/accounting/components/AnalyticDistributionField.vue';
+import type { AnalyticAccountDto } from '@nusa-erp/core-manifest';
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { computeTaxedLine, type TaxCodeDto, type PriceListDto } from '@nusa-erp/core-manifest';
@@ -21,10 +23,15 @@ export interface EditableOrderLine {
   uomNameSnapshot?: string | null;
   unitPrice: number;
   discountPercent: number;
+  costPrice?: number | string;
+  margin?: number | string;
+  marginPercent?: number | string;
   /** PPN (Phase 17.2): code while editing; name and stored amount for read-only lines */
   taxCodeId?: string | null;
   taxName?: string | null;
   taxAmount?: string | number;
+  /** Analytic distribution { accountId: percent } (Phase 18.8) */
+  analyticDistribution?: Record<string, number> | null;
 }
 
 const props = withDefaults(
@@ -33,15 +40,19 @@ const props = withDefaults(
     readonly?: boolean;
     /** Sale tax codes (empty for a non-PKP company: no tax column) */
     taxCodes?: TaxCodeDto[];
+    /** Analytic accounts for the Analytic column (hidden when empty and no line is tagged) */
+    analyticAccounts?: AnalyticAccountDto[];
     priceListId?: string | null;
   }>(),
   {
     readonly: false,
     taxCodes: () => [],
+    analyticAccounts: () => [],
     priceListId: null,
   },
 );
 
+const showAnalytic = computed(() => props.analyticAccounts.length > 0 || props.modelValue.some((l) => l.analyticDistribution));
 const showTax = computed(() => props.taxCodes.length > 0 || props.modelValue.some((l) => l.taxCodeId));
 const codeById = computed(() => new Map(props.taxCodes.map((c) => [c.id, c])));
 
@@ -57,6 +68,39 @@ function amountsOf(line: EditableOrderLine) {
     discountPercent: Number(line.discountPercent) || 0,
     tax: code ?? null,
   });
+}
+
+/** Compute cost and gross profit margin (Odoo 19 sale_margin parity) */
+function marginOf(line: EditableOrderLine) {
+  if (line.lineType === 'SECTION' || line.lineType === 'NOTE') {
+    return { costPrice: 0, margin: 0, marginPercent: 0, isNegative: false };
+  }
+  const qty = Number(line.quantity) || 0;
+  const unitPrice = Number(line.unitPrice) || 0;
+  const discountPercent = Number(line.discountPercent) || 0;
+  const subtotal = qty * unitPrice * (1 - discountPercent / 100);
+
+  let cost = 0;
+  if (line.costPrice !== undefined && line.costPrice !== null && line.costPrice !== '') {
+    cost = Number(line.costPrice) || 0;
+  } else if (line.productId) {
+    const prod = productsStore.products.find((p) => p.id === line.productId);
+    if (prod) {
+      cost = Number(prod.averageCost) > 0 ? Number(prod.averageCost) : (Number(prod.purchasePrice) || 0);
+    }
+  }
+
+  const margin = subtotal - (cost * qty);
+  const marginPercent = subtotal > 0 ? (margin / subtotal) * 100 : 0;
+  const isNegative = margin < 0 && subtotal > 0;
+
+  return { costPrice: cost, margin, marginPercent, isNegative };
+}
+
+function setAnalytic(index: number, analyticDistribution: Record<string, number> | null) {
+  const updated = [...props.modelValue];
+  updated[index] = { ...updated[index]!, analyticDistribution };
+  emit('update:modelValue', updated);
 }
 
 function setTax(index: number, taxCodeId: string | null) {
@@ -392,14 +436,17 @@ function handleFieldChange() {
             <th class="col-uom">Unit</th>
             <th class="col-price">Unit price</th>
             <th class="col-disc">Discount %</th>
+            <th class="col-cost">Cost</th>
+            <th class="col-margin">Margin</th>
             <th v-if="showTax" class="col-tax">Tax</th>
+            <th v-if="showAnalytic" class="col-tax">Analytic</th>
             <th class="col-total">Amount</th>
             <th v-if="!readonly" class="col-action"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="modelValue.length === 0">
-            <td :colspan="(readonly ? 7 : 8) + (showTax ? 1 : 0)" class="empty-cell">
+            <td :colspan="(readonly ? 9 : 10) + (showTax ? 1 : 0) + (showAnalytic ? 1 : 0)" class="empty-cell">
               <span class="wp-muted">No order lines yet.</span>
             </td>
           </tr>
@@ -408,7 +455,7 @@ function handleFieldChange() {
             <!-- SECTION ROW -->
             <tr v-if="line.lineType === 'SECTION'" class="section-row">
               <td class="col-seq seq">{{ idx + 1 }}</td>
-              <td :colspan="(readonly ? 5 : 6) + (showTax ? 1 : 0)" class="section-content">
+              <td :colspan="(readonly ? 7 : 8) + (showTax ? 1 : 0) + (showAnalytic ? 1 : 0)" class="section-content">
                 <div v-if="readonly" class="section-title-readonly">
                   <v-icon size="small" color="primary" class="mr-1">mdi-format-title</v-icon>
                   {{ line.productNameSnapshot || line.description || 'Section' }}
@@ -441,7 +488,7 @@ function handleFieldChange() {
             <!-- NOTE ROW -->
             <tr v-else-if="line.lineType === 'NOTE'" class="note-row">
               <td class="col-seq seq">{{ idx + 1 }}</td>
-              <td :colspan="(readonly ? 5 : 6) + (showTax ? 1 : 0)" class="note-content">
+              <td :colspan="(readonly ? 7 : 8) + (showTax ? 1 : 0) + (showAnalytic ? 1 : 0)" class="note-content">
                 <div v-if="readonly" class="note-text-readonly wp-muted font-italic">
                   <v-icon size="small" color="grey" class="mr-1">mdi-note-text-outline</v-icon>
                   {{ line.description }}
@@ -635,6 +682,49 @@ function handleFieldChange() {
                 />
               </td>
 
+              <td class="col-cost">
+                <span v-if="readonly" class="wp-num">{{ formatIDR(marginOf(line).costPrice) }}</span>
+                <v-text-field
+                  v-else
+                  v-model.number="line.costPrice"
+                  type="number"
+                  min="0"
+                  placeholder="Auto"
+                  variant="outlined"
+                  density="compact"
+                  hide-details
+                  class="num-input"
+                  aria-label="Cost price"
+                  @keydown="onPositiveNumberKeydown"
+                  @update:model-value="handleFieldChange"
+                />
+              </td>
+
+              <td class="col-margin">
+                <div class="d-flex align-center gap-1">
+                  <v-chip
+                    v-if="marginOf(line).isNegative"
+                    size="x-small"
+                    color="error"
+                    variant="flat"
+                    prepend-icon="mdi-alert-circle"
+                    title="Selling below cost"
+                  >
+                    {{ formatIDR(marginOf(line).margin) }} ({{ marginOf(line).marginPercent.toFixed(0) }}%)
+                  </v-chip>
+                  <span
+                    v-else
+                    class="wp-num"
+                    :class="marginOf(line).margin > 0 ? 'text-success' : 'wp-muted'"
+                  >
+                    {{ formatIDR(marginOf(line).margin) }}
+                    <span v-if="marginOf(line).margin > 0" class="text-caption wp-muted">
+                      ({{ marginOf(line).marginPercent.toFixed(0) }}%)
+                    </span>
+                  </span>
+                </div>
+              </td>
+
               <td v-if="showTax" class="col-tax">
                 <LineTaxCell
                   :model-value="line.taxCodeId"
@@ -643,6 +733,15 @@ function handleFieldChange() {
                   :tax-name="line.taxName"
                   :tax-amount="readonly ? line.taxAmount : amountsOf(line).taxAmount"
                   @update:model-value="setTax(idx, $event)"
+                />
+              </td>
+
+              <td v-if="showAnalytic" class="col-tax">
+                <AnalyticDistributionField
+                  :model-value="line.analyticDistribution"
+                  :accounts="analyticAccounts"
+                  :disabled="readonly"
+                  @update:model-value="(v: Record<string, number> | null) => setAnalytic(idx, v)"
                 />
               </td>
 
@@ -766,6 +865,14 @@ function handleFieldChange() {
 
 .col-disc {
   width: 100px;
+}
+
+.col-cost {
+  width: 130px;
+}
+
+.col-margin {
+  width: 150px;
 }
 
 .col-total {

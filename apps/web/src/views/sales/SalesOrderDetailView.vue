@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAnalyticAccounts } from '@/composables/useAnalyticAccounts';
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useSalesStore } from '@/stores/sales';
@@ -93,7 +94,10 @@ const canUpdate = computed(() => authStore.hasPermission('sales.update'));
 const canConfirm = computed(() => authStore.hasPermission('sales.confirm'));
 const canCancel = computed(() => authStore.hasPermission('sales.cancel'));
 
+const analytic = useAnalyticAccounts();
+
 onMounted(async () => {
+  analytic.load();
   await loadOrder();
 });
 
@@ -122,6 +126,7 @@ const readonlyLines = computed<EditableOrderLine[]>(() => {
     taxCodeId: l.taxCodeId,
     taxName: l.taxName,
     taxAmount: l.taxAmount,
+    analyticDistribution: l.analyticDistribution ?? null,
   }));
 });
 
@@ -310,6 +315,91 @@ async function executeSetToQuotation() {
   }
 }
 
+
+// Subscription Actions (Phase 18.6)
+const isSubConfirmOpen = ref(false);
+const subConfirmTitle = ref('');
+const subConfirmMessage = ref('');
+const subConfirmAction = ref<() => Promise<void>>(() => Promise.resolve());
+const isSubCloseDialogOpen = ref(false);
+const subCloseReasonId = ref('');
+const subCloseReasonDetail = ref('');
+const subCloseReasons = ref<any[]>([]);
+
+function handleGenerateSubInvoice() {
+  if (!order.value) return;
+  subConfirmTitle.value = 'Generate Next Cycle Invoice';
+  subConfirmMessage.value = 'Generate customer draft invoice for contract ' + order.value.documentNumber + ' and advance next invoice date?';
+  subConfirmAction.value = async () => {
+    await salesApiService.generateSubscriptionInvoice(order.value!.id);
+    await loadOrder();
+  };
+  isSubConfirmOpen.value = true;
+}
+
+function handlePauseSub() {
+  if (!order.value) return;
+  subConfirmTitle.value = 'Pause Subscription';
+  subConfirmMessage.value = 'Pause recurring contract ' + order.value.documentNumber + '? Automated invoicing will be stopped.';
+  subConfirmAction.value = async () => {
+    await salesApiService.pauseSubscription(order.value!.id);
+    await loadOrder();
+  };
+  isSubConfirmOpen.value = true;
+}
+
+function handleResumeSub() {
+  if (!order.value) return;
+  subConfirmTitle.value = 'Resume Subscription';
+  subConfirmMessage.value = 'Resume subscription ' + order.value.documentNumber + '? Recurring billing will reactivate.';
+  subConfirmAction.value = async () => {
+    await salesApiService.resumeSubscription(order.value!.id);
+    await loadOrder();
+  };
+  isSubConfirmOpen.value = true;
+}
+
+async function handleCloseSub() {
+  if (!order.value) return;
+  const reasons = await salesApiService.getSubscriptionCloseReasons();
+  subCloseReasons.value = reasons.filter((r) => r.isActive);
+  if (subCloseReasons.value.length > 0) {
+    subCloseReasonId.value = subCloseReasons.value[0].id;
+  }
+  subCloseReasonDetail.value = '';
+  isSubCloseDialogOpen.value = true;
+}
+
+async function executeSubClose() {
+  if (!order.value || !subCloseReasonId.value) return;
+  await salesApiService.closeSubscription(order.value.id, {
+    closeReasonId: subCloseReasonId.value,
+    closeReasonDetail: subCloseReasonDetail.value.trim() || undefined,
+  });
+  isSubCloseDialogOpen.value = false;
+  await loadOrder();
+}
+
+function handleRenewSub() {
+  if (!order.value) return;
+  subConfirmTitle.value = 'Renew Subscription';
+  subConfirmMessage.value = 'Create renewal quotation from parent contract ' + order.value.documentNumber + '?';
+  subConfirmAction.value = async () => {
+    const res = await salesApiService.renewSubscription(order.value!.id);
+    if (res?.id) {
+      workspaceStore.openTab({
+        moduleId: 'sales',
+        viewId: 'sales-order-detail',
+        recordId: res.id,
+        title: res.documentNumber,
+        path: '/sales/orders/' + res.id,
+      });
+      router.push('/sales/orders/' + res.id);
+    }
+  };
+  isSubConfirmOpen.value = true;
+}
+
 const isQuotation = computed(() => order.value?.status === 'DRAFT' || order.value?.status === 'SENT');
 const headerSubtitle = computed(() =>
   order.value ? `${isQuotation.value ? 'Quotation' : 'Sales order'} for ${order.value.customerName}` : '',
@@ -412,6 +502,91 @@ const actions = computed<RecordAction[]>(() => {
       <v-alert v-if="salesStore.error" type="error" variant="tonal" density="compact" class="mb-4">{{ salesStore.error }}</v-alert>
       <v-alert v-if="stock.error.value" type="warning" variant="tonal" density="compact" class="mb-4">{{ stock.error.value }}</v-alert>
 
+
+      <!-- Subscription Banner (Phase 18.6) -->
+      <div v-if="order.isSubscription" class="subscription-banner mb-4">
+        <div class="sub-banner-left">
+          <v-icon icon="mdi-autorenew" color="primary" class="mr-3" size="28" />
+          <div>
+            <div class="sub-banner-title">
+              Recurring Subscription Contract
+              <span class="sub-plan-badge ml-2">{{ order.subscriptionPlan?.name || order.subscriptionPlanName || 'Plan' }}</span>
+              <span class="sub-state-badge ml-1" :class="'sub-state-' + (order.subscriptionState || 'draft').toLowerCase()">
+                {{ order.subscriptionState || 'DRAFT' }}
+              </span>
+            </div>
+            <div class="sub-banner-meta">
+              <span>MRR: <strong class="wp-num">{{ formatIdr(order.recurringMonthly) }}</strong></span>
+              <span class="dot-sep">•</span>
+              <span>Next Invoice: <strong class="wp-num">{{ formatDate(order.nextInvoiceDate) }}</strong></span>
+              <template v-if="order.subscriptionParentId">
+                <span class="dot-sep">•</span>
+                <span>Renewed contract</span>
+              </template>
+              <template v-if="order.closeReasonName">
+                <span class="dot-sep">•</span>
+                <span>Close Reason: <strong>{{ order.closeReasonName }}</strong></span>
+              </template>
+            </div>
+          </div>
+        </div>
+        <div class="sub-banner-actions">
+          <v-btn
+            v-if="order.subscriptionState === 'IN_PROGRESS'"
+            size="small"
+            color="primary"
+            variant="flat"
+            class="text-none mr-2"
+            prepend-icon="mdi-receipt-text-plus-outline"
+            @click="handleGenerateSubInvoice"
+          >
+            Invoice Now
+          </v-btn>
+          <v-btn
+            v-if="order.subscriptionState === 'IN_PROGRESS'"
+            size="small"
+            variant="outlined"
+            class="text-none mr-2"
+            prepend-icon="mdi-pause"
+            @click="handlePauseSub"
+          >
+            Pause
+          </v-btn>
+          <v-btn
+            v-if="order.subscriptionState === 'PAUSED'"
+            size="small"
+            color="primary"
+            variant="flat"
+            class="text-none mr-2"
+            prepend-icon="mdi-play"
+            @click="handleResumeSub"
+          >
+            Resume
+          </v-btn>
+          <v-btn
+            v-if="order.subscriptionState === 'IN_PROGRESS' || order.subscriptionState === 'PAUSED'"
+            size="small"
+            color="error"
+            variant="outlined"
+            class="text-none mr-2"
+            prepend-icon="mdi-close-circle-outline"
+            @click="handleCloseSub"
+          >
+            Close Contract
+          </v-btn>
+          <v-btn
+            v-if="order.subscriptionState === 'CLOSED'"
+            size="small"
+            color="primary"
+            variant="flat"
+            class="text-none"
+            prepend-icon="mdi-autorenew"
+            @click="handleRenewSub"
+          >
+            Renew Contract
+          </v-btn>
+        </div>
+      </div>
       <div class="wp-card">
         <!-- Top Facts Section -->
         <section class="wp-doc-section" aria-label="Document information">
@@ -491,7 +666,7 @@ const actions = computed<RecordAction[]>(() => {
           <!-- Tab 1: Order Lines -->
           <v-window-item value="lines">
             <section class="wp-doc-section" aria-labelledby="so-lines">
-              <SalesOrderLines :model-value="readonlyLines" readonly />
+              <SalesOrderLines :model-value="readonlyLines" :analytic-accounts="analytic.accounts.value" readonly />
               <dl class="doc-totals">
                 <div><dt>Subtotal</dt><dd>{{ formatIdr(order.subtotal) }}</dd></div>
                 <div v-if="Number(order.discountTotal)"><dt>Discount</dt><dd>− {{ formatIdr(order.discountTotal) }}</dd></div>
@@ -500,6 +675,30 @@ const actions = computed<RecordAction[]>(() => {
                   <div><dt>VAT</dt><dd>{{ formatIdr(order.taxTotal) }}</dd></div>
                 </template>
                 <div class="grand"><dt>Total</dt><dd>{{ formatIdr(order.totalAmount) }}</dd></div>
+                <div v-if="order.margin !== undefined" class="border-t pt-2 mt-2">
+                  <dt>Gross Margin</dt>
+                  <dd>
+                    <v-chip
+                      v-if="Number(order.margin) < 0"
+                      size="x-small"
+                      color="error"
+                      variant="flat"
+                      prepend-icon="mdi-alert-circle"
+                    >
+                      {{ formatIdr(order.margin) }} ({{ Number(order.marginPercent).toFixed(1) }}%)
+                    </v-chip>
+                    <span
+                      v-else
+                      class="wp-num font-weight-medium"
+                      :class="Number(order.margin) > 0 ? 'text-success' : 'wp-muted'"
+                    >
+                      {{ formatIdr(order.margin) }}
+                      <span v-if="Number(order.margin) > 0" class="text-caption wp-muted">
+                        ({{ Number(order.marginPercent).toFixed(1) }}%)
+                      </span>
+                    </span>
+                  </dd>
+                </div>
               </dl>
             </section>
           </v-window-item>
@@ -822,6 +1021,49 @@ const actions = computed<RecordAction[]>(() => {
         @confirm="executeSetToQuotation"
       />
     </template>
+
+    <!-- Subscription Dialogs -->
+    <v-dialog v-model="isSubCloseDialogOpen" max-width="480px">
+      <v-card class="close-dialog-card">
+        <v-card-title class="dialog-title">Close Subscription (Churn)</v-card-title>
+        <v-card-text class="dialog-body">
+          <p class="dialog-desc">
+            Closing this subscription marks the contract as ended and cancels future automated cycle invoices.
+          </p>
+          <v-select
+            v-model="subCloseReasonId"
+            label="Close Reason *"
+            :items="subCloseReasons"
+            item-title="name"
+            item-value="id"
+            variant="outlined"
+            density="compact"
+            class="mb-3"
+          />
+          <v-textarea
+            v-model="subCloseReasonDetail"
+            label="Notes / Detailed Reason (Optional)"
+            variant="outlined"
+            density="compact"
+            rows="3"
+            placeholder="Add context or notes about why the customer is closing this contract..."
+          />
+        </v-card-text>
+        <v-card-actions class="dialog-actions">
+          <v-btn variant="text" class="text-none" @click="isSubCloseDialogOpen = false">Cancel</v-btn>
+          <v-btn color="error" variant="flat" class="text-none" :disabled="!subCloseReasonId" @click="executeSubClose">Confirm Close</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <ConfirmDialog
+      v-model="isSubConfirmOpen"
+      :title="subConfirmTitle"
+      :message="subConfirmMessage"
+      confirm-text="Proceed"
+      cancel-text="Cancel"
+      @confirm="subConfirmAction"
+    />
   </div>
 </template>
 
@@ -909,4 +1151,92 @@ const actions = computed<RecordAction[]>(() => {
 .justify-between {
   justify-content: space-between;
 }
+
+/* Subscription Banner (Phase 18.6) */
+.subscription-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  background-color: var(--erp-surface, #ffffff);
+  border: 1px solid var(--erp-border, #e2e8f0);
+  border-radius: var(--erp-radius-md, 8px);
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sub-banner-left {
+  display: flex;
+  align-items: center;
+}
+
+.sub-banner-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--erp-text-primary, #0f172a);
+  display: flex;
+  align-items: center;
+}
+
+.sub-plan-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  background: var(--erp-surface-secondary, #f1f5f9);
+  color: var(--erp-text-primary, #0f172a);
+  border-radius: 4px;
+}
+
+.sub-state-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.sub-state-in_progress {
+  background-color: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+.sub-state-paused {
+  background-color: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.sub-state-closed {
+  background-color: #f8fafc;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.sub-state-draft {
+  background-color: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.sub-banner-meta {
+  font-size: 13px;
+  color: var(--erp-text-secondary, #64748b);
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dot-sep {
+  color: var(--erp-border, #cbd5e1);
+}
+
+.sub-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 </style>

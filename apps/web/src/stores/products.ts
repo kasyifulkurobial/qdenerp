@@ -23,6 +23,7 @@ export interface ProductsQueryParams {
   isActive?: boolean;
   canBeSold?: boolean;
   canBePurchased?: boolean;
+  landedCostOk?: boolean;
   sortBy?: 'name' | 'createdAt' | 'salePrice' | 'internalReference';
   sortOrder?: 'asc' | 'desc';
   page?: number;
@@ -47,6 +48,10 @@ export interface CreateProductPayload {
   currencyCode?: string;
   canBeSold?: boolean;
   canBePurchased?: boolean;
+  landedCostOk?: boolean;
+  landedCostSplitMethod?: 'EQUAL' | 'BY_QUANTITY' | 'BY_CURRENT_COST' | 'BY_WEIGHT' | 'BY_VOLUME';
+  weight?: number;
+  volume?: number;
   trackingMethod?: TrackingMethod;
   useExpirationDate?: boolean;
   expirationTimeDays?: number | null;
@@ -73,6 +78,10 @@ export interface UpdateProductPayload {
   currencyCode?: string;
   canBeSold?: boolean;
   canBePurchased?: boolean;
+  landedCostOk?: boolean;
+  landedCostSplitMethod?: 'EQUAL' | 'BY_QUANTITY' | 'BY_CURRENT_COST' | 'BY_WEIGHT' | 'BY_VOLUME';
+  weight?: number;
+  volume?: number;
   isActive?: boolean;
   trackingMethod?: TrackingMethod;
   useExpirationDate?: boolean;

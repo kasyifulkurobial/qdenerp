@@ -31,6 +31,8 @@ export interface PageResult<T> {
   totalPages: number;
 }
 
+export type CashFlowActivity = 'OPERATING' | 'INVESTING' | 'FINANCING';
+
 export interface AccountDto {
   id: string;
   code: string;
@@ -41,6 +43,8 @@ export interface AccountDto {
   parentId: string | null;
   parentCode: string | null;
   reconcilable: boolean;
+  /** Explicit cash flow activity (null = derived from the report group) */
+  cashFlowActivity: CashFlowActivity | null;
   isActive: boolean;
   isControlAccount: boolean;
   /** Posted lines exist: type and code are frozen. */
@@ -55,6 +59,7 @@ export interface CreateAccountPayload {
   reportGroup?: ReportGroup | null;
   parentId?: string | null;
   reconcilable?: boolean;
+  cashFlowActivity?: CashFlowActivity | null;
 }
 
 export interface UpdateAccountPayload {
@@ -64,6 +69,7 @@ export interface UpdateAccountPayload {
   reportGroup?: ReportGroup | null;
   parentId?: string | null;
   reconcilable?: boolean;
+  cashFlowActivity?: CashFlowActivity | null;
   isActive?: boolean;
 }
 
@@ -377,4 +383,68 @@ export interface PurchaseOrderMatchDto {
   status: 'NOT_BILLED' | 'PARTIAL' | 'MATCHED' | 'NEEDS_REVIEW';
   bills: Array<{ invoiceId: string; documentNumber: string | null; overall: BillMatchClass }>;
   lines: Array<{ purchaseOrderLineId: string; productName: string; ordered: string; received: string | null; billed: string }>;
+}
+
+// -------------------------------------------------------------
+// CASH FLOW STATEMENT (Phase 18.9, Odoo 19 account_reports, direct method)
+// -------------------------------------------------------------
+export type CashFlowSectionKey = 'operating' | 'investing' | 'financing' | 'unclassified';
+
+export type CashFlowLineKey =
+  | 'advance_customers'
+  | 'received_operating'
+  | 'advance_suppliers'
+  | 'paid_operating'
+  | 'investing_in'
+  | 'investing_out'
+  | 'financing_in'
+  | 'financing_out'
+  | 'unclassified_in'
+  | 'unclassified_out';
+
+export interface CashFlowAccountLineDto {
+  accountId: string | null;
+  code: string | null;
+  name: string;
+  /** Cash in positive, cash out negative */
+  amount: string;
+}
+
+export interface CashFlowLineDto {
+  key: CashFlowLineKey;
+  label: string;
+  amount: string;
+  accounts: CashFlowAccountLineDto[];
+}
+
+export interface CashFlowSectionDto {
+  key: CashFlowSectionKey;
+  label: string;
+  amount: string;
+  lines: CashFlowLineDto[];
+}
+
+export interface CashFlowMonthDto {
+  /** YYYY-MM */
+  month: string;
+  inflow: string;
+  outflow: string;
+  net: string;
+  closingBalance: string;
+}
+
+export interface CashFlowReportDto {
+  dateFrom: string;
+  dateTo: string;
+  journalIds: string[];
+  liquidityAccounts: Array<{ id: string; code: string; name: string }>;
+  openingBalance: string;
+  netIncrease: string;
+  closingBalance: string;
+  /** closing - opening - net increase; shown only when not zero (Odoo "Unexplained Difference") */
+  unexplainedDifference: string;
+  sections: CashFlowSectionDto[];
+  months: CashFlowMonthDto[];
+  /** Cash and equivalents divided by current liabilities at the end date; null without liabilities */
+  cashRatio: { cash: string; currentLiabilities: string; ratio: string | null };
 }

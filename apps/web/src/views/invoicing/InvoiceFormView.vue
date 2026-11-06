@@ -10,6 +10,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { useTabBack } from '@/composables/useTabNavigation';
 import { contactsApiService } from '@/features/contacts/contacts.service';
 import { productsApiService } from '@/features/products/products.service';
+import { useAnalyticAccounts } from '@/composables/useAnalyticAccounts';
 import InvoiceLinesEditor, { type EditableInvoiceLine } from '@/features/invoicing/components/InvoiceLinesEditor.vue';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
@@ -47,9 +48,11 @@ const lines = ref<EditableInvoiceLine[]>([
     discountPercent: 0,
     taxCodeId: null,
     withholdingTaxCodeId: null,
+    analyticDistribution: null,
   },
 ]);
 const companyTaxes = useCompanyTaxes();
+const analytic = useAnalyticAccounts();
 
 const partners = ref<ContactListItemDto[]>([]);
 const products = ref<ProductListItemDto[]>([]);
@@ -89,11 +92,13 @@ onMounted(async () => {
         discountPercent: Number(l.discountPercent),
         taxCodeId: l.taxCodeId,
         withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
+        analyticDistribution: l.analyticDistribution ?? null,
       }));
       if (inv.status !== 'DRAFT') error.value = 'Only draft documents can be edited. Use a credit note for corrections.';
     }
-    const [, c, p, u] = await Promise.all([
+    const [, , c, p, u] = await Promise.all([
       companyTaxes.load(isVendor.value ? 'PURCHASE' : 'SALE'),
+      analytic.load(),
       contactsApiService.getContacts({ isActive: true, limit: 100, ...(isVendor.value ? { isVendor: true } : { isCustomer: true }) }),
       productsApiService.getProducts({ isActive: true, limit: 100 }),
       productsApiService.getUoms(),
@@ -211,6 +216,7 @@ async function save() {
           discountPercent: l.discountPercent ?? 0,
           taxCodeId: l.taxCodeId,
           withholdingTaxCodeId: l.withholdingTaxCodeId,
+          analyticDistribution: l.analyticDistribution ?? null,
         },
   );
   const header = {
@@ -315,6 +321,7 @@ function stayOnForm() {
           :errors="lineErrors"
           :tax-codes="companyTaxes.codes.value"
           :withholding-tax-codes="companyTaxes.withholdingCodes.value"
+          :analytic-accounts="analytic.accounts.value"
           @search-products="onSearchProducts"
           @product-selected="onProductSelected"
         />

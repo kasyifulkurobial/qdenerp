@@ -225,9 +225,24 @@ export const crmApiService = {
   },
 
   // -------------------------------------------------------------
-  // DASHBOARD / REPORTING
+  // DASHBOARD / REPORTING & FORECAST
   // -------------------------------------------------------------
   async getDashboard(): Promise<CrmDashboardMetricsDto> {
     return apiClient.get<CrmDashboardMetricsDto>('/crm/dashboard');
+  },
+
+  async getSalesForecast(): Promise<any> {
+    return apiClient.get('/crm/reports/forecast');
+  },
+
+  // -------------------------------------------------------------
+  // RULE-BASED AUTO-ASSIGNMENT (Odoo 19 crm_assignment parity)
+  // -------------------------------------------------------------
+  async runAutoAssignment(): Promise<any> {
+    return apiClient.post('/crm/assignment/run');
+  },
+
+  async autoAssignSingleLead(id: string): Promise<any> {
+    return apiClient.post(`/crm/records/${id}/auto-assign`);
   },
 };

@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { moduleToggler } from './support/modules.mjs';
 import { PrismaClient } from '@prisma/client';
 
 const BASE_URL = process.env.API_URL || 'http://127.0.0.1:4100/api/v1';
@@ -477,10 +478,14 @@ test('Nusa ERP — Point of Sale E2E (Phase 13)', async (t) => {
   await t.test('19. Disabled module blocks POS endpoints; dependencies are enforced', async () => {
     const dep = await api('POST', '/modules/inventory/disable', A());
     assert.equal(dep.status, 400, 'Inventory cannot be disabled while POS depends on it');
-    ok(await api('POST', '/modules/pos/disable', A()), 'disable POS');
-    assert.equal((await api('GET', '/pos/overview', A())).status, 403);
-    assert.equal((await api('POST', '/pos/orders', { ...A(), body: { idempotencyKey: randomUUID(), sessionId: ctx.session3, lines: [{ productId: ctx.jasa, quantity: 1 }], payments: [cash(2000)] } })).status, 403);
-    ok(await api('POST', '/modules/pos/enable', A()), 'enable POS');
+    const mods = moduleToggler((method, path) => api(method, path, A()));
+    try {
+      ok(await mods.disableWithDependents('pos'), 'disable POS (Retail and Restaurant first, when installed)');
+      assert.equal((await api('GET', '/pos/overview', A())).status, 403);
+      assert.equal((await api('POST', '/pos/orders', { ...A(), body: { idempotencyKey: randomUUID(), sessionId: ctx.session3, lines: [{ productId: ctx.jasa, quantity: 1 }], payments: [cash(2000)] } })).status, 403);
+    } finally {
+      await mods.restore();
+    }
     ok(await api('GET', '/pos/overview', A()), 'restored');
   });
 
