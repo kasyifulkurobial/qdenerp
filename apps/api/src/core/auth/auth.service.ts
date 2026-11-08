@@ -26,6 +26,13 @@ export class AuthService {
   private readonly rateLimits = new Map<string, RateLimitRecord>();
   private static readonly MAX_ATTEMPTS = 5;
   private static readonly BLOCK_DURATION_MS = 60_000; // 1 minute lockout
+  private static readonly ACCOUNT_MAX_FAILURES = 10;
+  private static readonly ACCOUNT_WINDOW_MS = 15 * 60_000;
+  private static dummyPasswordHash: string | null = null;
+
+  private static dummyHash(): string {
+    return (AuthService.dummyPasswordHash ??= PasswordUtil.hash('not-a-real-password'));
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -53,6 +60,11 @@ export class AuthService {
   }
 
   private registerFailedAttempt(key: string) {
+    // Entries of attempts that never reached the limit are never read again: drop expired ones so the map cannot grow forever
+    if (this.rateLimits.size > 1000) {
+      const now = Date.now();
+      for (const [k, r] of this.rateLimits) if (!r.blockedUntil || r.blockedUntil <= now) this.rateLimits.delete(k);
+    }
     const record = this.rateLimits.get(key) || { attempts: 0 };
     record.attempts += 1;
 
@@ -104,7 +116,24 @@ export class AuthService {
       },
     });
 
-    if (!user || !PasswordUtil.verify(dto.password, user.passwordHash)) {
+    // Per-account lockout from the audit trail (shared by every instance, survives a restart): a distributed attacker
+    // cannot dodge the per-ip counter by changing address. Only failures after the last successful sign-in count.
+    if (user) {
+      const windowStart = new Date(Math.max(Date.now() - AuthService.ACCOUNT_WINDOW_MS, user.lastLoginAt?.getTime() ?? 0));
+      const failures = await this.prisma.auditLog.count({
+        where: { tenantId: user.tenantId, action: 'AUTH_LOGIN_FAILED', entityId: user.id, timestamp: { gt: windowStart } },
+      });
+      if (failures >= AuthService.ACCOUNT_MAX_FAILURES) {
+        throw new BadRequestException('Too many failed attempts for this account. Try again in a few minutes.');
+      }
+    }
+
+    // Verify against a dummy hash when the email is unknown, so the response time does not reveal which emails exist
+    let passwordOk = false;
+    if (user) passwordOk = PasswordUtil.verify(dto.password, user.passwordHash);
+    else PasswordUtil.verify(dto.password, AuthService.dummyHash());
+
+    if (!user || !passwordOk) {
       this.registerFailedAttempt(rateLimitKey);
 
       if (user) {
@@ -270,13 +299,7 @@ export class AuthService {
       }
     }
 
-    // Global system admin check
-    const isSystemAdmin = user.memberships.some((m) =>
-      m.roles.some((r) => r.role.code === 'system-admin'),
-    );
-    if (isSystemAdmin) {
-      activeRoles.add('system-admin');
-    }
+    // `system-admin` counts only where it is held (the active company), never from another company's membership
 
     return {
       user: {

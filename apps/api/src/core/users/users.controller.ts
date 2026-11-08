@@ -33,7 +33,7 @@ export class UsersController {
     @Body() dto: CreateUserDto,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
-    return this.usersService.create(user.tenantId, dto, user.id);
+    return this.usersService.create(user.tenantId, dto, user.id, user.roles.includes('system-admin'));
   }
 
   @Get(':id')
@@ -52,7 +52,7 @@ export class UsersController {
     @Body() dto: UpdateUserDto,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
-    return this.usersService.update(user.tenantId, id, dto, user.id);
+    return this.usersService.update(user.tenantId, id, dto, user.id, user.roles.includes('system-admin'));
   }
 
   @Post(':id/memberships')
@@ -62,6 +62,6 @@ export class UsersController {
     @Body() dto: AssignMembershipDto,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
-    return this.usersService.assignMembership(user.tenantId, id, dto, user.id);
+    return this.usersService.assignMembership(user.tenantId, id, dto, user.id, user.roles.includes('system-admin'));
   }
 }

@@ -11,6 +11,9 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { AuthGuard } from '../../core/auth/guards/auth.guard';
+import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
+import { RequirePermissions } from '../../core/auth/decorators/require-permissions.decorator';
+import { ModuleActiveGuard } from '../../core/modules/module-active.guard';
 import { CurrentUser } from '../../core/auth/decorators/current-user.decorator';
 import { User } from '@prisma/client';
 import { QuotationTemplatesService, SalesActor } from './quotation-templates.service';
@@ -31,17 +34,21 @@ function toActor(user: any): SalesActor {
   };
 }
 
+export const QuotationTemplatesActiveGuard = ModuleActiveGuard('sales', 'Sales');
+
 @Controller('sales/quotation-templates')
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, PermissionsGuard, QuotationTemplatesActiveGuard)
 export class QuotationTemplatesController {
   constructor(private readonly service: QuotationTemplatesService) {}
 
   @Get()
+  @RequirePermissions('sales.read')
   async list(@CurrentUser() user: User) {
     return this.service.list(toActor(user));
   }
 
   @Get(':id')
+  @RequirePermissions('sales.read')
   async getById(
     @CurrentUser() user: User,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -50,6 +57,7 @@ export class QuotationTemplatesController {
   }
 
   @Post()
+  @RequirePermissions('sales.manage')
   async create(
     @CurrentUser() user: User,
     @Body() dto: CreateQuotationTemplateDto,
@@ -58,6 +66,7 @@ export class QuotationTemplatesController {
   }
 
   @Put(':id')
+  @RequirePermissions('sales.manage')
   async update(
     @CurrentUser() user: User,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
@@ -67,6 +76,7 @@ export class QuotationTemplatesController {
   }
 
   @Delete(':id')
+  @RequirePermissions('sales.manage')
   async delete(
     @CurrentUser() user: User,
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,

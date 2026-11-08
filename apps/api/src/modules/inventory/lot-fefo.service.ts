@@ -3,6 +3,7 @@ import { Prisma, StockOperationType } from '@prisma/client';
 import type { AssignFefoLineResultDto, AssignFefoResultDto, FefoPickDto, FefoSuggestionDto } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
+import { StockLedgerRepository } from './stock-ledger.repository';
 import { toBaseQuantity } from './inventory.constants';
 import type { InventoryActor } from './inventory-access';
 
@@ -29,6 +30,7 @@ export class LotFefoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly ledger: StockLedgerRepository,
   ) {}
 
   /** Lots with stock at `locationId`, in FEFO order, with the quantity on hand. */
@@ -48,7 +50,21 @@ export class LotFefoService {
     return rows.map((r) => ({ ...r, qty: new Prisma.Decimal(r.qty) }));
   }
 
-  /** Quantity other open (draft/ready) outgoing operations already reserved at the location is not subtracted: reservations are per product, not per lot. */
+  /**
+   * Lots at a location net of what manufacturing orders hold on them and what other operations have reserved on them: the
+   * lots a delivery can really take. `excludeOperationId` leaves out an operation's own reservation.
+   */
+  private async freeLotsAt(db: Prisma.TransactionClient | PrismaService, actor: InventoryActor, productId: string, locationId: string, excludeOperationId?: string): Promise<LotRow[]> {
+    const all = await this.lotsAt(db, actor, productId, locationId);
+    const ids = all.map((r) => r.id);
+    const [held, reserved] = await Promise.all([
+      this.ledger.heldOnLots(db, actor.companyId, locationId, ids),
+      this.ledger.reservedOnLots(db, actor.companyId, locationId, ids, excludeOperationId),
+    ]);
+    return all.map((r) => ({ ...r, qty: r.qty.sub(held.get(r.id) ?? ZERO).sub(reserved.get(r.id) ?? ZERO) })).filter((r) => r.qty.gt(0));
+  }
+
+  /** Picks the lots to take from rows already net of holds and reservations. */
   private pick(rows: LotRow[], requested: Prisma.Decimal, serial: boolean, includeExpired: boolean, now: Date) {
     const picks: Array<{ row: LotRow; take: Prisma.Decimal; status: FefoPickDto['status'] }> = [];
     let need = requested;
@@ -66,6 +82,37 @@ export class LotFefoService {
       need = need.sub(take);
     }
     return { picks, shortage: Prisma.Decimal.max(ZERO, need), skipped };
+  }
+
+  /**
+   * Lots to take for `baseQuantity` of a tracked product at a location, earliest removal date first. Expired lots are
+   * skipped. Returns the picks in base units and what no lot can cover.
+   */
+  async autoPick(
+    db: Prisma.TransactionClient,
+    actor: InventoryActor,
+    productId: string,
+    locationId: string,
+    baseQuantity: Prisma.Decimal,
+    serial: boolean,
+    /**
+     * `excludeHold`: the document's own hold does not count against it. `excludeOperationId`: neither does an operation's own
+     * reservation. `taken`: lots already used by earlier lines (base quantity).
+     */
+    opts: { excludeHold?: { type: string; id: string }; excludeOperationId?: string; taken?: Map<string, Prisma.Decimal> } = {},
+  ) {
+    // What other documents hold on a lot, and what other operations reserved on it, is not free to pick
+    const all = await this.lotsAt(db, actor, productId, locationId);
+    const ids = all.map((r) => r.id);
+    const [held, reserved] = await Promise.all([
+      this.ledger.heldOnLots(db, actor.companyId, locationId, ids, opts.excludeHold),
+      this.ledger.reservedOnLots(db, actor.companyId, locationId, ids, opts.excludeOperationId),
+    ]);
+    const rows = all
+      .map((r) => ({ ...r, qty: r.qty.sub(held.get(r.id) ?? ZERO).sub(reserved.get(r.id) ?? ZERO).sub(opts.taken?.get(r.id) ?? ZERO) }))
+      .filter((r) => r.qty.gt(0));
+    const { picks, shortage, skipped } = this.pick(rows, baseQuantity, serial, false, new Date());
+    return { picks: picks.map((p) => ({ lotId: p.row.id, lotNumber: p.row.lotNumber, base: p.take })), shortage, skippedExpired: skipped };
   }
 
   async operationType(actor: InventoryActor, operationId: string): Promise<StockOperationType> {
@@ -86,7 +133,7 @@ export class LotFefoService {
 
     const now = new Date();
     const requested = new Prisma.Decimal(q.quantity);
-    const { picks, shortage, skipped } = this.pick(await this.lotsAt(this.prisma, actor, q.productId, q.locationId), requested, product.trackingMethod === 'SERIAL', Boolean(q.includeExpired), now);
+    const { picks, shortage, skipped } = this.pick(await this.freeLotsAt(this.prisma, actor, q.productId, q.locationId), requested, product.trackingMethod === 'SERIAL', Boolean(q.includeExpired), now);
     return {
       productId: product.id,
       productName: product.name,
@@ -121,6 +168,10 @@ export class LotFefoService {
       if (!OUTGOING_TYPES.includes(op.type)) throw new BadRequestException('Lots are assigned on deliveries and internal transfers');
       if (op.status === 'READY') throw new BadRequestException('Set the operation back to draft before assigning lots');
       if (op.status !== 'DRAFT') throw new BadRequestException(`The operation is already ${op.status}`);
+      // Reserving already picks the lots (FEFO) and splits the lines; assigning on top of a partial reservation would fight it
+      if (await tx.stockReservation.count({ where: { operationLine: { operationId }, status: 'ACTIVE' } })) {
+        throw new BadRequestException('This operation already holds stock: unreserve it before assigning lots');
+      }
 
       const now = new Date();
       const used = new Map<string, Prisma.Decimal>(); // lotId -> base quantity taken by earlier lines of this run
@@ -133,7 +184,7 @@ export class LotFefoService {
           continue;
         }
         const baseQty = toBaseQuantity(line.plannedQuantity, line.uom.conversionFactor, line.product.baseUom.conversionFactor);
-        const rows = (await this.lotsAt(tx, actor, line.productId, op.sourceLocationId)).map((r) => ({ ...r, qty: r.qty.sub(used.get(r.id) ?? ZERO) })).filter((r) => r.qty.gt(0));
+        const rows = (await this.freeLotsAt(tx, actor, line.productId, op.sourceLocationId)).map((r) => ({ ...r, qty: r.qty.sub(used.get(r.id) ?? ZERO) })).filter((r) => r.qty.gt(0));
         const { picks, shortage } = this.pick(rows, baseQty, line.product.trackingMethod === 'SERIAL', false, now);
         if (picks.length === 0) {
           out.push({ base: line, planned: line.plannedQuantity, done: line.doneQuantity, lotId: null, lotNumber: null, id: line.id });

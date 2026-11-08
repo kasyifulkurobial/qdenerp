@@ -25,7 +25,14 @@ export interface ModuleManifest {
   category: ModuleCategory;
   sequence: number;
   isCore: boolean;
+  /** Modules that must be installed first (and cannot be disabled while this one is installed) */
   dependencies: string[];
+  /**
+   * Modules this one works with when they are installed, without needing them: the integration is guarded by "is the
+   * module installed" at run time. Declaring them keeps the architecture honest (module-boundaries.unit.mjs) and lets the
+   * catalog say what an app unlocks; they never change the install order.
+   */
+  optionalDependencies?: string[];
   permissions: PermissionDefinition[];
   navigation: NavigationItem[];
   capabilities?: string[];
@@ -57,6 +64,7 @@ export interface ModuleCatalogItem {
   sequence: number;
   isCore: boolean;
   dependencies: string[];
+  optionalDependencies?: string[];
   capabilities?: string[];
   icon?: string;
   color?: string;

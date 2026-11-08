@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, BadRequestException, Logger } from '@nes
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../../common/mail/mail.service';
 import { ActivitiesService, CollaborationActor } from './activities.service';
+import { assertDocumentAccess } from './collaboration-access';
 import type {
   ChatterMessageDto,
   CreateChatterMessageDto,
@@ -33,6 +34,7 @@ export class ChatterService {
     if (!documentType || !documentId) {
       throw new BadRequestException('documentType and documentId are required');
     }
+    assertDocumentAccess(actor, documentType);
 
     // 1. Fetch pending & completed activities for this document
     const activities = await this.activitiesService.listActivities(actor, {
@@ -158,6 +160,7 @@ export class ChatterService {
     if (!dto.documentType || !dto.documentId) {
       throw new BadRequestException('documentType and documentId are required');
     }
+    assertDocumentAccess(actor, dto.documentType);
     if (!dto.body?.trim()) {
       throw new BadRequestException('body is required');
     }
@@ -266,6 +269,7 @@ export class ChatterService {
     if (!dto.documentType || !dto.documentId) {
       throw new BadRequestException('documentType and documentId are required');
     }
+    assertDocumentAccess(actor, dto.documentType);
     if (!dto.fileName?.trim()) {
       throw new BadRequestException('fileName is required');
     }
@@ -312,6 +316,7 @@ export class ChatterService {
       include: { uploadedBy: { select: { fullName: true } } },
     });
     if (!a) throw new NotFoundException(`Attachment ${id} not found`);
+    assertDocumentAccess(actor, a.documentType);
 
     return {
       id: a.id,
@@ -334,6 +339,7 @@ export class ChatterService {
       where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
     });
     if (!existing) throw new NotFoundException(`Attachment ${id} not found`);
+    assertDocumentAccess(actor, existing.documentType);
 
     await this.prisma.chatterAttachment.delete({ where: { id } });
     return { success: true };

@@ -17,11 +17,14 @@ import {
 } from './dto/product-packaging.dto';
 import { AuthGuard } from '../../core/auth/guards/auth.guard';
 import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
+import { ModuleActiveGuard } from '../../core/modules/module-active.guard';
 import { CurrentUser } from '../../core/auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/auth/decorators/require-permissions.decorator';
 
+export const ProductPackagingsActiveGuard = ModuleActiveGuard('products', 'Products');
+
 @Controller('products')
-@UseGuards(AuthGuard, PermissionsGuard)
+@UseGuards(AuthGuard, PermissionsGuard, ProductPackagingsActiveGuard)
 export class ProductPackagingsController {
   constructor(private readonly packagingService: ProductPackagingsService) {}
 
@@ -63,7 +66,7 @@ export class ProductPackagingsController {
    * Create new packaging for a product
    */
   @Post(':productId/packagings')
-  @RequirePermissions('products.manage')
+  @RequirePermissions('products.update')
   async create(
     @CurrentUser() user: any,
     @Param('productId') productId: string,
@@ -90,7 +93,7 @@ export class ProductPackagingsController {
    * Update packaging
    */
   @Patch('packagings/:id')
-  @RequirePermissions('products.manage')
+  @RequirePermissions('products.update')
   async update(
     @CurrentUser() user: any,
     @Param('id') id: string,
@@ -104,7 +107,7 @@ export class ProductPackagingsController {
    * Delete packaging
    */
   @Delete('packagings/:id')
-  @RequirePermissions('products.manage')
+  @RequirePermissions('products.update')
   async delete(
     @CurrentUser() user: any,
     @Param('id') id: string,

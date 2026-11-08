@@ -275,6 +275,17 @@ export class ScrapService {
       // 1. Lock product row to prevent concurrency races
       await this.ledger.lockProducts(tx, companyId, [existing.productId]);
 
+      // 1b. Claim the order while it is still a draft. The status read above was outside this transaction: a double click or
+      // a second session passes it too, and would scrap the stock twice. The conditional update waits for the first
+      // transaction's row lock and then matches nothing.
+      const claimed = await tx.scrapOrder.updateMany({
+        where: { id: existing.id, tenantId, companyId, status: 'DRAFT' },
+        data: { validatedById: userId },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException(`Scrap order ${existing.scrapNumber} was already validated or cancelled by someone else`);
+      }
+
       // 2. Availability check
       const baseQty = toBaseQuantity(
         existing.quantity,
@@ -432,10 +443,14 @@ export class ScrapService {
       throw new BadRequestException(`Only DRAFT scrap orders can be cancelled. Current status: ${existing.status}`);
     }
 
-    await this.prisma.scrapOrder.update({
-      where: { id },
+    // Conditional on the status that was checked: a validation that ran in between must not be overwritten by a cancel
+    const cancelled = await this.prisma.scrapOrder.updateMany({
+      where: { id, tenantId, companyId, status: 'DRAFT' },
       data: { status: 'CANCELLED' },
     });
+    if (cancelled.count === 0) {
+      throw new ConflictException(`Scrap order ${existing.scrapNumber} was changed by someone else and can no longer be cancelled`);
+    }
 
     await this.audit.log({
       tenantId,

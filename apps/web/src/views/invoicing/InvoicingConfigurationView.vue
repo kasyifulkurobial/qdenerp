@@ -70,6 +70,7 @@ const ROLE_LABELS: Record<string, string> = {
   CUSTOMER_DOWN_PAYMENT: 'Customer down payment liability',
   SALES_REVENUE: 'Sales revenue',
   PURCHASE_EXPENSE: 'Service and non-catalogue purchase expense',
+  PURCHASE_PRICE_DIFFERENCE: 'Purchase price difference, standard cost / Selisih Harga Pembelian (5110)',
   VAT_OUTPUT: 'Output VAT (PPN Keluaran)',
   VAT_INPUT: 'Input VAT (PPN Masukan, creditable)',
   WITHHOLDING_PAYABLE_23: 'Utang PPh Pasal 23 (2320)',

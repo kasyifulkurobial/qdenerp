@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { SalesOrderStatus } from '@prisma/client';
+import { SALES_SORT } from '../sales-sort';
 
 export class CreateSalesOrderLineDto {
   @IsOptional()
@@ -187,6 +188,13 @@ export class CreateSalesOrderDto {
 }
 
 export class UpdateSalesOrderDto {
+  /** The version the editor loaded; when given, an edit made on an older copy is refused (409) */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Version must be a whole number' })
+  @Min(1)
+  version?: number;
+
   @IsOptional()
   @IsUUID('all', { message: 'Invalid customer ID' })
   customerId?: string;
@@ -344,7 +352,7 @@ export class QuerySalesOrderDto {
   limit?: number = 20;
 
   @IsOptional()
-  @IsString()
+  @IsIn(Object.keys(SALES_SORT), { message: 'Cannot sort by this column' })
   sortBy?: string = 'createdAt';
 
   @IsOptional()

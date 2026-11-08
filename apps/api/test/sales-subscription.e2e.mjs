@@ -236,6 +236,49 @@ test('Phase 18.6 — Sales Subscriptions & Recurring Invoicing E2E Suite', async
     assert.ok(refreshed.nextInvoiceDate, 'Next invoice date must be updated');
   });
 
+  await t.test('9b. Every period is billed in full, once; the date moves once per period', async () => {
+    const generate = async () => {
+      const r = await fetch(`${BASE_URL}/sales/subscriptions/${createdSubOrder.id}/generate-invoice`, { method: 'POST', headers: adminHeaders });
+      assert.ok(r.status === 200 || r.status === 201, `generate: HTTP ${r.status}`);
+      return r.json();
+    };
+    const dateOf = async () => (await prisma.salesOrder.findUniqueOrThrow({ where: { id: createdSubOrder.id } })).nextInvoiceDate;
+    const first = await prisma.invoice.findFirstOrThrow({ where: { id: createdInvoiceIds[0] }, include: { lines: true } });
+
+    // Period 2: a new invoice for the whole order again (the ordered quantity was already billed in period 1)
+    const p2Start = await dateOf();
+    const second = await generate();
+    createdInvoiceIds.push(second.invoice.id);
+    assert.equal(second.created, true);
+    assert.notEqual(second.invoice.id, first.id, 'a new invoice, not the one of the previous period');
+    const secondRow = await prisma.invoice.findUniqueOrThrow({ where: { id: second.invoice.id }, include: { lines: true } });
+    assert.equal(secondRow.totalAmount.toString(), first.totalAmount.toString(), 'the full amount again');
+    assert.equal(secondRow.lines[0].quantity.toString(), first.lines[0].quantity.toString());
+    assert.equal(secondRow.invoicingBasis, 'RECURRING');
+    const p3Start = await dateOf();
+    assert.ok(p3Start > p2Start, 'the date moved on');
+
+    // An invoice left in draft does not stand in for the next period
+    const third = await generate();
+    createdInvoiceIds.push(third.invoice.id);
+    assert.notEqual(third.invoice.id, second.invoice.id, 'period 3 has its own invoice even though period 2 is still a draft');
+    const p4Start = await dateOf();
+
+    // Two clicks at once on the same period: one invoice, and the date moves once
+    const [a, b] = await Promise.all([generate(), generate()]);
+    createdInvoiceIds.push(a.invoice.id, b.invoice.id);
+    assert.equal(a.invoice.id, b.invoice.id, 'the same period yields the same invoice');
+    const after = await dateOf();
+    assert.ok(after > p4Start, 'moved');
+    const months = (d1, d2) => (d2.getUTCFullYear() - d1.getUTCFullYear()) * 12 + d2.getUTCMonth() - d1.getUTCMonth();
+    assert.equal(months(p4Start, after), 2, 'exactly one period (the plan is every 2 months)');
+    assert.equal(
+      (await prisma.salesOrder.findUniqueOrThrow({ where: { id: createdSubOrder.id } })).invoiceStatus,
+      'TO_INVOICE',
+      'a subscription stays "to invoice" for the next period',
+    );
+  });
+
   await t.test('10. Pause and Resume subscription', async () => {
     const pauseRes = await fetch(`${BASE_URL}/sales/subscriptions/${createdSubOrder.id}/pause`, {
       method: 'POST',
@@ -285,6 +328,15 @@ test('Phase 18.6 — Sales Subscriptions & Recurring Invoicing E2E Suite', async
     assert.strictEqual(renewalQuote.isSubscription, true);
     assert.strictEqual(renewalQuote.subscriptionParentId, createdSubOrder.id, 'Parent contract must be linked');
     assert.strictEqual(renewalQuote.linesCount, 1);
+
+    // a renewal quote is already open: another click must not create (and number) a second one
+    const again = await fetch(`${BASE_URL}/sales/subscriptions/${createdSubOrder.id}/renew`, { method: 'POST', headers: adminHeaders });
+    assert.strictEqual(again.status, 409, 'a second renewal while one is open is refused');
+    // the copy carries the whole line, not a few fields
+    const copied = await prisma.salesOrderLine.findFirstOrThrow({ where: { salesOrderId: renewalQuote.id } });
+    const original = await prisma.salesOrderLine.findFirstOrThrow({ where: { salesOrderId: createdSubOrder.id } });
+    assert.strictEqual(copied.unitPrice.toString(), original.unitPrice.toString());
+    assert.strictEqual(copied.margin.toString(), original.margin.toString(), 'cost and margin are copied too');
   });
 
   await t.test('13. Batch process recurring subscriptions endpoint runs cleanly', async () => {

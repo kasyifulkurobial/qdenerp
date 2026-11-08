@@ -31,6 +31,10 @@ const locationInclude = {
   parent: { select: { code: true } },
 } satisfies Prisma.StockLocationInclude;
 
+/** One owned location per subcontractor (Odoo's per-partner subcontractor location), named after the vendor. */
+export const SUBCONTRACT_LOCATION_PREFIX = 'SUBCON/';
+export const subcontractLocationCode = (partnerId: string) => `${SUBCONTRACT_LOCATION_PREFIX}${partnerId.slice(0, 8).toUpperCase()}`;
+
 @Injectable()
 export class WarehousesService {
   constructor(
@@ -316,6 +320,28 @@ export class WarehousesService {
   }
 
   /** Idempotently create the company's system counterpart locations. */
+  /**
+   * The company's Subcontracting location (Odoo mrp_subcontracting): an INTERNAL location, so components sent to a
+   * subcontractor stay owned stock and can be counted there. Created on first use.
+   */
+  async ensureSubcontractLocation(db: Db, tenantId: string, companyId: string, partnerId: string): Promise<string> {
+    const code = subcontractLocationCode(partnerId);
+    const found = await db.stockLocation.findUnique({ where: { companyId_code: { companyId, code } }, select: { id: true } });
+    if (found) return found.id;
+    const vendor = await db.contact.findUnique({ where: { id: partnerId }, select: { name: true } });
+    try {
+      return (await db.stockLocation.create({ data: { tenantId, companyId, code, name: `Subcontracting / ${vendor?.name ?? 'Vendor'}`.slice(0, 120), type: 'INTERNAL', isSystem: true }, select: { id: true } })).id;
+    } catch (err) {
+      if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002')) throw err;
+      return (await db.stockLocation.findUniqueOrThrow({ where: { companyId_code: { companyId, code } }, select: { id: true } })).id;
+    }
+  }
+
+  /** The vendor's subcontracting location when it exists (nothing was ever sent to the vendor otherwise). */
+  async findSubcontractLocation(db: Db, companyId: string, partnerId: string): Promise<string | null> {
+    return (await db.stockLocation.findUnique({ where: { companyId_code: { companyId, code: subcontractLocationCode(partnerId) } }, select: { id: true } }))?.id ?? null;
+  }
+
   async ensureVirtualLocations(db: Db, tenantId: string, companyId: string): Promise<Record<'SUPPLIER' | 'CUSTOMER' | 'INVENTORY_ADJUSTMENT' | 'PRODUCTION', string>> {
     const ids = {} as Record<'SUPPLIER' | 'CUSTOMER' | 'INVENTORY_ADJUSTMENT' | 'PRODUCTION', string>;
     for (const v of VIRTUAL_LOCATIONS) {

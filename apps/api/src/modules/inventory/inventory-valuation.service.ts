@@ -54,11 +54,13 @@ export class InventoryValuationService {
             type: true,
             partnerId: true,
             validatedAt: true,
+            returnOfId: true,
           },
         },
         operationLine: {
           select: {
             id: true,
+            returnOfLineId: true,
             purchaseOrderLine: {
               select: {
                 unitPrice: true,
@@ -135,6 +137,21 @@ export class InventoryValuationService {
         }
       }
 
+      // A return is valued at what the goods cost on the movement it returns (Odoo: origin_returned_move_id), not at the
+      // average cost of today: otherwise COGS (or the vendor clearing) drifts from the entry the original movement made
+      let originUnit: Prisma.Decimal | null = null;
+      if (m.operation.returnOfId && m.operationLine.returnOfLineId) {
+        const origin = await tx.stockMovement.aggregate({
+          where: { operationLineId: m.operationLine.returnOfLineId },
+          _sum: { totalValue: true, baseQuantity: true },
+        });
+        const originQty = origin._sum.baseQuantity;
+        const originValue = origin._sum.totalValue;
+        if (originQty && originValue && originQty.gt(0) && originValue.gt(0)) {
+          originUnit = new Prisma.Decimal(originValue).div(originQty).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+        }
+      }
+
       let unitCost = ZERO;
       let absValue = ZERO;
       let remainingQty = ZERO;
@@ -168,7 +185,7 @@ export class InventoryValuationService {
       } else if (costingMethod === 'AVCO') {
         if (direction === 'IN') {
           const incomingUnit =
-            externalType === 'SUPPLIER' ? (poBaseUnitCost ?? fallbackCost) : fallbackCost;
+            originUnit ?? (externalType === 'SUPPLIER' ? (poBaseUnitCost ?? fallbackCost) : fallbackCost);
           unitCost = incomingUnit.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
           absValue = money(baseQty.mul(unitCost));
           remainingQty = baseQty;
@@ -187,16 +204,26 @@ export class InventoryValuationService {
           onHandMap.set(m.productId, oldQty.add(baseQty));
           await tx.product.update({ where: { id: m.productId }, data: { averageCost: newAvg } });
         } else {
-          unitCost = fallbackCost.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
+          unitCost = (originUnit ?? fallbackCost).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
           absValue = money(baseQty.mul(unitCost));
           remainingQty = ZERO;
           onHandMap.set(m.productId, oldQty.sub(baseQty));
+          // Goods leaving at their origin cost (a vendor return) change the value of what stays: re-average so that
+          // average cost x quantity keeps matching the books
+          if (originUnit && oldQty.sub(baseQty).gt(0)) {
+            const reAveraged = oldAvg.mul(oldQty).sub(absValue).div(oldQty.sub(baseQty));
+            if (reAveraged.gt(0)) {
+              const newAvg = reAveraged.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+              avgCostMap.set(m.productId, newAvg);
+              await tx.product.update({ where: { id: m.productId }, data: { averageCost: newAvg } });
+            }
+          }
         }
       } else {
         // FIFO
         if (direction === 'IN') {
           const incomingUnit =
-            externalType === 'SUPPLIER' ? (poBaseUnitCost ?? fallbackCost) : fallbackCost;
+            originUnit ?? (externalType === 'SUPPLIER' ? (poBaseUnitCost ?? fallbackCost) : fallbackCost);
           unitCost = incomingUnit.toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
           absValue = money(baseQty.mul(unitCost));
           remainingQty = baseQty;
@@ -414,6 +441,61 @@ export class InventoryValuationService {
   // -------------------------------------------------------------
   // VALUATION REPORTS
   // -------------------------------------------------------------
+
+  /**
+   * Subcontracting (Odoo mrp_subcontracting_account): the receipt of subcontracted goods was valued at the vendor's price
+   * (the service). The components that were consumed at the subcontractor are added to that receipt layer, so the goods are
+   * worth service + components: Dr Inventory / Cr WIP (the consumption debited WIP). Returns what the layer was worth before.
+   */
+  async addValueToReceiptLine(
+    tx: Prisma.TransactionClient,
+    actor: InventoryActor,
+    req: { operationId: string; operationLineId: string; amount: Prisma.Decimal; consumeOperationId: string; reference: string },
+  ): Promise<{ serviceValue: Prisma.Decimal }> {
+    const { tenantId, companyId } = actor;
+    const movement = await tx.stockMovement.findFirst({ where: { operationId: req.operationId, operationLineId: req.operationLineId, tenantId, companyId } });
+    const layer = movement ? await tx.stockValuationLayer.findUnique({ where: { movementId: movement.id } }) : null;
+    if (!movement || !layer) return { serviceValue: ZERO };
+    const amount = money(req.amount);
+    const total = layer.totalValue.add(amount);
+    const unitCost = layer.quantity.gt(0) ? total.div(layer.quantity).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP) : layer.unitCost;
+    await tx.stockValuationLayer.update({ where: { id: layer.id }, data: { totalValue: total, unitCost } });
+    await tx.stockMovement.update({ where: { id: movement.id }, data: { unitCost, totalValue: total } });
+
+    // Average cost: the receipt just moved it with the service price only; add the components over the stock on hand
+    const product = await tx.product.findUniqueOrThrow({ where: { id: layer.productId }, select: { averageCost: true, category: { select: { costingMethod: true } } } });
+    if ((product.category?.costingMethod ?? 'AVCO') === 'AVCO') {
+      const onHand = (await tx.stockValuationLayer.aggregate({ where: { tenantId, companyId, productId: layer.productId }, _sum: { quantity: true } }))._sum.quantity ?? ZERO;
+      if (new Prisma.Decimal(onHand).gt(0)) {
+        const avg = new Prisma.Decimal(product.averageCost ?? 0).mul(onHand).add(amount).div(onHand).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+        await tx.product.update({ where: { id: layer.productId }, data: { averageCost: avg } });
+      }
+    }
+
+    const installed = await tx.moduleInstallation.findUnique({ where: { tenantId_moduleId: { tenantId, moduleId: 'invoicing' } }, select: { status: true } });
+    if (installed?.status === 'INSTALLED' && amount.gt(0)) {
+      await this.ledgerService.ensureDefaults(tenantId, companyId);
+      const [journal, inventory, wip] = await Promise.all([
+        this.ledgerService.journalByCode(tx, companyId, 'STK'),
+        this.ledgerService.accountByRole(tx, companyId, 'INVENTORY_ASSET'),
+        this.ledgerService.accountByRole(tx, companyId, 'WIP'),
+      ]);
+      await this.ledgerService.post(tx, {
+        tenantId,
+        companyId,
+        journalId: journal.id,
+        sourceKey: `mrp:subcontract:${req.consumeOperationId}:${req.operationLineId}`,
+        date: new Date(),
+        reference: req.reference,
+        createdById: actor.userId,
+        lines: [
+          { accountId: inventory.id, label: `Komponen subkontrak ${req.reference}`, debit: amount },
+          { accountId: wip.id, label: `Komponen subkontrak ${req.reference}`, credit: amount },
+        ],
+      });
+    }
+    return { serviceValue: layer.totalValue };
+  }
 
   /**
    * Work-order cost of a manufacturing order: Dr WIP / Cr Production Absorbed. Returns the entry id, or null when

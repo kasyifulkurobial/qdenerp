@@ -36,6 +36,7 @@ test('Nusa ERP — PPh Withholding & Register Bukti Potong E2E (Phase 18.4a)', a
 
   t.after(async () => {
     await prisma.withholdingCertificate.deleteMany({ where: { invoiceId: { in: ctx.invoices } } });
+    await prisma.documentAllocation.deleteMany({ where: { OR: [{ invoiceId: { in: ctx.invoices } }, { creditNoteId: { in: ctx.invoices } }] } });
     await prisma.journalEntryLine.deleteMany({ where: { entry: { invoiceId: { in: ctx.invoices } } } });
     await prisma.journalEntry.updateMany({ where: { invoiceId: { in: ctx.invoices } }, data: { reversalOfId: null } });
     await prisma.journalEntry.deleteMany({ where: { invoiceId: { in: ctx.invoices } } });
@@ -315,5 +316,82 @@ test('Nusa ERP — PPh Withholding & Register Bukti Potong E2E (Phase 18.4a)', a
     ok(cancelRes, 'cancel customer invoice');
     assert.equal(cancelRes.data.status, 'CANCELLED');
     assert.equal(cancelRes.data.withholdingCertificates[0].status, 'CANCELLED');
+  });
+
+  await t.test('7. A credit note takes its PPh off the period summary (the Bukti Potong itself stays)', async () => {
+    const create = await api('POST', '/invoicing/invoices', {
+      ...A(),
+      body: { documentType: 'CUSTOMER_INVOICE', partnerId: ctx.customerId, invoiceDate: TODAY, lines: [{ description: 'Jasa untuk dikreditkan', quantity: 1, unitPrice: 10000000, withholdingTaxCodeId: whtCode('PPH23-DIPOTONG') }] },
+    });
+    ok(create, 'create invoice');
+    ctx.invoices.push(create.data.id);
+    const posted = await api('POST', `/invoicing/invoices/${create.data.id}/post`, { ...A(), body: { version: create.data.version } });
+    ok(posted, 'post');
+    assert.equal(posted.data.withholdingTaxTotal, '200000.00');
+    const inbound = async () => Number((await api('GET', `/invoicing/withholding-certificates/summary?from=${TODAY}&to=${TODAY}`, A())).data.inboundWithholdingTotal);
+    const before = await inbound();
+
+    const cn = await api('POST', `/invoicing/invoices/${create.data.id}/credit-note`, A());
+    ok(cn, 'create credit note');
+    ctx.invoices.push(cn.data.invoice.id);
+    const draft = (await api('GET', `/invoicing/invoices/${cn.data.invoice.id}`, A())).data;
+    ok(await api('POST', `/invoicing/invoices/${draft.id}/post`, { ...A(), body: { version: draft.version } }), 'post credit note');
+
+    assert.equal(await inbound(), before - 200000, 'the 200.000 PPh of the credited invoice is taken off the period');
+    const certs = (await api('GET', `/invoicing/invoices/${create.data.id}`, A())).data.withholdingCertificates;
+    assert.equal(certs[0].status, 'POSTED', 'the certificate of the original document is not touched');
+    assert.equal(certs[0].taxAmount, '200000.00');
+
+    // The credit note issues a correction certificate with negative amounts that points at the original
+    const cnCerts = (await api('GET', `/invoicing/invoices/${draft.id}`, A())).data.withholdingCertificates;
+    assert.equal(cnCerts.length, 1, 'one correction certificate for the one tax code');
+    assert.equal(cnCerts[0].taxAmount, '-200000.00');
+    assert.equal(cnCerts[0].grossAmount, '-10000000.00');
+    assert.equal(cnCerts[0].correctsCertificateId, certs[0].id);
+    assert.equal(cnCerts[0].direction, 'INBOUND_CUSTOMER');
+    assert.equal(cnCerts[0].partnerTaxIdSnapshot, certs[0].partnerTaxIdSnapshot, 'it keeps the partner identity of the original');
+    assert.match(cnCerts[0].certificateNumber, /^BUPOT-KOR\//);
+    ctx.creditNote = { id: draft.id, certificateId: cnCerts[0].id, originalCertificateId: certs[0].id, before };
+  });
+
+  await t.test('8. A correction certificate is never settled; cancelling the credit note takes it away', async () => {
+    const { id, certificateId, originalCertificateId, before } = ctx.creditNote;
+    const settle = await api('PATCH', `/invoicing/withholding-certificates/${certificateId}`, { ...A(), body: { ntpn: '1234567890123456' } });
+    rejects(settle, 400, /no payment/, 'an NTPN on a correction');
+    const note = await api('PATCH', `/invoicing/withholding-certificates/${certificateId}`, { ...A(), body: { notes: 'Koreksi atas retur jasa' } });
+    ok(note, 'a note on the correction is fine');
+
+    const cur = (await api('GET', `/invoicing/invoices/${id}`, A())).data;
+    ok(await api('POST', `/invoicing/invoices/${id}/cancel`, { ...A(), body: { version: cur.version, reason: 'Retur dibatalkan' } }), 'cancel credit note');
+    const after = (await api('GET', `/invoicing/invoices/${id}`, A())).data.withholdingCertificates;
+    assert.equal(after[0].status, 'CANCELLED', 'the correction is cancelled with the credit note');
+    const original = (await api('GET', `/invoicing/withholding-certificates`, A())).data;
+    assert.equal((original.items ?? original).find((c) => c.id === originalCertificateId)?.status, 'POSTED', 'the original certificate stays');
+    const inbound = Number((await api('GET', `/invoicing/withholding-certificates/summary?from=${TODAY}&to=${TODAY}`, A())).data.inboundWithholdingTotal);
+    assert.equal(inbound, before, 'the period is back to what it was before the credit note');
+  });
+
+  await t.test('9. A vendor credit note takes back the PPh we withheld: negative outbound certificate, period total follows', async () => {
+    const create = await api('POST', '/invoicing/invoices', {
+      ...A(),
+      body: { documentType: 'VENDOR_BILL', partnerId: ctx.vendorId, invoiceDate: TODAY, vendorReference: `INV-VND-${TAG}-CN`, lines: [{ description: 'Jasa untuk dikreditkan', quantity: 1, unitPrice: 5000000, withholdingTaxCodeId: whtCode('PPH23-JASA') }] },
+    });
+    ok(create, 'vendor bill');
+    ctx.invoices.push(create.data.id);
+    ok(await api('POST', `/invoicing/invoices/${create.data.id}/post`, { ...A(), body: { version: create.data.version } }), 'post bill');
+    const outbound = async () => Number((await api('GET', `/invoicing/withholding-certificates/summary?from=${TODAY}&to=${TODAY}`, A())).data.outboundWithholdingTotal);
+    const before = await outbound();
+    const cn = await api('POST', `/invoicing/invoices/${create.data.id}/credit-note`, A());
+    ok(cn, 'vendor credit note');
+    ctx.invoices.push(cn.data.invoice.id);
+    const draft = (await api('GET', `/invoicing/invoices/${cn.data.invoice.id}`, A())).data;
+    const posted = await api('POST', `/invoicing/invoices/${draft.id}/post`, { ...A(), body: { version: draft.version } });
+    ok(posted, 'post vendor credit note');
+    const certs = posted.data.withholdingCertificates;
+    assert.equal(certs.length, 1);
+    assert.equal(certs[0].direction, 'OUTBOUND_VENDOR');
+    assert.equal(certs[0].taxAmount, '-100000.00', '2% of 5.000.000, negative');
+    assert.ok(certs[0].correctsCertificateId, 'it points at the bill certificate');
+    assert.equal(await outbound(), before - 100000, 'counted once: by the correction certificate, not again by the credit note lines');
   });
 });

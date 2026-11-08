@@ -1,3 +1,6 @@
+import { resolveOrderBy } from '../../common/sorting';
+import { CRM_SORT } from './crm-sort';
+import { assertOwned } from '../../core/commercial/ownership';
 import {
   Injectable,
   NotFoundException,
@@ -138,6 +141,8 @@ export class CrmService {
 
     const { priority, priorityStars } = normalizePriority(dto.priority, dto.priorityStars);
 
+    await assertOwned(this.prisma, { tenantId, companyId }, { utmCampaign: [dto.utmCampaignId], utmMedium: [dto.utmMediumId], utmSource: [dto.utmSourceId], tag: dto.tagIds });
+
     const lead = await this.crmRepo.createRecord({
       tenant: { connect: { id: tenantId } },
       company: { connect: { id: companyId } },
@@ -236,9 +241,7 @@ export class CrmService {
         where,
         skip,
         take: limit,
-        orderBy: {
-          [query.sortBy || 'createdAt']: query.sortOrder || 'desc',
-        },
+        orderBy: resolveOrderBy(query.sortBy, query.sortOrder, CRM_SORT, 'createdAt'),
       }),
     ]);
 
@@ -350,6 +353,8 @@ export class CrmService {
         throw new BadRequestException('The selected sales team is invalid or inactive');
       }
     }
+
+    await assertOwned(this.prisma, { tenantId, companyId }, { utmCampaign: [dto.utmCampaignId], utmMedium: [dto.utmMediumId], utmSource: [dto.utmSourceId], tag: dto.tagIds });
 
     const updateData: Prisma.CrmRecordUpdateInput = {
       updatedById: userId,
@@ -609,6 +614,8 @@ export class CrmService {
       }
     }
 
+    await assertOwned(this.prisma, { tenantId, companyId }, { utmCampaign: [dto.utmCampaignId], utmMedium: [dto.utmMediumId], utmSource: [dto.utmSourceId], tag: dto.tagIds });
+
     let stageId = dto.stageId;
     let targetStage: any = null;
     if (stageId) {
@@ -731,9 +738,7 @@ export class CrmService {
         where,
         skip,
         take: limit,
-        orderBy: {
-          [query.sortBy || 'createdAt']: query.sortOrder || 'desc',
-        },
+        orderBy: resolveOrderBy(query.sortBy, query.sortOrder, CRM_SORT, 'createdAt'),
       }),
     ]);
 
@@ -845,6 +850,12 @@ export class CrmService {
         throw new BadRequestException('The selected sales team is invalid or inactive');
       }
     }
+
+    await assertOwned(
+      this.prisma,
+      { tenantId, companyId },
+      { contact: [dto.contactId], crmLostReason: [dto.lostReasonId], crmStage: [dto.stageId], utmCampaign: [dto.utmCampaignId], utmMedium: [dto.utmMediumId], utmSource: [dto.utmSourceId], tag: dto.tagIds },
+    );
 
     let isAutoWon = false;
     if (dto.stageId && dto.stageId !== existing.stageId) {
@@ -1077,7 +1088,9 @@ export class CrmService {
       const reason = await this.prisma.crmLostReason.findFirst({
         where: { id: dto.lostReasonId, tenantId, companyId },
       });
-      if (reason && !lostReasonText) {
+      // The id is connected below: it must be a lost reason of this company
+      if (!reason) throw new BadRequestException('The selected lost reason was not found in the active company');
+      if (!lostReasonText) {
         lostReasonText = reason.name;
       }
     }
@@ -1717,6 +1730,7 @@ export class CrmService {
     const whereClause: Prisma.CrmRecordWhereInput = {
       tenantId,
       companyId,
+      recordType: 'LEAD', // an opportunity without an owner is not a lead waiting for assignment
       status: 'ACTIVE',
       ownerId: null,
     };
@@ -1740,6 +1754,19 @@ export class CrmService {
     }> = [];
 
     let skippedCount = 0;
+
+    // The monthly load of a member is what was really assigned to them in the last 30 days. The stored counter was never
+    // reset, so assignment stopped for good once a member reached the limit.
+    const memberIds = Array.from(new Set(teams.flatMap((t) => t.members.map((m) => m.userId))));
+    const since = new Date(Date.now() - 30 * 86_400_000);
+    const recent = memberIds.length
+      ? await this.prisma.crmRecord.groupBy({
+          by: ['ownerId'],
+          where: { tenantId, companyId, autoAssigned: true, assignedAt: { gte: since }, ownerId: { in: memberIds } },
+          _count: { _all: true },
+        })
+      : [];
+    const load = new Map<string, number>(recent.map((r) => [r.ownerId as string, r._count._all]));
 
     for (const lead of unassignedLeads) {
       // Find matching team based on assignmentDomain (if any)
@@ -1775,9 +1802,10 @@ export class CrmService {
         continue;
       }
 
+      const loadOf = (userId: string) => load.get(userId) ?? 0;
       const eligibleMembers = matchedTeam.members
-        .filter((m) => m.user.isActive && m.leadsAssignedMonth < (m.assignmentMax || 30))
-        .sort((a, b) => a.leadsAssignedMonth - b.leadsAssignedMonth);
+        .filter((m) => m.user.isActive && loadOf(m.userId) < (m.assignmentMax || 30))
+        .sort((a, b) => loadOf(a.userId) - loadOf(b.userId));
 
       if (eligibleMembers.length === 0) {
         skippedCount++;
@@ -1786,21 +1814,24 @@ export class CrmService {
 
       const assignedMember = eligibleMembers[0];
 
-      await this.prisma.crmRecord.update({
-        where: { id: lead.id },
-        data: {
-          teamId: matchedTeam.id,
-          ownerId: assignedMember.userId,
-          autoAssigned: true,
-          assignedAt: new Date(),
-        },
+      // The owner is set only while the lead still has none: two runs at once cannot give one lead to two people
+      const assigned = await this.prisma.$transaction(async (tx) => {
+        const claimed = await tx.crmRecord.updateMany({
+          where: { id: lead.id, tenantId, companyId, recordType: 'LEAD', ownerId: null },
+          data: { teamId: matchedTeam.id, ownerId: assignedMember.userId, autoAssigned: true, assignedAt: new Date() },
+        });
+        if (claimed.count === 0) return false;
+        await tx.salesTeamMember.update({
+          where: { id: assignedMember.id },
+          data: { leadsAssignedMonth: loadOf(assignedMember.userId) + 1 },
+        });
+        return true;
       });
-
-      await this.prisma.salesTeamMember.update({
-        where: { id: assignedMember.id },
-        data: { leadsAssignedMonth: { increment: 1 } },
-      });
-      assignedMember.leadsAssignedMonth += 1;
+      if (!assigned) {
+        skippedCount++;
+        continue;
+      }
+      load.set(assignedMember.userId, loadOf(assignedMember.userId) + 1);
 
       assignments.push({
         leadId: lead.id,

@@ -3,6 +3,8 @@ import { readDistribution } from '../../core/analytics/analytic-distribution';
 import { taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
 import { PrismaService } from '../../core/prisma/prisma.service.js';
 import { Prisma, PurchaseOrderStatus } from '@prisma/client';
+import { resolveOrderBy } from '../../common/sorting';
+import { PURCHASE_SORT } from './purchase-sort';
 import type {
   PurchaseOrderDetailDto,
   PurchaseOrderListItemDto,
@@ -75,6 +77,7 @@ export class PurchaseRepository {
             uom: { select: { conversionFactor: true } },
           },
         },
+        warehouse: { select: { id: true, name: true } },
         createdBy: {
           select: { fullName: true },
         },
@@ -95,9 +98,10 @@ export class PurchaseRepository {
         const moveRows = await this.prisma.$queryRaw<
           Array<{ lineId: string; qty: Prisma.Decimal }>
         >`
-          SELECT l."purchaseOrderLineId" AS "lineId", SUM(m."baseQuantity") AS qty
+          SELECT l."purchaseOrderLineId" AS "lineId", SUM(CASE WHEN o."returnOfId" IS NOT NULL THEN -m."baseQuantity" ELSE m."baseQuantity" END) AS qty
           FROM mod_inventory_movements m
           JOIN mod_inventory_operation_lines l ON l.id = m."operationLineId"
+          JOIN mod_inventory_operations o ON o.id = m."operationId"
           WHERE l."purchaseOrderLineId" IN (${Prisma.join(goodsLines.map((g) => g.id))})
           GROUP BY l."purchaseOrderLineId"
         `;
@@ -162,6 +166,8 @@ export class PurchaseRepository {
       status: order.status as any,
       orderDate: order.orderDate.toISOString(),
       expectedArrivalDate: order.expectedArrivalDate?.toISOString() || null,
+      warehouseId: order.warehouseId ?? null,
+      warehouseName: order.warehouse?.name ?? null,
       confirmedAt: order.confirmedAt?.toISOString() || null,
       cancelledAt: order.cancelledAt?.toISOString() || null,
       cancelReason: order.cancelReason,
@@ -225,6 +231,8 @@ export class PurchaseRepository {
       alternativeGroupId?: string;
       search?: string;
       isRfq?: boolean;
+      sortBy?: string;
+      sortOrder?: string;
     },
   ): Promise<{ items: PurchaseOrderListItemDto[]; total: number }> {
     const page = Math.max(1, params.page || 1);
@@ -269,7 +277,7 @@ export class PurchaseRepository {
         where,
         skip,
         take: limit,
-        orderBy: { orderDate: 'desc' },
+        orderBy: resolveOrderBy<Prisma.PurchaseOrderOrderByWithRelationInput>(params.sortBy, params.sortOrder ?? 'desc', PURCHASE_SORT, 'orderDate'),
         include: {
           _count: {
             select: { lines: true },
@@ -358,6 +366,31 @@ export class PurchaseRepository {
         version: { increment: 1 },
       },
     });
+  }
+
+  /**
+   * Moves an order to `to` only if it is still in one of the `from` statuses; false means someone changed it first (the check
+   * and the change are one statement, so two concurrent confirm/cancel calls cannot both win).
+   */
+  async transition(
+    tenantId: string,
+    companyId: string,
+    id: string,
+    from: PurchaseOrderStatus[],
+    to: PurchaseOrderStatus,
+    extraFields: {
+      confirmedAt?: Date;
+      approvalRequestedAt?: Date;
+      approvedAt?: Date;
+      approvedById?: string;
+      updatedById?: string;
+    } = {},
+  ): Promise<boolean> {
+    const res = await this.prisma.purchaseOrder.updateMany({
+      where: { id, tenantId, companyId, status: { in: from } },
+      data: { status: to, ...extraFields, version: { increment: 1 } },
+    });
+    return res.count > 0;
   }
 
   async updateStatus(
@@ -592,34 +625,52 @@ export class PurchaseRepository {
     }));
   }
 
+  /**
+   * The vendor price that applies to a purchase line (Odoo _select_seller): active, valid on the date, in the currency of
+   * the order (a price in another currency is not converted, so it is skipped), and whose minimum quantity the ordered
+   * quantity reaches once both are expressed in the unit of the price. The best tier wins (highest minimum, then lowest
+   * price). The returned unit price is per the REQUESTED unit (the unit of the product when none is given), so a price kept
+   * per box applies to a line in pieces.
+   */
   async findApplicableVendorPrice(
     tenantId: string,
     companyId: string,
     vendorId: string,
     productId: string,
     quantity: number,
+    opts: { uomId?: string | null; date?: Date; currencyCode?: string } = {},
   ): Promise<VendorProductPriceDto | null> {
-    const now = new Date();
-    const candidate = await this.prisma.vendorProductPrice.findFirst({
+    const date = opts.date ?? new Date();
+    const candidates = await this.prisma.vendorProductPrice.findMany({
       where: {
         tenantId,
         companyId,
         vendorId,
         productId,
         isActive: true,
-        minQuantity: { lte: quantity },
-        OR: [{ validFrom: null }, { validFrom: { lte: now } }],
-        AND: [{ OR: [{ validTo: null }, { validTo: { gte: now } }] }],
+        currencyCode: opts.currencyCode ?? 'IDR',
+        OR: [{ validFrom: null }, { validFrom: { lte: date } }],
+        AND: [{ OR: [{ validTo: null }, { validTo: { gte: date } }] }],
       },
-      orderBy: { minQuantity: 'desc' }, // Choose the highest threshold discount tier that qualifies
       include: {
         vendor: { select: { name: true } },
-        product: { select: { name: true, internalReference: true } },
-        uom: { select: { name: true, symbol: true } },
+        product: { select: { name: true, internalReference: true, baseUomId: true } },
+        uom: { select: { name: true, symbol: true, conversionFactor: true } },
       },
     });
+    if (candidates.length === 0) return null;
 
+    const requestedUomId = opts.uomId ?? candidates[0]!.product.baseUomId;
+    const requested = await this.prisma.uom.findFirst({ where: { id: requestedUomId, tenantId }, select: { id: true, name: true, conversionFactor: true } });
+    const qty = new Prisma.Decimal(quantity);
+    const factor = requested ? requested.conversionFactor : null;
+    const inPriceUnit = (c: (typeof candidates)[number]) => (factor ? qty.mul(factor).div(c.uom.conversionFactor) : qty);
+    const perRequested = (c: (typeof candidates)[number]) => (factor ? c.unitPrice.mul(factor).div(c.uom.conversionFactor) : c.unitPrice);
+    const candidate = candidates
+      .filter((c) => inPriceUnit(c).gte(c.minQuantity))
+      .sort((a, b) => b.minQuantity.comparedTo(a.minQuantity) || perRequested(a).comparedTo(perRequested(b)) || a.id.localeCompare(b.id))[0];
     if (!candidate) return null;
+    const perRequestedUnit = perRequested(candidate).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
     return {
       id: candidate.id,
@@ -630,10 +681,10 @@ export class PurchaseRepository {
       productName: candidate.product.name,
       productSku: candidate.product.internalReference,
       minQuantity: candidate.minQuantity.toString(),
-      uomId: candidate.uomId,
-      uomName: candidate.uom.name,
+      uomId: requested?.id ?? candidate.uomId,
+      uomName: requested?.name ?? candidate.uom.name,
       currencyCode: candidate.currencyCode,
-      unitPrice: candidate.unitPrice.toString(),
+      unitPrice: perRequestedUnit.toString(),
       leadTimeDays: candidate.leadTimeDays,
       validFrom: candidate.validFrom?.toISOString() || null,
       validTo: candidate.validTo?.toISOString() || null,

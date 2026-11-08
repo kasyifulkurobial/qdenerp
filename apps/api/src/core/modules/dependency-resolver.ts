@@ -28,6 +28,15 @@ export class DependencyResolver {
     if (manifest.dependencies && manifest.dependencies.includes(manifest.id)) {
       throw new Error(`Manifest validation error for "${manifest.id}": a module cannot depend on itself.`);
     }
+
+    const optional = manifest.optionalDependencies ?? [];
+    if (optional.includes(manifest.id)) {
+      throw new Error(`Manifest validation error for "${manifest.id}": a module cannot list itself as an optional dependency.`);
+    }
+    const both = optional.filter((id) => (manifest.dependencies ?? []).includes(id));
+    if (both.length > 0) {
+      throw new Error(`Manifest validation error for "${manifest.id}": ${both.join(', ')} is both a dependency and an optional dependency.`);
+    }
   }
 
   /**

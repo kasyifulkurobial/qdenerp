@@ -243,7 +243,7 @@ function open(item: StockOperationListItemDto) {
       </template>
       <template #cell:originDocumentNumber="{ item }">{{ item.originDocumentNumber || '—' }}</template>
       <template #cell:scheduledDate="{ item }">{{ formatDate(item.scheduledDate) }}</template>
-      <template #cell:status="{ item }"><OperationStatusChip :status="item.status" /></template>
+      <template #cell:status="{ item }"><OperationStatusChip :status="item.status" :waiting="item.isWaiting" /></template>
     </DataTable>
 
     <div v-else class="kanban-board">

@@ -119,13 +119,8 @@ export class AuthGuard implements CanActivate {
       }
     }
 
-    // If user has system-admin role in ANY company or at tenant level, ensure it carries
-    const isSystemAdmin = user.memberships.some((m) =>
-      m.roles.some((r) => r.role.code === 'system-admin'),
-    );
-    if (isSystemAdmin) {
-      roleCodes.add('system-admin');
-    }
+    // Roles are those of the ACTIVE company only. `system-admin` bypasses every permission check, so holding it in one
+    // company must not carry into another company where the user is an ordinary employee.
 
     // Attach to request
     request.user = {

@@ -15,6 +15,8 @@ export const inventoryManifest: ModuleManifest = {
   sequence: 50,
   isCore: false,
   dependencies: ['products'],
+  // Valuation entries and landed costs post through the ledger; reordering rules create RFQs
+  optionalDependencies: ['invoicing', 'purchase'],
   capabilities: [
     'inventory.warehouses',
     'inventory.locations',

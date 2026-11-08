@@ -138,6 +138,8 @@ export interface StockOperationListItemDto {
   scheduledDate: string;
   validatedAt: string | null;
   lineCount: number;
+  /** A draft that asked for stock and could not reserve all of it: it reserves again when stock arrives */
+  isWaiting: boolean;
   createdAt: string;
 }
 

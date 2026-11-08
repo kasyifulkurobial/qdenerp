@@ -611,7 +611,7 @@ const backToErp = () => router.push('/pos/overview');
             </form>
             <div v-if="rewards?.appliedPromo || rewards?.appliedCoupon" class="loyalty-chips">
               <v-chip v-if="rewards?.appliedPromo" size="small" variant="tonal" color="primary">{{ rewards.appliedPromo.programName }} −{{ formatIdr(rewards.appliedPromo.discountAmount) }}</v-chip>
-              <v-chip v-if="rewards?.appliedCoupon" size="small" variant="tonal" color="primary" closable :disabled="locked" @click:close="appliedCode = null">{{ rewards.appliedCoupon.code }} −{{ formatIdr(rewards.appliedCoupon.discountAmount) }}</v-chip>
+              <v-chip v-if="rewards?.appliedCoupon" size="small" variant="tonal" color="primary" closable :disabled="locked" @click:close="appliedCode = null">{{ rewards.appliedCoupon.code }} {{ rewards.appliedCoupon.bonusPoints ? `+${rewards.appliedCoupon.bonusPoints} pts` : `−${formatIdr(rewards.appliedCoupon.discountAmount)}` }}</v-chip>
             </div>
           </section>
           <ul v-if="cart.length" class="lines">

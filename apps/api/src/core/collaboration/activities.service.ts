@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { accessibleDocumentTypes, assertDocumentAccess } from './collaboration-access';
 import type {
   ActivityTypeDto,
   CreateActivityTypeDto,
@@ -17,6 +18,9 @@ export interface CollaborationActor {
   tenantId: string;
   companyId: string;
   userId: string;
+  /** Set for a request (controllers); absent for an internal caller. Drives the per-document-type access check. */
+  permissions?: string[];
+  isSystemAdmin?: boolean;
 }
 
 const DEFAULT_ACTIVITY_TYPES = [
@@ -234,7 +238,14 @@ export class ActivitiesService {
       companyId: actor.companyId,
     };
 
-    if (query.documentType) where.documentType = query.documentType;
+    if (query.documentType) {
+      assertDocumentAccess(actor, query.documentType);
+      where.documentType = query.documentType;
+    } else {
+      // Without a type filter, only the documents the actor may read
+      const allowed = accessibleDocumentTypes(actor);
+      if (allowed) where.documentType = { in: allowed };
+    }
     if (query.documentId) where.documentId = query.documentId;
     if (query.status) where.status = query.status;
     if (query.myOnly || query.assignedToId === 'me') {
@@ -285,6 +296,8 @@ export class ActivitiesService {
       status: 'PLANNED',
       ...(myOnly ? { assignedToId: actor.userId } : {}),
     };
+    const allowedTypes = accessibleDocumentTypes(actor);
+    if (allowedTypes) where.documentType = { in: allowedTypes };
 
     const planned = await this.prisma.recordActivity.findMany({
       where,
@@ -339,6 +352,7 @@ export class ActivitiesService {
     if (!dto.documentType || !dto.documentId) {
       throw new BadRequestException('documentType and documentId are required');
     }
+    assertDocumentAccess(actor, dto.documentType);
     if (!dto.activityTypeId) throw new BadRequestException('activityTypeId is required');
     if (!dto.summary?.trim()) throw new BadRequestException('summary is required');
     if (!dto.dueDate) throw new BadRequestException('dueDate is required');
@@ -411,6 +425,7 @@ export class ActivitiesService {
       where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
     });
     if (!existing) throw new NotFoundException(`Activity ${id} not found`);
+    assertDocumentAccess(actor, existing.documentType);
 
     const updated = await this.prisma.recordActivity.update({
       where: { id },
@@ -463,6 +478,7 @@ export class ActivitiesService {
       include: { activityType: true },
     });
     if (!existing) throw new NotFoundException(`Activity ${id} not found`);
+    assertDocumentAccess(actor, existing.documentType);
 
     const doneAt = new Date();
     const updated = await this.prisma.recordActivity.update({
@@ -536,6 +552,7 @@ export class ActivitiesService {
       include: { activityType: true },
     });
     if (!existing) throw new NotFoundException(`Activity ${id} not found`);
+    assertDocumentAccess(actor, existing.documentType);
 
     const updated = await this.prisma.recordActivity.update({
       where: { id },

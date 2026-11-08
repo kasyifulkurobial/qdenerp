@@ -349,6 +349,7 @@ export function toWithholdingCertificateDto(
 ): WithholdingCertificateDto {
   return {
     id: c.id,
+    correctsCertificateId: c.correctsCertificateId ?? null,
     companyId: c.companyId,
     invoiceId: c.invoiceId,
     invoiceNumber,

@@ -50,11 +50,18 @@ export class LotsService {
         : {}),
     };
 
+    // The status filter belongs in the query: filtering a page afterwards leaves short pages and wrong totals
     const now = new Date();
+    const inThirtyDays = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
     if (q.expirationStatus === 'EXPIRED') {
       where.expirationDate = { lt: now };
     } else if (q.expirationStatus === 'NO_EXPIRY') {
       where.expirationDate = null;
+    } else if (q.expirationStatus === 'EXPIRING_SOON') {
+      // same rule as computeExpirationStatus: not expired, and within 30 days or past its alert date
+      where.AND = [{ expirationDate: { gte: now } }, { OR: [{ expirationDate: { lte: inThirtyDays } }, { alertDate: { lte: now } }] }];
+    } else if (q.expirationStatus === 'GOOD') {
+      where.AND = [{ expirationDate: { gt: inThirtyDays } }, { OR: [{ alertDate: null }, { alertDate: { gt: now } }] }];
     }
 
     const [total, rows] = await Promise.all([
@@ -119,13 +126,8 @@ export class LotsService {
       };
     });
 
-    let filteredItems = items;
-    if (q.expirationStatus && q.expirationStatus !== 'EXPIRED' && q.expirationStatus !== 'NO_EXPIRY') {
-      filteredItems = items.filter((i) => i.expirationStatus === q.expirationStatus);
-    }
-
     return {
-      items: filteredItems,
+      items,
       total,
       page,
       limit,

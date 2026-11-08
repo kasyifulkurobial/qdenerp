@@ -3,6 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  Logger,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -29,6 +30,8 @@ import {
 
 @Injectable()
 export class SubscriptionsService {
+  private readonly logger = new Logger(SubscriptionsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -510,83 +513,67 @@ export class SubscriptionsService {
       include: { lines: true, subscriptionPlan: true },
     });
     if (!order) throw new NotFoundException('Subscription order not found');
+    if (order.status !== 'CONFIRMED' || !order.subscriptionState || order.subscriptionState === 'DRAFT') {
+      throw new BadRequestException('Only a running, paused or closed subscription can be renewed');
+    }
 
-    // Generate new document number atomically via companyDocumentSequence
-    const currentYear = new Date().getFullYear();
-    const seq = await this.prisma.companyDocumentSequence.upsert({
-      where: {
-        companyId_type_year: {
+    // Number, guard and copy are one transaction: repeated clicks cannot burn document numbers or create several renewals
+    const renewal = await this.prisma.$transaction(async (tx) => {
+      const open = await tx.salesOrder.findFirst({
+        where: { tenantId, companyId, subscriptionParentId: order.id, status: { in: ['DRAFT', 'SENT'] } },
+        select: { documentNumber: true },
+      });
+      if (open) throw new ConflictException(`A renewal quote already exists for this subscription (${open.documentNumber})`);
+
+      // Generate new document number atomically via companyDocumentSequence
+      const currentYear = new Date().getFullYear();
+      const seq = await tx.companyDocumentSequence.upsert({
+        where: { companyId_type_year: { companyId, type: 'SALES_ORDER', year: currentYear } },
+        create: { tenantId, companyId, type: 'SALES_ORDER', year: currentYear, lastNumber: 1 },
+        update: { lastNumber: { increment: 1 } },
+      });
+      const renewalDocNumber = `SO/${currentYear}/${String(seq.lastNumber).padStart(6, '0')}`;
+
+      return tx.salesOrder.create({
+        data: {
+          tenantId,
           companyId,
-          type: 'SALES_ORDER',
-          year: currentYear,
+          documentNumber: renewalDocNumber,
+          customerId: order.customerId,
+          customerNameSnapshot: order.customerNameSnapshot,
+          customerAddressSnapshot: order.customerAddressSnapshot,
+          customerPhoneSnapshot: order.customerPhoneSnapshot,
+          customerEmailSnapshot: order.customerEmailSnapshot,
+          salespersonId: order.salespersonId,
+          teamId: order.teamId,
+          paymentTermId: order.paymentTermId,
+          priceListId: order.priceListId,
+          warehouseId: order.warehouseId,
+          currencyCode: order.currencyCode,
+          isSubscription: true,
+          subscriptionPlanId: order.subscriptionPlanId,
+          subscriptionState: 'DRAFT',
+          subscriptionParentId: order.id,
+          subtotal: order.subtotal,
+          discountTotal: order.discountTotal,
+          taxTotal: order.taxTotal,
+          totalAmount: order.totalAmount,
+          margin: order.margin,
+          marginPercent: order.marginPercent,
+          recurringMonthly: order.recurringMonthly,
+          status: 'DRAFT',
+          invoiceStatus: 'NOTHING',
+          createdById: actorId || null,
+          // Every stored field of a line (cost, margin, the whole tax snapshot) comes along, not a hand-picked few
+          lines: {
+            create: order.lines.map(({ id: _id, salesOrderId: _orderId, createdAt: _createdAt, updatedAt: _updatedAt, analyticDistribution, ...line }) => ({
+              ...line,
+              analyticDistribution: analyticDistribution === null ? Prisma.DbNull : (analyticDistribution as Prisma.InputJsonValue),
+            })),
+          },
         },
-      },
-      create: {
-        tenantId,
-        companyId,
-        type: 'SALES_ORDER',
-        year: currentYear,
-        lastNumber: 1,
-      },
-      update: {
-        lastNumber: { increment: 1 },
-      },
+      });
     });
-    const renewalDocNumber = `SO/${currentYear}/${String(seq.lastNumber).padStart(6, '0')}`;
-
-    const renewal = await this.prisma.salesOrder.create({
-      data: {
-        tenantId,
-        companyId,
-        documentNumber: renewalDocNumber,
-        customerId: order.customerId,
-        customerNameSnapshot: order.customerNameSnapshot,
-        customerAddressSnapshot: order.customerAddressSnapshot,
-        customerPhoneSnapshot: order.customerPhoneSnapshot,
-        customerEmailSnapshot: order.customerEmailSnapshot,
-        salespersonId: order.salespersonId,
-        teamId: order.teamId,
-        currencyCode: order.currencyCode,
-        isSubscription: true,
-        subscriptionPlanId: order.subscriptionPlanId,
-        subscriptionState: 'DRAFT',
-        subscriptionParentId: order.id,
-        subtotal: order.subtotal,
-        discountTotal: order.discountTotal,
-        taxTotal: order.taxTotal,
-        totalAmount: order.totalAmount,
-        recurringMonthly: order.recurringMonthly,
-        status: 'DRAFT',
-        invoiceStatus: 'NOTHING',
-        createdById: actorId || null,
-        lines: {
-          create: order.lines.map((l) => ({
-            tenantId,
-            companyId,
-            sequence: l.sequence,
-            lineType: l.lineType,
-            isOptional: l.isOptional,
-            productId: l.productId,
-            productNameSnapshot: l.productNameSnapshot,
-            productSkuSnapshot: l.productSkuSnapshot,
-            description: l.description,
-            quantity: l.quantity,
-            uomId: l.uomId,
-            uomNameSnapshot: l.uomNameSnapshot,
-            unitPrice: l.unitPrice,
-            discountPercent: l.discountPercent,
-            subtotal: l.subtotal,
-            discountAmount: l.discountAmount,
-            totalAmount: l.totalAmount,
-            taxCodeId: l.taxCodeId,
-            taxNameSnapshot: l.taxNameSnapshot,
-            taxRate: l.taxRate,
-            taxAmount: l.taxAmount,
-          })),
-        },
-      },
-    });
-
     await this.audit.log({
       tenantId,
       companyId,
@@ -659,33 +646,37 @@ export class SubscriptionsService {
       throw new BadRequestException('Cannot generate recurring invoice for non-active subscriptions');
     }
 
-    // Call orderInvoicingService to create invoice from sales order
-    const result = await this.orderInvoicingService.fromSalesOrder(actor, orderId, {
-      requestKey: `sub-cycle-${order.id}-${Date.now()}`,
-      kind: 'REGULAR',
-      basis: 'ORDERED',
-    });
-
-    // Advance nextInvoiceDate
-    const plan = order.subscriptionPlan;
-    const currentNext = order.nextInvoiceDate || new Date();
-    const advancedDate = plan
-      ? computeNextInvoiceDate(currentNext, plan.billingPeriodValue, plan.billingPeriodUnit as BillingPeriodUnit)
-      : computeNextInvoiceDate(currentNext, 1, 'MONTH');
-
-    await this.prisma.salesOrder.update({
-      where: { id: orderId },
-      data: {
-        nextInvoiceDate: advancedDate,
-        invoiceStatus: 'INVOICED',
-      },
-    });
-
+    const { result, nextInvoiceDate } = await this.invoicePeriod(order, actor);
     return {
       invoice: result.invoice,
       created: result.created,
-      nextInvoiceDate: advancedDate.toISOString(),
+      nextInvoiceDate: nextInvoiceDate.toISOString(),
     };
+  }
+
+  /**
+   * Invoices the period that `nextInvoiceDate` opens, then moves `nextInvoiceDate` to the next one. The invoice is keyed by
+   * order + period, so a repeated or concurrent call for the same period returns the same invoice, and the date moves once
+   * (a conditional update on the date that was read): a period is never billed twice and never skipped. If the process stops
+   * between the two steps, the next run finds the invoice of that period, does not create another, and moves the date.
+   */
+  private async invoicePeriod(
+    order: { id: string; tenantId: string; companyId: string; nextInvoiceDate: Date | null; subscriptionPlan: { billingPeriodValue: number; billingPeriodUnit: string } | null },
+    actor: any,
+  ) {
+    const periodStart = order.nextInvoiceDate ?? new Date();
+    const result = await this.orderInvoicingService.recurringFromSalesOrder(actor, order.id, periodStart.toISOString().slice(0, 10));
+
+    const plan = order.subscriptionPlan;
+    const advanced = plan
+      ? computeNextInvoiceDate(periodStart, plan.billingPeriodValue, plan.billingPeriodUnit as BillingPeriodUnit)
+      : computeNextInvoiceDate(periodStart, 1, 'MONTH');
+    await this.prisma.salesOrder.updateMany({
+      where: { id: order.id, tenantId: order.tenantId, companyId: order.companyId, nextInvoiceDate: order.nextInvoiceDate },
+      data: { nextInvoiceDate: advanced },
+    });
+    const current = await this.prisma.salesOrder.findUnique({ where: { id: order.id }, select: { nextInvoiceDate: true } });
+    return { result, nextInvoiceDate: current?.nextInvoiceDate ?? advanced };
   }
 
   async processDueSubscriptions(tenantId: string, companyId: string, actor: any): Promise<ProcessRecurringInvoicesResultDto> {
@@ -706,30 +697,13 @@ export class SubscriptionsService {
 
     for (const sub of dueSubscriptions) {
       try {
-        const invRes = await this.orderInvoicingService.fromSalesOrder(actor, sub.id, {
-          requestKey: `sub-batch-${sub.id}-${Date.now()}`,
-          kind: 'REGULAR',
-          basis: 'ORDERED',
-        });
-        if (invRes.created && invRes.invoice?.id) {
-          generatedInvoiceIds.push(invRes.invoice.id);
+        const { result } = await this.invoicePeriod(sub, actor);
+        if (result.created && result.invoice?.id) {
+          generatedInvoiceIds.push(result.invoice.id);
         }
-
-        const plan = sub.subscriptionPlan;
-        const currentNext = sub.nextInvoiceDate || now;
-        const advancedDate = plan
-          ? computeNextInvoiceDate(currentNext, plan.billingPeriodValue, plan.billingPeriodUnit as BillingPeriodUnit)
-          : computeNextInvoiceDate(currentNext, 1, 'MONTH');
-
-        await this.prisma.salesOrder.update({
-          where: { id: sub.id },
-          data: {
-            nextInvoiceDate: advancedDate,
-            invoiceStatus: 'INVOICED',
-          },
-        });
       } catch (err) {
         skippedCount++;
+        this.logger.warn(`Subscription ${sub.id} was not invoiced: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
 

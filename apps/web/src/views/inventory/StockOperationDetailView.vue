@@ -52,6 +52,13 @@ const meta = computed(() => (op.value ? OPERATION_TYPE_META[op.value.type] : nul
 const isOpen = computed(() => op.value?.status === 'DRAFT' || op.value?.status === 'READY');
 const isAdjustment = computed(() => op.value?.type === 'ADJUSTMENT');
 const isOutgoing = computed(() => op.value?.type === 'DELIVERY' || op.value?.type === 'INTERNAL_TRANSFER');
+/** A waiting draft reserves again by itself when stock arrives; these are the products it still lacks stock for. */
+const shortProducts = computed(() => {
+  const o = op.value;
+  if (!o?.isWaiting) return [] as string[];
+  const names = o.lines.filter((l) => Number(l.reservedQuantity) < Number(l.plannedQuantity)).map((l) => l.productName);
+  return Array.from(new Set(names));
+});
 const canEdit = computed(() => Boolean(meta.value && auth.hasPermission(meta.value.createPermission)));
 const canValidate = computed(() => Boolean(meta.value && auth.hasPermission(meta.value.validatePermission)));
 const canCancel = computed(() => auth.hasPermission('inventory.manage'));
@@ -313,20 +320,20 @@ const actions = computed<RecordAction[]>(() => {
   if (draftEditable) {
     list.push({
       id: 'ready',
-      label: isOutgoing.value ? 'Reserve stock' : 'Mark as ready',
+      label: isOutgoing.value ? (o.isWaiting ? 'Check availability' : 'Reserve stock') : 'Mark as ready',
       icon: isOutgoing.value ? 'mdi-lock-outline' : 'mdi-package-variant',
       primary: true,
       loading: busy.value,
       onClick: markReady,
     });
   }
-  if (draftEditable && isOutgoing.value) {
+  if (draftEditable && isOutgoing.value && !o.isReserved) {
     list.push({ id: 'fefo', label: 'Assign lots (FEFO)', icon: 'mdi-sort-calendar-ascending', loading: busy.value, onClick: assignLots });
   }
-  if (o.status === 'READY' && canEdit.value) {
+  if ((o.status === 'READY' || (o.status === 'DRAFT' && (o.isReserved || o.isWaiting))) && canEdit.value) {
     list.push({
       id: 'unreserve',
-      label: o.isReserved ? 'Unreserve' : 'Back to draft',
+      label: o.isReserved ? 'Unreserve' : o.status === 'READY' ? 'Back to draft' : 'Stop waiting',
       icon: 'mdi-lock-open-variant-outline',
       loading: busy.value,
       onClick: unreserve,
@@ -378,6 +385,10 @@ const actions = computed<RecordAction[]>(() => {
 
       <v-alert v-if="op.status === 'CANCELLED'" type="error" variant="tonal" density="compact" class="mb-4">
         This stock operation was cancelled{{ op.cancelReason ? `: ${op.cancelReason}` : '.' }}
+      </v-alert>
+      <v-alert v-if="op.isWaiting" type="warning" variant="tonal" density="compact" class="mb-4">
+        Waiting for stock: not everything could be reserved{{ shortProducts.length ? ` (${shortProducts.join(', ')})` : '' }}.
+        What is available stays reserved, and the rest is reserved automatically when stock arrives.
       </v-alert>
       <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">
         {{ actionError }}

@@ -13,9 +13,11 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import AppDatePicker from '@/components/common/AppDatePicker.vue';
+import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import type {
   CreatePurchaseOrderPayload,
   UpdatePurchaseOrderPayload,
+  WarehouseDto,
 } from '@nusa-erp/core-manifest';
 
 const route = useRoute();
@@ -35,6 +37,9 @@ const expectedArrivalDate = ref<string>(
   new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().substring(0, 10),
 );
 const currencyCode = ref<string>('IDR');
+/** Warehouse the goods are received into; empty = the default receiving warehouse */
+const warehouseId = ref<string | null>(null);
+const warehouses = ref<WarehouseDto[]>([]);
 const notes = ref<string>('');
 const termsAndConditions = ref<string>(
   'Payment is processed once the order is received in full with the delivery note and an official invoice. Goods must match the agreed specifications.',
@@ -60,7 +65,11 @@ const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 const analytic = useAnalyticAccounts();
 
 onMounted(async () => {
-  await Promise.all([companyTaxes.load('PURCHASE'), analytic.load()]);
+  await Promise.all([
+    companyTaxes.load('PURCHASE'),
+    analytic.load(),
+    inventoryApi.getWarehouses().then((w) => (warehouses.value = w.filter((x) => x.isActive))).catch(() => undefined),
+  ]);
   // 1. Fetch vendors
   if (contactsStore.contacts.length === 0) {
     await contactsStore.fetchContacts({ isVendor: true, isActive: true, limit: 100 });
@@ -81,6 +90,7 @@ onMounted(async () => {
           ? existing.expectedArrivalDate.substring(0, 10)
           : '';
         currencyCode.value = existing.currencyCode;
+        warehouseId.value = existing.warehouseId ?? null;
         notes.value = existing.notes || '';
         termsAndConditions.value = existing.termsAndConditions || '';
         version.value = existing.version;
@@ -98,6 +108,7 @@ onMounted(async () => {
           discountPercent: Number(l.discountPercent),
           leadTimeDays: l.leadTimeDays ? Number(l.leadTimeDays) : undefined,
           taxCodeId: l.taxCodeId,
+          withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
           analyticDistribution: l.analyticDistribution ?? null,
         }));
       }
@@ -224,6 +235,7 @@ async function handleSave() {
         vendorReference: vendorReference.value.trim() || undefined,
         orderDate: orderDate.value,
         expectedArrivalDate: expectedArrivalDate.value || undefined,
+        warehouseId: warehouseId.value ?? null,
         notes: notes.value.trim() || undefined,
         termsAndConditions: termsAndConditions.value.trim() || undefined,
         lines: lines.value.map((l) => ({
@@ -235,6 +247,7 @@ async function handleSave() {
           discountPercent: Number(l.discountPercent) || 0,
           leadTimeDays: l.leadTimeDays || 1,
           taxCodeId: l.taxCodeId ?? null,
+          withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
           analyticDistribution: l.analyticDistribution ?? null,
         })),
       };
@@ -258,6 +271,7 @@ async function handleSave() {
         vendorReference: vendorReference.value.trim() || undefined,
         orderDate: orderDate.value,
         expectedArrivalDate: expectedArrivalDate.value || undefined,
+        warehouseId: warehouseId.value ?? null,
         currencyCode: currencyCode.value,
         notes: notes.value.trim() || undefined,
         termsAndConditions: termsAndConditions.value.trim() || undefined,
@@ -270,6 +284,7 @@ async function handleSave() {
           discountPercent: Number(l.discountPercent) || 0,
           leadTimeDays: l.leadTimeDays || 1,
           taxCodeId: l.taxCodeId ?? null,
+          withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
           analyticDistribution: l.analyticDistribution ?? null,
         })),
       };
@@ -357,6 +372,19 @@ async function handleSave() {
           <AppDatePicker
             v-model="expectedArrivalDate"
             label="Expected arrival"
+            @update:model-value="onFormChanged"
+          />
+          <v-autocomplete
+            v-model="warehouseId"
+            :items="warehouses"
+            item-title="name"
+            item-value="id"
+            label="Deliver to"
+            hint="Warehouse that receives the goods; empty uses the default one"
+            persistent-hint
+            variant="outlined"
+            density="comfortable"
+            clearable
             @update:model-value="onFormChanged"
           />
           <v-text-field v-model="currencyCode" label="Currency" variant="outlined" density="comfortable" readonly disabled hide-details="auto" />

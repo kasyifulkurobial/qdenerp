@@ -33,6 +33,7 @@ export type AccountRole =
   | 'CUSTOMER_DOWN_PAYMENT'
   | 'SALES_REVENUE'
   | 'PURCHASE_EXPENSE'
+  | 'PURCHASE_PRICE_DIFFERENCE'
   | 'VAT_OUTPUT'
   | 'VAT_INPUT'
   | 'WITHHOLDING_PAYABLE_23'
@@ -75,6 +76,8 @@ export const DEFAULT_ACCOUNTS: Array<{ role: AccountRole; code: string; name: st
   { role: 'CASH_ROUNDING', code: '4910', name: 'Selisih Pembulatan Kas', type: 'INCOME', reportGroup: 'OTHER_INCOME', reconcilable: false },
   { role: 'COGS', code: '5000', name: 'Harga Pokok Penjualan (HPP)', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
   { role: 'PURCHASE_EXPENSE', code: '5100', name: 'Beban Pembelian', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
+  // Standard cost (Odoo "Price Difference Account"): bill price minus standard price, posted when a vendor bill is posted
+  { role: 'PURCHASE_PRICE_DIFFERENCE', code: '5110', name: 'Selisih Harga Pembelian (Standard Cost)', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
   { role: 'PRODUCTION_ABSORBED', code: '5400', name: 'Biaya Produksi Dibebankan', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
   { role: 'INVENTORY_ADJUSTMENT', code: '5300', name: 'Selisih & Penyesuaian Persediaan', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
 ];

@@ -267,7 +267,7 @@ async function saveEdit() {
       </template>
       <template #cell:taxAmount="{ item }">
         <span class="num strong nowrap">{{ formatIdr(item.taxAmount) }}</span>
-        <div class="muted num">{{ Number(item.taxRate) }}%</div>
+        <div class="muted num">{{ Number(item.taxRate) }}%<template v-if="item.correctsCertificateId"> · Correction</template></div>
       </template>
       <template #cell:ntpn="{ item }">
         <div class="num strong">{{ item.ntpn ?? '—' }}</div>
@@ -278,7 +278,7 @@ async function saveEdit() {
       </template>
       <template v-if="canEdit" #cell:actions="{ item }">
         <v-btn
-          v-if="item.status !== 'CANCELLED'"
+          v-if="item.status !== 'CANCELLED' && !item.correctsCertificateId"
           size="small"
           variant="text"
           color="primary"

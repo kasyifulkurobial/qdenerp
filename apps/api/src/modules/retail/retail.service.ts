@@ -8,7 +8,7 @@ import { isModuleInstalled, type ModuleActor } from '../../core/modules/module-a
 import { money } from '../invoicing/invoicing.constants';
 import { StockLedgerRepository } from '../inventory/stock-ledger.repository';
 import { variantValues } from '../products/product-variants.service';
-import { localDay } from '../pos/pos.constants';
+import { localDay } from '../../common/module-support';
 import { PriceListDto, RetailCatalogQueryDto } from './dto/retail.dto';
 
 type Db = Prisma.TransactionClient | PrismaService;

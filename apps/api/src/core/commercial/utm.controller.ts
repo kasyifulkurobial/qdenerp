@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
-import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
+import { RequireAnyPermission } from '../auth/decorators/require-permissions.decorator';
 import { CurrentUser, AuthenticatedRequestUser } from '../auth/decorators/current-user.decorator';
 import { CommercialActor } from './sales-teams.service';
 import { UtmService } from './utm.service';
@@ -24,7 +24,7 @@ export class UtmController {
   }
 
   @Post('campaigns')
-  @RequirePermissions('sales.manage', 'crm.manage')
+  @RequireAnyPermission('sales.manage', 'crm.manage')
   createCampaign(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateUtmDto) {
     return this.service.createCampaign(actorOf(user), dto);
   }
@@ -35,7 +35,7 @@ export class UtmController {
   }
 
   @Post('mediums')
-  @RequirePermissions('sales.manage', 'crm.manage')
+  @RequireAnyPermission('sales.manage', 'crm.manage')
   createMedium(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateUtmDto) {
     return this.service.createMedium(actorOf(user), dto);
   }
@@ -46,7 +46,7 @@ export class UtmController {
   }
 
   @Post('sources')
-  @RequirePermissions('sales.manage', 'crm.manage')
+  @RequireAnyPermission('sales.manage', 'crm.manage')
   createSource(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateUtmDto) {
     return this.service.createSource(actorOf(user), dto);
   }

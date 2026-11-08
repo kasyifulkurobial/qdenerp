@@ -6,7 +6,8 @@ import { RequirePermissions } from '../../core/auth/decorators/require-permissio
 import { ModuleActiveGuard, moduleActor } from '../../core/modules/module-active.guard';
 import { BomService } from './bom.service';
 import { ProductionsService } from './productions.service';
-import { BomDto, CancelProductionDto, CreateProductionDto, DoneProductionDto, QueryBomsDto, QueryProductionsDto, UpdateProductionDto, VersionDto, WorkCenterDto, WorkOrderActionDto } from './dto/manufacturing.dto';
+import { SubcontractingService } from './subcontracting.service';
+import { ResupplyDto, ScrapDto, BomDto, CancelProductionDto, CreateProductionDto, DoneProductionDto, QueryBomsDto, QueryProductionsDto, UpdateProductionDto, VersionDto, WorkCenterDto, WorkOrderActionDto } from './dto/manufacturing.dto';
 
 export const ManufacturingActiveGuard = ModuleActiveGuard('manufacturing', 'Manufacturing');
 const uuid = new ParseUUIDPipe();
@@ -18,6 +19,7 @@ export class ManufacturingController {
   constructor(
     private readonly boms: BomService,
     private readonly productions: ProductionsService,
+    private readonly subcontracting: SubcontractingService,
   ) {}
 
   // ---- work centers ----
@@ -64,11 +66,48 @@ export class ManufacturingController {
     return this.boms.save(moduleActor(user), id, dto);
   }
 
+  @Get('boms/:id/revisions')
+  @RequirePermissions('manufacturing.read')
+  revisions(@CurrentUser() user: User, @Param('id', uuid) id: string) {
+    return this.boms.revisions(moduleActor(user), id);
+  }
+
+  @Post('boms/:id/revisions/:revisionId/restore')
+  @RequirePermissions('manufacturing.boms.manage')
+  restoreRevision(@CurrentUser() user: User, @Param('id', uuid) id: string, @Param('revisionId', uuid) revisionId: string) {
+    return this.boms.restore(moduleActor(user), id, revisionId);
+  }
+
+  // ---- subcontracting ----
+  @Get('subcontracting/overview')
+  @RequirePermissions('manufacturing.read')
+  subcontractOverview(@CurrentUser() user: User) {
+    return this.subcontracting.overview(moduleActor(user));
+  }
+
+  @Get('subcontracting/purchase-orders/:id')
+  @RequirePermissions('manufacturing.read')
+  subcontractRequirements(@CurrentUser() user: User, @Param('id', uuid) id: string) {
+    return this.subcontracting.requirements(moduleActor(user), id);
+  }
+
+  @Post('subcontracting/resupply')
+  @RequirePermissions('manufacturing.orders.manage')
+  resupply(@CurrentUser() user: User, @Body() dto: ResupplyDto) {
+    return this.subcontracting.resupply(moduleActor(user), dto);
+  }
+
   // ---- manufacturing orders ----
   @Get('productions')
   @RequirePermissions('manufacturing.read')
   list(@CurrentUser() user: User, @Query() q: QueryProductionsDto) {
     return this.productions.list(moduleActor(user), q);
+  }
+
+  @Get('productions/lot-genealogy/:lotId')
+  @RequirePermissions('manufacturing.read')
+  lotGenealogy(@CurrentUser() user: User, @Param('lotId', uuid) lotId: string) {
+    return this.productions.lotGenealogy(moduleActor(user), lotId);
   }
 
   @Get('productions/cost-analysis/:productId')
@@ -101,6 +140,12 @@ export class ManufacturingController {
     return this.productions.confirm(moduleActor(user), id, dto);
   }
 
+  @Post('productions/:id/reserve')
+  @RequirePermissions('manufacturing.orders.manage')
+  reserve(@CurrentUser() user: User, @Param('id', uuid) id: string) {
+    return this.productions.reserve(moduleActor(user), id);
+  }
+
   @Post('productions/:id/start')
   @RequirePermissions('manufacturing.orders.manage')
   start(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: VersionDto) {
@@ -117,6 +162,24 @@ export class ManufacturingController {
   @RequirePermissions('manufacturing.orders.manage')
   finishWorkOrder(@CurrentUser() user: User, @Param('id', uuid) id: string, @Param('workOrderId', uuid) workOrderId: string, @Body() dto: WorkOrderActionDto) {
     return this.productions.workOrder(moduleActor(user), id, workOrderId, 'finish', dto);
+  }
+
+  @Post('productions/:id/work-orders/:workOrderId/clock-in')
+  @RequirePermissions('manufacturing.orders.manage')
+  clockIn(@CurrentUser() user: User, @Param('id', uuid) id: string, @Param('workOrderId', uuid) workOrderId: string) {
+    return this.productions.clock(moduleActor(user), id, workOrderId, 'in');
+  }
+
+  @Post('productions/:id/work-orders/:workOrderId/clock-out')
+  @RequirePermissions('manufacturing.orders.manage')
+  clockOut(@CurrentUser() user: User, @Param('id', uuid) id: string, @Param('workOrderId', uuid) workOrderId: string) {
+    return this.productions.clock(moduleActor(user), id, workOrderId, 'out');
+  }
+
+  @Post('productions/:id/scrap')
+  @RequirePermissions('manufacturing.orders.manage')
+  scrapMaterial(@CurrentUser() user: User, @Param('id', uuid) id: string, @Body() dto: ScrapDto) {
+    return this.productions.scrapMaterial(moduleActor(user), id, dto);
   }
 
   @Post('productions/:id/done')

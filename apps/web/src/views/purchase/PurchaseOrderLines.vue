@@ -18,6 +18,8 @@ export interface EditablePurchaseOrderLine {
   uomId: string;
   uomNameSnapshot?: string;
   unitPrice: number;
+  /** The price the vendor price list gave this line: while the price still equals it, a new quantity or unit asks again */
+  suggestedUnitPrice?: number;
   discountPercent: number;
   leadTimeDays?: number;
   receivedQuantity?: number;
@@ -27,6 +29,8 @@ export interface EditablePurchaseOrderLine {
   taxCodeId?: string | null;
   taxName?: string | null;
   taxAmount?: string | number;
+  /** PPh withholding code (Phase 18.4a): carried through the form untouched, so saving an order does not drop it */
+  withholdingTaxCodeId?: string | null;
   /** Analytic distribution { accountId: percent } (Phase 18.8) */
   analyticDistribution?: Record<string, number> | null;
 }
@@ -150,9 +154,11 @@ async function onProductSelected(index: number, productId: string | null) {
           props.vendorId,
           selected.id,
           line.quantity || 1,
+          line.uomId || undefined,
         );
         if (vendorPrice) {
           line.unitPrice = Number(vendorPrice.unitPrice);
+          line.suggestedUnitPrice = line.unitPrice;
           line.leadTimeDays = vendorPrice.leadTimeDays;
         }
       } catch {
@@ -163,6 +169,33 @@ async function onProductSelected(index: number, productId: string | null) {
 
   lines[index] = line;
   emit('update:modelValue', lines);
+}
+
+/** True while the price of a line is the one the price list or the product gave it, not one somebody typed */
+function priceIsAutomatic(line: EditablePurchaseOrderLine): boolean {
+  if (line.suggestedUnitPrice !== undefined) return Number(line.unitPrice) === line.suggestedUnitPrice;
+  const product = productOptions.value.find((p) => p.id === line.productId);
+  return Boolean(product) && Number(line.unitPrice) === Number(product!.costPrice || 0);
+}
+
+/** A new quantity or unit can reach another price tier (Odoo recomputes the price when they change) */
+async function refreshVendorPrice(index: number) {
+  const line = props.modelValue[index];
+  if (!line || !props.vendorId || !line.productId || !priceIsAutomatic(line)) return;
+  const product = productOptions.value.find((p) => p.id === line.productId);
+  try {
+    const found = await purchaseApiService.getSuggestedVendorPrice(props.vendorId, line.productId, line.quantity || 1, line.uomId || undefined);
+    const current = props.modelValue[index];
+    // The line may have been edited or removed while the answer was on its way
+    if (!current || current.productId !== line.productId || current.quantity !== line.quantity || current.uomId !== line.uomId) return;
+    const lines = [...props.modelValue];
+    if (found) lines[index] = { ...current, unitPrice: Number(found.unitPrice), suggestedUnitPrice: Number(found.unitPrice), leadTimeDays: found.leadTimeDays };
+    else if (current.suggestedUnitPrice !== undefined) lines[index] = { ...current, unitPrice: Number(product?.costPrice || 0), suggestedUnitPrice: undefined };
+    else return;
+    emit('update:modelValue', lines);
+  } catch {
+    // keep the price as it is
+  }
 }
 
 function updateField(index: number, field: keyof EditablePurchaseOrderLine, value: any) {
@@ -180,6 +213,7 @@ function updateField(index: number, field: keyof EditablePurchaseOrderLine, valu
 
   lines[index] = line;
   emit('update:modelValue', lines);
+  if (field === 'quantity' || field === 'uomId') void refreshVendorPrice(index);
 }
 
 function addLine() {

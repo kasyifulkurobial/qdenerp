@@ -93,6 +93,10 @@ export class CreatePurchaseOrderDto {
   expectedArrivalDate?: string;
 
   @IsOptional()
+  @IsUUID('all', { message: 'Invalid warehouse ID' })
+  warehouseId?: string | null;
+
+  @IsOptional()
   @IsString()
   currencyCode?: string = 'IDR';
 
@@ -130,6 +134,10 @@ export class UpdatePurchaseOrderDto {
   @IsOptional()
   @IsDateString({}, { message: 'Invalid expected arrival date' })
   expectedArrivalDate?: string;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid warehouse ID' })
+  warehouseId?: string | null;
 
   @IsOptional()
   @IsString()

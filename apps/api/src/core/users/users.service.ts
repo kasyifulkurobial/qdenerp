@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -19,6 +20,28 @@ export class UsersService {
     private readonly auditService: AuditService,
     private readonly entitlements: EntitlementsService,
   ) {}
+
+  /**
+   * `users.manage` is not enough to hand out or take over the most powerful role: `system-admin` bypasses every permission
+   * check. Only a system administrator may grant it, and only a system administrator may change a user who holds it
+   * (password, activation, roles); otherwise a company administrator could promote themselves or reset the admin's password.
+   */
+  private assertMayGrantRoles(roleCodes: string[] | undefined, actorIsSystemAdmin: boolean) {
+    if (!actorIsSystemAdmin && roleCodes?.includes('system-admin')) {
+      throw new ForbiddenException('Only a system administrator can grant the system-admin role');
+    }
+  }
+
+  private async assertMayModifyUser(tenantId: string, userId: string, actorIsSystemAdmin: boolean) {
+    if (actorIsSystemAdmin) return;
+    const holdsAdminRole = await this.prisma.membershipRole.findFirst({
+      where: { role: { tenantId, code: 'system-admin' }, membership: { tenantId, userId } },
+      select: { membershipId: true },
+    });
+    if (holdsAdminRole) {
+      throw new ForbiddenException('Only a system administrator can change a system administrator');
+    }
+  }
 
   /**
    * List all users within the authorized tenant
@@ -140,7 +163,8 @@ export class UsersService {
   /**
    * Create new user and assign to companies
    */
-  async create(tenantId: string, dto: CreateUserDto, actorId: string) {
+  async create(tenantId: string, dto: CreateUserDto, actorId: string, actorIsSystemAdmin = false) {
+    this.assertMayGrantRoles(dto.roleCodes, actorIsSystemAdmin);
     const emailLower = dto.email.trim().toLowerCase();
 
     // Check duplicate
@@ -242,7 +266,7 @@ export class UsersService {
   /**
    * Update existing user
    */
-  async update(tenantId: string, id: string, dto: UpdateUserDto, actorId: string) {
+  async update(tenantId: string, id: string, dto: UpdateUserDto, actorId: string, actorIsSystemAdmin = false) {
     const user = await this.prisma.user.findFirst({
       where: { id, tenantId },
     });
@@ -250,6 +274,7 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
+    await this.assertMayModifyUser(tenantId, id, actorIsSystemAdmin);
 
     const updateData: any = {};
     if (dto.fullName) updateData.fullName = dto.fullName.trim();
@@ -262,7 +287,10 @@ export class UsersService {
     const reactivating = dto.isActive === true && !user.isActive;
     const updated = await this.prisma.$transaction(async (tx) => {
       if (reactivating) await this.entitlements.assertWithinUsageLimit(tx, 'maxActiveUsers');
-      return tx.user.update({ where: { id }, data: updateData });
+      const saved = await tx.user.update({ where: { id }, data: updateData });
+      // A new password or a deactivation ends every open session of the user: a stolen token must not outlive a reset
+      if (dto.password || dto.isActive === false) await tx.session.deleteMany({ where: { tenantId, userId: id } });
+      return saved;
     });
 
     await this.auditService.log({
@@ -289,7 +317,9 @@ export class UsersService {
     userId: string,
     dto: AssignMembershipDto,
     actorId: string,
+    actorIsSystemAdmin = false,
   ) {
+    this.assertMayGrantRoles(dto.roleCodes, actorIsSystemAdmin);
     const user = await this.prisma.user.findFirst({
       where: { id: userId, tenantId },
     });
@@ -297,6 +327,7 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
+    await this.assertMayModifyUser(tenantId, userId, actorIsSystemAdmin);
 
     const company = await this.prisma.company.findFirst({
       where: { id: dto.companyId, tenantId },

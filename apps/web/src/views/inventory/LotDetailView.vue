@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { LotExpirationStatus, LotSerialDto, LotTraceabilityReportDto } from '@nusa-erp/core-manifest';
+import type { LotExpirationStatus, LotSerialDto, LotTraceabilityReportDto, MrpLotGenealogyDto } from '@nusa-erp/core-manifest';
 import PageHeader from '@/components/common/PageHeader.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
+import { manufacturingApi } from '@/features/manufacturing/manufacturing.service';
+import { useAuthStore } from '@/stores/auth';
+import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
@@ -21,6 +24,11 @@ const loading = ref(false);
 const error = ref<string | null>(null);
 const lot = ref<LotSerialDto | null>(null);
 const traceability = ref<LotTraceabilityReportDto | null>(null);
+// Production genealogy (Manufacturing): the lots that made this one and the orders that used it
+const genealogy = ref<MrpLotGenealogyDto | null>(null);
+const auth = useAuthStore();
+const registry = useModuleRegistryStore();
+const genealogyVisible = computed(() => registry.isModuleInstalled('manufacturing') && auth.hasPermission('manufacturing.read'));
 
 // Edit dates dialog
 const isEditOpen = ref(false);
@@ -45,6 +53,8 @@ async function loadData() {
     ]);
     lot.value = lotRes;
     traceability.value = traceRes;
+    genealogy.value = null;
+    if (genealogyVisible.value) genealogy.value = await manufacturingApi.getLotGenealogy(lotId.value).catch(() => null);
   } catch (err: any) {
     error.value = err.message || 'Could not load lot details.';
   } finally {
@@ -210,6 +220,28 @@ function getStatusLabel(status: LotExpirationStatus) {
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div v-if="genealogy && (genealogy.producedBy || genealogy.consumedIn.length)" class="doc-card mb-4">
+        <h2 class="section-title">Production</h2>
+        <section v-if="genealogy.producedBy" aria-label="Made from">
+          <h3 class="chain-title">Made in {{ genealogy.producedBy.number }} from</h3>
+          <ul class="chain-list">
+            <li v-for="(c, i) in genealogy.producedBy.components" :key="i">
+              <strong>{{ c.productName }}</strong>
+              <div class="chain-sub">lot {{ c.lotNumber }}, {{ formatQty(c.quantity) }} {{ c.uomSymbol }}</div>
+            </li>
+          </ul>
+        </section>
+        <section v-if="genealogy.consumedIn.length" aria-label="Used in">
+          <h3 class="chain-title">Used in</h3>
+          <ul class="chain-list">
+            <li v-for="u in genealogy.consumedIn" :key="u.productionId + u.quantity">
+              <strong>{{ u.number }}</strong> <span class="text-medium-emphasis">· {{ u.productName }}{{ u.finishedLotNumber ? `, lot ${u.finishedLotNumber}` : '' }}</span>
+              <div class="chain-sub">{{ formatQty(u.quantity) }} {{ u.uomSymbol }} consumed</div>
+            </li>
+          </ul>
+        </section>
       </div>
 
       <!-- Upstream, stock now and downstream (Odoo traceability) -->

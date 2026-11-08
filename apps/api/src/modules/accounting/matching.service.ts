@@ -196,9 +196,10 @@ export class MatchingService implements OnModuleInit {
     const goods = poLines.filter((l) => l.productType === 'GOODS' && l.baseFactor);
     if (goods.length === 0) return result;
     const rows = await db.$queryRaw<Array<{ lineId: string; qty: Prisma.Decimal }>>`
-      SELECT l."purchaseOrderLineId" AS "lineId", SUM(m."baseQuantity") AS qty
+      SELECT l."purchaseOrderLineId" AS "lineId", SUM(CASE WHEN o."returnOfId" IS NOT NULL THEN -m."baseQuantity" ELSE m."baseQuantity" END) AS qty
       FROM mod_inventory_movements m
       JOIN mod_inventory_operation_lines l ON l.id = m."operationLineId"
+      JOIN mod_inventory_operations o ON o.id = m."operationId"
       WHERE l."purchaseOrderLineId" IN (${Prisma.join(goods.map((g) => g.id))}) AND m."effectiveAt" < ${utcTimestamp(cutoff)}
       GROUP BY l."purchaseOrderLineId"`;
     for (const r of rows) {

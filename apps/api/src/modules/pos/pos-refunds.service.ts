@@ -187,6 +187,13 @@ export class PosRefundsService {
       throw err;
     }
     await this.config.log(actor, 'pos.order.refunded', orderId, { refundId, reason: dto.reason.trim(), method: method.name }, 'PosOrder');
+    // Goods accepted back are stock again: deliveries that wait for them reserve them
+    const restocked = await this.prisma.posRefundLine.findMany({ where: { refundId, restock: true }, select: { orderLine: { select: { productId: true } } } });
+    if (restocked.length > 0) {
+      const location = await this.prisma.posRefund.findUnique({ where: { id: refundId }, select: { order: { select: { session: { select: { register: { select: { stockLocationId: true } } } } } } } });
+      const locationId = location?.order.session.register.stockLocationId;
+      if (locationId) await this.stock.assignWaiting(actor, [locationId], Array.from(new Set(restocked.map((r) => r.orderLine.productId))));
+    }
     return this.orders.get(actor, orderId);
   }
 

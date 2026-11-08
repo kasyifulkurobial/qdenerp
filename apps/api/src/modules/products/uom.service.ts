@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
+import { PostingHooksService } from '../../core/events/posting-hooks.service';
 import { CreateUomDto, UpdateUomDto, ConvertUomDto } from './dto/uom.dto';
 import { UomCategoryDto, UomDto, UomConversionResultDto } from '@nusa-erp/core-manifest';
 import { Prisma } from '@prisma/client';
@@ -18,6 +19,7 @@ export class UomService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly hooks: PostingHooksService,
   ) {}
 
   /**
@@ -312,15 +314,24 @@ export class UomService {
         );
       }
 
+      // Documents in other modules (orders, stock moves, price lists) are expressed in this unit too: changing the factor
+      // would change what every one of them means
+      if (!newFactor.equals(uom.conversionFactor)) {
+        await this.hooks.run('uom.before-factor-change', this.prisma as unknown as Prisma.TransactionClient, { tenantId, uomId: id });
+      }
+
       updateData.conversionFactor = newFactor;
     }
 
     if (dto.roundingPrecision !== undefined) {
+      let precision: Prisma.Decimal;
       try {
-        updateData.roundingPrecision = new Prisma.Decimal(dto.roundingPrecision);
+        precision = new Prisma.Decimal(dto.roundingPrecision);
       } catch {
-        // Ignore
+        throw new BadRequestException('Invalid rounding precision.');
       }
+      if (precision.lte(0)) throw new BadRequestException('The rounding precision must be greater than zero.');
+      updateData.roundingPrecision = precision;
     }
 
     if (dto.coretaxUnitCode !== undefined) updateData.coretaxUnitCode = dto.coretaxUnitCode;

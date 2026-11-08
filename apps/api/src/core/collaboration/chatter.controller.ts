@@ -10,6 +10,8 @@ const actorOf = (u: AuthenticatedRequestUser): CollaborationActor => ({
   tenantId: u.tenantId,
   companyId: u.activeCompanyId,
   userId: u.id,
+  permissions: u.permissions,
+  isSystemAdmin: u.roles.includes('system-admin'),
 });
 
 @Controller('chatter')

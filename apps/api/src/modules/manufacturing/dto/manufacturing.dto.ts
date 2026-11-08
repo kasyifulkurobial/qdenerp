@@ -107,6 +107,24 @@ export class BomDto {
   isActive?: boolean;
 
   @IsOptional()
+  @IsIn(['NORMAL', 'PHANTOM', 'SUBCONTRACT'])
+  type?: 'NORMAL' | 'PHANTOM' | 'SUBCONTRACT';
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsUUID('all', { each: true })
+  subcontractorIds?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  makeToOrder?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  autoResupply?: boolean;
+
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
   version?: number;
@@ -207,7 +225,41 @@ export class ConsumedComponentDto {
   consumedQuantity: number;
 }
 
+export class LotQuantityDto {
+  @IsUUID('all')
+  lotId: string;
+
+  @Type(() => Number)
+  @IsNumber(QTY)
+  @Min(0.0001)
+  quantity: number;
+}
+
+export class ComponentLotsDto {
+  @IsUUID('all')
+  componentId: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => LotQuantityDto)
+  lots: LotQuantityDto[];
+}
+
 export class DoneProductionDto extends VersionDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  finishedLotNumber?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ComponentLotsDto)
+  lots?: ComponentLotsDto[];
+
   @IsOptional()
   @IsBoolean()
   createBackorder?: boolean;
@@ -260,4 +312,39 @@ export class QueryProductionsDto {
   @IsInt()
   @Min(1)
   limit?: number;
+}
+
+export class ScrapDto {
+  @IsUUID('all')
+  productId: string;
+
+  @Type(() => Number)
+  @IsNumber(QTY)
+  @Min(0.0001)
+  quantity: number;
+
+  @IsOptional()
+  @IsUUID('all')
+  lotId?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string | null;
+}
+
+export class ResupplyDto {
+  @IsUUID('all')
+  bomId: string;
+
+  @IsUUID('all')
+  subcontractorId: string;
+
+  @Type(() => Number)
+  @IsNumber(QTY)
+  @Min(0.0001)
+  quantity: number;
+
+  @IsUUID('all')
+  sourceLocationId: string;
 }

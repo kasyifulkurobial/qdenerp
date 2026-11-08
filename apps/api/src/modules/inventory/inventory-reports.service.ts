@@ -176,8 +176,16 @@ export class InventoryReportsService {
     const where: any = {
       tenantId,
       companyId,
-      ...(q.startDate ? { effectiveAt: { gte: new Date(q.startDate) } } : {}),
-      ...(q.endDate ? { effectiveAt: { lte: new Date(q.endDate) } } : {}),
+      // One range: two separate spreads of `effectiveAt` overwrote each other, so a start date was lost when an end date was given.
+      // A date without a time covers its whole day.
+      ...(q.startDate || q.endDate
+        ? {
+            effectiveAt: {
+              ...(q.startDate ? { gte: new Date(q.startDate) } : {}),
+              ...(q.endDate ? { lte: new Date(q.endDate.length === 10 ? `${q.endDate}T23:59:59.999Z` : q.endDate) } : {}),
+            },
+          }
+        : {}),
       ...(q.warehouseId
         ? {
             OR: [

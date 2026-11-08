@@ -112,9 +112,10 @@ export class OrderQuantitiesService {
     if (goods.length === 0) return result;
     const col = Prisma.raw(kind === 'sales' ? 'l."salesOrderLineId"' : 'l."purchaseOrderLineId"');
     const rows = await db.$queryRaw<Array<{ lineId: string; qty: Prisma.Decimal }>>`
-      SELECT ${col} AS "lineId", SUM(m."baseQuantity") AS qty
+      SELECT ${col} AS "lineId", SUM(CASE WHEN o."returnOfId" IS NOT NULL THEN -m."baseQuantity" ELSE m."baseQuantity" END) AS qty
       FROM mod_inventory_movements m
       JOIN mod_inventory_operation_lines l ON l.id = m."operationLineId"
+      JOIN mod_inventory_operations o ON o.id = m."operationId"
       WHERE ${col} IN (${Prisma.join(goods.map((g) => g.id))})
       GROUP BY ${col}`;
     for (const r of rows) {

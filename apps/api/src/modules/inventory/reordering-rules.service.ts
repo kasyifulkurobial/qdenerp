@@ -17,6 +17,7 @@ import { AuditService } from '../../core/audit/audit.service';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import { PurchaseService } from '../purchase/purchase.service';
 import type { InventoryActor } from './inventory-access';
+import { toBaseQuantity } from './inventory.constants';
 import {
   CreateReorderingRuleDto,
   QueryReorderingRulesDto,
@@ -332,8 +333,8 @@ export class ReorderingRulesService {
 
     const ruleMap = new Map(rules.map((r) => [r.id, r]));
 
-    // Group items by vendorId
-    const vendorGroups = new Map<string, Array<{ rule: RuleWithRelations; quantity: number }>>();
+    // One RFQ per vendor and receiving warehouse: the goods of a rule are received where the rule stocks them
+    const vendorGroups = new Map<string, { vendorId: string; warehouseId: string | null; items: Array<{ rule: RuleWithRelations; quantity: number }> }>();
 
     for (const item of dto.items) {
       const rule = ruleMap.get(item.ruleId);
@@ -355,14 +356,16 @@ export class ReorderingRulesService {
         qty = Number(multiple.mul(Math.max(1, batches)));
       }
 
-      const list = vendorGroups.get(vendorId) || [];
-      list.push({ rule, quantity: qty });
-      vendorGroups.set(vendorId, list);
+      const warehouseId = rule.warehouseId ?? rule.location.warehouseId ?? null;
+      const key = `${vendorId}|${warehouseId ?? ''}`;
+      const group = vendorGroups.get(key) ?? { vendorId, warehouseId, items: [] };
+      group.items.push({ rule, quantity: qty });
+      vendorGroups.set(key, group);
     }
 
     const generatedRfqs: GeneratedRfqRef[] = [];
 
-    for (const [vendorId, items] of vendorGroups) {
+    for (const { vendorId, warehouseId, items } of vendorGroups.values()) {
       const vendor = await this.prisma.contact.findFirst({
         where: { id: vendorId, tenantId, companyId },
         select: { id: true, name: true },
@@ -380,6 +383,7 @@ export class ReorderingRulesService {
       const po = await this.purchaseService.createOrder(tenantId, companyId, userId || '', {
         vendorId: vendor.id,
         vendorReference: 'Replenishment / Min-Max Rule',
+        warehouseId,
         lines: orderLines,
       });
 
@@ -408,22 +412,50 @@ export class ReorderingRulesService {
     const reservedMap = await this.ledger.reservedAtLocation(this.prisma, companyId, rule.locationId, [rule.productId]);
     const reserved = reservedMap.get(rule.productId) ?? ZERO;
 
-    // Incoming receipts destined for this location with DRAFT or READY status
-    const incomingRows = await this.prisma.stockOperationLine.aggregate({
-      _sum: { plannedQuantity: true },
+    // Every quantity below is turned into the product's base unit first: a line in dozens is not the same as one in pieces
+    const inBase = (quantity: Prisma.Decimal, lineFactor: Prisma.Decimal, baseFactor: Prisma.Decimal) => toBaseQuantity(quantity, lineFactor, baseFactor);
+    const lineSelect = { plannedQuantity: true, uom: { select: { conversionFactor: true } }, product: { select: { baseUom: { select: { conversionFactor: true } } } } } as const;
+    const sumLines = (rows: Array<{ plannedQuantity: Prisma.Decimal; uom: { conversionFactor: Prisma.Decimal }; product: { baseUom: { conversionFactor: Prisma.Decimal } } }>) =>
+      rows.reduce((a, r) => a.add(inBase(r.plannedQuantity, r.uom.conversionFactor, r.product.baseUom.conversionFactor)), ZERO);
+
+    // Open receipts and transfers into this location (a transfer into the location is stock on its way as well)
+    const incomingOps = await this.prisma.stockOperationLine.findMany({
       where: {
         productId: rule.productId,
         companyId,
-        operation: {
-          destinationLocationId: rule.locationId,
-          type: 'RECEIPT',
-          status: { in: ['DRAFT', 'READY'] },
-        },
+        operation: { destinationLocationId: rule.locationId, type: { in: ['RECEIPT', 'INTERNAL_TRANSFER'] }, status: { in: ['DRAFT', 'READY'] } },
       },
+      select: lineSelect,
     });
+    let incoming = sumLines(incomingOps);
 
-    const incoming = new Prisma.Decimal(incomingRows._sum.plannedQuantity ?? 0);
-    const forecasted = onHand.sub(reserved).add(incoming);
+    // Requests for quotation not confirmed yet, when this location is where purchases are received. Without them, running the
+    // replenishment twice before confirming the first RFQ asks the vendor for the same goods twice (Odoo: "quantity in RFQ").
+    const receiptType = await this.prisma.operationTypeConfig.findFirst({
+      where: { companyId, type: 'RECEIPT', isActive: true },
+      orderBy: { sequence: 'asc' },
+      select: { defaultDestinationLocationId: true },
+    });
+    if (receiptType?.defaultDestinationLocationId === rule.locationId) {
+      const rfqLines = await this.prisma.purchaseOrderLine.findMany({
+        where: { productId: rule.productId, companyId, purchaseOrder: { status: { in: ['DRAFT', 'RFQ_SENT', 'TO_APPROVE'] } } },
+        select: { quantity: true, uom: { select: { conversionFactor: true } }, product: { select: { baseUom: { select: { conversionFactor: true } } } } },
+      });
+      incoming = incoming.add(
+        sumLines(rfqLines.flatMap((l) => (l.product ? [{ plannedQuantity: l.quantity, uom: l.uom, product: l.product }] : []))),
+      );
+    }
+
+    // Deliveries and transfers out of this location that are still drafts (the ready ones already hold a reservation)
+    const draftOut = await this.prisma.stockOperationLine.findMany({
+      where: {
+        productId: rule.productId,
+        companyId,
+        operation: { sourceLocationId: rule.locationId, type: { in: ['DELIVERY', 'INTERNAL_TRANSFER'] }, status: 'DRAFT' },
+      },
+      select: lineSelect,
+    });
+    const forecasted = onHand.sub(reserved).sub(sumLines(draftOut)).add(incoming);
 
     return { onHand, reserved, incoming, forecasted };
   }

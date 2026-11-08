@@ -152,6 +152,14 @@ test('Opsi 1 Parity: Sales Gross Margin & CRM Rule-Based Lead Assignment', async
     teamId = team.id;
     assert.equal(team.assignmentEnabled, true, 'assignmentEnabled must be true');
     assert.equal(team.assignmentDomain, 'Jakarta', 'assignmentDomain must match');
+    assert.equal(team.members[0].assignmentMax, 40, 'the team limit is the limit of its members');
+    const raise = await fetch(`${BASE_URL}/sales-teams/${team.id}`, {
+      method: 'PATCH',
+      headers: { cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ assignmentMax: 55 }),
+    });
+    assert.equal(raise.status, 200, 'raising the team limit');
+    assert.equal((await raise.json()).members[0].assignmentMax, 55, 'a new team limit reaches the members');
   });
 
   let testLeadId = '';

@@ -106,14 +106,13 @@ test('Nusa ERP — Inventory Operation Types Configuration (Odoo 19 Parity)', as
     }
     assert.ok(baseUom, 'Base UoM found');
 
-    warehouse = await prisma.warehouse.findFirst({
-      where: { companyId: user.activeCompanyId, isActive: true },
-    });
+    // The default warehouse is the one of the first active receipt type (findFirst without an order follows the physical row order,
+    // which any update of a warehouse row changes)
+    const firstReceiptType = await prisma.operationTypeConfig.findFirstOrThrow({ where: { companyId: user.activeCompanyId, type: 'RECEIPT', isActive: true }, orderBy: { sequence: 'asc' } });
+    warehouse = await prisma.warehouse.findUniqueOrThrow({ where: { id: firstReceiptType.warehouseId } });
     assert.ok(warehouse, 'Warehouse found');
 
-    internalLoc = await prisma.stockLocation.findFirst({
-      where: { companyId: user.activeCompanyId, type: 'INTERNAL', isActive: true },
-    });
+    internalLoc = await prisma.stockLocation.findUniqueOrThrow({ where: { id: warehouse.stockLocationId } });
     assert.ok(internalLoc, 'Internal location found');
 
     supplierLoc = await prisma.stockLocation.findFirst({

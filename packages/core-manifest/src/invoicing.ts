@@ -395,6 +395,8 @@ export type WithholdingCertificateStatus = 'POSTED' | 'SETTLED' | 'REPORTED' | '
 
 export interface WithholdingCertificateDto {
   id: string;
+  /** Set on the (negative) certificate a credit note issues: the certificate it takes back */
+  correctsCertificateId?: string | null;
   companyId: string;
   invoiceId: string;
   invoiceNumber: string | null;

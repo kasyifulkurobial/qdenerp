@@ -175,6 +175,8 @@ export class SalesTeamsService {
                 tenantId: actor.tenantId,
                 companyId: actor.companyId,
                 userId: uid,
+                // The team limit is the monthly limit of each member (members have no screen of their own for it)
+                assignmentMax: dto.assignmentMax ?? 30,
                 createdById: actor.userId,
               })),
             }
@@ -236,10 +238,15 @@ export class SalesTeamsService {
               companyId: actor.companyId,
               teamId: id,
               userId: uid,
+              assignmentMax: dto.assignmentMax ?? team.assignmentMax,
               createdById: actor.userId,
             })),
           });
         }
+      }
+      // A new team limit applies to every member of the team
+      if (dto.assignmentMax !== undefined) {
+        await tx.salesTeamMember.updateMany({ where: { teamId: id }, data: { assignmentMax: dto.assignmentMax } });
       }
 
       return tx.salesTeam.update({

@@ -334,7 +334,10 @@ export interface CalculateRewardsResultDto {
     programName: string;
     discountAmount: number;
     code: string;
+    /** A POINTS voucher gives these bonus points to the member (no discount) */
+    bonusPoints?: number;
   } | null;
+  /** Points the sale earns: spending plus the bonus of a POINTS voucher */
   pointsEarnable: number;
   pointsRedemptionValue: number;
   pointsToRedeem: number;

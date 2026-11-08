@@ -147,13 +147,16 @@ export const purchaseApiService = {
     return apiClient.delete<{ success: boolean; message: string }>(`/purchase/pricelists/${id}`);
   },
 
+  /** The vendor price for a line: its unit price is per the unit given (the product's own unit when none) */
   async getSuggestedVendorPrice(
     vendorId: string,
     productId: string,
     quantity?: number,
+    uomId?: string,
   ): Promise<VendorProductPriceDto | null> {
     const query = new URLSearchParams({ vendorId, productId });
     if (quantity) query.append('quantity', String(quantity));
+    if (uomId) query.append('uomId', uomId);
     return apiClient.get<VendorProductPriceDto | null>(`/purchase/pricelists/suggest?${query.toString()}`);
   },
 

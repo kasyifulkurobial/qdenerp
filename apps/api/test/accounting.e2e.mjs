@@ -297,7 +297,7 @@ test('Nusa ERP — Accounting, Ledger, Reconciliation & Bill Matching E2E (Phase
     const ap = open(['VENDOR_BILL']) - open(['VENDOR_CREDIT_NOTE']);
     const arLedger = await ledgerSum(ctx.ar.id, null, null);
     assert.equal(arLedger, ar, 'AR ledger = open customer documents');
-    assert.equal(-(await ledgerSum(ctx.ap.id, null, null)), ap, 'AP ledger = open vendor documents');
+    assert.equal(0 - (await ledgerSum(ctx.ap.id, null, null)), ap, 'AP ledger = open vendor documents'); // 0 - x: an empty ledger is 0, not -0
     const overview = await api('GET', '/accounting/overview', A());
     ok(overview, 'overview');
     // Overview is as of today, so far-future test documents are excluded

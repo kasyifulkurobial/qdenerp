@@ -10,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { SwitchCompanyDto } from './dto/switch-company.dto';
@@ -24,7 +25,11 @@ import { AuthSessionResponse } from '@nusa-erp/core-manifest';
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  // Per-IP ceiling on sign-in attempts (the per-account lockout in AuthService covers distributed guessing).
+  // 30 per minute by default; LOGIN_RATE_LIMIT raises it for automated test runs that sign in constantly.
   @Public()
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: () => Number(process.env.LOGIN_RATE_LIMIT) || 30, ttl: 60_000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(

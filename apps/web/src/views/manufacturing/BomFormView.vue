@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { MrpBomDetailDto, MrpWorkCenterDto } from '@nusa-erp/core-manifest';
+import type { MrpBomDetailDto, MrpBomRevisionDto, MrpWorkCenterDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useTabBack } from '@/composables/useTabNavigation';
 import { useAuthStore } from '@/stores/auth';
+import { contactsApiService } from '@/features/contacts/contacts.service';
 import { useInventoryLookups } from '@/features/inventory/composables/useInventoryLookups';
 import { manufacturingApi } from '@/features/manufacturing/manufacturing.service';
 import { formatIdr } from '@/features/invoicing/invoicing.meta';
@@ -33,22 +34,34 @@ const workCenters = ref<MrpWorkCenterDto[]>([]);
 interface LineRow { componentId: string | null; quantity: number; uomId: string | null }
 interface OpRow { name: string; workCenterId: string | null; minutes: number }
 interface ByRow { productId: string | null; quantity: number; uomId: string | null; costShare: number }
-const form = reactive({ code: '', productId: null as string | null, quantity: 1, uomId: null as string | null, notes: '', isActive: true });
+const form = reactive({ code: '', productId: null as string | null, quantity: 1, uomId: null as string | null, notes: '', isActive: true, type: 'NORMAL' as 'NORMAL' | 'PHANTOM' | 'SUBCONTRACT', makeToOrder: false, autoResupply: false });
+const isKit = computed(() => form.type === 'PHANTOM');
+const isSub = computed(() => form.type === 'SUBCONTRACT');
+// Kits and subcontract recipes have no operations or by-products: nothing is built here
+const noWork = computed(() => isKit.value || isSub.value);
+const subcontractorIds = ref<string[]>([]);
+const vendors = ref<Array<{ value: string; title: string }>>([]);
+const revisions = ref<MrpBomRevisionDto[]>([]);
+const restoring = ref<string | null>(null);
 const lines = ref<LineRow[]>([{ componentId: null, quantity: 1, uomId: null }]);
 const operations = ref<OpRow[]>([]);
 const byProducts = ref<ByRow[]>([]);
 
 onMounted(async () => {
   try {
-    const [wc] = await Promise.all([manufacturingApi.getWorkCenters(), lookups.load()]);
+    const [wc, vendorPage] = await Promise.all([manufacturingApi.getWorkCenters(), contactsApiService.getContacts({ isVendor: true, isActive: true, limit: 100 }).catch(() => ({ data: [] as Array<{ id: string; name: string }> })), lookups.load()]);
     workCenters.value = wc.filter((w) => w.isActive);
+    vendors.value = vendorPage.data.map((c) => ({ value: c.id, title: c.name }));
     if (!isNew.value) {
       const b = await manufacturingApi.getBom(id.value!);
       detail.value = b;
-      Object.assign(form, { code: b.code, productId: b.productId, quantity: Number(b.quantity), uomId: b.uomId, notes: b.notes ?? '', isActive: b.isActive });
+      Object.assign(form, { code: b.code, productId: b.productId, quantity: Number(b.quantity), uomId: b.uomId, notes: b.notes ?? '', isActive: b.isActive, type: b.type, makeToOrder: b.makeToOrder, autoResupply: b.autoResupply });
+      revisions.value = await manufacturingApi.getBomRevisions(b.id).catch(() => []);
       lines.value = b.lines.map((l) => ({ componentId: l.componentId, quantity: Number(l.quantity), uomId: l.uomId }));
       operations.value = b.operations.map((o) => ({ name: o.name, workCenterId: o.workCenterId, minutes: Number(o.minutes) }));
       byProducts.value = b.byProducts.map((x) => ({ productId: x.productId, quantity: Number(x.quantity), uomId: x.uomId, costShare: Number(x.costShare) }));
+      subcontractorIds.value = b.subcontractors.map((x) => x.partnerId);
+      for (const x of b.subcontractors) if (!vendors.value.some((v) => v.value === x.partnerId)) vendors.value.push({ value: x.partnerId, title: x.partnerName });
     }
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'The bill of materials could not be loaded';
@@ -59,6 +72,27 @@ onMounted(async () => {
 });
 
 const touch = () => (dirty.value = true);
+
+async function restore(r: MrpBomRevisionDto) {
+  if (!detail.value || dirty.value) return;
+  restoring.value = r.id;
+  error.value = null;
+  try {
+    const b = await manufacturingApi.restoreBomRevision(detail.value.id, r.id);
+    detail.value = b;
+    Object.assign(form, { code: b.code, productId: b.productId, quantity: Number(b.quantity), uomId: b.uomId, notes: b.notes ?? '', isActive: b.isActive, type: b.type, makeToOrder: b.makeToOrder, autoResupply: b.autoResupply });
+    lines.value = b.lines.map((l) => ({ componentId: l.componentId, quantity: Number(l.quantity), uomId: l.uomId }));
+    operations.value = b.operations.map((o) => ({ name: o.name, workCenterId: o.workCenterId, minutes: Number(o.minutes) }));
+    byProducts.value = b.byProducts.map((x) => ({ productId: x.productId, quantity: Number(x.quantity), uomId: x.uomId, costShare: Number(x.costShare) }));
+    subcontractorIds.value = b.subcontractors.map((x) => x.partnerId);
+    revisions.value = await manufacturingApi.getBomRevisions(b.id).catch(() => []);
+    dirty.value = false;
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'The revision could not be restored';
+  } finally {
+    restoring.value = null;
+  }
+}
 // Products of the saved recipe stay selectable even when they are not in the first page of products
 const productOptions = computed(() => {
   const options = [...lookups.productOptions.value];
@@ -123,7 +157,11 @@ async function save() {
     error.value = 'Every component needs a product, a unit and a quantity above 0';
     return;
   }
-  if (operations.value.some((o) => !o.name.trim() || !o.workCenterId)) {
+  if (isSub.value && subcontractorIds.value.length === 0) {
+    error.value = 'Choose at least one subcontractor';
+    return;
+  }
+  if (!noWork.value && operations.value.some((o) => !o.name.trim() || !o.workCenterId)) {
     error.value = 'Every operation needs a name and a work center';
     return;
   }
@@ -144,10 +182,14 @@ async function save() {
       uomId: form.uomId,
       notes: form.notes.trim() || null,
       isActive: form.isActive,
+      type: form.type,
+      makeToOrder: noWork.value ? false : form.makeToOrder,
+      autoResupply: isSub.value ? form.autoResupply : false,
+      ...(isSub.value ? { subcontractorIds: subcontractorIds.value } : {}),
       ...(detail.value ? { version: detail.value.version } : {}),
       lines: lines.value.map((l) => ({ componentId: l.componentId!, quantity: Number(l.quantity), uomId: l.uomId! })),
-      operations: operations.value.map((o) => ({ name: o.name.trim(), workCenterId: o.workCenterId!, minutes: Number(o.minutes) })),
-      byProducts: byProducts.value.map((x) => ({ productId: x.productId!, quantity: Number(x.quantity), uomId: x.uomId!, costShare: Number(x.costShare) || 0 })),
+      operations: noWork.value ? [] : operations.value.map((o) => ({ name: o.name.trim(), workCenterId: o.workCenterId!, minutes: Number(o.minutes) })),
+      byProducts: noWork.value ? [] : byProducts.value.map((x) => ({ productId: x.productId!, quantity: Number(x.quantity), uomId: x.uomId!, costShare: Number(x.costShare) || 0 })),
     };
     detail.value = isNew.value ? await manufacturingApi.createBom(payload) : await manufacturingApi.updateBom(id.value!, payload);
     dirty.value = false;
@@ -187,6 +229,10 @@ function confirmDiscard() {
           <v-text-field v-model.number="form.quantity" type="number" min="0" step="any" label="Quantity made *" density="comfortable" variant="outlined" :readonly="!canManage" @update:model-value="touch" />
           <v-select v-model="form.uomId" :items="lookups.uomOptionsFor(form.productId)" label="Unit *" density="comfortable" variant="outlined" :readonly="!canManage" @update:model-value="touch" />
           <v-text-field v-model="form.notes" label="Notes" maxlength="1000" density="comfortable" variant="outlined" :readonly="!canManage" @update:model-value="touch" />
+          <v-select v-model="form.type" :items="[{ value: 'NORMAL', title: 'Manufactured product' }, { value: 'PHANTOM', title: 'Kit (never built; its components are used)' }, { value: 'SUBCONTRACT', title: 'Subcontracting (built by a vendor)' }]" label="Type *" density="comfortable" variant="outlined" :readonly="!canManage || Boolean(detail)" @update:model-value="touch" />
+          <v-autocomplete v-if="isSub" v-model="subcontractorIds" :items="vendors" label="Subcontractors *" multiple chips closable-chips density="comfortable" variant="outlined" :readonly="!canManage" @update:model-value="touch" />
+          <v-switch v-if="isSub" v-model="form.autoResupply" label="Send components when a purchase order is confirmed" color="primary" inset hide-details :disabled="!canManage" @update:model-value="touch" />
+          <v-switch v-if="!noWork" v-model="form.makeToOrder" label="Make to order" color="primary" inset hide-details :disabled="!canManage" @update:model-value="touch" />
           <v-switch v-model="form.isActive" label="Active" color="primary" inset hide-details :disabled="!canManage" @update:model-value="touch" />
         </div>
       </section>
@@ -202,7 +248,9 @@ function confirmDiscard() {
         <v-btn v-if="canManage" variant="text" color="primary" class="text-none mt-2" prepend-icon="mdi-plus" @click="addLine">Add a component</v-btn>
       </section>
 
-      <section class="wp-card mb-4" aria-label="Operations">
+      <v-alert v-if="isSub" type="info" variant="tonal" density="compact" class="mb-4">Components are sent to the subcontractor (Subcontracting screen). When the purchase receipt of the goods from one of these vendors is validated, the components for the quantity received are consumed there and added to the receipt value: the goods cost the vendor's price plus the components.</v-alert>
+      <v-alert v-if="form.makeToOrder && !noWork" type="info" variant="tonal" density="compact" class="mb-4">Confirming a sales order for this product opens a draft manufacturing order for the quantity sold.</v-alert>
+      <section v-if="!noWork" class="wp-card mb-4" aria-label="Operations">
         <h2 class="wp-section-title">Operations</h2>
         <p v-if="operations.length === 0" class="wp-hint">No operations: the cost of the finished goods is only its components. Add one to include labor or machine time.</p>
         <div v-for="(o, i) in operations" :key="`o${i}`" class="row">
@@ -214,7 +262,7 @@ function confirmDiscard() {
         <v-btn v-if="canManage" variant="text" color="primary" class="text-none mt-2" prepend-icon="mdi-plus" @click="addOp">Add an operation</v-btn>
       </section>
 
-      <section class="wp-card mb-4" aria-label="By-products">
+      <section v-if="!noWork" class="wp-card mb-4" aria-label="By-products">
         <h2 class="wp-section-title">By-products</h2>
         <p v-if="byProducts.length === 0" class="wp-hint">Other goods that come out of the same run (bran from milling, offcuts). Each takes a share of the run's cost; the finished product carries the rest.</p>
         <div v-for="(x, i) in byProducts" :key="`b${i}`" class="row row4">
@@ -228,15 +276,35 @@ function confirmDiscard() {
         <v-btn v-if="canManage" variant="text" color="primary" class="text-none mt-2" prepend-icon="mdi-plus" @click="addBy">Add a by-product</v-btn>
       </section>
 
+      <section v-if="detail && revisions.length" class="wp-card mb-4" aria-label="Revisions">
+        <h2 class="wp-section-title">Revisions (now revision {{ detail.revision }})</h2>
+        <div class="wp-table-scroll">
+          <table class="wp-table">
+            <thead><tr><th>Revision</th><th>Saved over on</th><th>By</th><th>Components</th><th /></tr></thead>
+            <tbody>
+              <tr v-for="r in revisions" :key="r.id">
+                <td class="wp-strong">{{ r.revision }}</td>
+                <td>{{ new Date(r.createdAt).toLocaleString('en-GB') }}</td>
+                <td>{{ r.createdByName ?? '—' }}</td>
+                <td>{{ r.componentCount }}{{ r.operationCount ? `, ${r.operationCount} operation(s)` : '' }}</td>
+                <td><v-btn v-if="canManage" size="small" variant="outlined" class="text-none" :loading="restoring === r.id" :disabled="dirty || Boolean(restoring)" @click="restore(r)">Restore as new revision</v-btn></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="wp-hint mt-2">Orders keep the revision they were planned with; restoring never deletes the history.</p>
+      </section>
+
       <section v-if="detail" class="wp-card" aria-label="Cost">
         <h2 class="wp-section-title">Cost at current prices (as last saved)</h2>
         <dl class="wp-facts">
           <div><dt>Components</dt><dd>{{ formatIdr(detail.materialCost) }}</dd></div>
-          <div><dt>Operations</dt><dd>{{ formatIdr(detail.laborCost) }}</dd></div>
+          <div v-if="detail.type === 'SUBCONTRACT'"><dt>Vendor price</dt><dd>{{ Number(detail.serviceCost) ? formatIdr(detail.serviceCost) : 'None set' }}</dd></div>
+          <div v-else><dt>Operations</dt><dd>{{ formatIdr(detail.laborCost) }}</dd></div>
           <div><dt>Per run</dt><dd class="wp-strong">{{ formatIdr(detail.totalCost) }}</dd></div>
           <div><dt>Per unit made</dt><dd class="wp-strong">{{ formatIdr(detail.unitCost) }}</dd></div>
         </dl>
-        <p class="wp-hint mt-2">Components use the average cost of the product (its purchase price while no stock has been received). The real cost is fixed when an order is done.</p>
+        <p class="wp-hint mt-2">Components use the average cost of the product (its purchase price while no stock has been received){{ detail.type === 'SUBCONTRACT' ? ', and the vendor price is the cheapest valid Vendor Price of the subcontractors (Purchase > Vendor Prices)' : '' }}. The real cost is fixed when an order is done.</p>
       </section>
     </template>
     <ConfirmDialog v-model="discardOpen" title="Discard changes?" message="The bill of materials is not saved." confirm-text="Discard changes" cancel-text="Stay here" color="error" icon="mdi-alert-outline" @confirm="confirmDiscard" />

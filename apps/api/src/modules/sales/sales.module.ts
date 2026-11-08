@@ -1,3 +1,4 @@
+import { SalesReferenceGuardService } from './sales-reference-guard.service';
 import { CompaniesModule } from '../../core/companies/companies.module';
 import { TaxesModule } from '../../core/taxes/taxes.module';
 import { Module } from '@nestjs/common';
@@ -34,6 +35,7 @@ import { SubscriptionsService } from './subscriptions.service';
   ],
   providers: [
     SalesService,
+    SalesReferenceGuardService,
     SalesRepository,
     PdfService,
     MailService,

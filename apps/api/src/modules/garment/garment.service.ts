@@ -16,7 +16,7 @@ import type { ModuleActor } from '../../core/modules/module-active.guard';
 import { money, sum } from '../invoicing/invoicing.constants';
 import { SalesService } from '../sales/sales.service';
 import type { CreateSalesOrderDto } from '../sales/dto/sales.dto';
-import { TX, nextDocumentNumber } from '../pos/pos.constants';
+import { TX, nextDocumentNumber } from '../../common/module-support';
 import { GarmentModelDto, MatrixOrderDto, QueryWorkOrdersDto, WorkOrderDto, WorkOrderProgressDto, WorkOrderStatusDto } from './dto/garment.dto';
 
 const CONCURRENCY = 'The work order was changed by another user. Reload and try again.';

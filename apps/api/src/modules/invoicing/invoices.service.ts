@@ -245,10 +245,9 @@ export class InvoicesService {
       });
       if (res.count === 0) throw new ConflictException(CONCURRENCY_MESSAGE);
 
-      // Generate Bukti Potong certificates for regular invoices/bills that carry PPh withholding (Phase 18.4a)
-      if (!meta.isCreditNote) {
-        await this.generateWithholdingCertificates(tx, actor, inv, documentNumber, partner);
-      }
+      // Bukti Potong certificates for documents that carry PPh withholding (Phase 18.4a); a credit note issues a correction
+      // certificate with negative amounts for what it takes back
+      await this.generateWithholdingCertificates(tx, actor, inv, documentNumber, partner);
 
       let applied = ZERO;
       if (meta.isCreditNote && inv.reversedInvoiceId) applied = await this.applyCreditNote(tx, actor, inv.id, inv.reversedInvoiceId, inv.totalAmount);
@@ -274,6 +273,10 @@ export class InvoicesService {
         if (payments > 0) throw new BadRequestException('The document has active payments. Cancel the payments first.');
         const creditsApplied = await tx.documentAllocation.count({ where: { invoiceId: id, status: 'ACTIVE', creditNoteId: { not: null } } });
         if (creditsApplied > 0) throw new BadRequestException('The document was credited by a credit note. Cancel the credit note first.');
+        // A posted credit note that settled nothing yet (the document was paid when it was issued) still belongs to this document
+        const creditNotes = await tx.invoice.count({ where: { reversedInvoiceId: id, status: 'POSTED' } });
+        if (creditNotes > 0) throw new BadRequestException('The document has credit notes. Cancel the credit notes first.');
+        await this.ledger.assertOriginalsInOpenPeriod(tx, { tenantId: actor.tenantId, companyId: actor.companyId, where: { invoiceId: id }, what: 'This document' });
         if (inv.isDownPayment) {
           const deducted = await tx.invoiceLine.count({ where: { downPaymentInvoiceId: id, invoice: { status: { not: 'CANCELLED' } } } });
           if (deducted > 0) throw new BadRequestException('This down payment was already deducted on another invoice. Cancel that invoice first.');
@@ -586,6 +589,41 @@ export class InvoicesService {
     });
   }
 
+  /**
+   * Vendor bill lines of goods whose category costs at the STANDARD price with automated valuation: billed amount minus the
+   * standard value of the billed quantity (what the receipt was valued at). Positive when the bill is dearer than standard.
+   */
+  private async standardPriceDifferences(
+    tx: Prisma.TransactionClient,
+    companyId: string,
+    inv: Invoice & { lines: InvoiceLine[] },
+    vendorSide: boolean,
+    landedProductIds: Set<string>,
+  ): Promise<Map<string, Prisma.Decimal>> {
+    const result = new Map<string, Prisma.Decimal>();
+    if (!vendorSide) return result;
+    const goods = inv.lines.filter((l) => l.productId && l.productTypeSnapshot === 'GOODS' && !landedProductIds.has(l.productId));
+    if (goods.length === 0) return result;
+    const products = await tx.product.findMany({
+      where: { id: { in: Array.from(new Set(goods.map((l) => l.productId as string))) }, companyId, category: { costingMethod: 'STANDARD', valuationMode: 'AUTOMATED' } },
+      select: { id: true, purchasePrice: true, baseUom: { select: { conversionFactor: true } } },
+    });
+    if (products.length === 0) return result;
+    const byId = new Map(products.map((p) => [p.id, p]));
+    const uoms = await tx.uom.findMany({ where: { id: { in: goods.map((l) => l.uomId).filter((v): v is string => Boolean(v)) } }, select: { id: true, conversionFactor: true } });
+    const factor = new Map(uoms.map((u) => [u.id, u.conversionFactor]));
+    for (const line of goods) {
+      const product = byId.get(line.productId as string);
+      if (!product) continue;
+      const lineFactor = line.uomId ? factor.get(line.uomId) : null;
+      const baseQty = lineFactor ? line.quantity.mul(lineFactor).div(product.baseUom.conversionFactor) : line.quantity;
+      const standardValue = baseQty.mul(product.purchasePrice ?? 0).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      const diff = lineUntaxed(line).sub(standardValue);
+      if (!diff.isZero()) result.set(line.id, diff);
+    }
+    return result;
+  }
+
   /** Account per line follows docs/phase-11-invoicing-plan.md §4; the partner line carries the net document total. */
   private async buildEntryLines(tx: Prisma.TransactionClient, companyId: string, inv: Invoice & { lines: InvoiceLine[] }) {
     const meta = DOCUMENT_TYPES[inv.documentType];
@@ -640,10 +678,19 @@ export class InvoicesService {
         ...(analyticDistribution ? { analyticDistribution } : {}),
       });
     };
+    const priceDiffs = await this.standardPriceDifferences(tx, companyId, inv, meta.side === 'VENDOR', landedProductIds);
+    const priceDiffAccount = priceDiffs.size
+      ? await tx.financialAccount.findUnique({ where: { companyId_role: { companyId, role: 'PURCHASE_PRICE_DIFFERENCE' } }, select: { id: true, isActive: true } })
+      : null;
     for (const line of inv.lines) {
       const id = await accountId(roleFor(line));
       lineAccounts.set(line.id, id);
-      push(id, line.productNameSnapshot, lineUntaxed(line), readDistribution(line.analyticDistribution));
+      // Standard cost (Odoo anglo-saxon price difference): the clearing account takes the goods at the standard price the
+      // receipt used and the difference goes to the price difference account, so the clearing nets to zero. Without an
+      // active price difference account the bill posts as before (Odoo skips the lines as well).
+      const diff = priceDiffAccount?.isActive ? (priceDiffs.get(line.id) ?? null) : null;
+      push(id, line.productNameSnapshot, diff ? lineUntaxed(line).sub(diff) : lineUntaxed(line), readDistribution(line.analyticDistribution));
+      if (diff) push(priceDiffAccount!.id, `${line.productNameSnapshot} (selisih harga)`, diff, readDistribution(line.analyticDistribution));
     }
     // PPN: output tax on the customer side, creditable input tax on the vendor side
     const taxTotal = sum(inv.lines.map((l) => l.taxAmount));
@@ -724,8 +771,17 @@ export class InvoicesService {
     }
 
     if (groups.size === 0) return;
-    const direction = inv.documentType === 'VENDOR_BILL' ? 'OUTBOUND_VENDOR' : 'INBOUND_CUSTOMER';
+    const isCredit = inv.documentType === 'VENDOR_CREDIT_NOTE' || inv.documentType === 'CUSTOMER_CREDIT_NOTE';
+    const direction = inv.documentType === 'VENDOR_BILL' || inv.documentType === 'VENDOR_CREDIT_NOTE' ? 'OUTBOUND_VENDOR' : 'INBOUND_CUSTOMER';
     const reportedPeriod = inv.invoiceDate.toISOString().slice(0, 7); // YYYY-MM
+    const sign = isCredit ? new Prisma.Decimal(-1) : new Prisma.Decimal(1);
+    // The certificates of the credited document, by tax code: the correction points at one and keeps its partner identity
+    const originals = isCredit && inv.reversedInvoiceId
+      ? await tx.withholdingCertificate.findMany({
+          where: { invoiceId: inv.reversedInvoiceId, status: { not: 'CANCELLED' }, correctsCertificateId: null },
+          orderBy: { createdAt: 'asc' },
+        })
+      : [];
 
     for (const g of groups.values()) {
       const certificateNumber = await this.repo.generateNumber(
@@ -733,9 +789,10 @@ export class InvoicesService {
         actor.tenantId,
         actor.companyId,
         'WITHHOLDING_CERTIFICATE',
-        'BUPOT',
+        isCredit ? 'BUPOT-KOR' : 'BUPOT',
         inv.invoiceDate,
       );
+      const original = originals.find((o) => o.withholdingTaxCodeId === g.withholdingTaxCodeId) ?? null;
       await tx.withholdingCertificate.create({
         data: {
           tenantId: actor.tenantId,
@@ -752,12 +809,13 @@ export class InvoicesService {
           taxNameSnapshot: g.taxNameSnapshot,
           partnerId: inv.partnerId,
           partnerNameSnapshot: inv.partnerNameSnapshot,
-          partnerTaxIdTypeSnapshot: partner.taxIdType,
-          partnerTaxIdSnapshot: partner.taxIdNumber,
-          partnerNitkuSnapshot: partner.nitku,
-          grossAmount: g.grossAmount,
+          partnerTaxIdTypeSnapshot: original ? original.partnerTaxIdTypeSnapshot : partner.taxIdType,
+          partnerTaxIdSnapshot: original ? original.partnerTaxIdSnapshot : partner.taxIdNumber,
+          partnerNitkuSnapshot: original ? original.partnerNitkuSnapshot : partner.nitku,
+          grossAmount: g.grossAmount.mul(sign),
           taxRate: g.taxRate,
-          taxAmount: g.taxAmount,
+          taxAmount: g.taxAmount.mul(sign),
+          correctsCertificateId: original?.id ?? null,
           reportedPeriod,
           createdById: actor.userId,
         },
@@ -788,6 +846,26 @@ export class InvoicesService {
     await this.adjustPaid(tx, originalId, applied);
     await this.adjustPaid(tx, creditNoteId, applied);
     return applied;
+  }
+
+  /**
+   * A credit note posted while its document was fully paid settled nothing. When a payment is cancelled the document is due
+   * again, so the posted credit notes that still have an unapplied balance settle it now (oldest first). Rows are locked.
+   */
+  async reapplyCreditNotes(tx: Prisma.TransactionClient, actor: InvoicingActor, invoiceIds: string[]): Promise<void> {
+    for (const invoiceId of Array.from(new Set(invoiceIds))) {
+      const creditNotes = await tx.invoice.findMany({
+        where: { reversedInvoiceId: invoiceId, status: 'POSTED', tenantId: actor.tenantId, companyId: actor.companyId },
+        orderBy: { postedAt: 'asc' },
+        select: { id: true, totalAmount: true, amountPaid: true },
+      });
+      for (const cn of creditNotes) {
+        const unapplied = cn.totalAmount.sub(cn.amountPaid);
+        if (!unapplied.gt(0)) continue;
+        await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, [cn.id]);
+        await this.applyCreditNote(tx, actor, cn.id, invoiceId, unapplied);
+      }
+    }
   }
 
   async reverseAllocation(tx: Prisma.TransactionClient, allocationId: string, invoiceId: string, creditNoteId: string | null, amount: Prisma.Decimal) {

@@ -14,7 +14,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-  (e: 'update:modelValue', value: ViewMode): void;
+  (e:   'update:modelValue', value: ViewMode): void;
 }>();
 
 const viewConfig: Record<ViewMode, { label: string; icon: string }> = {

@@ -110,6 +110,8 @@ const formError = ref<string | null>(null);
 const isSubmitting = ref(false);
 const isLoadingOrder = ref(false);
 const documentNumber = ref('');
+/** Version of the document as loaded: sent back on save so an edit made on an older copy is refused */
+const loadedVersion = ref<number | null>(null);
 const isDirty = ref(false);
 const isDiscardConfirmOpen = ref(false);
 // Menu, tab and route changes ask before unsaved changes are lost
@@ -177,6 +179,7 @@ onMounted(async () => {
       const existing = await salesStore.fetchOrderById(orderId.value);
       if (existing) {
         documentNumber.value = existing.documentNumber;
+        loadedVersion.value = existing.version;
         customerId.value = existing.customerId;
         currentCustomer.value = { id: existing.customerId, name: existing.customerName };
         opportunityId.value = existing.opportunityId || null;
@@ -569,7 +572,7 @@ async function handleSave(sendAfterSave = false) {
 
     let result;
     if (isEditMode.value) {
-      const updatePayload: UpdateSalesOrderInput = commonPayload;
+      const updatePayload: UpdateSalesOrderInput = { ...commonPayload, ...(loadedVersion.value ? { version: loadedVersion.value } : {}) };
       result = await salesStore.updateOrder(orderId.value, updatePayload);
     } else {
       const createPayload: CreateSalesOrderInput = commonPayload;

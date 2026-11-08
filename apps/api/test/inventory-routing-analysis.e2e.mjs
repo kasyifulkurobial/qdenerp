@@ -155,6 +155,28 @@ test('Phase 18 — Inventory Multi-Step Routing & Moves Analysis E2E Suite', asy
   });
 
   await t.test('5. Create and confirm Sales Order to trigger 2-step delivery routing', async () => {
+    // A pick is ready when its stock can be reserved, so the warehouse holds stock before the order is confirmed
+    const seedWh = await prisma.warehouse.findUniqueOrThrow({ where: { id: testWarehouseId } });
+    const seedSupplier = await prisma.stockLocation.findFirstOrThrow({ where: { companyId, type: 'SUPPLIER' } });
+    const seedOp0 = await prisma.stockOperation.create({
+      data: {
+        tenantId,
+        companyId,
+        documentNumber: `ADJ-PRE-${Date.now().toString().slice(-6)}`,
+        type: 'RECEIPT',
+        status: 'DONE',
+        warehouseId: testWarehouseId,
+        sourceLocationId: seedSupplier.id,
+        destinationLocationId: seedWh.stockLocationId,
+        validatedAt: new Date(),
+        lines: { create: [{ tenantId, companyId, productId, uomId, plannedQuantity: 20, doneQuantity: 20 }] },
+      },
+      include: { lines: true },
+    });
+    await prisma.stockMovement.create({
+      data: { tenantId, companyId, operationId: seedOp0.id, operationLineId: seedOp0.lines[0].id, productId, sourceLocationId: seedSupplier.id, destinationLocationId: seedWh.stockLocationId, quantity: 20, baseQuantity: 20, uomId, effectiveAt: new Date() },
+    });
+
     const soRes = await fetch(`${BASE_URL}/sales/orders`, {
       method: 'POST',
       headers: headers(),

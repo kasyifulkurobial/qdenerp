@@ -12,6 +12,8 @@ export const salesManifest: ModuleManifest = {
   sequence: 30,
   isCore: false,
   dependencies: ['contacts', 'products'],
+  // Subscription renewals create invoices
+  optionalDependencies: ['invoicing'],
   capabilities: ['sales.quotations', 'sales.orders', 'sales.reports'],
   icon: 'mdi-cart-outline',
   color: '#79A88B',

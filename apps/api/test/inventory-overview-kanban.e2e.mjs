@@ -108,14 +108,13 @@ test('Nusa ERP — Inventory Operation Types Kanban Overview (Odoo 19 Parity)', 
     }
     assert.ok(baseUom, 'Base UoM found');
 
-    warehouse = await prisma.warehouse.findFirst({
-      where: { companyId: user.activeCompanyId, isActive: true },
-    });
+    // The default warehouse is the one of the first active receipt type (findFirst without an order follows the physical row order,
+    // which any update of a warehouse row changes)
+    const firstReceiptType = await prisma.operationTypeConfig.findFirstOrThrow({ where: { companyId: user.activeCompanyId, type: 'RECEIPT', isActive: true }, orderBy: { sequence: 'asc' } });
+    warehouse = await prisma.warehouse.findUniqueOrThrow({ where: { id: firstReceiptType.warehouseId } });
     assert.ok(warehouse, 'Warehouse found');
 
-    internalLoc = await prisma.stockLocation.findFirst({
-      where: { companyId: user.activeCompanyId, type: 'INTERNAL', isActive: true },
-    });
+    internalLoc = await prisma.stockLocation.findUniqueOrThrow({ where: { id: warehouse.stockLocationId } });
     assert.ok(internalLoc, 'Internal location found');
 
     supplierLoc = await prisma.stockLocation.findFirst({
@@ -338,9 +337,14 @@ test('Nusa ERP — Inventory Operation Types Kanban Overview (Odoo 19 Parity)', 
   // 6. Verify Operations List Filtering (warehouseId, late, backorders)
   await t.test('GET /inventory/operations supports query filtering for late, backorders, and warehouseId', async () => {
     // 1. Late filter
-    const lateRes = await api('GET', `/inventory/operations?late=true&type=RECEIPT`, { token });
-    ok(lateRes, 'Fetch late receipts');
-    const lateIds = lateRes.data.items.map((o) => o.id);
+    // Every page: earlier runs leave their own late receipts open, so the one made here may not be on page 1
+    const lateIds = [];
+    for (let page = 1; ; page++) {
+      const lateRes = await api('GET', `/inventory/operations?late=true&type=RECEIPT&limit=50&page=${page}`, { token });
+      ok(lateRes, 'Fetch late receipts');
+      lateIds.push(...lateRes.data.items.map((o) => o.id));
+      if (page >= lateRes.data.totalPages) break;
+    }
     assert.ok(lateIds.includes(lateReceiptId), 'Late query includes lateReceiptId');
     assert.ok(!lateIds.includes(draftReceiptId), 'Late query does not include future draftReceiptId');
 
@@ -356,15 +360,21 @@ test('Nusa ERP — Inventory Operation Types Kanban Overview (Odoo 19 Parity)', 
     assert.ok(whRes.data.items.length >= 3, 'Warehouse query returns operations for this warehouse');
 
     // 4. Schedule bucket filter (from clicking a bar in the dashboard graph)
-    const yestRes = await api('GET', `/inventory/operations?type=RECEIPT&scheduleBucket=yesterday`, { token });
-    ok(yestRes, 'Fetch yesterday bucket receipts');
-    const yestIds = yestRes.data.items.map((o) => o.id);
+    // Every page, for the same reason as the late filter above
+    const idsOf = async (query) => {
+      const ids = [];
+      for (let page = 1; ; page++) {
+        const r = await api('GET', `/inventory/operations?${query}&limit=50&page=${page}`, { token });
+        ok(r, `Fetch ${query}`);
+        ids.push(...r.data.items.map((o) => o.id));
+        if (page >= r.data.totalPages) return ids;
+      }
+    };
+    const yestIds = await idsOf('type=RECEIPT&scheduleBucket=yesterday');
     assert.ok(yestIds.includes(lateReceiptId), 'yesterday bucket includes lateReceiptId');
     assert.ok(!yestIds.includes(draftReceiptId), 'yesterday bucket excludes tomorrow draftReceiptId');
 
-    const tmrwRes = await api('GET', `/inventory/operations?type=RECEIPT&scheduleBucket=day_1`, { token });
-    ok(tmrwRes, 'Fetch day_1 bucket receipts');
-    const tmrwIds = tmrwRes.data.items.map((o) => o.id);
+    const tmrwIds = await idsOf('type=RECEIPT&scheduleBucket=day_1');
     assert.ok(tmrwIds.includes(draftReceiptId), 'day_1 bucket includes tomorrow draftReceiptId');
     assert.ok(!tmrwIds.includes(lateReceiptId), 'day_1 bucket excludes yesterday lateReceiptId');
   });

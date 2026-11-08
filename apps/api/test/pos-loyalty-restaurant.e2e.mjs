@@ -376,4 +376,103 @@ test('Nusa ERP — POS loyalty and restaurant split bill E2E (18.12)', async (t)
     assert.equal(results.filter((r) => r.status >= 200 && r.status < 300).length, 1, 'exactly one sale gets the voucher');
     assert.equal(await prisma.posOrder.count({ where: { couponCode: `RACE${TAG}`, status: { not: 'CANCELLED' } } }), 1, 'the others left no order behind');
   });
+
+  await t.test('17. The register\'s walk-in customer is not a member: no points earned, no shared voucher limit', async () => {
+    const walkIn = await prisma.contact.create({ data: { tenantId: ctx.tenantId, companyId: ctx.hqId, type: 'PERSON', name: `Walk-in ${TAG}`, isCustomer: true } });
+    await prisma.posRegister.update({ where: { id: ctx.register }, data: { defaultCustomerId: walkIn.id } });
+    try {
+      const sale = await checkout({ lines: [{ productId: ctx.nasi, quantity: 1 }], payments: [{ paymentMethodId: ctx.cash, amount: 100000 }] });
+      ok(sale, 'anonymous sale');
+      assert.equal((await prisma.posOrder.findUniqueOrThrow({ where: { id: sale.data.id } })).customerId, walkIn.id, 'the walk-in customer is still the customer of the document');
+      assert.equal(sale.data.loyaltyPointsEarned, 0, 'but earns nothing');
+      assert.equal((await prisma.contact.findUniqueOrThrow({ where: { id: walkIn.id } })).loyaltyPoints, 0, 'no points pile up on the shared contact');
+      // nobody can spend points through it either
+      await prisma.contact.update({ where: { id: walkIn.id }, data: { loyaltyPoints: 50 } });
+      const spend = await checkout({ loyaltyPointsSpent: 5, lines: [{ productId: ctx.nasi, quantity: 1 }], payments: [{ paymentMethodId: ctx.cash, amount: 100000 }] });
+      assert.equal(spend.status, 400, 'points need a member chosen by the cashier');
+      // a chosen member still earns
+      const member = await checkout({ customerId: ctx.member, lines: [{ productId: ctx.nasi, quantity: 1 }], payments: [{ paymentMethodId: ctx.cash, amount: 100000 }] });
+      ok(member, 'member sale');
+      assert.equal(member.data.loyaltyPointsEarned, 10);
+    } finally {
+      await prisma.posRegister.update({ where: { id: ctx.register }, data: { defaultCustomerId: null } });
+    }
+  });
+
+  await t.test('18. A POINTS voucher gives its bonus points to the member', async () => {
+    ok(await api('POST', '/pos/loyalty/manage', { ...A(), body: { name: `Bonus ${TAG}`, programType: 'COUPON', rewardType: 'POINTS', rewardValue: 7, minPurchase: 0, promoCode: `BONUS${TAG}`, isActive: true } }), 'create program');
+    const preview = (body) => api('POST', '/pos/loyalty/calculate-rewards', { ...A(), body });
+    const withMember = await preview({ subtotal: 100000, promoCode: `BONUS${TAG}`, customerId: ctx.member });
+    ok(withMember, 'preview');
+    assert.equal(withMember.data.appliedCoupon.bonusPoints, 7);
+    assert.equal(withMember.data.appliedCoupon.discountAmount, 0, 'no discount');
+    assert.equal(withMember.data.pointsEarnable, 10 + 7, 'spending points plus the bonus');
+    const without = await preview({ subtotal: 100000, promoCode: `BONUS${TAG}` });
+    assert.equal(without.data.appliedCoupon, null, 'bonus points need a member');
+    assert.match(without.data.couponMessage, /member/i);
+
+    const before = (await prisma.contact.findUniqueOrThrow({ where: { id: ctx.member } })).loyaltyPoints;
+    const sale = await checkout({ customerId: ctx.member, couponCode: `bonus${TAG}`, lines: [{ productId: ctx.nasi, quantity: 1 }], payments: [{ paymentMethodId: ctx.cash, amount: 100000 }] });
+    ok(sale, 'checkout with a POINTS voucher');
+    assert.equal(sale.data.totalAmount, '100000.00', 'the price is unchanged');
+    assert.equal(sale.data.loyaltyPointsEarned, 17);
+    assert.equal(sale.data.couponCode, `BONUS${TAG}`);
+    assert.equal((await prisma.contact.findUniqueOrThrow({ where: { id: ctx.member } })).loyaltyPoints, before + 17);
+    assert.equal((await checkout({ couponCode: `BONUS${TAG}`, lines: [{ productId: ctx.nasi, quantity: 1 }], payments: [{ paymentMethodId: ctx.cash, amount: 100000 }] })).status, 400, 'a voucher of bonus points without a member is refused');
+  });
+
+  await t.test('19. A bill paid by transfer: confirming the money in POS closes the restaurant order and frees the table by itself', async () => {
+    const area = await prisma.diningArea.findFirstOrThrow({ where: { name: `Hall ${TAG}` } });
+    const table = (await api('POST', '/restaurant/tables', { ...A(), body: { areaId: area.id, name: `T19-${TAG}`, capacity: 2 } })).data.find((x) => x.name === `T19-${TAG}`).id;
+    const transfer = (await api('GET', '/pos/payment-methods', A())).data.find((x) => x.type === 'BANK_TRANSFER').id;
+    const owner = async () => (await prisma.restaurantTable.findUnique({ where: { id: table } })).activeOrderId;
+    const seat = async () => {
+      let o = (await api('POST', '/restaurant/orders', { ...A(), body: { type: 'DINE_IN', registerId: ctx.register, tableId: table, guestCount: 2 } })).data;
+      o = (await api('PUT', `/restaurant/orders/${o.id}/lines`, { ...A(), body: { version: o.version, lines: [{ productId: ctx.nasi, quantity: 1 }] } })).data;
+      const pending = await api('POST', `/restaurant/orders/${o.id}/pay`, { ...A(), body: { version: o.version, sessionId: ctx.session, payments: [{ paymentMethodId: transfer, amount: 100000, reference: `TRF-${randomUUID().slice(0, 6)}` }] } });
+      ok(pending, 'pay by transfer');
+      assert.deepEqual([pending.data.status, pending.data.posOrderStatus], ['OPEN', 'DRAFT']);
+      return { id: o.id, posOrderId: pending.data.posOrderId };
+    };
+
+    const a = await seat();
+    assert.equal(await owner(), a.id, 'the table stays taken while the transfer is unconfirmed');
+    const pos = (await api('GET', `/pos/orders/${a.posOrderId}`, A())).data;
+    ok(await api('POST', `/pos/orders/${pos.id}/payments/${pos.payments[0].id}/verify`, { ...A(), body: { version: pos.version, reference: 'BCA-19' } }), 'confirm the transfer in POS');
+    assert.equal((await api('GET', `/restaurant/orders/${a.id}`, A())).data.status, 'PAID', 'closed without anybody pressing "check payment"');
+    assert.equal(await owner(), null, 'the table is free again');
+
+    // A draft that is cancelled in POS frees the bill for a new attempt; the guests are still seated
+    const b = await seat();
+    assert.equal(await owner(), b.id);
+    const draft = (await api('GET', `/pos/orders/${b.posOrderId}`, A())).data;
+    ok(await api('POST', `/pos/orders/${draft.id}/cancel`, { ...A(), body: { version: draft.version, reason: 'Transfer tidak masuk' } }), 'cancel the POS draft');
+    const reopened = (await api('GET', `/restaurant/orders/${b.id}`, A())).data;
+    assert.equal(reopened.status, 'OPEN');
+    assert.equal(reopened.posOrderId ?? null, null, 'the bill can be paid again');
+    assert.equal(await owner(), b.id, 'the table stays seated');
+  });
+
+  await t.test('20. Goods a POS refund takes back reach a delivery that waits for them', async () => {
+    const reg = await prisma.posRegister.findUniqueOrThrow({ where: { id: ctx.register } });
+    const product = (await prisma.product.create({ data: { tenantId: ctx.tenantId, companyId: ctx.hqId, name: `Barang Retur ${TAG}`, internalReference: `LY-${TAG}-RET`, productType: 'GOODS', baseUomId: ctx.pcs, salePrice: 10000, purchasePrice: 5000 } })).id;
+    const receipt = await api('POST', '/inventory/operations', { ...A(), body: { type: 'RECEIPT', destinationLocationId: reg.stockLocationId, lines: [{ productId: product, uomId: ctx.pcs, plannedQuantity: 3 }] } });
+    ok(receipt, 'receipt');
+    ok(await api('POST', `/inventory/operations/${receipt.data.id}/validate`, { ...A(), body: { version: receipt.data.version, lines: [{ lineId: receipt.data.lines[0].id, doneQuantity: 3 }] } }), 'validate receipt');
+    const sale = await checkout({ lines: [{ productId: product, quantity: 2 }], payments: [{ paymentMethodId: ctx.cash, amount: 20000 }] });
+    ok(sale, 'sale of 2');
+
+    const delivery = await api('POST', '/inventory/operations', { ...A(), body: { type: 'DELIVERY', sourceLocationId: reg.stockLocationId, lines: [{ productId: product, uomId: ctx.pcs, plannedQuantity: 100 }] } });
+    ok(delivery, 'delivery');
+    const waiting = await api('POST', `/inventory/operations/${delivery.data.id}/ready`, { ...A(), body: { version: delivery.data.version } });
+    ok(waiting, 'reserve');
+    assert.equal(waiting.data.isWaiting, true);
+    const reserved = async () => Number((await prisma.stockReservation.aggregate({ where: { operationLine: { operationId: delivery.data.id }, status: 'ACTIVE' }, _sum: { baseQuantity: true } }))._sum.baseQuantity ?? 0);
+    assert.equal(await reserved(), 1, 'only the 1 piece left is reserved');
+
+    const refund = await api('POST', `/pos/orders/${sale.data.id}/refunds`, { ...A(), body: { idempotencyKey: randomUUID(), paymentMethodId: ctx.cash, sessionId: ctx.session, reason: 'Barang dikembalikan', confirmed: true, lines: [{ orderLineId: sale.data.lines[0].id, quantity: 2, restock: true }] } });
+    ok(refund, 'refund with restock');
+    assert.equal(await reserved(), 3, 'the 2 pieces that came back are reserved by the waiting delivery');
+    await api('POST', `/inventory/operations/${delivery.data.id}/cancel`, { ...A(), body: { version: (await api('GET', `/inventory/operations/${delivery.data.id}`, A())).data.version, reason: 'test' } });
+  });
 });

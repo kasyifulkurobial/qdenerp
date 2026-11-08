@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
-import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
+import { RequireAnyPermission } from '../auth/decorators/require-permissions.decorator';
 import { CurrentUser, AuthenticatedRequestUser } from '../auth/decorators/current-user.decorator';
 import { CommercialActor } from './sales-teams.service';
 import { TagsService } from './tags.service';
@@ -24,13 +24,13 @@ export class TagsController {
   }
 
   @Post()
-  @RequirePermissions('sales.manage', 'crm.manage')
+  @RequireAnyPermission('sales.manage', 'crm.manage')
   create(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateTagDto) {
     return this.service.create(actorOf(user), dto);
   }
 
   @Patch(':id')
-  @RequirePermissions('sales.manage', 'crm.manage')
+  @RequireAnyPermission('sales.manage', 'crm.manage')
   update(
     @CurrentUser() user: AuthenticatedRequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -40,7 +40,7 @@ export class TagsController {
   }
 
   @Delete(':id')
-  @RequirePermissions('sales.manage', 'crm.manage')
+  @RequireAnyPermission('sales.manage', 'crm.manage')
   delete(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.delete(actorOf(user), id);
   }

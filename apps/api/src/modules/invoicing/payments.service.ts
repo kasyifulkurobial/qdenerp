@@ -157,8 +157,16 @@ export class PaymentsService {
       if (payment.status !== 'POSTED') throw new ConflictException('The payment is already cancelled');
       if (payment.version !== dto.version) throw new ConflictException(CONCURRENCY_MESSAGE);
 
-      await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, payment.allocations.map((a) => a.invoiceId));
+      // A payment matched with a bank statement line must be unmatched first, or the line would stay reconciled against a reversed entry
+      const matched = await tx.bankReconciliationMatch.count({ where: { status: 'ACTIVE', entryLine: { entry: { paymentId: id } } } });
+      if (matched > 0) throw new BadRequestException('This payment is reconciled with a bank statement line. Remove the match first.');
+      await this.ledger.assertOriginalsInOpenPeriod(tx, { tenantId: actor.tenantId, companyId: actor.companyId, where: { paymentId: id }, what: 'This payment' });
+
+      const invoiceIds = payment.allocations.map((a) => a.invoiceId);
+      await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, invoiceIds);
       for (const a of payment.allocations) await this.invoices.reverseAllocation(tx, a.id, a.invoiceId, null, a.amount);
+      // The documents are due again: posted credit notes that settled nothing while they were paid settle them now
+      await this.invoices.reapplyCreditNotes(tx, actor, invoiceIds);
       await this.ledger.reverseEntries(tx, { tenantId: actor.tenantId, companyId: actor.companyId, where: { paymentId: id }, reason, createdById: actor.userId, date: new Date() });
 
       const res = await tx.payment.updateMany({

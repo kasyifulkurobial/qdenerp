@@ -52,6 +52,9 @@ export interface PurchaseOrderDetailDto extends TaxedDocumentFields {
   status: PurchaseOrderStatus;
   orderDate: string;
   expectedArrivalDate: string | null;
+  /** Warehouse the goods are received into (null = the default receiving warehouse) */
+  warehouseId?: string | null;
+  warehouseName?: string | null;
   confirmedAt: string | null;
   cancelledAt: string | null;
   cancelReason: string | null;
@@ -99,6 +102,7 @@ export interface CreatePurchaseOrderPayload {
   vendorReference?: string;
   orderDate?: string;
   expectedArrivalDate?: string;
+  warehouseId?: string | null;
   currencyCode?: string;
   notes?: string;
   termsAndConditions?: string;
@@ -111,6 +115,7 @@ export interface UpdatePurchaseOrderPayload {
   vendorReference?: string | null;
   orderDate?: string;
   expectedArrivalDate?: string | null;
+  warehouseId?: string | null;
   notes?: string | null;
   termsAndConditions?: string | null;
   lines?: CreatePurchaseOrderLinePayload[];

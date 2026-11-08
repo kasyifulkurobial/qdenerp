@@ -7,6 +7,7 @@ import { documentTotals, lineUntaxed, taxedLine, taxedLineDto, taxedDocumentDto,
 import { cashRoundingOf } from '@nusa-erp/core-manifest';
 import { TaxCode } from '@prisma/client';
 import { PriceResolverService, ResolvedPrice } from '../../core/events/price-resolver.service';
+import { DomainEventsService } from '../../core/events/domain-events.service';
 import { LedgerService } from '../invoicing/ledger.service';
 import { ZERO, money, sum } from '../invoicing/invoicing.constants';
 import { entryInclude, toEntryDto } from '../invoicing/invoicing.repository';
@@ -106,6 +107,7 @@ export class PosOrdersService {
     private readonly config: PosConfigService,
     private readonly pricing: PriceResolverService,
     private readonly loyalty: PosLoyaltyService,
+    private readonly events: DomainEventsService,
   ) {}
 
   // -------------------------------------------------------------
@@ -382,6 +384,9 @@ export class PosOrdersService {
       if (!customer) throw new BadRequestException('The customer was not found or is not active in this company');
     }
     const customerId = dto.customerId ?? session.register.defaultCustomerId ?? null;
+    // Loyalty belongs to a member the cashier picked. The register's walk-in customer is a shared contact for invoicing: it
+    // must not collect points that any cashier could then redeem, nor share one per-customer voucher limit.
+    const memberId = dto.customerId ?? null;
 
     await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
     const maxDiscount = session.register.maxDiscountPercent;
@@ -393,12 +398,12 @@ export class PosOrdersService {
     // Loyalty (Odoo pos_loyalty): promotion, voucher code and points are always computed here, never taken from the client
     const couponCode = dto.couponCode?.trim() ? dto.couponCode.trim().toUpperCase() : null;
     const requestedPoints = dto.loyaltyPointsSpent ?? 0;
-    if (requestedPoints > 0 && !customerId) throw new BadRequestException('Select a member to redeem points');
-    if (customerId && requestedPoints > 0) {
-      const member = await this.prisma.contact.findFirst({ where: { id: customerId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { loyaltyPoints: true } });
+    if (requestedPoints > 0 && !memberId) throw new BadRequestException('Select a member to redeem points');
+    if (memberId && requestedPoints > 0) {
+      const member = await this.prisma.contact.findFirst({ where: { id: memberId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { loyaltyPoints: true } });
       if ((member?.loyaltyPoints ?? 0) < requestedPoints) throw new BadRequestException(`The member only has ${member?.loyaltyPoints ?? 0} points (${requestedPoints} requested)`);
     }
-    const rewards = await this.loyalty.calculateRewards(actor.tenantId, actor.companyId, { subtotal: Number(before.totalAmount), customerId, promoCode: couponCode, pointsToRedeem: requestedPoints });
+    const rewards = await this.loyalty.calculateRewards(actor.tenantId, actor.companyId, { subtotal: Number(before.totalAmount), customerId: memberId, promoCode: couponCode, pointsToRedeem: requestedPoints });
     // Same basis as the register preview: the voucher is checked after the automatic promotion
     if (couponCode && !rewards.appliedCoupon) throw new BadRequestException(rewards.couponMessage ?? 'The voucher is not valid');
     if (rewards.totalDiscount > 0) {
@@ -409,9 +414,14 @@ export class PosOrdersService {
     const { subtotal, discountTotal: effectiveDiscountTotal, taxTotal, totalAmount: effectiveTotal } = documentTotals(lines);
     if (!effectiveTotal.gt(0)) throw new BadRequestException('The order total must be greater than 0');
     const loyaltyDiscount = before.totalAmount.sub(effectiveTotal);
-    const pointsSpent = rewards.pointsToRedeem;
     const rates = await this.loyalty.rates(actor.tenantId, actor.companyId);
-    const pointsEarned = customerId ? Math.floor(Number(effectiveTotal) / rates.spendPerPoint) : 0;
+    // The discount is capped so the sale keeps a positive total: points that would only pay for the capped part are not charged
+    const cappedAway = rewards.totalDiscount - Number(loyaltyDiscount);
+    // (rupiah rounding of the shared line share is at most one rupiah per line, not a cap)
+    const pointsSpent = rewards.pointsToRedeem > 0 && cappedAway > lines.length
+      ? Math.max(0, rewards.pointsToRedeem - Math.floor(cappedAway / rates.pointValue))
+      : rewards.pointsToRedeem;
+    const pointsEarned = memberId ? Math.floor(Number(effectiveTotal) / rates.spendPerPoint) + (rewards.appliedCoupon?.bonusPoints ?? 0) : 0;
     const loyaltyProgramId = rewards.appliedCoupon?.programId ?? rewards.appliedPromo?.programId ?? null;
     const appliedCode = rewards.appliedCoupon?.code ?? null;
 
@@ -431,8 +441,8 @@ export class PosOrdersService {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${loyaltyProgramId}))`;
           const used = await tx.posOrder.count({ where: { loyaltyProgramId, status: { not: 'CANCELLED' } } });
           if (limits.usageLimit !== null && used >= limits.usageLimit) throw new BadRequestException('The voucher has reached its usage limit');
-          if (limits.perCustomerLimit !== null && customerId) {
-            const byMember = await tx.posOrder.count({ where: { loyaltyProgramId, customerId, status: { not: 'CANCELLED' } } });
+          if (limits.perCustomerLimit !== null && memberId) {
+            const byMember = await tx.posOrder.count({ where: { loyaltyProgramId, customerId: memberId, status: { not: 'CANCELLED' } } });
             if (byMember >= limits.perCustomerLimit) throw new BadRequestException('This member already used the voucher the maximum number of times');
           }
         }
@@ -614,6 +624,8 @@ export class PosOrdersService {
       return pending === 0;
     }, TX);
     await this.config.log(actor, completed ? 'pos.order.completed' : 'pos.payment.verified', orderId, { paymentId, reference: dto.reference.trim() }, 'PosOrder');
+    // Apps that wait for the payment (a restaurant table held until the bill is paid) react after the commit
+    if (completed) await this.events.emit('pos.order.completed', { tenantId: actor.tenantId, companyId: actor.companyId, userId: actor.userId, orderId });
     return this.get(actor, orderId);
   }
 
@@ -630,6 +642,7 @@ export class PosOrdersService {
       if (res.count === 0) throw new ConflictException(CONCURRENCY);
     }, TX);
     await this.config.log(actor, 'pos.order.cancelled', orderId, { reason: dto.reason.trim() }, 'PosOrder');
+    await this.events.emit('pos.order.cancelled', { tenantId: actor.tenantId, companyId: actor.companyId, userId: actor.userId, orderId });
     return this.get(actor, orderId);
   }
 

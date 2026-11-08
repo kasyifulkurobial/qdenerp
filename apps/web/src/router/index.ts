@@ -134,6 +134,7 @@ import ManufacturingOrderView from '@/views/manufacturing/ManufacturingOrderView
 import BomsListView from '@/views/manufacturing/BomsListView.vue';
 import BomFormView from '@/views/manufacturing/BomFormView.vue';
 import WorkCentersView from '@/views/manufacturing/WorkCentersView.vue';
+import SubcontractingView from '@/views/manufacturing/SubcontractingView.vue';
 import WorkCenterFormView from '@/views/manufacturing/WorkCenterFormView.vue';
 import RestaurantFloorView from '@/views/restaurant/RestaurantFloorView.vue';
 import RestaurantOrdersView from '@/views/restaurant/RestaurantOrdersView.vue';
@@ -1483,6 +1484,12 @@ const router = createRouter({
       name: 'manufacturing-bom',
       component: BomFormView,
       meta: { moduleId: 'manufacturing', permission: 'manufacturing.read', tab: { viewId: 'bom', title: 'Bill of Materials', icon: 'mdi-file-tree-outline' } },
+    },
+    {
+      path: '/manufacturing/subcontracting',
+      name: 'manufacturing-subcontracting',
+      component: SubcontractingView,
+      meta: { moduleId: 'manufacturing', permission: 'manufacturing.read', tab: { viewId: 'subcontracting', title: 'Subcontracting', icon: 'mdi-truck-delivery-outline' } },
     },
     {
       path: '/manufacturing/work-centers',

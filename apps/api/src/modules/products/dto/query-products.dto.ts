@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsEnum, IsBoolean, IsInt, Min, Max } from 'class-validator';
+import { IsOptional, IsString, IsEnum, IsIn, IsBoolean, IsInt, Min, Max } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { ProductType } from '@prisma/client';
 
@@ -50,7 +50,7 @@ export class QueryProductsDto {
   landedCostOk?: boolean;
 
   @IsOptional()
-  @IsString()
+  @IsIn(['name', 'createdAt', 'salePrice', 'internalReference'], { message: 'Cannot sort by this column' })
   sortBy?: 'name' | 'createdAt' | 'salePrice' | 'internalReference' = 'name';
 
   @IsOptional()

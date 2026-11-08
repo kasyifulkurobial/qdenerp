@@ -1,8 +1,10 @@
+import { InventoryReferenceGuardService } from './inventory-reference-guard.service';
 import { Module } from '@nestjs/common';
 import { InventoryController } from './inventory.controller';
 import { LotsController } from './lots.controller';
 import { LotsService } from './lots.service';
 import { LotFefoService } from './lot-fefo.service';
+import { StockHoldService } from './stock-hold.service';
 import { ReorderingRulesController } from './reordering-rules.controller';
 import { ReorderingRulesService } from './reordering-rules.service';
 import { ScrapController } from './scrap.controller';
@@ -28,8 +30,10 @@ import { PurchaseModule } from '../purchase/purchase.module';
   controllers: [InventoryController, LotsController, ReorderingRulesController, ScrapController, OperationTypesController, LandedCostsController],
   providers: [
     InventoryActiveGuard,
+    InventoryReferenceGuardService,
     LotsService,
     LotFefoService,
+    StockHoldService,
     ReorderingRulesService,
     ScrapService,
     LandedCostsService,
@@ -43,6 +47,6 @@ import { PurchaseModule } from '../purchase/purchase.module';
     InventoryIntegrationListener,
   ],
   // Other modules post stock only through these services (POS: postImmediate, availability)
-  exports: [StockOperationsService, StockLedgerRepository, LotsService, ReorderingRulesService, ScrapService, OperationTypesService],
+  exports: [StockOperationsService, StockLedgerRepository, WarehousesService, InventoryValuationService, LotsService, LotFefoService, StockHoldService, ReorderingRulesService, ScrapService, OperationTypesService],
 })
 export class InventoryModule {}

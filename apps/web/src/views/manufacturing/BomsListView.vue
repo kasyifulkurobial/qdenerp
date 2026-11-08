@@ -44,7 +44,12 @@ const openBom = (b?: MrpBomListItemDto) => (b ? open(`/manufacturing/boms/${b.id
     </div>
     <v-alert v-if="list.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ list.error.value }}</v-alert>
     <DataTable :columns="columns" :rows="list.data.value ?? []" :loading="list.loading.value" hide-pagination clickable-rows empty-icon="mdi-file-tree-outline" empty-title="No bills of materials" empty-description="Add the components and operations of a product to start producing it." @row-click="openBom">
-      <template #cell:code="{ item }"><span class="wp-code">{{ item.code }}</span></template>
+      <template #cell:code="{ item }">
+        <span class="wp-code">{{ item.code }}</span>
+        <span v-if="item.type === 'PHANTOM'" class="wp-muted"> · Kit</span>
+        <span v-else-if="item.type === 'SUBCONTRACT'" class="wp-muted"> · Subcontracting</span>
+        <span v-else-if="item.makeToOrder" class="wp-muted"> · Make to order</span>
+      </template>
       <template #cell:productName="{ item }"><span class="wp-strong">{{ item.productName }}</span></template>
       <template #cell:quantity="{ item }">{{ formatQty(item.quantity) }} {{ item.uomSymbol }}</template>
       <template #cell:unitCost="{ item }"><span class="wp-num">{{ formatIdr(item.unitCost) }}</span></template>

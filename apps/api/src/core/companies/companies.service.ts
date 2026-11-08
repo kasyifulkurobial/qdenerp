@@ -88,7 +88,7 @@ export class CompaniesService {
   /**
    * Create new company and assign actor as company-admin
    */
-  async create(tenantId: string, dto: CreateCompanyDto, actorId: string) {
+  async create(tenantId: string, dto: CreateCompanyDto, actorId: string, actorIsSystemAdmin = false) {
     const codeClean = dto.code.trim().toUpperCase();
 
     // Check duplicate code
@@ -105,6 +105,10 @@ export class CompaniesService {
     const companyAdminRole = await this.prisma.role.findFirst({
       where: { tenantId, code: 'company-admin' },
     });
+    // A system administrator (in the company they act from) stays one in the company they create: system-admin is held per company
+    const systemAdminRole = actorIsSystemAdmin
+      ? await this.prisma.role.findFirst({ where: { tenantId, code: 'system-admin' } })
+      : null;
 
     const newCompany = await this.prisma.$transaction(async (tx) => {
       // Licensed company limit, checked under a lock in the same transaction as the insert
@@ -140,6 +144,9 @@ export class CompaniesService {
             roleId: companyAdminRole.id,
           },
         });
+      }
+      if (systemAdminRole) {
+        await tx.membershipRole.create({ data: { membershipId: membership.id, roleId: systemAdminRole.id } });
       }
 
       return company;

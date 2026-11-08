@@ -42,7 +42,7 @@ export class CompaniesController {
     @Body() dto: CreateCompanyDto,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
-    return this.companiesService.create(user.tenantId, dto, user.id);
+    return this.companiesService.create(user.tenantId, dto, user.id, user.roles.includes('system-admin'));
   }
 
   @Get(':id')

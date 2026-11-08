@@ -343,8 +343,12 @@ test('Nusa ERP — Inventory & Warehouse Management E2E (Phase 10)', async (t) =
     });
     ok(tr, 'create transfer');
     assert.match(tr.data.documentNumber, /^INT\//);
-    const reserveConflict = await api('POST', `/inventory/operations/${tr.data.id}/ready`, { token: ctx.admin, body: { version: tr.data.version } });
-    assert.equal(reserveConflict.status, 400, 'over-reservation rejected');
+    // Asking for stock that is already reserved elsewhere does not fail: the draft waits (nothing is reserved for it)
+    const reserveWait = await api('POST', `/inventory/operations/${tr.data.id}/ready`, { token: ctx.admin, body: { version: tr.data.version } });
+    ok(reserveWait, 'reserve against reserved stock waits');
+    assert.equal(reserveWait.data.status, 'DRAFT');
+    assert.equal(reserveWait.data.isWaiting, true);
+    assert.equal(reserveWait.data.isReserved, false);
     const validateConflict = await validateOp(tr.data.id, [{ lineId: tr.data.lines[0].id, doneQuantity: 1 }]);
     assert.equal(validateConflict.status, 400, 'reserved stock cannot be taken by another operation');
 
@@ -354,7 +358,9 @@ test('Nusa ERP — Inventory & Warehouse Management E2E (Phase 10)', async (t) =
     const un = await api('POST', `/inventory/operations/${d.data.id}/unreserve`, { token: ctx.admin, body: { version: ready.data.version } });
     ok(un, 'unreserve');
     assert.equal(un.data.status, 'DRAFT');
-    assert.equal((await summary(ctx.productP)).reserved, '0');
+    // The freed stock goes to the waiting transfer by itself
+    assert.equal((await summary(ctx.productP)).reserved, '1');
+    assert.equal((await getOp(tr.data.id)).data.status, 'READY');
     ctx.transfer = tr.data.id;
   });
 

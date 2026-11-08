@@ -210,6 +210,7 @@ export class StockOperationsRepository {
       scheduledDate: op.scheduledDate.toISOString(),
       validatedAt: op.validatedAt?.toISOString() ?? null,
       lineCount: op._count.lines,
+      isWaiting: op.status === 'DRAFT' && op.reservationRequestedAt !== null,
       createdAt: op.createdAt.toISOString(),
     };
   }

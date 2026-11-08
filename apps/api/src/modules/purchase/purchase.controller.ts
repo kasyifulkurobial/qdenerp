@@ -28,11 +28,18 @@ import {
 } from './dto/purchase.dto.js';
 import { AuthGuard } from '../../core/auth/guards/auth.guard.js';
 import { PermissionsGuard } from '../../core/auth/guards/permissions.guard.js';
+import { ModuleActiveGuard } from '../../core/modules/module-active.guard.js';
 import { CurrentUser } from '../../core/auth/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../../core/auth/decorators/require-permissions.decorator.js';
+import { PurchaseOrderStatus } from '@prisma/client';
+import { PURCHASE_SORT } from './purchase-sort.js';
+
+/** Disabling the Purchase app stops its API too, not only its menus. */
+export const PurchaseActiveGuard = ModuleActiveGuard('purchase', 'Purchase');
+const PURCHASE_ORDER_STATUSES: PurchaseOrderStatus[] = Object.values(PurchaseOrderStatus);
 
 @Controller('purchase')
-@UseGuards(AuthGuard, PermissionsGuard)
+@UseGuards(AuthGuard, PermissionsGuard, PurchaseActiveGuard)
 export class PurchaseController {
   constructor(private readonly purchaseService: PurchaseService) {}
 
@@ -73,19 +80,33 @@ export class PurchaseController {
     @CurrentUser() user: TenantContext,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
-    @Query('status') status?: any,
+    @Query('status') status?: string,
     @Query('vendorId') vendorId?: string,
     @Query('search') search?: string,
     @Query('isRfq') isRfq?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
+    // An unknown status or sort key is a 400 here, not a database error further down
+    if (status && !PURCHASE_ORDER_STATUSES.includes(status as PurchaseOrderStatus)) {
+      throw new BadRequestException(`Invalid status "${status}". Use one of: ${PURCHASE_ORDER_STATUSES.join(', ')}`);
+    }
+    if (sortBy && !Object.prototype.hasOwnProperty.call(PURCHASE_SORT, sortBy)) {
+      throw new BadRequestException(`Cannot sort by "${sortBy}". Sort by one of: ${Object.keys(PURCHASE_SORT).join(', ')}`);
+    }
+    if (sortOrder && sortOrder !== 'asc' && sortOrder !== 'desc') throw new BadRequestException('sortOrder must be asc or desc');
+    const pageNumber = Number.parseInt(page ?? '', 10);
+    const limitNumber = Number.parseInt(limit ?? '', 10);
     return this.purchaseService.getOrders(user.tenantId, companyId, {
-      page: page ? parseInt(page, 10) : 1,
-      limit: limit ? parseInt(limit, 10) : 20,
-      status,
+      page: Number.isFinite(pageNumber) && pageNumber > 0 ? pageNumber : 1,
+      limit: Number.isFinite(limitNumber) && limitNumber > 0 ? limitNumber : 20,
+      status: status as PurchaseOrderStatus | undefined,
       vendorId,
       search,
       isRfq: isRfq !== undefined ? isRfq === 'true' : undefined,
+      sortBy,
+      sortOrder,
     });
   }
 
@@ -307,10 +328,14 @@ export class PurchaseController {
     @Query('vendorId') vendorId: string,
     @Query('productId') productId: string,
     @Query('quantity') quantity?: string,
+    @Query('uomId') uomId?: string,
+    @Query('date') date?: string,
   ) {
     if (!vendorId || !productId) {
       throw new BadRequestException('The vendorId and productId parameters are required');
     }
+    if (uomId && !/^[0-9a-f-]{36}$/i.test(uomId)) throw new BadRequestException('Invalid unit of measure ID');
+    if (date && Number.isNaN(Date.parse(date))) throw new BadRequestException('Invalid date');
     const companyId = this.getActiveCompanyId(user);
     const qty = quantity ? parseFloat(quantity) : 1;
     return this.purchaseService.getSuggestedVendorPrice(
@@ -319,6 +344,7 @@ export class PurchaseController {
       vendorId,
       productId,
       qty,
+      { uomId: uomId || null, date: date ? new Date(date) : undefined },
     );
   }
 

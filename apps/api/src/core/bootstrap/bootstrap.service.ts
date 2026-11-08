@@ -28,6 +28,11 @@ export class BootstrapService implements OnApplicationBootstrap {
   async bootstrapDevelopmentTenant() {
     this.logger.log('Checking development tenant bootstrap status...');
 
+    // Sample customers, products, CRM records and sales documents are for development. A production tenant starts empty
+    // (units of measure, roles, permissions and pipeline stages are still created); BOOTSTRAP_SEED_DEMO=true opts in.
+    const seedDemo = process.env.NODE_ENV !== 'production' || process.env.BOOTSTRAP_SEED_DEMO === 'true';
+    if (!seedDemo) this.logger.log('Production: sample data is not seeded (set BOOTSTRAP_SEED_DEMO=true to seed it).');
+
     // 1. Ensure Default Tenant
     let tenant = await this.prisma.tenant.findUnique({
       where: { slug: 'nusa-dev' },
@@ -552,24 +557,47 @@ export class BootstrapService implements OnApplicationBootstrap {
       },
     });
 
-    // 5. Ensure Initial Administrator Account (admin@nusa.erp / Admin123!)
-    const adminEmail = 'admin@nusa.erp';
+    // 5. Ensure Initial Administrator Account.
+    // Development: admin@nusa.erp / Admin123! (the documented dev login).
+    // Production (NODE_ENV=production): a known password is never seeded. The first administrator comes from
+    // BOOTSTRAP_ADMIN_EMAIL / BOOTSTRAP_ADMIN_PASSWORD (at least 12 characters), an administrator that already exists is
+    // reused, and a restart never re-activates or resets it.
+    const isProduction = process.env.NODE_ENV === 'production';
+    const adminEmail = isProduction
+      ? process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase() || 'admin@nusa.erp'
+      : 'admin@nusa.erp';
+    const adminRoleId = roleMap.get('system-admin')!;
     let adminUser = await this.prisma.user.findUnique({
       where: { tenantId_email: { tenantId, email: adminEmail } },
     });
+    if (!adminUser && isProduction) {
+      const existingAdmin = await this.prisma.membershipRole.findFirst({
+        where: { roleId: adminRoleId },
+        select: { membership: { select: { user: true } } },
+      });
+      adminUser = existingAdmin?.membership.user ?? null;
+    }
 
-    const adminRoleId = roleMap.get('system-admin')!;
     if (!adminUser) {
+      const initialPassword = isProduction ? process.env.BOOTSTRAP_ADMIN_PASSWORD : 'Admin123!';
+      if (!initialPassword || (isProduction && initialPassword.length < 12)) {
+        this.logger.error(
+          'Production bootstrap stopped: no administrator exists. Set BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD (at least 12 characters) and restart.',
+        );
+        return;
+      }
       adminUser = await this.prisma.user.create({
         data: {
           tenantId,
           email: adminEmail,
           fullName: 'Budi Pratama (Super Admin)',
-          passwordHash: PasswordUtil.hash('Admin123!'),
+          passwordHash: PasswordUtil.hash(initialPassword),
           isActive: true,
         },
       });
       this.logger.log(`Created bootstrap administrator: ${adminEmail}`);
+    } else if (isProduction) {
+      this.warnIfDefaultPassword(adminUser.email, adminUser.passwordHash, 'Admin123!');
     }
 
     // Assign admin to HQ and JKT01
@@ -578,7 +606,8 @@ export class BootstrapService implements OnApplicationBootstrap {
         where: {
           userId_companyId: { userId: adminUser.id, companyId: comp.id },
         },
-        update: { isActive: true },
+        // A restart re-activates the development admin only; in production an administrator who was deactivated stays so
+        update: isProduction ? {} : { isActive: true },
         create: {
           tenantId,
           userId: adminUser.id,
@@ -603,54 +632,15 @@ export class BootstrapService implements OnApplicationBootstrap {
       });
     }
 
-    // 6. Ensure Standard Staff Account (staff@nusa.erp / Staff123!)
-    const staffEmail = 'staff@nusa.erp';
-    let staffUser = await this.prisma.user.findUnique({
-      where: { tenantId_email: { tenantId, email: staffEmail } },
-    });
-
-    const employeeRoleId = roleMap.get('employee')!;
-    if (!staffUser) {
-      staffUser = await this.prisma.user.create({
-        data: {
-          tenantId,
-          email: staffEmail,
-          fullName: 'Siti Rahma (Staff Operasional)',
-          passwordHash: PasswordUtil.hash('Staff123!'),
-          isActive: true,
-        },
+    // 6. Standard Staff Account (staff@nusa.erp / Staff123!): development only, never seeded in production
+    if (isProduction) {
+      const staff = await this.prisma.user.findUnique({
+        where: { tenantId_email: { tenantId, email: 'staff@nusa.erp' } },
       });
-      this.logger.log(`Created bootstrap staff: ${staffEmail}`);
+      if (staff) this.warnIfDefaultPassword(staff.email, staff.passwordHash, 'Staff123!');
+    } else {
+      await this.seedDevelopmentStaff(tenantId, roleMap.get('employee')!, branchCompany.id);
     }
-
-    // Assign staff ONLY to JKT01 with employee role
-    const staffMembership = await this.prisma.membership.upsert({
-      where: {
-        userId_companyId: { userId: staffUser.id, companyId: branchCompany.id },
-      },
-      update: { isActive: true },
-      create: {
-        tenantId,
-        userId: staffUser.id,
-        companyId: branchCompany.id,
-        isDefault: true,
-        isActive: true,
-      },
-    });
-
-    await this.prisma.membershipRole.upsert({
-      where: {
-        membershipId_roleId: {
-          membershipId: staffMembership.id,
-          roleId: employeeRoleId,
-        },
-      },
-      update: {},
-      create: {
-        membershipId: staffMembership.id,
-        roleId: employeeRoleId,
-      },
-    });
 
     // 6. Ensure Base Core Modules Installed
     const baseModules = [
@@ -682,7 +672,7 @@ export class BootstrapService implements OnApplicationBootstrap {
       where: { tenantId, companyId: hqCompany.id },
     });
 
-    if (existingContactsCount === 0) {
+    if (seedDemo && existingContactsCount === 0) {
       // 1. PT Maju Bersama (Company, Customer & Vendor)
       const majuBersama = await this.prisma.contact.create({
         data: {
@@ -831,12 +821,14 @@ export class BootstrapService implements OnApplicationBootstrap {
 
     // 8. Seed Categories, Units of Measure (UoM), and Sample Products
     // 8a. Categories for HQ Company
-    const categoriesData = [
-      { name: 'Furniture', code: 'FURN' },
-      { name: 'Electronics', code: 'ELEC' },
-      { name: 'Uniform', code: 'UNIF' },
-      { name: 'Services', code: 'SERV' },
-    ];
+    const categoriesData = seedDemo
+      ? [
+          { name: 'Furniture', code: 'FURN' },
+          { name: 'Electronics', code: 'ELEC' },
+          { name: 'Uniform', code: 'UNIF' },
+          { name: 'Services', code: 'SERV' },
+        ]
+      : [];
     const categoryMap = new Map<string, string>();
     for (const cat of categoriesData) {
       const c = await this.prisma.productCategory.upsert({
@@ -948,7 +940,7 @@ export class BootstrapService implements OnApplicationBootstrap {
       where: { tenantId, companyId: hqCompany.id },
     });
 
-    if (productsCount === 0) {
+    if (seedDemo && productsCount === 0) {
       const sampleProducts = [
         {
           name: 'Kursi Kantor Ergonomis',
@@ -1083,7 +1075,7 @@ export class BootstrapService implements OnApplicationBootstrap {
       where: { tenantId, companyId: hqCompany.id },
     });
 
-    if (existingCrmCount === 0) {
+    if (seedDemo && existingCrmCount === 0) {
       // Find PT Maju Bersama contact
       const majuBersamaContact = await this.prisma.contact.findFirst({
         where: { tenantId, companyId: hqCompany.id, name: 'PT Maju Bersama' },
@@ -1281,7 +1273,7 @@ export class BootstrapService implements OnApplicationBootstrap {
       where: { tenantId, companyId: hqCompany.id },
     });
 
-    if (existingSalesCount === 0) {
+    if (seedDemo && existingSalesCount === 0) {
       const customerContact = await this.prisma.contact.findFirst({
         where: { tenantId, companyId: hqCompany.id, isCustomer: true },
         include: { addresses: { where: { isPrimary: true }, take: 1 } },
@@ -1493,6 +1485,64 @@ export class BootstrapService implements OnApplicationBootstrap {
     }
 
     this.logger.log('Development bootstrap ready: admin@nusa.erp, staff@nusa.erp, core modules, contacts, products, CRM, and Sales seeded successfully.');
+  }
+
+  /** Development staff login (staff@nusa.erp), assigned only to the branch company with the employee role. */
+  private async seedDevelopmentStaff(tenantId: string, employeeRoleId: string, branchCompanyId: string) {
+    const staffEmail = 'staff@nusa.erp';
+    let staffUser = await this.prisma.user.findUnique({
+      where: { tenantId_email: { tenantId, email: staffEmail } },
+    });
+
+    if (!staffUser) {
+      staffUser = await this.prisma.user.create({
+        data: {
+          tenantId,
+          email: staffEmail,
+          fullName: 'Siti Rahma (Staff Operasional)',
+          passwordHash: PasswordUtil.hash('Staff123!'),
+          isActive: true,
+        },
+      });
+      this.logger.log(`Created bootstrap staff: ${staffEmail}`);
+    }
+
+    const staffMembership = await this.prisma.membership.upsert({
+      where: {
+        userId_companyId: { userId: staffUser.id, companyId: branchCompanyId },
+      },
+      update: { isActive: true },
+      create: {
+        tenantId,
+        userId: staffUser.id,
+        companyId: branchCompanyId,
+        isDefault: true,
+        isActive: true,
+      },
+    });
+
+    await this.prisma.membershipRole.upsert({
+      where: {
+        membershipId_roleId: {
+          membershipId: staffMembership.id,
+          roleId: employeeRoleId,
+        },
+      },
+      update: {},
+      create: {
+        membershipId: staffMembership.id,
+        roleId: employeeRoleId,
+      },
+    });
+  }
+
+  /** A production account that still has the documented development password is a known login: say so loudly at boot. */
+  private warnIfDefaultPassword(email: string, passwordHash: string, knownPassword: string) {
+    if (PasswordUtil.verify(knownPassword, passwordHash)) {
+      this.logger.error(
+        `SECURITY: ${email} still uses the documented development password. Change it now (PATCH /users/:id) before exposing this server.`,
+      );
+    }
   }
 }
 

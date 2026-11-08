@@ -194,6 +194,7 @@ export class PosLoyaltyService {
     // 2. Applied Coupon (if promoCode provided)
     let appliedCoupon: CalculateRewardsResultDto['appliedCoupon'] = null;
     let couponMessage: string | null = null;
+    let bonusPoints = 0;
     if (dto.promoCode && dto.promoCode.trim()) {
       const couponRes = await this.validateCoupon(tenantId, companyId, {
         promoCode: dto.promoCode,
@@ -202,15 +203,21 @@ export class PosLoyaltyService {
       });
 
       if (!couponRes.valid) couponMessage = couponRes.message ?? null;
-      if (couponRes.valid && couponRes.discountAmount) {
+      const givesPoints = couponRes.valid && couponRes.rewardType === 'POINTS';
+      if (givesPoints && !dto.customerId) {
+        // Bonus points need a member to receive them
+        couponMessage = `Voucher "${dto.promoCode.trim().toUpperCase()}" gives bonus points: select a member first.`;
+      } else if (couponRes.valid && (couponRes.discountAmount || givesPoints)) {
+        bonusPoints = givesPoints ? Math.max(0, Math.floor(couponRes.rewardValue ?? 0)) : 0;
         appliedCoupon = {
           programId: couponRes.programId!,
           programName: couponRes.programName!,
-          discountAmount: couponRes.discountAmount,
+          discountAmount: couponRes.discountAmount ?? 0,
           code: dto.promoCode.trim().toUpperCase(),
+          ...(bonusPoints > 0 ? { bonusPoints } : {}),
         };
-        totalDiscount += couponRes.discountAmount;
-        subtotalRemaining = Math.max(0, subtotalRemaining - couponRes.discountAmount);
+        totalDiscount += couponRes.discountAmount ?? 0;
+        subtotalRemaining = Math.max(0, subtotalRemaining - (couponRes.discountAmount ?? 0));
       }
     }
 
@@ -240,7 +247,7 @@ export class PosLoyaltyService {
     }
 
     // Points earned on net transaction after discounts
-    const pointsEarnable = Math.floor(subtotalRemaining / rates.spendPerPoint);
+    const pointsEarnable = Math.floor(subtotalRemaining / rates.spendPerPoint) + bonusPoints;
 
     return {
       appliedPromo,

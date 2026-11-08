@@ -43,6 +43,8 @@ export const restaurantManifest: ModuleManifest = {
   sequence: 91,
   isCore: false,
   dependencies: ['pos', 'products'],
+  // The bill posts through the same ledger the POS uses
+  optionalDependencies: ['invoicing'],
   capabilities: ['restaurant.tables', 'restaurant.orders', 'restaurant.kitchen'],
   icon: 'mdi-silverware-fork-knife',
   color: '#79A88B',
@@ -72,6 +74,8 @@ export const garmentManifest: ModuleManifest = {
   sequence: 92,
   isCore: false,
   dependencies: ['products', 'sales', 'inventory'],
+  // The production cost reads the ledger
+  optionalDependencies: ['invoicing'],
   capabilities: ['garment.models', 'garment.matrix', 'garment.production'],
   icon: 'mdi-tshirt-crew-outline',
   color: '#79A88B',

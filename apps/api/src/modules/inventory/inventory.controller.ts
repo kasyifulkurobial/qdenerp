@@ -221,6 +221,11 @@ export class InventoryController {
     @Body() dto: CreateReturnOperationDto,
   ) {
     const actor = toActor(user);
+    // A return is a new receipt (of a delivery), a new delivery (of a receipt) or a reversed transfer: whoever may not create
+    // that kind of document may not create it through a return either (inventory.read used to be enough)
+    const sourceType = await this.operations.getOperationType(actor, id);
+    const returnType = sourceType === 'DELIVERY' ? 'RECEIPT' : sourceType === 'RECEIPT' ? 'DELIVERY' : sourceType;
+    assertOperationPermission(user, returnType, 'create');
     return this.operations.createReturn(actor, id, dto);
   }
 

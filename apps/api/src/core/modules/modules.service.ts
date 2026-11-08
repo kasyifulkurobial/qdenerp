@@ -51,6 +51,14 @@ export class ModulesService implements OnModuleInit {
       );
     }
 
+    // Optional dependencies only document an integration, but they must name real modules
+    for (const manifest of this.catalog.values()) {
+      const unknown = (manifest.optionalDependencies ?? []).filter((id) => !this.catalog.has(id));
+      if (unknown.length > 0) {
+        throw new Error(`Manifest validation error for "${manifest.id}": unknown optional dependency ${unknown.join(', ')}.`);
+      }
+    }
+
     // 3. Detect circular dependencies across registered manifests
     DependencyResolver.detectCycles(this.catalog);
     this.logger.log(`Validasi integritas graf ketergantungan modul selesai. (${this.catalog.size} modul siap digunakan)`);
@@ -118,6 +126,7 @@ export class ModulesService implements OnModuleInit {
         sequence: manifest.sequence,
         isCore: manifest.isCore,
         dependencies: manifest.dependencies,
+        optionalDependencies: manifest.optionalDependencies ?? [],
         capabilities: manifest.capabilities,
         icon: manifest.icon,
         color: manifest.color,

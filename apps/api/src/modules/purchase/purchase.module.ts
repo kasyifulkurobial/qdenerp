@@ -1,3 +1,4 @@
+import { PurchaseReferenceGuardService } from './purchase-reference-guard.service.js';
 import { CompaniesModule } from '../../core/companies/companies.module';
 import { TaxesModule } from '../../core/taxes/taxes.module';
 import { Module } from '@nestjs/common';
@@ -13,7 +14,8 @@ import { PdfService } from '../../common/pdf/pdf.service.js';
 @Module({
   imports: [CompaniesModule, TaxesModule, PrismaModule, AuditModule, ContactsModule, ProductsModule],
   controllers: [PurchaseController],
-  providers: [PurchaseService, PurchaseRepository, PdfService],
+  providers: [PurchaseService,
+    PurchaseReferenceGuardService, PurchaseRepository, PdfService],
   exports: [PurchaseService, PurchaseRepository],
 })
 export class PurchaseModule {}

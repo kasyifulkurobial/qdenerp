@@ -3,9 +3,11 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service.js';
+import { PostingHooksService } from '../../core/events/posting-hooks.service';
 import { PurchaseRepository } from './purchase.repository.js';
 import { PdfService } from '../../common/pdf/pdf.service.js';
 import { CompanyProfileService } from '../../core/companies/company-profile.service.js';
@@ -13,6 +15,7 @@ import { TaxesService } from '../../core/taxes/taxes.service';
 import { documentTotals, taxFieldsOf, taxRuleOfLine, taxedLine, taxedLineAmounts, withholdingRuleOfLine } from '../../core/taxes/tax-amounts';
 import { taxRowsFor } from '../../common/pdf/pdf.service.js';
 import { DomainEventsService } from '../../core/events/domain-events.service.js';
+import { assertOwned } from '../../core/commercial/ownership';
 import { Prisma, PurchaseOrderStatus } from '@prisma/client';
 import type {
   CreatePurchaseOrderPayload,
@@ -41,6 +44,7 @@ export class PurchaseService {
     private readonly domainEvents: DomainEventsService,
     private readonly companyProfile: CompanyProfileService,
     private readonly taxes: TaxesService,
+    private readonly hooks: PostingHooksService,
   ) {}
 
   // -------------------------------------------------------------
@@ -93,6 +97,8 @@ export class PurchaseService {
 
     const { subtotal, discountTotal, taxTotal, withholdingTaxTotal, totalAmount } = documentTotals(validatedLines);
 
+    await assertOwned(this.prisma, { tenantId, companyId }, { warehouse: [payload.warehouseId] });
+
     // 3. Execute Transaction
     const createdId = await this.prisma.$transaction(async (tx) => {
       const year = new Date().getFullYear();
@@ -115,6 +121,7 @@ export class PurchaseService {
           expectedArrivalDate: payload.expectedArrivalDate
             ? new Date(payload.expectedArrivalDate)
             : null,
+          warehouseId: payload.warehouseId || null,
           currencyCode: payload.currencyCode || 'IDR',
           vendorNameSnapshot: vendor.name,
           vendorAddressSnapshot,
@@ -178,6 +185,8 @@ export class PurchaseService {
         `An order with status "${existing.status}" can no longer be edited`,
       );
     }
+
+    await assertOwned(this.prisma, { tenantId, companyId }, { warehouse: [payload.warehouseId] });
 
     let vendorSnapshots: {
       vendorId?: string;
@@ -246,7 +255,8 @@ export class PurchaseService {
       }));
     }
 
-    await this.purchaseRepository.update(
+    // Replacing the lines and updating the header is one transaction: a failure in between must not leave an order without lines
+    await this.prisma.$transaction((tx) => this.purchaseRepository.update(
       tenantId,
       companyId,
       id,
@@ -263,6 +273,7 @@ export class PurchaseService {
               ? new Date(payload.expectedArrivalDate)
               : null
             : undefined,
+        warehouseId: payload.warehouseId !== undefined ? payload.warehouseId || null : undefined,
         notes: payload.notes !== undefined ? payload.notes?.trim() || null : undefined,
         termsAndConditions:
           payload.termsAndConditions !== undefined
@@ -276,7 +287,8 @@ export class PurchaseService {
         updatedById: userId,
       },
       lineCreates,
-    );
+      tx,
+    ));
 
     const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
     if (!updated) throw new NotFoundException('The order could not be loaded after it was updated');
@@ -296,9 +308,7 @@ export class PurchaseService {
       throw new BadRequestException('Only a draft RFQ can be marked as sent');
     }
 
-    await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'RFQ_SENT', {
-      updatedById: userId,
-    });
+    this.assertMoved(await this.purchaseRepository.transition(tenantId, companyId, id, ['DRAFT'], 'RFQ_SENT', { updatedById: userId }));
 
     const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
     return updated!;
@@ -335,15 +345,19 @@ export class PurchaseService {
       Number(existing.totalAmount) >= Number(settings.doubleValidationAmount);
 
     if (needsApproval) {
-      await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'TO_APPROVE', {
-        approvalRequestedAt: new Date(),
-        updatedById: userId,
-      });
+      this.assertMoved(
+        await this.purchaseRepository.transition(tenantId, companyId, id, ['DRAFT', 'RFQ_SENT'], 'TO_APPROVE', { approvalRequestedAt: new Date(), updatedById: userId }),
+      );
       await this.domainEvents.emit('purchase.order.approval-requested', { tenantId, companyId, userId, orderId: id });
       return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
     }
 
-    return this.finalizeConfirmation(tenantId, companyId, userId, id, canApprove && settings.doubleValidation);
+    return this.finalizeConfirmation(tenantId, companyId, userId, id, canApprove && settings.doubleValidation, ['DRAFT', 'RFQ_SENT']);
+  }
+
+  /** The status was checked on a copy that may be stale: a lost race is a 409, never a silent overwrite (CANCELLED -> CONFIRMED). */
+  private assertMoved(moved: boolean): void {
+    if (!moved) throw new ConflictException('This document was changed by another user. Reload and try again');
   }
 
   /** Approve an order waiting in TO_APPROVE and confirm it. */
@@ -358,7 +372,7 @@ export class PurchaseService {
     if (existing.status !== 'TO_APPROVE') {
       throw new BadRequestException('Only an order waiting for approval can be approved');
     }
-    return this.finalizeConfirmation(tenantId, companyId, userId, id, true);
+    return this.finalizeConfirmation(tenantId, companyId, userId, id, true, ['TO_APPROVE']);
   }
 
   private async finalizeConfirmation(
@@ -367,13 +381,16 @@ export class PurchaseService {
     userId: string,
     id: string,
     recordApproval: boolean,
+    from: Array<'DRAFT' | 'RFQ_SENT' | 'TO_APPROVE'>,
   ): Promise<PurchaseOrderDetailDto> {
     const now = new Date();
-    await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'CONFIRMED', {
-      confirmedAt: now,
-      ...(recordApproval ? { approvedAt: now, approvedById: userId } : {}),
-      updatedById: userId,
-    });
+    this.assertMoved(
+      await this.purchaseRepository.transition(tenantId, companyId, id, from, 'CONFIRMED', {
+        confirmedAt: now,
+        ...(recordApproval ? { approvedAt: now, approvedById: userId } : {}),
+        updatedById: userId,
+      }),
+    );
 
     await this.domainEvents.emit('purchase.order.confirmed', { tenantId, companyId, userId, orderId: id });
     return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
@@ -452,10 +469,15 @@ export class PurchaseService {
       throw new BadRequestException('The cancellation reason must be at least 3 characters');
     }
 
-    await this.purchaseRepository.updateStatus(tenantId, companyId, id, 'CANCELLED', {
-      cancelledAt: new Date(),
-      cancelReason: reason.trim(),
-      updatedById: userId,
+    // One transaction: the status change and the veto of a posted vendor bill (Odoo button_cancel) stand or fall together,
+    // and a concurrent cancel/confirm cannot flip the status the check was made on
+    await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.purchaseOrder.updateMany({
+        where: { id, tenantId, companyId, status: { not: 'CANCELLED' } },
+        data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason.trim(), updatedById: userId, version: { increment: 1 } },
+      });
+      if (changed.count === 0) throw new ConflictException('This document was changed by another user. Reload and try again');
+      await this.hooks.run('purchase-order.before-cancel', tx, { tenantId, companyId, documentId: id, userId });
     });
 
     await this.domainEvents.emit('purchase.order.cancelled', { tenantId, companyId, userId, orderId: id });
@@ -484,6 +506,8 @@ export class PurchaseService {
       vendorId?: string;
       search?: string;
       isRfq?: boolean;
+      sortBy?: string;
+      sortOrder?: string;
     },
   ): Promise<{ items: PurchaseOrderListItemDto[]; total: number }> {
     return this.purchaseRepository.findMany(tenantId, companyId, query);
@@ -578,6 +602,7 @@ export class PurchaseService {
     vendorId: string,
     productId: string,
     quantity: number,
+    opts: { uomId?: string | null; date?: Date; currencyCode?: string } = {},
   ): Promise<VendorProductPriceDto | null> {
     return this.purchaseRepository.findApplicableVendorPrice(
       tenantId,
@@ -585,6 +610,7 @@ export class PurchaseService {
       vendorId,
       productId,
       quantity,
+      opts,
     );
   }
 
@@ -643,6 +669,7 @@ export class PurchaseService {
             vendor.id,
             l.productId,
             Number(l.quantity),
+            { uomId: l.uomId, date: new Date(), currencyCode: source.currencyCode },
           );
           if (suggested) {
             unitPrice = Number(suggested.unitPrice);
@@ -721,6 +748,7 @@ export class PurchaseService {
           expectedArrivalDate: source.expectedArrivalDate
             ? new Date(source.expectedArrivalDate)
             : null,
+          warehouseId: source.warehouseId,
           currencyCode: source.currencyCode,
           vendorNameSnapshot: vendor.name,
           vendorAddressSnapshot,

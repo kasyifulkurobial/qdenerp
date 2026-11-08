@@ -5,7 +5,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { PERMISSIONS_KEY } from '../decorators/require-permissions.decorator';
+import { ANY_PERMISSIONS_KEY, PERMISSIONS_KEY } from '../decorators/require-permissions.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 
 @Injectable()
@@ -27,8 +27,13 @@ export class PermissionsGuard implements CanActivate {
       [context.getHandler(), context.getClass()],
     );
 
+    const anyOf = this.reflector.getAllAndOverride<string[]>(ANY_PERMISSIONS_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+
     // If no specific permissions are decorated, allow authenticated access
-    if (!requiredPermissions || requiredPermissions.length === 0) {
+    if ((!requiredPermissions || requiredPermissions.length === 0) && (!anyOf || anyOf.length === 0)) {
       return true;
     }
 
@@ -44,14 +49,20 @@ export class PermissionsGuard implements CanActivate {
     }
 
     const userPermissions: string[] = user.permissions || [];
-    const hasAll = requiredPermissions.every((perm) =>
+    const hasAll = (requiredPermissions ?? []).every((perm) =>
       userPermissions.includes(perm),
     );
 
     if (!hasAll) {
-      const missing = requiredPermissions.filter((p) => !userPermissions.includes(p));
+      const missing = (requiredPermissions ?? []).filter((p) => !userPermissions.includes(p));
       throw new ForbiddenException(
         `Access denied: you lack the permission [${missing.join(', ')}]`,
+      );
+    }
+
+    if (anyOf && anyOf.length > 0 && !anyOf.some((p) => userPermissions.includes(p))) {
+      throw new ForbiddenException(
+        `Access denied: you need one of the permissions [${anyOf.join(', ')}]`,
       );
     }
 

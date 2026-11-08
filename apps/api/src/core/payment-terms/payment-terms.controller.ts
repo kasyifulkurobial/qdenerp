@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
-import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
+import { RequireAnyPermission } from '../auth/decorators/require-permissions.decorator';
 import { CurrentUser, AuthenticatedRequestUser } from '../auth/decorators/current-user.decorator';
 import { CommercialActor, PaymentTermsService } from './payment-terms.service';
 import type { CreatePaymentTermDto, UpdatePaymentTermDto } from '@nusa-erp/core-manifest';
@@ -28,13 +28,13 @@ export class PaymentTermsController {
   }
 
   @Post()
-  @RequirePermissions('invoicing.manage', 'sales.manage', 'purchase.manage')
+  @RequireAnyPermission('invoicing.manage', 'sales.manage', 'purchase.manage')
   create(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreatePaymentTermDto) {
     return this.service.create(actorOf(user), dto);
   }
 
   @Patch(':id')
-  @RequirePermissions('invoicing.manage', 'sales.manage', 'purchase.manage')
+  @RequireAnyPermission('invoicing.manage', 'sales.manage', 'purchase.manage')
   update(
     @CurrentUser() user: AuthenticatedRequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -44,7 +44,7 @@ export class PaymentTermsController {
   }
 
   @Delete(':id')
-  @RequirePermissions('invoicing.manage', 'sales.manage', 'purchase.manage')
+  @RequireAnyPermission('invoicing.manage', 'sales.manage', 'purchase.manage')
   delete(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.delete(actorOf(user), id);
   }

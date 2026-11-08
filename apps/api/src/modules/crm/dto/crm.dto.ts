@@ -10,8 +10,10 @@ import {
   IsBoolean,
   IsDateString,
   IsInt,
+  IsIn,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { CRM_SORT } from '../crm-sort';
 import {
   CrmRecordType,
   CrmRecordStatus,
@@ -595,11 +597,11 @@ export class QueryCrmRecordDto {
   @Type(() => Number)
   limit?: number = 20;
 
-  @IsString()
+  @IsIn(Object.keys(CRM_SORT), { message: 'Cannot sort by this column' })
   @IsOptional()
   sortBy?: string = 'createdAt';
 
-  @IsString()
+  @IsIn(['asc', 'desc'])
   @IsOptional()
   sortOrder?: 'asc' | 'desc' = 'desc';
 }

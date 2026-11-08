@@ -32,6 +32,8 @@ import { PdfService } from '../../common/pdf/pdf.service.js';
 import { MailService } from '../../common/mail/mail.service.js';
 import { CompanyProfileService } from '../../core/companies/company-profile.service.js';
 import { DomainEventsService } from '../../core/events/domain-events.service';
+import { PostingHooksService } from '../../core/events/posting-hooks.service';
+import { assertOwned } from '../../core/commercial/ownership';
 import { TaxesService } from '../../core/taxes/taxes.service';
 import { documentTotals, taxFieldsOf, taxedLine } from '../../core/taxes/tax-amounts';
 import { taxRowsFor } from '../../common/pdf/pdf.service.js';
@@ -55,6 +57,7 @@ export class SalesService {
     private readonly domainEvents: DomainEventsService,
     private readonly companyProfile: CompanyProfileService,
     private readonly taxes: TaxesService,
+    private readonly hooks: PostingHooksService,
   ) {}
 
   // -------------------------------------------------------------
@@ -213,6 +216,19 @@ export class SalesService {
         );
       }
     }
+
+    // Every id the client sent must belong to this company (a foreign price list would price the order, a foreign contact would leak)
+    await assertOwned(this.prisma, { tenantId, companyId }, {
+      priceList: [dto.priceListId],
+      paymentTerm: [dto.paymentTermId],
+      warehouse: [dto.warehouseId],
+      salesTeam: [dto.teamId],
+      user: [dto.salespersonId],
+      tag: dto.tagIds,
+      utmCampaign: [dto.utmCampaignId],
+      utmMedium: [dto.utmMediumId],
+      utmSource: [dto.utmSourceId],
+    });
 
     // 3. Compute and Validate Order Lines
     const { computedLines, docSubtotal, docDiscountTotal, docTaxTotal, docTotalAmount, docMargin, docMarginPercent } =
@@ -373,6 +389,11 @@ export class SalesService {
       );
     }
 
+    // The editor sends the version it loaded: someone who saved in the meantime is not overwritten
+    if (dto.version !== undefined && dto.version !== existing.version) {
+      throw new ConflictException('This document was changed by another user. Reload and try again');
+    }
+
     if (existing.status !== 'DRAFT' && existing.status !== 'SENT') {
       throw new BadRequestException(
         'Only DRAFT or SENT quotations can be edited',
@@ -412,8 +433,30 @@ export class SalesService {
       }
     }
 
+    await assertOwned(this.prisma, { tenantId, companyId }, {
+      priceList: [dto.priceListId],
+      paymentTerm: [dto.paymentTermId],
+      warehouse: [dto.warehouseId],
+      salesTeam: [dto.teamId],
+      user: [dto.salespersonId],
+      tag: dto.tagIds,
+      utmCampaign: [dto.utmCampaignId],
+      utmMedium: [dto.utmMediumId],
+      utmSource: [dto.utmSourceId],
+    });
+
     // Execute atomic update
     await this.prisma.$transaction(async (tx) => {
+      // The status and lock were checked on a copy read before this transaction: claim the row on exactly that state, so a
+      // confirm, a lock or another edit in between cannot be overwritten (the lines below would change a confirmed order)
+      const claimed = await tx.salesOrder.updateMany({
+        where: { id, tenantId, companyId, status: existing.status, isLocked: false, version: existing.version },
+        data: { updatedById: userId },
+      });
+      if (claimed.count === 0) {
+        throw new ConflictException('This document was changed by another user. Reload and try again');
+      }
+
       let docSubtotal = existing.subtotal;
       let docDiscountTotal = existing.discountTotal;
       let docTotalAmount = existing.totalAmount;
@@ -702,18 +745,29 @@ export class SalesService {
     if (existing.status === 'CANCELLED') {
       throw new BadRequestException('This sales document is already cancelled');
     }
+    // Odoo sale.order.action_cancel: a locked order must be unlocked first (cancelling used to unlock it silently)
+    if (existing.isLocked) {
+      throw new BadRequestException('You cannot cancel a locked order. Please unlock it first.');
+    }
 
-    await this.prisma.salesOrder.update({
-      where: { id },
-      data: {
-        status: 'CANCELLED',
-        cancelledAt: new Date(),
-        cancelReason: dto.reason,
-        invoiceStatus: 'NOTHING',
-        isLocked: false,
-        updatedById: userId,
-        version: { increment: 1 },
-      },
+    // One transaction, conditional on the status that was checked: a concurrent cancel/confirm/lock cannot slip in between,
+    // and the draft invoices of the order are cancelled with it (Odoo _action_cancel)
+    await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.salesOrder.updateMany({
+        where: { id, tenantId, companyId, status: existing.status, isLocked: false },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancelReason: dto.reason,
+          invoiceStatus: 'NOTHING',
+          updatedById: userId,
+          version: { increment: 1 },
+        },
+      });
+      if (changed.count === 0) {
+        throw new ConflictException('This document was changed by another user. Reload and try again');
+      }
+      await this.hooks.run('sales-order.before-cancel', tx, { tenantId, companyId, documentId: id, userId });
     });
 
     await this.auditService.log({
@@ -1177,31 +1231,38 @@ export class SalesService {
       );
     }
 
-    // Cancel any waiting or draft delivery operations
-    await this.prisma.stockOperation.updateMany({
-      where: {
-        salesOrderId: id,
-        status: { in: ['DRAFT', 'READY'] },
-      },
-      data: {
-        status: 'CANCELLED',
-      },
-    });
+    // One transaction, conditional on the status and version that were checked: the delivery documents are cancelled only
+    // if the order really goes back (a concurrent change leaves both untouched)
+    await this.prisma.$transaction(async (tx) => {
+      const reset = await tx.salesOrder.updateMany({
+        where: { id, tenantId, companyId, status: existing.status, version: existing.version },
+        data: {
+          status: 'DRAFT',
+          confirmedAt: null,
+          cancelledAt: null,
+          cancelReason: null,
+          invoiceStatus: 'NOTHING',
+          isLocked: false,
+          lockedAt: null,
+          lockedById: null,
+          // A quotation is not a running subscription: it must not be picked up by the recurring invoicing again
+          ...(existing.isSubscription ? { subscriptionState: 'DRAFT' as const, nextInvoiceDate: null, subscriptionStartDate: null } : {}),
+          updatedById: userId,
+          version: { increment: 1 },
+        },
+      });
+      if (reset.count === 0) throw new ConflictException('This document was changed by another user. Reload and try again');
 
-    await this.prisma.salesOrder.update({
-      where: { id },
-      data: {
-        status: 'DRAFT',
-        confirmedAt: null,
-        cancelledAt: null,
-        cancelReason: null,
-        invoiceStatus: 'NOTHING',
-        isLocked: false,
-        lockedAt: null,
-        lockedById: null,
-        updatedById: userId,
-        version: { increment: 1 },
-      },
+      // Cancel any waiting or draft delivery operations
+      await tx.stockOperation.updateMany({
+        where: {
+          salesOrderId: id,
+          status: { in: ['DRAFT', 'READY'] },
+        },
+        data: {
+          status: 'CANCELLED',
+        },
+      });
     });
 
     await this.auditService.log({

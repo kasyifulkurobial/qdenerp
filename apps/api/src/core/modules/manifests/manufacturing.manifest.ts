@@ -25,6 +25,7 @@ export const manufacturingManifest: ModuleManifest = {
   navigation: [
     { id: 'mrp-orders', label: 'Manufacturing Orders', icon: 'mdi-clipboard-list-outline', path: '/manufacturing/orders', order: 10, permissions: ['manufacturing.read'] },
     { id: 'mrp-boms', label: 'Bills of Materials', icon: 'mdi-file-tree-outline', path: '/manufacturing/boms', order: 20, permissions: ['manufacturing.read'] },
+    { id: 'mrp-subcontracting', label: 'Subcontracting', icon: 'mdi-truck-delivery-outline', path: '/manufacturing/subcontracting', order: 25, permissions: ['manufacturing.read'] },
     { id: 'mrp-work-centers', label: 'Work Centers', icon: 'mdi-account-hard-hat-outline', path: '/manufacturing/work-centers', order: 30, permissions: ['manufacturing.read'] },
   ],
 };

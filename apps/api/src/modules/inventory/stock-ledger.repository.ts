@@ -94,6 +94,23 @@ export class StockLedgerRepository {
     return result;
   }
 
+  /** On-hand base quantity of each lot at one location (lots without any movement there are absent from the map). */
+  async onHandOfLots(db: Db, companyId: string, locationId: string, lotIds: string[]): Promise<Map<string, Prisma.Decimal>> {
+    const result = new Map<string, Prisma.Decimal>();
+    if (lotIds.length === 0) return result;
+    const ids = Prisma.join(Array.from(new Set(lotIds)));
+    const rows = await db.$queryRaw<Array<{ lotId: string; qty: Prisma.Decimal }>>`
+      SELECT t."lotId", SUM(t.q) AS qty FROM (
+        SELECT "lotId", "baseQuantity" AS q FROM mod_inventory_movements
+        WHERE "companyId" = ${companyId} AND "destinationLocationId" = ${locationId} AND "lotId" IN (${ids})
+        UNION ALL
+        SELECT "lotId", -"baseQuantity" AS q FROM mod_inventory_movements
+        WHERE "companyId" = ${companyId} AND "sourceLocationId" = ${locationId} AND "lotId" IN (${ids})
+      ) t GROUP BY t."lotId"`;
+    for (const r of rows) result.set(r.lotId, new Prisma.Decimal(r.qty ?? 0));
+    return result;
+  }
+
   /** On-hand base quantity per product summed over the company's internal locations. */
   async onHandTotals(db: Db, companyId: string, productIds: string[]): Promise<Map<string, Prisma.Decimal>> {
     const result = new Map<string, Prisma.Decimal>();
@@ -117,19 +134,58 @@ export class StockLedgerRepository {
     locationId: string,
     productIds: string[],
     excludeOperationId?: string,
+    /** A stock hold of this document does not count against itself */
+    excludeHold?: { type: string; id: string },
   ): Promise<Map<string, Prisma.Decimal>> {
     const result = new Map<string, Prisma.Decimal>();
     if (productIds.length === 0) return result;
     const ids = Prisma.join(Array.from(new Set(productIds)));
     const exclude = excludeOperationId ? Prisma.sql`AND l."operationId" <> ${excludeOperationId}` : Prisma.empty;
+    const excludeHeld = excludeHold ? Prisma.sql`AND NOT (h."sourceType" = ${excludeHold.type} AND h."sourceId" = ${excludeHold.id})` : Prisma.empty;
     const rows = await db.$queryRaw<Array<{ productId: string; qty: Prisma.Decimal }>>`
-      SELECT r."productId", SUM(r."baseQuantity") AS qty
+      SELECT t."productId", SUM(t.qty) AS qty FROM (
+        SELECT r."productId", r."baseQuantity" AS qty
+        FROM mod_inventory_reservations r
+        JOIN mod_inventory_operation_lines l ON l.id = r."operationLineId"
+        WHERE r."companyId" = ${companyId} AND r."locationId" = ${locationId}
+          AND r.status = 'ACTIVE' AND r."productId" IN (${ids}) ${exclude}
+        UNION ALL
+        SELECT h."productId", h."baseQuantity" AS qty
+        FROM mod_inventory_stock_holds h
+        WHERE h."companyId" = ${companyId} AND h."locationId" = ${locationId} AND h."productId" IN (${ids}) ${excludeHeld}
+      ) t
+      GROUP BY t."productId"`;
+    for (const r of rows) result.set(r.productId, new Prisma.Decimal(r.qty ?? 0));
+    return result;
+  }
+
+  /** Base quantity held on each lot at a location by documents without a stock operation (a hold of this document is skipped). */
+  async heldOnLots(db: Db, companyId: string, locationId: string, lotIds: string[], excludeHold?: { type: string; id: string }): Promise<Map<string, Prisma.Decimal>> {
+    const result = new Map<string, Prisma.Decimal>();
+    if (lotIds.length === 0) return result;
+    const exclude = excludeHold ? Prisma.sql`AND NOT (h."sourceType" = ${excludeHold.type} AND h."sourceId" = ${excludeHold.id})` : Prisma.empty;
+    const rows = await db.$queryRaw<Array<{ lotId: string; qty: Prisma.Decimal }>>`
+      SELECT h."lotId", SUM(h."baseQuantity") AS qty
+      FROM mod_inventory_stock_holds h
+      WHERE h."companyId" = ${companyId} AND h."locationId" = ${locationId} AND h."lotId" IN (${Prisma.join(lotIds)}) ${exclude}
+      GROUP BY h."lotId"`;
+    for (const r of rows) result.set(r.lotId, new Prisma.Decimal(r.qty ?? 0));
+    return result;
+  }
+
+  /** Base quantity each lot has reserved at a location by outgoing operations, optionally leaving out one operation (its own). */
+  async reservedOnLots(db: Db, companyId: string, locationId: string, lotIds: string[], excludeOperationId?: string): Promise<Map<string, Prisma.Decimal>> {
+    const result = new Map<string, Prisma.Decimal>();
+    if (lotIds.length === 0) return result;
+    const exclude = excludeOperationId ? Prisma.sql`AND l."operationId" <> ${excludeOperationId}` : Prisma.empty;
+    const rows = await db.$queryRaw<Array<{ lotId: string; qty: Prisma.Decimal }>>`
+      SELECT r."lotId", SUM(r."baseQuantity") AS qty
       FROM mod_inventory_reservations r
       JOIN mod_inventory_operation_lines l ON l.id = r."operationLineId"
-      WHERE r."companyId" = ${companyId} AND r."locationId" = ${locationId}
-        AND r.status = 'ACTIVE' AND r."productId" IN (${ids}) ${exclude}
-      GROUP BY r."productId"`;
-    for (const r of rows) result.set(r.productId, new Prisma.Decimal(r.qty ?? 0));
+      WHERE r."companyId" = ${companyId} AND r."locationId" = ${locationId} AND r.status = 'ACTIVE'
+        AND r."lotId" IN (${Prisma.join(lotIds)}) ${exclude}
+      GROUP BY r."lotId"`;
+    for (const r of rows) result.set(r.lotId, new Prisma.Decimal(r.qty ?? 0));
     return result;
   }
 
@@ -139,12 +195,12 @@ export class StockLedgerRepository {
     if (orderLineIds.length === 0) return result;
     const col = Prisma.raw(`l."${column}"`);
     const rows = await db.$queryRaw<Array<{ orderLineId: string; qty: Prisma.Decimal }>>`
-      SELECT ${col} AS "orderLineId", SUM(m."baseQuantity") AS qty
+      SELECT ${col} AS "orderLineId", SUM(CASE WHEN o."returnOfId" IS NOT NULL THEN -m."baseQuantity" ELSE m."baseQuantity" END) AS qty
       FROM mod_inventory_movements m
       JOIN mod_inventory_operation_lines l ON l.id = m."operationLineId"
       JOIN mod_inventory_operations o ON o.id = m."operationId"
       WHERE ${col} IN (${Prisma.join(orderLineIds)})
-        AND (o.type = 'DELIVERY' OR o.type = 'RECEIPT')
+        AND (o.type = 'DELIVERY' OR o.type = 'RECEIPT' OR o."returnOfId" IS NOT NULL)
       GROUP BY ${col}`;
     for (const r of rows) result.set(r.orderLineId, new Prisma.Decimal(r.qty ?? 0));
     return result;
@@ -160,8 +216,10 @@ export class StockLedgerRepository {
            JOIN mod_inventory_locations dl ON dl.id = m."destinationLocationId"
            JOIN mod_inventory_locations sl ON sl.id = m."sourceLocationId"
           WHERE m."companyId" = ${companyId} AND m."productId" = ${productId}) AS "onHand",
-        (SELECT SUM(r."baseQuantity") FROM mod_inventory_reservations r
-          WHERE r."companyId" = ${companyId} AND r."productId" = ${productId} AND r.status = 'ACTIVE') AS reserved`;
+        COALESCE((SELECT SUM(r."baseQuantity") FROM mod_inventory_reservations r
+          WHERE r."companyId" = ${companyId} AND r."productId" = ${productId} AND r.status = 'ACTIVE'), 0)
+        + COALESCE((SELECT SUM(h."baseQuantity") FROM mod_inventory_stock_holds h
+          WHERE h."companyId" = ${companyId} AND h."productId" = ${productId}), 0) AS reserved`;
     return {
       onHand: row?.onHand ? new Prisma.Decimal(row.onHand) : ZERO,
       reserved: row?.reserved ? new Prisma.Decimal(row.reserved) : ZERO,
@@ -186,6 +244,10 @@ export class StockLedgerRepository {
         OR EXISTS (
           SELECT 1 FROM mod_inventory_reservations
           WHERE "companyId" = ${companyId} AND "locationId" IN (${ids}) AND status = 'ACTIVE'
+        )
+        OR EXISTS (
+          SELECT 1 FROM mod_inventory_stock_holds
+          WHERE "companyId" = ${companyId} AND "locationId" IN (${ids})
         )
       ) AS hit`;
     return Boolean(row?.hit);
@@ -256,9 +318,12 @@ export class StockLedgerRepository {
       ), onhand AS (
         SELECT pid, lid, SUM(q) AS q FROM bal GROUP BY pid, lid
       ), res AS (
-        SELECT "productId" AS pid, "locationId" AS lid, SUM("baseQuantity") AS q
-        FROM mod_inventory_reservations WHERE "companyId" = ${companyId} AND status = 'ACTIVE'
-        GROUP BY "productId", "locationId"
+        SELECT x.pid, x.lid, SUM(x.q) AS q FROM (
+          SELECT "productId" AS pid, "locationId" AS lid, "baseQuantity" AS q
+          FROM mod_inventory_reservations WHERE "companyId" = ${companyId} AND status = 'ACTIVE'
+          UNION ALL
+          SELECT "productId", "locationId", "baseQuantity" FROM mod_inventory_stock_holds WHERE "companyId" = ${companyId}
+        ) x GROUP BY x.pid, x.lid
       )
       SELECT ${select},
         COALESCE(SUM(o.q), 0) AS "onHand",

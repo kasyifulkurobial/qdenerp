@@ -15,6 +15,8 @@ import RecordChatter from '@/components/common/RecordChatter.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { useTabNavigation } from '@/composables/useTabNavigation';
+import { useRelatedButtons } from '@/composables/useRelatedButtons';
+import { manufacturingApi } from '@/features/manufacturing/manufacturing.service';
 import { purchaseApiService } from '@/features/purchase/api/purchase.service';
 import { useOrderStockButtons } from '@/features/inventory/composables/useInventorySmartButtons';
 import { useOrderInvoiceButtons } from '@/features/invoicing/composables/useInvoicingSmartButtons';
@@ -144,6 +146,11 @@ const readonlyLines = computed<EditablePurchaseOrderLine[]>(() => {
   }));
 });
 
+// Subcontracted lines of this order (inert when Manufacturing is not installed)
+const subcontract = useRelatedButtons('manufacturing', 'manufacturing.read', computed(() => (order.value && order.value.status !== 'DRAFT' ? order.value.id : undefined)), (id) => manufacturingApi.getSubcontractRequirements(id), (d, id) =>
+  d?.lines.length ? [{ id: `po-subcontract-${id}`, icon: 'mdi-truck-delivery-outline', label: 'Subcontracting', count: d.lines.length, to: `/manufacturing/subcontracting?po=${id}` }] : [],
+);
+
 // Related documents; a counted button appears only when there is something behind it (no receipt before confirmation)
 const smartButtons = computed<SmartButtonItem[]>(() => {
   const o = order.value;
@@ -161,7 +168,7 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
       onClick: navigateToComparison,
     });
   }
-  items.push(...stock.buttons.value, ...billing.buttons.value, ...matching.value);
+  items.push(...stock.buttons.value, ...subcontract.value, ...billing.buttons.value, ...matching.value);
   return items;
 });
 
@@ -349,6 +356,7 @@ const actions = computed<RecordAction[]>(() => {
             <div><dt>Vendor reference</dt><dd>{{ order.vendorReference || '—' }}</dd></div>
             <div><dt>Document date</dt><dd>{{ formatDate(order.orderDate) }}</dd></div>
             <div><dt>Expected arrival</dt><dd>{{ formatDate(order.expectedArrivalDate) }}</dd></div>
+            <div v-if="order.warehouseName"><dt>Deliver to</dt><dd>{{ order.warehouseName }}</dd></div>
             <div><dt>Currency</dt><dd>{{ order.currencyCode }}</dd></div>
             <div><dt>Created by</dt><dd>{{ order.creatorName || 'System' }}</dd></div>
             <div v-if="order.confirmedAt"><dt>Confirmed</dt><dd>{{ formatDate(order.confirmedAt) }}</dd></div>

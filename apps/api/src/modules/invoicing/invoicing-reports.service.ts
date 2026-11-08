@@ -62,15 +62,37 @@ export class InvoicingReportsService {
     const asOfStr = asOf ? asOf.slice(0, 10) : new Date().toISOString().slice(0, 10);
     const asOfDate = new Date(`${asOfStr}T00:00:00Z`);
 
+    // For a date in the past the report is rebuilt as of that date: only documents dated up to it (a document cancelled later
+    // was still open then), and only what had been paid or credited by then. Today or later: the current state.
+    const historical = asOfStr < new Date().toISOString().slice(0, 10);
+    const asOfEnd = new Date(asOfDate.getTime() + 86400000);
     const docs = await this.prisma.invoice.findMany({
       where: {
         tenantId: actor.tenantId,
         companyId: actor.companyId,
-        status: 'POSTED',
         documentType: { in: [debitType, creditType] as ('CUSTOMER_INVOICE' | 'CUSTOMER_CREDIT_NOTE' | 'VENDOR_BILL' | 'VENDOR_CREDIT_NOTE')[] },
+        ...(historical
+          ? { invoiceDate: { lt: asOfEnd }, OR: [{ status: 'POSTED' as const }, { status: 'CANCELLED' as const, postedAt: { not: null }, cancelledAt: { gte: asOfEnd } }] }
+          : { status: 'POSTED' as const }),
       },
       include: { partner: { select: { name: true } } },
     });
+    const paidAsOf = new Map<string, Prisma.Decimal>();
+    if (historical && docs.length > 0) {
+      const ids = docs.map((d) => d.id);
+      const allocations = await this.prisma.documentAllocation.findMany({
+        where: { tenantId: actor.tenantId, companyId: actor.companyId, OR: [{ invoiceId: { in: ids } }, { creditNoteId: { in: ids } }] },
+        include: { payment: { select: { paymentDate: true } } },
+      });
+      for (const a of allocations) {
+        const happened = a.payment?.paymentDate ?? a.createdAt; // a credit note settles when it is posted
+        const stillApplied = a.status === 'ACTIVE' || a.updatedAt >= asOfEnd;
+        if (!(happened < asOfEnd && stillApplied)) continue;
+        for (const docId of [a.invoiceId, a.creditNoteId]) {
+          if (docId) paidAsOf.set(docId, (paidAsOf.get(docId) ?? ZERO).add(a.amount));
+        }
+      }
+    }
 
     const map = new Map<
       string,
@@ -86,7 +108,7 @@ export class InvoicingReportsService {
     >();
 
     for (const d of docs) {
-      const open = d.totalAmount.sub(d.amountPaid);
+      const open = d.totalAmount.sub(historical ? (paidAsOf.get(d.id) ?? ZERO) : d.amountPaid);
       if (open.isZero()) continue;
       const signed = d.documentType === debitType ? open : open.neg();
       const dueStr = (d.dueDate ?? d.invoiceDate).toISOString().slice(0, 10);

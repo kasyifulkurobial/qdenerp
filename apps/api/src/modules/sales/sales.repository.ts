@@ -2,6 +2,8 @@ import { readDistribution } from '../../core/analytics/analytic-distribution';
 import { Injectable } from '@nestjs/common';
 import { taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
 import { Prisma } from '@prisma/client';
+import { resolveOrderBy } from '../../common/sorting';
+import { SALES_SORT } from './sales-sort';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import {
   SalesOrderListItemDto,
@@ -195,7 +197,7 @@ export class SalesRepository {
         where,
         skip,
         take: limit,
-        orderBy: { [sortBy]: sortOrder },
+        orderBy: resolveOrderBy<Prisma.SalesOrderOrderByWithRelationInput>(sortBy, sortOrder, SALES_SORT, 'createdAt'),
         include: {
           opportunity: { select: { title: true } },
           salesperson: { select: { fullName: true } },
@@ -623,7 +625,7 @@ export class SalesRepository {
         const email = o.salesperson?.email || '-';
         const current = map.get(key) || { id: key, name, email, orderCount: 0, totalRevenue: 0 };
         current.orderCount += 1;
-        current.totalRevenue += Number(o.totalAmount || 0);
+        current.totalRevenue += Number(o.totalAmount || 0) - Number(o.taxTotal || 0);
         map.set(key, current);
       }
 
@@ -708,7 +710,7 @@ export class SalesRepository {
         if (isQuotation) current.quotationCount += 1;
         if (isConfirmed) {
           current.orderCount += 1;
-          current.totalRevenue += Number(o.totalAmount || 0);
+          current.totalRevenue += Number(o.totalAmount || 0) - Number(o.taxTotal || 0);
         }
         if (!current.lastOrderDate) {
           current.lastOrderDate = (o.quotationDate || o.createdAt).toISOString();
@@ -735,7 +737,7 @@ export class SalesRepository {
         current.quotationCount += 1;
       } else if (o.status === 'CONFIRMED') {
         current.orderCount += 1;
-        current.revenue += Number(o.totalAmount || 0);
+        current.revenue += Number(o.totalAmount || 0) - Number(o.taxTotal || 0);
       }
       monthMap.set(key, current);
     }

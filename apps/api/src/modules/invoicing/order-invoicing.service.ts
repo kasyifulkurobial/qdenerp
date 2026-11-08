@@ -109,6 +109,44 @@ export class OrderInvoicingService {
     }
   }
 
+  /**
+   * The invoice of one subscription period (Sales > Subscriptions). The whole order is billed every period, and the
+   * request key is the order plus the period, so the same period never produces two invoices (a repeated call returns the
+   * first one) while the next period always gets its own, even if an earlier draft is still open.
+   */
+  async recurringFromSalesOrder(actor: InvoicingActor, salesOrderId: string, periodKey: string): Promise<GeneratedInvoiceResult> {
+    const requestKey = `sub-${salesOrderId}-${periodKey}`;
+    const replay = await this.byRequestKey(actor, requestKey);
+    if (replay) return replay;
+    await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
+    try {
+      const result = await this.prisma.$transaction(async (tx) => {
+        await this.lockConfirmed(tx, actor, 'sales', salesOrderId);
+        const so = await tx.salesOrder.findUniqueOrThrow({
+          where: { id: salesOrderId },
+          select: { customerId: true, documentNumber: true, paymentTermId: true },
+        });
+        const partner = await this.invoices.resolvePartner(actor, so.customerId, 'CUSTOMER');
+        const lines = await this.invoiceableLines(tx, actor, 'sales', salesOrderId, 'RECURRING');
+        return this.createDraft(tx, actor, {
+          documentType: 'CUSTOMER_INVOICE',
+          partner,
+          salesOrderId,
+          paymentTermId: so.paymentTermId,
+          basis: 'RECURRING',
+          requestKey,
+          notes: `Langganan ${so.documentNumber}, periode ${periodKey}`,
+          lines,
+          keepOrderStatus: true,
+        });
+      }, TX_OPTIONS);
+      await this.afterGenerate(actor, result, { salesOrderId, kind: 'RECURRING', period: periodKey });
+      return result;
+    } catch (err) {
+      return this.replayOnRace(actor, requestKey, err);
+    }
+  }
+
   async fromPurchaseOrder(actor: InvoicingActor, purchaseOrderId: string, dto: CreateFromPurchaseOrderDto): Promise<GeneratedInvoiceResult> {
     const replay = await this.byRequestKey(actor, dto.requestKey);
     if (replay) return replay;
@@ -220,19 +258,23 @@ export class OrderInvoicingService {
     const orderLines = await this.quantities.orderLines(tx, kind, orderId);
     const invoiced = await this.quantities.invoicedQuantities(tx, kind, orderLines.map((l) => l.id), ACTIVE);
     const invInstalled = await this.quantities.inventoryInstalled(tx, actor.tenantId);
+    // A subscription invoice bills the whole order every period: what earlier periods billed is not deducted (Odoo recurring invoices)
+    const recurring = basis === 'RECURRING';
+    const byOrder = basis === 'ORDERED' || recurring;
     const hasReceivedPolicyLine =
+      !recurring &&
       kind === 'purchase' &&
       invInstalled &&
       orderLines.some((l) => l.productType === 'GOODS' && l.purchasePolicy === 'RECEIVED');
-    const needsShipped = basis !== 'ORDERED' || hasReceivedPolicyLine;
+    const needsShipped = !byOrder || hasReceivedPolicyLine;
     const shipped = needsShipped ? await this.quantities.shippedQuantities(tx, kind, orderLines) : null;
     const lines: LineCreate[] = [];
     for (const l of orderLines) {
       const useShippedForLine =
         l.productType === 'GOODS' &&
-        (basis !== 'ORDERED' || (kind === 'purchase' && invInstalled && l.purchasePolicy === 'RECEIVED'));
+        (!byOrder || (!recurring && kind === 'purchase' && invInstalled && l.purchasePolicy === 'RECEIVED'));
       const cap = shipped && useShippedForLine ? Prisma.Decimal.min(l.quantity, shipped.get(l.id) ?? ZERO) : l.quantity;
-      const quantity = cap.sub(invoiced.get(l.id) ?? ZERO);
+      const quantity = recurring ? cap : cap.sub(invoiced.get(l.id) ?? ZERO);
       if (quantity.lte(0)) continue;
       lines.push({
         tenantId: actor.tenantId,
@@ -256,7 +298,7 @@ export class OrderInvoicingService {
       });
     }
     if (lines.length === 0) {
-      const usingShipped = basis !== 'ORDERED' || hasReceivedPolicyLine;
+      const usingShipped = !byOrder || hasReceivedPolicyLine;
       throw new BadRequestException(
         !usingShipped
           ? 'Nothing to invoice: all order lines are already invoiced'
@@ -330,6 +372,8 @@ export class OrderInvoicingService {
       requestKey: string;
       notes: string;
       lines: LineCreate[];
+      /** A subscription period: the order stays "to invoice", the next period bills it again */
+      keepOrderStatus?: boolean;
     },
   ): Promise<GeneratedInvoiceResult> {
     let dueDate: Date | null = null;
@@ -372,7 +416,7 @@ export class OrderInvoicingService {
       select: invoiceRefSelect,
     });
 
-    if (d.salesOrderId && !d.isDownPayment) {
+    if (d.salesOrderId && !d.isDownPayment && !d.keepOrderStatus) {
       const so = await tx.salesOrder.findUnique({
         where: { id: d.salesOrderId },
         select: { totalAmount: true },

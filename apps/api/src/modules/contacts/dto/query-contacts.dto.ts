@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsEnum, IsInt, Min, Max } from 'class-validator';
+import { IsOptional, IsString, IsEnum, IsIn, IsInt, Min, Max } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { ContactTypeEnum } from './create-contact.dto';
 
@@ -49,10 +49,10 @@ export class QueryContactsDto {
   limit?: number = 20;
 
   @IsOptional()
-  @IsString()
-  sortBy?: 'name' | 'createdAt' | 'updatedAt' = 'createdAt';
+  @IsIn(['name', 'type', 'createdAt', 'updatedAt'], { message: 'Cannot sort by this column' })
+  sortBy?: 'name' | 'type' | 'createdAt' | 'updatedAt' = 'createdAt';
 
   @IsOptional()
-  @IsString()
+  @IsIn(['asc', 'desc'])
   sortOrder?: 'asc' | 'desc' = 'desc';
 }

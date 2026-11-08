@@ -1,3 +1,4 @@
+import { resolveOrderBy } from '../../common/sorting';
 import {
   Injectable,
   NotFoundException,
@@ -13,6 +14,8 @@ import { UpdateContactDto } from './dto/update-contact.dto';
 import { QueryContactsDto } from './dto/query-contacts.dto';
 import { ContactListItemDto, TaxIdentity, TaxIdentityInput, validateTaxIdentity } from '@nusa-erp/core-manifest';
 import { Prisma } from '@prisma/client';
+
+const CONTACT_SORT: Record<string, string> = { name: 'name', type: 'type', createdAt: 'createdAt', updatedAt: 'updatedAt' };
 
 @Injectable()
 export class ContactsService {
@@ -149,9 +152,7 @@ export class ContactsService {
       if (taxDigits.length >= 3) where.OR.push({ taxIdNumber: { contains: taxDigits } });
     }
 
-    const orderBy: Prisma.ContactOrderByWithRelationInput = {
-      [sortBy]: sortOrder,
-    };
+    const orderBy = resolveOrderBy<Prisma.ContactOrderByWithRelationInput>(sortBy, sortOrder, CONTACT_SORT, 'createdAt');
 
     const [total, contacts] = await Promise.all([
       this.contactsRepo.count(where),

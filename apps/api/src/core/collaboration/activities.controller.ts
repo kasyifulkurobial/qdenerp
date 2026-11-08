@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
+import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
 import { CurrentUser, AuthenticatedRequestUser } from '../auth/decorators/current-user.decorator';
 import { ActivitiesService, CollaborationActor } from './activities.service';
 import type {
@@ -16,6 +17,8 @@ const actorOf = (u: AuthenticatedRequestUser): CollaborationActor => ({
   tenantId: u.tenantId,
   companyId: u.activeCompanyId,
   userId: u.id,
+  permissions: u.permissions,
+  isSystemAdmin: u.roles.includes('system-admin'),
 });
 
 @Controller('activities')
@@ -37,12 +40,15 @@ export class ActivitiesController {
     return this.service.getActivityType(actorOf(user), id);
   }
 
+  // The activity-type master is shared configuration: reading is open, changing it is not
   @Post('types')
+  @RequirePermissions('crm.manage')
   createType(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateActivityTypeDto) {
     return this.service.createActivityType(actorOf(user), dto);
   }
 
   @Patch('types/:id')
+  @RequirePermissions('crm.manage')
   updateType(
     @CurrentUser() user: AuthenticatedRequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -52,6 +58,7 @@ export class ActivitiesController {
   }
 
   @Delete('types/:id')
+  @RequirePermissions('crm.manage')
   deleteType(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.deleteActivityType(actorOf(user), id);
   }

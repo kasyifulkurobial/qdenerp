@@ -21,6 +21,10 @@ export interface DomainEventMap {
   'purchase.order.confirmed': OrderLifecycleEvent;
   'purchase.order.approval-requested': OrderLifecycleEvent;
   'purchase.order.cancelled': OrderLifecycleEvent;
+  /** A POS order left DRAFT after checkout: its last pending payment was confirmed (orderId = the POS order) */
+  'pos.order.completed': OrderLifecycleEvent;
+  /** A POS draft was cancelled (orderId = the POS order) */
+  'pos.order.cancelled': OrderLifecycleEvent;
 }
 
 export type DomainEventName = keyof DomainEventMap;

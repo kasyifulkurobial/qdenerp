@@ -244,6 +244,8 @@ export interface CreateSalesOrderInput {
 }
 
 export interface UpdateSalesOrderInput {
+  /** The version of the document the form was loaded with: a newer one in the database is a 409 instead of a silent overwrite */
+  version?: number;
   customerId?: string;
   opportunityId?: string | null;
   templateId?: string | null;

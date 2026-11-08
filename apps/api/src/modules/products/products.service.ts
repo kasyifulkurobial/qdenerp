@@ -1,4 +1,6 @@
+import { resolveOrderBy } from '../../common/sorting';
 import { TaxesService } from '../../core/taxes/taxes.service';
+import { PostingHooksService } from '../../core/events/posting-hooks.service';
 import {
   Injectable,
   NotFoundException,
@@ -19,6 +21,8 @@ import {
 } from '@nusa-erp/core-manifest';
 import { Prisma } from '@prisma/client';
 
+const PRODUCT_SORT: Record<string, string> = { name: 'name', createdAt: 'createdAt', salePrice: 'salePrice', internalReference: 'internalReference' };
+
 @Injectable()
 export class ProductsService {
   private readonly logger = new Logger(ProductsService.name);
@@ -32,7 +36,16 @@ export class ProductsService {
     private readonly productsRepo: ProductsRepository,
     private readonly audit: AuditService,
     private readonly taxes: TaxesService,
+    private readonly hooks: PostingHooksService,
   ) {}
+
+  /** The scanner looks packagings up before products, so a product with a packaging's barcode would never be reached. */
+  private async assertBarcodeNotOnPackaging(companyId: string, barcode: string): Promise<void> {
+    const packaging = await this.prisma.productPackaging.findFirst({ where: { companyId, barcode }, select: { name: true } });
+    if (packaging) {
+      throw new BadRequestException(`Barcode "${barcode}" is already assigned to the packaging "${packaging.name}".`);
+    }
+  }
 
   /**
    * Verify that the Products module is installed and active for the tenant
@@ -118,9 +131,7 @@ export class ProductsService {
       ];
     }
 
-    const orderBy: Prisma.ProductOrderByWithRelationInput = {
-      [sortBy]: sortOrder,
-    };
+    const orderBy = resolveOrderBy<Prisma.ProductOrderByWithRelationInput>(sortBy, sortOrder, PRODUCT_SORT, 'name');
 
     const [total, products] = await Promise.all([
       this.productsRepo.count(where),
@@ -310,6 +321,7 @@ export class ProductsService {
           `Barcode "${dto.barcode}" is already used by another product in this company.`,
         );
       }
+      await this.assertBarcodeNotOnPackaging(companyId, dto.barcode);
     }
 
     // 3. Validate Category (must belong to same company)
@@ -441,7 +453,22 @@ export class ProductsService {
         if (dupBarcode) {
           throw new BadRequestException(`Barcode "${dto.barcode}" is already used by another product.`);
         }
+        await this.assertBarcodeNotOnPackaging(companyId, dto.barcode);
       }
+    }
+
+    // A unit, tracking or type that changes under existing stock moves would change what those moves mean
+    const structureChanges: string[] = [];
+    if (dto.baseUomId !== undefined && dto.baseUomId !== existing.baseUomId) structureChanges.push('unit of measure');
+    if (dto.trackingMethod !== undefined && dto.trackingMethod !== existing.trackingMethod) structureChanges.push('tracking');
+    if (dto.productType !== undefined && dto.productType !== existing.productType) structureChanges.push('product type');
+    if (structureChanges.length > 0) {
+      await this.hooks.run('product.before-structure-change', this.prisma as unknown as Prisma.TransactionClient, {
+        tenantId,
+        companyId,
+        productId: id,
+        changes: structureChanges,
+      });
     }
 
     // Validate Category

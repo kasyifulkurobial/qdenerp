@@ -95,6 +95,30 @@ export class LedgerService {
     }
   }
 
+  /**
+   * Cancelling a posted document reverses its entries with a mirror dated today, which passes the period check of `post`
+   * and would undo a closed period from the outside. A document whose entries sit in a locked period cannot be cancelled
+   * (Odoo refuses to reset a posted move inside the lock date); correct it with a credit note or a refund instead.
+   */
+  async assertOriginalsInOpenPeriod(db: Db, params: { tenantId: string; companyId: string; where: Prisma.JournalEntryWhereInput; what: string }): Promise<void> {
+    const entries = await db.journalEntry.findMany({
+      where: { ...params.where, tenantId: params.tenantId, companyId: params.companyId, reversalOfId: null, reversedBy: { is: null } },
+      select: { date: true, entryNumber: true },
+    });
+    for (const e of entries) {
+      const day = new Date(Date.UTC(e.date.getUTCFullYear(), e.date.getUTCMonth(), e.date.getUTCDate()));
+      const locked = await db.accountingPeriod.findFirst({
+        where: { companyId: params.companyId, status: 'LOCKED', startDate: { lte: day }, endDate: { gte: day } },
+        select: { name: true },
+      });
+      if (locked) {
+        throw new BadRequestException(
+          `${params.what} was posted in the locked accounting period "${locked.name}" (entry ${e.entryNumber}, ${day.toISOString().slice(0, 10)}) and cannot be cancelled. Issue a credit note or a refund instead.`,
+        );
+      }
+    }
+  }
+
   async accountByRole(db: Db, companyId: string, role: AccountRole): Promise<FinancialAccount> {
     const account = await db.financialAccount.findUnique({ where: { companyId_role: { companyId, role } } });
     if (!account || !account.isActive) {

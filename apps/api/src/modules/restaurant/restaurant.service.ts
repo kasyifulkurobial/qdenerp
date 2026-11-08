@@ -9,7 +9,7 @@ import { PriceResolverService } from '../../core/events/price-resolver.service';
 import type { ModuleActor } from '../../core/modules/module-active.guard';
 import { money, sum } from '../invoicing/invoicing.constants';
 import { PosOrdersService } from '../pos/pos-orders.service';
-import { TX, nextDocumentNumber } from '../pos/pos.constants';
+import { TX, nextDocumentNumber } from '../../common/module-support';
 import { AreaDto, CancelRestaurantOrderDto, CreateOrderDto, OrderLinesDto, PayOrderDto, MergeOrderDto, QueryRestaurantOrdersDto, SendToKitchenDto, SplitOrderDto, TableDto, TicketStatusDto, TransferTableDto } from './dto/restaurant.dto';
 
 const CONCURRENCY = 'The order was changed by another user. Reload and try again.';

@@ -7,7 +7,7 @@ import type {
 } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService, providedFields } from '../../core/audit/audit.service';
-import { ZERO, sum } from './invoicing.constants';
+import { ZERO, lineUntaxed, sum } from './invoicing.constants';
 import { toWithholdingCertificateDto } from './invoicing.repository';
 import type { InvoicingActor } from './invoices.service';
 import type { QueryWithholdingCertificatesDto, UpdateWithholdingCertificateDto } from './dto/invoicing.dto';
@@ -61,6 +61,10 @@ export class WithholdingService {
     if (!existing) throw new NotFoundException('Withholding certificate (Bukti Potong) not found');
     if (existing.status === 'CANCELLED') {
       throw new BadRequestException('A cancelled withholding certificate cannot be edited');
+    }
+    // A correction certificate (negative, issued by a credit note) takes tax back; nothing is paid to the state on it
+    if (existing.taxAmount.lt(0) && (dto.ntpn || dto.status === 'SETTLED' || dto.settledAt)) {
+      throw new BadRequestException('A correction certificate has no payment: record the NTPN on the original certificate');
     }
 
     const ntpn = dto.ntpn !== undefined ? (dto.ntpn ? dto.ntpn.trim().toUpperCase() : null) : existing.ntpn;
@@ -179,6 +183,49 @@ export class WithholdingService {
       }
     }
 
+    // A posted credit note reverses the PPh of the document it credits (its entry does), but the Bukti Potong of that document
+    // stays what it was: the period summary takes the credited withholding off, like it does for PPN
+    const creditNotes = await this.prisma.invoice.findMany({
+      where: {
+        tenantId: actor.tenantId,
+        companyId: actor.companyId,
+        status: 'POSTED',
+        documentType: { in: ['CUSTOMER_CREDIT_NOTE', 'VENDOR_CREDIT_NOTE'] },
+        invoiceDate: { gte: range.start, lt: range.end },
+        lines: { some: { withholdingTaxAmount: { gt: 0 } } },
+        // Credit notes posted since correction certificates exist have their own (negative) certificate, counted above
+        withholdingCertificates: { none: {} },
+      },
+      include: { lines: { where: { withholdingTaxAmount: { gt: 0 } } } },
+    });
+    let outboundCredited = ZERO;
+    let inboundCredited = ZERO;
+    for (const cn of creditNotes) {
+      const direction = cn.documentType === 'VENDOR_CREDIT_NOTE' ? 'OUTBOUND_VENDOR' : 'INBOUND_CUSTOMER';
+      for (const line of cn.lines) {
+        if (!line.withholdingTaxType) continue;
+        const objectCode = line.withholdingTaxObjectCode ?? '24-104-01';
+        const key = `${direction}|${line.withholdingTaxType}|${objectCode}`;
+        const row = rowMap.get(key) ?? {
+          taxType: line.withholdingTaxType,
+          taxObjectCode: objectCode,
+          taxName: line.withholdingTaxNameSnapshot ?? line.withholdingTaxType,
+          direction,
+          certificateCount: 0,
+          grossAmount: ZERO,
+          taxAmount: ZERO,
+          settledAmount: ZERO,
+          unsettledAmount: ZERO,
+        };
+        row.grossAmount = row.grossAmount.sub(lineUntaxed(line));
+        row.taxAmount = row.taxAmount.sub(line.withholdingTaxAmount);
+        row.unsettledAmount = row.unsettledAmount.sub(line.withholdingTaxAmount);
+        rowMap.set(key, row);
+        if (direction === 'OUTBOUND_VENDOR') outboundCredited = outboundCredited.add(line.withholdingTaxAmount);
+        else inboundCredited = inboundCredited.add(line.withholdingTaxAmount);
+      }
+    }
+
     const withholdingRows: WithholdingTaxSummaryRowDto[] = Array.from(rowMap.values()).map((r) => ({
       taxType: r.taxType,
       taxObjectCode: r.taxObjectCode,
@@ -193,10 +240,10 @@ export class WithholdingService {
 
     const outboundWithholdingTotal = sum(
       certificates.filter((c) => c.direction === 'OUTBOUND_VENDOR').map((c) => c.taxAmount),
-    );
+    ).sub(outboundCredited);
     const inboundWithholdingTotal = sum(
       certificates.filter((c) => c.direction === 'INBOUND_CUSTOMER').map((c) => c.taxAmount),
-    );
+    ).sub(inboundCredited);
 
     return {
       from: range.from,

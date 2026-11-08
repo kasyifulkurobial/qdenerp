@@ -1378,6 +1378,8 @@ model PurchaseOrder {
   status                PurchaseOrderStatus @default(DRAFT)
   orderDate             DateTime            @default(now())
   expectedArrivalDate   DateTime?
+  /// Where the goods are received (Odoo "Deliver To"); empty = the default receiving warehouse
+  warehouseId           String?
   confirmedAt           DateTime?
   cancelledAt           DateTime?
   cancelReason          String?
@@ -1409,6 +1411,7 @@ model PurchaseOrder {
   tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company         Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
   vendor          Contact             @relation(fields: [vendorId], references: [id], onDelete: Restrict)
+  warehouse       Warehouse?          @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
   lines           PurchaseOrderLine[]
   stockOperations StockOperation[]
   invoices        Invoice[]
@@ -1419,6 +1422,7 @@ model PurchaseOrder {
   @@index([tenantId, companyId, status])
   @@index([tenantId, companyId, orderDate])
   @@index([vendorId])
+  @@index([warehouseId])
   @@index([alternativeGroupId])
   @@index([documentNumber])
   @@map("mod_purchase_orders")
@@ -1585,6 +1589,7 @@ model Warehouse {
   operations      StockOperation[]
   reorderingRules ReorderingRule[]
   salesOrders     SalesOrder[]
+  purchaseOrders  PurchaseOrder[]
 
   posRegisters PosRegister[]
 
@@ -1638,36 +1643,39 @@ model StockLocation {
 }
 
 model StockOperation {
-  id                    String                 @id @default(uuid())
-  tenantId              String
-  companyId             String
-  documentNumber        String                 @db.VarChar(50)
-  type                  StockOperationType
-  status                StockOperationStatus   @default(DRAFT)
-  warehouseId           String?
-  sourceLocationId      String
-  destinationLocationId String
-  partnerId             String?
-  purchaseOrderId       String?
-  salesOrderId          String?
-  backorderOfId         String?
-  origin                String?                @db.VarChar(120)
-  returnOfId            String?
-  chainedPredecessorId  String?
-  stepNumber            Int                    @default(1)
-  totalSteps            Int                    @default(1)
-  adjustmentReason      StockAdjustmentReason?
-  scheduledDate         DateTime               @default(now())
-  validatedAt           DateTime?
-  validatedById         String?
-  journalEntryId        String?
-  cancelledAt           DateTime?
-  cancelReason          String?
-  notes                 String?
-  version               Int                    @default(1)
-  createdById           String?
-  createdAt             DateTime               @default(now())
-  updatedAt             DateTime               @updatedAt
+  id                     String                 @id @default(uuid())
+  tenantId               String
+  companyId              String
+  documentNumber         String                 @db.VarChar(50)
+  type                   StockOperationType
+  status                 StockOperationStatus   @default(DRAFT)
+  warehouseId            String?
+  sourceLocationId       String
+  destinationLocationId  String
+  partnerId              String?
+  purchaseOrderId        String?
+  salesOrderId           String?
+  backorderOfId          String?
+  origin                 String?                @db.VarChar(120)
+  returnOfId             String?
+  chainedPredecessorId   String?
+  stepNumber             Int                    @default(1)
+  totalSteps             Int                    @default(1)
+  adjustmentReason       StockAdjustmentReason?
+  scheduledDate          DateTime               @default(now())
+  /// Set when stock was asked for (Reserve / Check availability) and not everything could be reserved: the operation waits and
+  /// reserves again when stock arrives. Null for an operation that never asked, and again once it is ready, unreserved or done.
+  reservationRequestedAt DateTime?
+  validatedAt            DateTime?
+  validatedById          String?
+  journalEntryId         String?
+  cancelledAt            DateTime?
+  cancelReason           String?
+  notes                  String?
+  version                Int                    @default(1)
+  createdById            String?
+  createdAt              DateTime               @default(now())
+  updatedAt              DateTime               @updatedAt
 
   tenant              Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company             Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -1792,6 +1800,8 @@ model StockReservation {
   operationLineId String                 @unique
   productId       String
   locationId      String
+  /// The lot a tracked line holds (one lot per line: a line is split per lot when it is reserved); null for untracked products
+  lotId           String?
   baseQuantity    Decimal                @db.Decimal(20, 6)
   status          StockReservationStatus @default(ACTIVE)
   createdAt       DateTime               @default(now())
@@ -1802,8 +1812,10 @@ model StockReservation {
   operationLine StockOperationLine @relation(fields: [operationLineId], references: [id], onDelete: Cascade)
   product       Product            @relation(fields: [productId], references: [id], onDelete: Restrict)
   location      StockLocation      @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  lot           LotSerial?         @relation(fields: [lotId], references: [id], onDelete: SetNull)
 
   @@index([companyId, productId, locationId, status])
+  @@index([companyId, lotId, status])
   @@map("mod_inventory_reservations")
 }
 
@@ -1865,6 +1877,7 @@ model LotSerial {
   operationLines StockOperationLine[]
   movements      StockMovement[]
   scrapOrders    ScrapOrder[]
+  reservations   StockReservation[]
 
   @@unique([companyId, productId, lotNumber])
   @@index([tenantId, companyId, productId])
@@ -2448,22 +2461,27 @@ model WithholdingCertificate {
   /// Tax period reported in SPT Masa Unifikasi, e.g. "2026-10"
   reportedPeriod           String?                         @db.VarChar(7)
   notes                    String?
+  /// A credit note issues a correction certificate with negative amounts; this points at the certificate it takes back
+  correctsCertificateId    String?
   createdById              String?
   createdAt                DateTime                        @default(now())
   updatedAt                DateTime                        @updatedAt
 
-  tenant             Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company            Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  invoice            Invoice            @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  partner            Contact            @relation(fields: [partnerId], references: [id], onDelete: Restrict)
-  withholdingTaxCode WithholdingTaxCode @relation(fields: [withholdingTaxCodeId], references: [id], onDelete: Restrict)
-  createdBy          User?              @relation("WithholdingCertificateCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company            Company                  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  corrects           WithholdingCertificate?  @relation("CertificateCorrection", fields: [correctsCertificateId], references: [id], onDelete: SetNull)
+  corrections        WithholdingCertificate[] @relation("CertificateCorrection")
+  invoice            Invoice                  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  partner            Contact                  @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  withholdingTaxCode WithholdingTaxCode       @relation(fields: [withholdingTaxCodeId], references: [id], onDelete: Restrict)
+  createdBy          User?                    @relation("WithholdingCertificateCreator", fields: [createdById], references: [id], onDelete: SetNull)
 
   @@unique([companyId, certificateNumber])
   @@index([tenantId, companyId, direction, status])
   @@index([tenantId, companyId, taxType, certificateDate])
   @@index([invoiceId])
   @@index([partnerId])
+  @@index([correctsCertificateId])
   @@map("mod_invoicing_withholding_certificates")
 }
 
@@ -4359,6 +4377,14 @@ enum MrpProductionStatus {
   CANCELLED
 }
 
+/// NORMAL: manufactured. PHANTOM: a kit, never built; an order that needs it consumes its components instead
+enum MrpBomType {
+  NORMAL
+  PHANTOM
+  /// Built by a vendor (Odoo mrp_subcontracting): the components are sent to the vendor, the receipt of the goods completes the order
+  SUBCONTRACT
+}
+
 enum MrpWorkOrderStatus {
   PENDING
   IN_PROGRESS
@@ -4389,29 +4415,38 @@ model MrpWorkCenter {
 }
 
 model MrpBom {
-  id        String   @id @default(uuid())
-  tenantId  String
-  companyId String
+  id           String     @id @default(uuid())
+  tenantId     String
+  companyId    String
   /// Reference shown on manufacturing orders, e.g. BOM-ROTI-001
-  code      String   @db.VarChar(50)
-  productId String
+  code         String     @db.VarChar(50)
+  productId    String
   /// Quantity of finished goods one run of the recipe makes
-  quantity  Decimal  @default(1) @db.Decimal(15, 4)
-  uomId     String
-  isActive  Boolean  @default(true)
-  notes     String?  @db.VarChar(1000)
-  version   Int      @default(1)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  quantity     Decimal    @default(1) @db.Decimal(15, 4)
+  uomId        String
+  isActive     Boolean    @default(true)
+  type         MrpBomType @default(NORMAL)
+  /// A confirmed sales order for the product opens a draft manufacturing order (through the sales.order.confirmed event)
+  makeToOrder  Boolean    @default(false)
+  /// Subcontract recipes: confirming a purchase order sends the missing components to the vendor (Odoo "Resupply Subcontractor on Order")
+  autoResupply Boolean    @default(false)
+  /// Counts every saved change; history lives in MrpBomRevision and orders remember the revision they were planned with
+  revision     Int        @default(1)
+  notes        String?    @db.VarChar(1000)
+  version      Int        @default(1)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 
-  tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  product     Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
-  uom         Uom               @relation(fields: [uomId], references: [id], onDelete: Restrict)
-  lines       MrpBomLine[]
-  operations  MrpBomOperation[]
-  productions MrpProduction[]
-  byProducts  MrpBomByProduct[]
+  tenant         Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company        Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  product        Product               @relation(fields: [productId], references: [id], onDelete: Restrict)
+  uom            Uom                   @relation(fields: [uomId], references: [id], onDelete: Restrict)
+  lines          MrpBomLine[]
+  operations     MrpBomOperation[]
+  productions    MrpProduction[]
+  byProducts     MrpBomByProduct[]
+  revisions      MrpBomRevision[]
+  subcontractors MrpBomSubcontractor[]
 
   @@unique([companyId, code])
   @@index([tenantId, companyId, productId])
@@ -4473,9 +4508,18 @@ model MrpProduction {
   unitCost            Decimal             @default(0) @db.Decimal(15, 4)
   /// The order this one continues when a partly produced order was closed with a backorder
   backorderOfId       String?
+  /// Recipe revision the order was planned with, and what asked for it (a sales order); originKey keeps it to one order per source line
+  bomRevision         Int?
+  origin              String?             @db.VarChar(100)
+  originKey           String?             @db.VarChar(100)
+  /// Subcontracting: the vendor that built the goods, and what the vendor charged (the receipt value before components)
+  subcontractorId     String?
+  serviceCost         Decimal             @default(0) @db.Decimal(15, 2)
   consumeOperationId  String?
   produceOperationId  String?
   laborEntryId        String?
+  /// Lot (or serial prefix) given to the finished goods when the order was done
+  finishedLotNumber   String?             @db.VarChar(100)
   notes               String?             @db.VarChar(1000)
   cancelReason        String?             @db.VarChar(500)
   startedAt           DateTime?
@@ -4493,8 +4537,10 @@ model MrpProduction {
   components MrpProductionComponent[]
   workOrders MrpWorkOrder[]
   byProducts MrpProductionByProduct[]
+  scraps     MrpProductionScrap[]
 
   @@unique([companyId, number])
+  @@unique([companyId, originKey])
   @@index([tenantId, companyId, status])
   @@map("mod_mrp_productions")
 }
@@ -4507,13 +4553,16 @@ model MrpProductionComponent {
   uomId            String
   plannedQuantity  Decimal @db.Decimal(15, 4)
   consumedQuantity Decimal @default(0) @db.Decimal(15, 4)
+  /// Quantity held back for this order at the component location (stock hold), in the line unit
+  reservedQuantity Decimal @default(0) @db.Decimal(15, 4)
   /// Cost per component unit and total, set when the order is done (from the stock valuation)
   unitCost         Decimal @default(0) @db.Decimal(15, 4)
   totalCost        Decimal @default(0) @db.Decimal(15, 2)
 
-  production MrpProduction @relation(fields: [productionId], references: [id], onDelete: Cascade)
-  product    Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
-  uom        Uom           @relation(fields: [uomId], references: [id], onDelete: Restrict)
+  production MrpProduction               @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  product    Product                     @relation(fields: [productId], references: [id], onDelete: Restrict)
+  uom        Uom                         @relation(fields: [uomId], references: [id], onDelete: Restrict)
+  lots       MrpProductionComponentLot[]
 
   @@index([productionId, sequence])
   @@map("mod_mrp_production_components")
@@ -4533,8 +4582,9 @@ model MrpWorkOrder {
   startedAt      DateTime?
   finishedAt     DateTime?
 
-  production MrpProduction @relation(fields: [productionId], references: [id], onDelete: Cascade)
-  workCenter MrpWorkCenter @relation(fields: [workCenterId], references: [id], onDelete: Restrict)
+  production MrpProduction      @relation(fields: [productionId], references: [id], onDelete: Cascade)
+  workCenter MrpWorkCenter      @relation(fields: [workCenterId], references: [id], onDelete: Restrict)
+  times      MrpWorkOrderTime[]
 
   @@index([productionId, sequence])
   @@map("mod_mrp_work_orders")
@@ -4577,4 +4627,104 @@ model MrpProductionByProduct {
 
   @@index([productionId, sequence])
   @@map("mod_mrp_production_by_products")
+}
+
+/// Lots or serials of one component that an order consumed (genealogy: which raw lots went into which finished lot)
+model MrpProductionComponentLot {
+  id          String  @id @default(uuid())
+  componentId String
+  lotId       String
+  /// In the unit of the component line
+  quantity    Decimal @db.Decimal(15, 4)
+
+  component MrpProductionComponent @relation(fields: [componentId], references: [id], onDelete: Cascade)
+
+  @@index([componentId])
+  @@index([lotId])
+  @@map("mod_mrp_production_component_lots")
+}
+
+/// Stock set aside for another document that has no stock operation yet (e.g. a confirmed manufacturing order).
+/// Counted as reserved wherever availability is computed, so no other document can take it.
+model StockHold {
+  id           String   @id @default(uuid())
+  tenantId     String
+  companyId    String
+  productId    String
+  locationId   String
+  baseQuantity Decimal  @db.Decimal(20, 6)
+  sourceType   String   @db.VarChar(30)
+  sourceId     String
+  /// Tracked products are held lot by lot (earliest expiry first): the hold names the lot
+  lotId        String?
+  createdAt    DateTime @default(now())
+
+  @@index([companyId, lotId])
+  @@index([companyId, productId, locationId])
+  @@index([sourceType, sourceId])
+  @@map("mod_inventory_stock_holds")
+}
+
+/// Snapshot of a recipe before a change (Odoo-style revision history); a revision can be restored as a new revision
+model MrpBomRevision {
+  id          String   @id @default(uuid())
+  bomId       String
+  revision    Int
+  snapshot    Json
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  bom MrpBom @relation(fields: [bomId], references: [id], onDelete: Cascade)
+
+  @@unique([bomId, revision])
+  @@map("mod_mrp_bom_revisions")
+}
+
+/// Material scrapped during an order (damaged, spoiled): posted by Inventory scrap, kept here for the order
+model MrpProductionScrap {
+  id           String   @id @default(uuid())
+  productionId String
+  productId    String
+  quantity     Decimal  @db.Decimal(15, 4)
+  uomId        String
+  lotId        String?
+  reason       String?  @db.VarChar(500)
+  scrapOrderId String
+  totalCost    Decimal  @default(0) @db.Decimal(15, 2)
+  createdById  String?
+  createdAt    DateTime @default(now())
+
+  production MrpProduction @relation(fields: [productionId], references: [id], onDelete: Cascade)
+
+  @@index([productionId])
+  @@map("mod_mrp_production_scraps")
+}
+
+/// One worker's time on a work order (clock in / clock out); the work order's actual minutes are their sum
+model MrpWorkOrderTime {
+  id          String    @id @default(uuid())
+  workOrderId String
+  userId      String
+  startedAt   DateTime
+  finishedAt  DateTime?
+  minutes     Decimal   @default(0) @db.Decimal(10, 2)
+
+  workOrder MrpWorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+
+  @@index([workOrderId])
+  @@index([userId])
+  @@map("mod_mrp_work_order_times")
+}
+
+/// The vendors allowed to build a subcontract recipe
+model MrpBomSubcontractor {
+  id        String @id @default(uuid())
+  bomId     String
+  partnerId String
+
+  bom MrpBom @relation(fields: [bomId], references: [id], onDelete: Cascade)
+
+  @@unique([bomId, partnerId])
+  @@index([partnerId])
+  @@map("mod_mrp_bom_subcontractors")
 }
