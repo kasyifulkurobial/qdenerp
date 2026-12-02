@@ -16,6 +16,7 @@ export interface OrderLineInfo {
   productSku: string | null;
   productType: string | null;
   purchasePolicy: 'ORDERED' | 'RECEIVED';
+  salesInvoicePolicy: 'ORDERED' | 'DELIVERED';
   description: string | null;
   quantity: Prisma.Decimal;
   uomId: string;
@@ -51,6 +52,7 @@ export class OrderQuantitiesService {
         select: {
           productType: true,
           purchasePolicy: true,
+          salesInvoicePolicy: true,
           baseUom: { select: { conversionFactor: true } },
         },
       },
@@ -67,6 +69,7 @@ export class OrderQuantitiesService {
       productSku: l.productSkuSnapshot,
       productType: l.product?.productType ?? null,
       purchasePolicy: (l.product?.purchasePolicy ?? 'ORDERED') as 'ORDERED' | 'RECEIVED',
+      salesInvoicePolicy: (l.product?.salesInvoicePolicy ?? 'ORDERED') as 'ORDERED' | 'DELIVERED',
       description: l.description,
       quantity: l.quantity,
       uomId: l.uomId!,
@@ -94,13 +97,31 @@ export class OrderQuantitiesService {
       if (order.invoiceStatus !== 'TO_INVOICE') await tx.salesOrder.update({ where: { id: salesOrderId }, data: { invoiceStatus: 'TO_INVOICE' } });
       return;
     }
-    // By quantity, like Odoo (qty_to_invoice): a sum of amounts would be off by the tax and the withholding of the order
+    // By quantity, like Odoo (sale.order.line._compute_invoice_status & sale.order._compute_invoice_status):
+    // ORDERED products are invoiceable up to ordered qty; DELIVERED goods products are invoiceable only up to delivered qty.
     const lines = await this.orderLines(tx, 'sales', salesOrderId);
     const invoicedQty = await this.invoicedQuantities(tx, 'sales', lines.map((l) => l.id), ACTIVE);
-    let next: 'TO_INVOICE' | 'INVOICED' | 'UPSELLING' = lines.every((l) => (invoicedQty.get(l.id) ?? ZERO).gte(l.quantity)) ? 'INVOICED' : 'TO_INVOICE';
-    if (next === 'INVOICED' && (await this.inventoryInstalled(tx, order.tenantId))) {
-      const shipped = await this.shippedQuantities(tx, 'sales', lines);
-      if (lines.some((l) => (shipped.get(l.id) ?? ZERO).gt(l.quantity))) next = 'UPSELLING';
+    const invInstalled = await this.inventoryInstalled(tx, order.tenantId);
+    const shipped = invInstalled ? await this.shippedQuantities(tx, 'sales', lines) : new Map<string, Prisma.Decimal>();
+
+    const lineStatuses = lines.map((l) => {
+      const invoiced = invoicedQty.get(l.id) ?? ZERO;
+      const delivered = shipped.get(l.id) ?? ZERO;
+      const onDelivered = invInstalled && l.productType === 'GOODS' && l.salesInvoicePolicy === 'DELIVERED';
+      const qtyToInvoice = onDelivered ? delivered.sub(invoiced) : l.quantity.sub(invoiced);
+      if (qtyToInvoice.gt(0)) return 'TO_INVOICE' as const;
+      if (!onDelivered && invInstalled && delivered.gt(l.quantity)) return 'UPSELLING' as const;
+      if (invoiced.gte(l.quantity)) return 'INVOICED' as const;
+      return 'NOTHING' as const;
+    });
+
+    let next: 'NOTHING' | 'TO_INVOICE' | 'INVOICED' | 'UPSELLING' = 'NOTHING';
+    if (lineStatuses.some((s) => s === 'TO_INVOICE')) {
+      next = 'TO_INVOICE';
+    } else if (lineStatuses.length > 0 && lineStatuses.every((s) => s === 'INVOICED')) {
+      next = 'INVOICED';
+    } else if (lineStatuses.length > 0 && lineStatuses.every((s) => s === 'INVOICED' || s === 'UPSELLING')) {
+      next = 'UPSELLING';
     }
     if (next !== order.invoiceStatus) await tx.salesOrder.update({ where: { id: salesOrderId }, data: { invoiceStatus: next } });
   }

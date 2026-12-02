@@ -207,6 +207,10 @@ onMounted(() => {
             <div><dt>Currency</dt><dd>{{ product.currencyCode }}</dd></div>
             <div><dt>Sales</dt><dd>{{ product.canBeSold ? 'Can be sold' : 'Not sold' }}</dd></div>
             <div><dt>Purchase</dt><dd>{{ product.canBePurchased ? 'Can be purchased' : 'Not purchased' }}</dd></div>
+            <div v-if="product.canBeSold && product.productType === 'GOODS'">
+              <dt>Sales invoicing policy</dt>
+              <dd>{{ product.salesInvoicePolicy === 'DELIVERED' ? 'On delivered quantities' : 'On ordered quantities' }}</dd>
+            </div>
             <div v-if="product.canBePurchased && product.productType === 'GOODS'">
               <dt>Purchase billing policy</dt>
               <dd>{{ product.purchasePolicy === 'RECEIVED' ? 'On received quantities' : 'On ordered quantities' }}</dd>

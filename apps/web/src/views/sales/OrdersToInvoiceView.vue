@@ -89,9 +89,9 @@ const columns: DataTableColumn[] = [
   { key: 'customerName', label: 'Customer', sortable: true },
   { key: 'quotationDate', label: 'Order Date', sortable: true },
   { key: 'salespersonName', label: 'Salesperson' },
-  { key: 'totalAmount', label: 'Total Amount', align: 'right', sortable: true },
+  { key: 'totalAmount', label: 'Total Amount', sortable: true },
   { key: 'invoiceStatus', label: 'Invoice Status' },
-  { key: 'actions', label: 'Actions', align: 'right' },
+  { key: 'actions', label: 'Actions' },
 ];
 
 async function loadData() {
@@ -250,7 +250,7 @@ onMounted(loadData);
     <div class="wp-toolbar">
       <SearchField
         :model-value="search"
-        :placeholder="isUpsellMode ? 'Search orders to upsell...' : 'Search orders to invoice by order number, customer...'"
+        placeholder="Search number or customer…"
         @update:model-value="handleSearch"
       />
     </div>
@@ -416,5 +416,10 @@ onMounted(loadData);
 }
 .gap-3 {
   gap: 12px;
+}
+.wp-page :deep(button:focus-visible),
+.wp-page :deep(a:focus-visible) {
+  outline: 2px solid var(--erp-focus-ring, #5E7F6D);
+  outline-offset: 2px;
 }
 </style>

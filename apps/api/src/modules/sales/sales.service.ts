@@ -231,8 +231,9 @@ export class SalesService {
     });
 
     // 3. Compute and Validate Order Lines
+    const effectiveOrderDate = dto.quotationDate ? new Date(dto.quotationDate) : new Date();
     const { computedLines, docSubtotal, docDiscountTotal, docTaxTotal, docTotalAmount, docMargin, docMarginPercent } =
-      await this.computeOrderLines(tenantId, companyId, lines, dto.priceListId);
+      await this.computeOrderLines(tenantId, companyId, lines, dto.priceListId, effectiveOrderDate);
 
     let recurringMonthly: number | null = null;
     const isSubscription = dto.isSubscription ?? Boolean(dto.subscriptionPlanId);
@@ -480,7 +481,8 @@ export class SalesService {
           throw new BadRequestException('A sales document needs at least one line');
         }
 
-        const comp = await this.computeOrderLines(tenantId, companyId, dto.lines, priceListIdToUse);
+        const effectiveDate = dto.quotationDate ? new Date(dto.quotationDate) : existing.quotationDate;
+        const comp = await this.computeOrderLines(tenantId, companyId, dto.lines, priceListIdToUse, effectiveDate);
         docSubtotal = comp.docSubtotal;
         docDiscountTotal = comp.docDiscountTotal;
         docTaxTotal = comp.docTaxTotal;
@@ -630,7 +632,7 @@ export class SalesService {
       }
       const ids = dto.lines.map((l) => l.id).filter(Boolean);
       if (new Set(ids).size !== ids.length) throw new BadRequestException('A line is listed twice');
-      comp = await this.computeOrderLines(tenantId, companyId, dto.lines, existing.priceListId);
+      comp = await this.computeOrderLines(tenantId, companyId, dto.lines, existing.priceListId, existing.quotationDate);
 
       const kept = new Set(ids);
       for (const old of current) {
@@ -797,7 +799,13 @@ export class SalesService {
 
     const existing = await this.prisma.salesOrder.findFirst({
       where: { id, tenantId, companyId },
-      include: { lines: true },
+      include: {
+        lines: {
+          include: {
+            product: { select: { productType: true, salesInvoicePolicy: true } },
+          },
+        },
+      },
     });
     if (!existing) {
       throw new NotFoundException(`Sales document not found`);
@@ -809,8 +817,29 @@ export class SalesService {
       );
     }
 
-    if (existing.lines.length === 0) {
-      throw new BadRequestException('An order cannot be confirmed without product lines');
+    const billableLines = existing.lines.filter(
+      (l) => l.lineType === 'PRODUCT' && !l.isOptional,
+    );
+    if (billableLines.length === 0) {
+      throw new BadRequestException('An order cannot be confirmed without at least one billable product line');
+    }
+
+    const isSubOrder = Boolean(existing.isSubscription || existing.subscriptionPlanId);
+    let initialInvoiceStatus: 'TO_INVOICE' | 'NOTHING' = 'TO_INVOICE';
+    if (!isSubOrder) {
+      const invInst = await this.prisma.moduleInstallation.findUnique({
+        where: { tenantId_moduleId: { tenantId, moduleId: 'inventory' } },
+        select: { status: true },
+      });
+      const invInstalled = invInst?.status === 'INSTALLED';
+      if (
+        invInstalled &&
+        billableLines.every(
+          (l) => l.product?.productType === 'GOODS' && l.product?.salesInvoicePolicy === 'DELIVERED',
+        )
+      ) {
+        initialInvoiceStatus = 'NOTHING';
+      }
     }
 
     let subscriptionStateUpdate: any = undefined;
@@ -853,7 +882,7 @@ export class SalesService {
       data: {
         status: 'CONFIRMED',
         confirmedAt: new Date(),
-        invoiceStatus: 'TO_INVOICE',
+        invoiceStatus: initialInvoiceStatus,
         subscriptionState: subscriptionStateUpdate,
         subscriptionStartDate: subscriptionStartDateUpdate,
         nextInvoiceDate: nextInvoiceDateUpdate,
@@ -960,6 +989,7 @@ export class SalesService {
     companyId: string,
     lines: CreateSalesOrderLineDto[],
     priceListId?: string | null,
+    orderDate?: Date | null,
   ) {
     const taxCodes = await this.taxes.resolveForLines(
       this.prisma,
@@ -973,9 +1003,21 @@ export class SalesService {
 
     let priceListItems: any[] = [];
     if (priceListId) {
-      priceListItems = await this.prisma.priceListItem.findMany({
-        where: { priceListId },
+      const priceList = await this.prisma.priceList.findFirst({
+        where: { id: priceListId, tenantId, companyId, isActive: true },
+        include: { items: true },
       });
+      if (priceList) {
+        const refDay = (orderDate ?? new Date()).toISOString().slice(0, 10);
+        const startDay = priceList.startDate ? priceList.startDate.toISOString().slice(0, 10) : null;
+        const endDay = priceList.endDate ? priceList.endDate.toISOString().slice(0, 10) : null;
+        const withinRange =
+          (!startDay || refDay >= startDay) &&
+          (!endDay || refDay <= endDay);
+        if (withinRange) {
+          priceListItems = priceList.items;
+        }
+      }
     }
 
     const computedLines = [];
@@ -1061,12 +1103,31 @@ export class SalesService {
           );
         }
 
-        // Check pricelist item matching quantity >= minQuantity
+        resolvedUomId = line.uomId || product.baseUomId;
+
+        // Validate UoM Category compatibility before pricelist tier check (tiers are in product base UoM)
+        const selectedUom = await this.prisma.uom.findFirst({
+          where: { id: resolvedUomId, tenantId, isActive: true },
+        });
+        if (!selectedUom) {
+          throw new BadRequestException('The unit of measure is invalid or inactive');
+        }
+
+        if (selectedUom.categoryId !== product.baseUom.categoryId) {
+          throw new BadRequestException(
+            `Unit "${selectedUom.name}" is not compatible with the unit category of product "${product.name}"`,
+          );
+        }
+        // One line unit is worth this many units of the product (a dozen of a product priced per piece = 12)
+        uomRatio = new Prisma.Decimal(selectedUom.conversionFactor).div(product.baseUom.conversionFactor);
+        const baseQuantity = new Prisma.Decimal(line.quantity ?? 1).mul(uomRatio);
+
+        // Check pricelist item matching converted base quantity >= minQuantity
         const matchingItems = priceListItems.filter(
           (i) =>
             (i.productId === line.productId ||
               (product.templateId && i.templateId === product.templateId)) &&
-            Number(line.quantity || 1) >= Number(i.minQuantity || 1),
+            baseQuantity.gte(new Prisma.Decimal(i.minQuantity ?? 1)),
         );
         matchingItems.sort((a, b) => {
           const aProd = a.productId ? 1 : 0;
@@ -1091,24 +1152,6 @@ export class SalesService {
         if (resolvedPrice === null) {
           resolvedPrice = new Prisma.Decimal(product.salePrice);
         }
-
-        resolvedUomId = line.uomId || product.baseUomId;
-
-        // Validate UoM Category compatibility
-        const selectedUom = await this.prisma.uom.findFirst({
-          where: { id: resolvedUomId, tenantId, isActive: true },
-        });
-        if (!selectedUom) {
-          throw new BadRequestException('The unit of measure is invalid or inactive');
-        }
-
-        if (selectedUom.categoryId !== product.baseUom.categoryId) {
-          throw new BadRequestException(
-            `Unit "${selectedUom.name}" is not compatible with the unit category of product "${product.name}"`,
-          );
-        }
-        // One line unit is worth this many units of the product (a dozen of a product priced per piece = 12)
-        uomRatio = new Prisma.Decimal(selectedUom.conversionFactor).div(product.baseUom.conversionFactor);
 
         productName = product.name;
         productSku = product.internalReference;

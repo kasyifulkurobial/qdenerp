@@ -754,6 +754,11 @@ enum PurchaseBillingPolicy {
   RECEIVED
 }
 
+enum SalesInvoicePolicy {
+  ORDERED
+  DELIVERED
+}
+
 enum TrackingMethod {
   NONE
   LOT
@@ -884,6 +889,7 @@ model Product {
   purchasePrice         Decimal                @default(0.00) @db.Decimal(15, 2)
   averageCost           Decimal                @default(0.00) @db.Decimal(15, 2)
   purchasePolicy        PurchaseBillingPolicy  @default(ORDERED)
+  salesInvoicePolicy    SalesInvoicePolicy     @default(ORDERED)
   /// Landed cost product (Phase 18.10, Odoo stock_landed_costs): a service whose bill lines can be spread over receipts
   landedCostOk          Boolean                @default(false)
   landedCostSplitMethod LandedCostSplitMethod?

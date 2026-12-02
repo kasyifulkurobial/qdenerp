@@ -661,7 +661,7 @@ export class SalesRepository {
         const uom = l.uomNameSnapshot || 'pcs';
         const current = map.get(key) || { id: key, name, sku, uom, unitsSold: 0, totalRevenue: 0, orderIds: new Set<string>() };
         current.unitsSold += Number(l.quantity || 0);
-        current.totalRevenue += Number(l.subtotal || 0);
+        current.totalRevenue += Number(l.totalAmount || 0) - Number(l.taxAmount || 0);
         current.orderIds.add(l.salesOrderId);
         map.set(key, current);
       }

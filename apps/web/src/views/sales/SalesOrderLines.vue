@@ -824,11 +824,25 @@ function handleFieldChange() {
 
 <style scoped>
 .lines-table.editable {
-  min-width: 900px;
+  min-width: 1340px;
+}
+
+.lines-table.editable th,
+.lines-table.editable td {
+  padding-left: 6px;
+  padding-right: 6px;
 }
 
 .lines-table.editable td {
   vertical-align: top;
+}
+
+.col-product {
+  min-width: 280px;
+}
+
+.line-product-inputs {
+  min-width: 210px;
 }
 
 .section-row {
@@ -897,35 +911,35 @@ function handleFieldChange() {
 }
 
 .col-qty {
-  width: 110px;
+  width: 84px;
 }
 
 .col-uom {
-  width: 150px;
+  width: 132px;
 }
 
 .col-price {
-  width: 150px;
+  width: 128px;
 }
 
 .col-disc {
-  width: 100px;
+  width: 82px;
 }
 
 .col-cost {
-  width: 130px;
+  width: 124px;
 }
 
 .col-margin {
-  width: 150px;
+  width: 136px;
 }
 
 .col-total {
-  width: 160px;
+  width: 124px;
 }
 
 .col-action {
-  width: 52px;
+  width: 44px;
 }
 
 .editable .col-action {

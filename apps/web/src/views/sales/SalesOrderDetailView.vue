@@ -93,6 +93,7 @@ const isSettingToQuotation = ref(false);
 const canUpdate = computed(() => authStore.hasPermission('sales.update'));
 const canConfirm = computed(() => authStore.hasPermission('sales.confirm'));
 const canCancel = computed(() => authStore.hasPermission('sales.cancel'));
+const canManage = computed(() => authStore.hasPermission('sales.manage'));
 
 const analytic = useAnalyticAccounts();
 
@@ -123,6 +124,9 @@ const readonlyLines = computed<EditableOrderLine[]>(() => {
     uomNameSnapshot: l.uomNameSnapshot,
     unitPrice: Number(l.unitPrice),
     discountPercent: Number(l.discountPercent),
+    costPrice: l.costPrice !== undefined && l.costPrice !== null ? Number(l.costPrice) : undefined,
+    margin: l.margin !== undefined && l.margin !== null ? Number(l.margin) : undefined,
+    marginPercent: l.marginPercent !== undefined && l.marginPercent !== null ? Number(l.marginPercent) : undefined,
     taxCodeId: l.taxCodeId,
     taxName: l.taxName,
     taxAmount: l.taxAmount,
@@ -276,23 +280,34 @@ function copyWhatsAppMessage() {
   }
 }
 
+function printDocumentPdf() {
+  if (!order.value) return;
+  const url = salesApiService.getPdfDownloadUrl(
+    order.value.id,
+    isQuotation.value ? 'quotation' : 'order',
+  );
+  window.open(url, '_blank', 'noopener');
+}
+
 async function executeLockOrder() {
   if (!order.value) return;
+  salesStore.error = null;
   try {
     await salesApiService.lockOrder(order.value.id);
     await loadOrder();
   } catch (err: any) {
-    console.error('Failed to lock order:', err);
+    salesStore.error = err?.message || 'Failed to lock order.';
   }
 }
 
 async function executeUnlockOrder() {
   if (!order.value) return;
+  salesStore.error = null;
   try {
     await salesApiService.unlockOrder(order.value.id);
     await loadOrder();
   } catch (err: any) {
-    console.error('Failed to unlock order:', err);
+    salesStore.error = err?.message || 'Failed to unlock order.';
   }
 }
 
@@ -449,11 +464,20 @@ const actions = computed<RecordAction[]>(() => {
     list.push({ id: 'delivery', label: 'Create delivery', icon: 'mdi-truck-delivery-outline', loading: stock.generating.value, onClick: stock.generate });
   }
 
-  // Lock / Unlock (Phase 18.2) - Moved to More dropdown
-  if (canConfirm.value && o.status === 'CONFIRMED') {
-    if (o.isLocked) {
+  // Print PDF (Odoo 19 Print -> Quotation / Order)
+  list.push({
+    id: 'pdf',
+    label: isQuotation.value ? 'Print quotation (PDF)' : 'Print order (PDF)',
+    icon: 'mdi-printer-outline',
+    secondary: true,
+    onClick: printDocumentPdf,
+  });
+
+  // Lock / Unlock (Odoo 19: Lock uses sales.update, Unlock requires sales.manage)
+  if (o.status === 'CONFIRMED') {
+    if (o.isLocked && canManage.value) {
       list.push({ id: 'unlock', label: 'Unlock', icon: 'mdi-lock-open-variant-outline', secondary: true, onClick: executeUnlockOrder });
-    } else {
+    } else if (!o.isLocked && canUpdate.value) {
       list.push({ id: 'lock', label: 'Lock', icon: 'mdi-lock-outline', secondary: true, onClick: executeLockOrder });
     }
   }
@@ -836,7 +860,7 @@ const actions = computed<RecordAction[]>(() => {
       <ConfirmDialog
         v-model="isConfirmDialogOpen"
         title="Confirm this quotation?"
-        :message="`${order.documentNumber} becomes a sales order. Quantities and prices are locked once it is confirmed.`"
+        :message="`${order.documentNumber} becomes a confirmed sales order and can generate deliveries and invoices.`"
         confirm-text="Confirm"
         icon="mdi-check-decagram-outline"
         :loading="salesStore.isLoading"

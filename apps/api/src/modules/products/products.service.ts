@@ -163,6 +163,7 @@ export class ProductsService {
       purchasePrice: p.purchasePrice.toFixed(2),
       averageCost: p.averageCost.toFixed(2),
       purchasePolicy: p.purchasePolicy,
+      salesInvoicePolicy: p.salesInvoicePolicy,
       landedCostOk: p.landedCostOk,
       trackingMethod: p.trackingMethod,
       useExpirationDate: p.useExpirationDate,
@@ -238,6 +239,7 @@ export class ProductsService {
       purchasePrice: product.purchasePrice.toFixed(2),
       averageCost: product.averageCost.toFixed(2),
       purchasePolicy: product.purchasePolicy,
+      salesInvoicePolicy: product.salesInvoicePolicy,
       landedCostOk: product.landedCostOk,
       landedCostSplitMethod: product.landedCostSplitMethod,
       weight: product.weight.toFixed(4),
@@ -374,6 +376,7 @@ export class ProductsService {
       description: dto.description || null,
       productType: dto.productType || 'GOODS',
       purchasePolicy: dto.purchasePolicy || 'ORDERED',
+      salesInvoicePolicy: dto.salesInvoicePolicy || 'ORDERED',
       landedCostOk: dto.landedCostOk ?? false,
       landedCostSplitMethod: dto.landedCostOk ? dto.landedCostSplitMethod ?? 'EQUAL' : null,
       weight: dto.weight ?? 0,
@@ -511,6 +514,7 @@ export class ProductsService {
     if (dto.description !== undefined) updateData.description = dto.description;
     if (dto.productType !== undefined) updateData.productType = dto.productType;
     if (dto.purchasePolicy !== undefined) updateData.purchasePolicy = dto.purchasePolicy;
+    if (dto.salesInvoicePolicy !== undefined) updateData.salesInvoicePolicy = dto.salesInvoicePolicy;
     if (dto.landedCostOk !== undefined) {
       updateData.landedCostOk = dto.landedCostOk;
       if (!dto.landedCostOk) updateData.landedCostSplitMethod = null;
@@ -594,7 +598,7 @@ export class ProductsService {
       entity: 'Product',
       entityId: id,
       // The prices drive the stock valuation and the documents: the value they replaced is kept next to the new one
-      payload: { ...dto, changes: changesOf(existing as unknown as Record<string, unknown>, dto as unknown as Record<string, unknown>, ['name', 'salePrice', 'purchasePrice', 'categoryId', 'baseUomId', 'trackingMethod', 'productType', 'canBeSold', 'canBePurchased', 'purchasePolicy']) },
+      payload: { ...dto, changes: changesOf(existing as unknown as Record<string, unknown>, dto as unknown as Record<string, unknown>, ['name', 'salePrice', 'purchasePrice', 'categoryId', 'baseUomId', 'trackingMethod', 'productType', 'canBeSold', 'canBePurchased', 'purchasePolicy', 'salesInvoicePolicy']) },
     });
 
     return this.findById(tenantId, companyId, id);

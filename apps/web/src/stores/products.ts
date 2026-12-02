@@ -8,6 +8,7 @@ import type {
   CostingMethod,
   ValuationMode,
   PurchaseBillingPolicy,
+  SalesInvoicePolicy,
   TrackingMethod,
   UomCategoryDto,
   UomDto,
@@ -40,6 +41,7 @@ export interface CreateProductPayload {
   description?: string;
   productType: ProductType;
   purchasePolicy?: PurchaseBillingPolicy;
+  salesInvoicePolicy?: SalesInvoicePolicy;
   categoryId?: string;
   baseUomId: string;
   purchaseUomId?: string;
@@ -70,6 +72,7 @@ export interface UpdateProductPayload {
   description?: string | null;
   productType?: ProductType;
   purchasePolicy?: PurchaseBillingPolicy;
+  salesInvoicePolicy?: SalesInvoicePolicy;
   categoryId?: string | null;
   baseUomId?: string;
   purchaseUomId?: string | null;

@@ -317,4 +317,9 @@ export const salesApiService = {
   async deleteSubscriptionCloseReason(id: string): Promise<{ success: boolean }> {
     return apiClient.delete('/sales/subscriptions/close-reasons/' + id);
   },
+
+  getPdfDownloadUrl(id: string, type: 'quotation' | 'order' = 'order'): string {
+    const apiBase = (import.meta.env.VITE_API_BASE_URL as string) || 'http://localhost:4000/api/v1';
+    return `${apiBase}/sales/orders/${id}/pdf?type=${type}`;
+  },
 };

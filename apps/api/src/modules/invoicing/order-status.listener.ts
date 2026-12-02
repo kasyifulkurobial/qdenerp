@@ -20,6 +20,7 @@ export class OrderStatusListener implements OnModuleInit, OnApplicationBootstrap
   ) {}
 
   onModuleInit(): void {
+    this.events.on('sales.order.confirmed', (e) => this.onSalesConfirmed(e));
     this.events.on('purchase.order.confirmed', (e) => this.onPurchaseChanged(e));
     this.events.on('purchase.order.cancelled', (e) => this.onPurchaseChanged(e));
     this.events.on('inventory.order-operation.validated', (e) => this.onOperationValidated(e));
@@ -36,6 +37,10 @@ export class OrderStatusListener implements OnModuleInit, OnApplicationBootstrap
     } catch (err: any) {
       this.logger.warn(`Purchase order statuses were not worked out at start-up: ${err?.message}`);
     }
+  }
+
+  private async onSalesConfirmed(e: OrderLifecycleEvent): Promise<void> {
+    await this.prisma.$transaction((tx) => this.quantities.refreshSalesInvoiceStatus(tx, e.orderId));
   }
 
   private async onPurchaseChanged(e: OrderLifecycleEvent): Promise<void> {

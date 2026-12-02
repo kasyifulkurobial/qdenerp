@@ -7,6 +7,7 @@ export type ProductType = 'GOODS' | 'SERVICE';
 export type CostingMethod = 'AVCO' | 'FIFO' | 'STANDARD';
 export type ValuationMode = 'AUTOMATED' | 'MANUAL';
 export type PurchaseBillingPolicy = 'ORDERED' | 'RECEIVED';
+export type SalesInvoicePolicy = 'ORDERED' | 'DELIVERED';
 export type TrackingMethod = 'NONE' | 'LOT' | 'SERIAL';
 
 export interface ProductCategoryDto {
@@ -89,6 +90,7 @@ export interface ProductListItemDto {
   purchasePrice: string; // Serialized Decimal string e.g. "950000.00"
   averageCost?: string; // Serialized Decimal string e.g. "950000.00" per Base UoM (Phase 18.4b)
   purchasePolicy?: PurchaseBillingPolicy; // ORDERED or RECEIVED (Phase 18.4d)
+  salesInvoicePolicy?: SalesInvoicePolicy; // ORDERED or DELIVERED (Odoo 19 sale.invoice_policy)
   /** Landed cost product (Phase 18.10): its vendor bill lines can be spread over receipts */
   landedCostOk?: boolean;
   landedCostSplitMethod?: 'EQUAL' | 'BY_QUANTITY' | 'BY_CURRENT_COST' | 'BY_WEIGHT' | 'BY_VOLUME' | null;

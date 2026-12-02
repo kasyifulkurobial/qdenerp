@@ -5,6 +5,7 @@ import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useSalesStore } from '@/stores/sales';
 import { useContactsStore } from '@/stores/contacts';
+import { useProductsStore } from '@/stores/products';
 import { useAuthStore } from '@/stores/auth';
 import { contactsApiService } from '@/features/contacts/contacts.service';
 import { useCrmStore } from '@/stores/crm';
@@ -42,6 +43,7 @@ const route = useRoute();
 const router = useRouter();
 const salesStore = useSalesStore();
 const contactsStore = useContactsStore();
+const productsStore = useProductsStore();
 const authStore = useAuthStore();
 const crmStore = useCrmStore();
 const workspaceStore = useWorkspaceStore();
@@ -109,6 +111,7 @@ const utmSources = ref<UtmSourceDto[]>([]);
 const formError = ref<string | null>(null);
 const isSubmitting = ref(false);
 const isLoadingOrder = ref(false);
+const isHydratingOrder = ref(false);
 const documentNumber = ref('');
 /** Version of the document as loaded: sent back on save so an edit made on an older copy is refused */
 const loadedVersion = ref<number | null>(null);
@@ -178,6 +181,7 @@ onMounted(async () => {
 
   // 4. If edit mode, load existing order
   if (isEditMode.value) {
+    isHydratingOrder.value = true;
     try {
       const existing = await salesStore.fetchOrderById(orderId.value);
       if (existing) {
@@ -224,6 +228,7 @@ onMounted(async () => {
           uomNameSnapshot: l.uomNameSnapshot,
           unitPrice: Number(l.unitPrice),
           discountPercent: Number(l.discountPercent),
+          costPrice: l.costPrice !== undefined && l.costPrice !== null ? Number(l.costPrice) : undefined,
           taxCodeId: l.taxCodeId,
           analyticDistribution: l.analyticDistribution ?? null,
         }));
@@ -232,6 +237,10 @@ onMounted(async () => {
       formError.value = err.message || 'The order could not be loaded for editing.';
     } finally {
       isLoadingOrder.value = false;
+      setTimeout(() => {
+        isHydratingOrder.value = false;
+        isDirty.value = false;
+      }, 50);
     }
   } else {
     // "New quotation" from a CRM opportunity: customer and opportunity come preset
@@ -267,11 +276,40 @@ onMounted(async () => {
 const unmatchedCustomer = ref<string | null>(null);
 const creatingCustomer = ref(false);
 
-// Auto-fill addresses & check credit limit when customer is selected
+function pickContactAddress(
+  addresses: Array<{
+    type?: string;
+    isPrimary?: boolean;
+    street?: string | null;
+    street2?: string | null;
+    city?: string | null;
+    province?: string | null;
+    postalCode?: string | null;
+  }>,
+  kind: 'INVOICE' | 'DELIVERY',
+): string {
+  const typed = addresses.find((a) => a.type === kind);
+  const contact =
+    addresses.find((a) => a.type === 'CONTACT' && a.isPrimary) ||
+    addresses.find((a) => a.type === 'CONTACT');
+  const primary = addresses.find((a) => a.isPrimary);
+  const chosen = typed || contact || primary || addresses[0];
+  if (!chosen) return '';
+  return [
+    chosen.street,
+    chosen.street2,
+    [chosen.city, chosen.postalCode].filter(Boolean).join(' '),
+    chosen.province,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+// Auto-fill typed INVOICE/DELIVERY addresses & check credit limit when customer is selected or changed
 const customerCreditSummary = ref<ContactInvoicingSummaryDto | null>(null);
 watch(
   customerId,
-  async (newId) => {
+  async (newId, oldId) => {
     unmatchedCustomer.value = null;
     customerCreditSummary.value = null;
     if (!newId) return;
@@ -280,25 +318,14 @@ watch(
     } catch {
       customerCreditSummary.value = null;
     }
-    if (!invoiceAddressSnapshot.value && !deliveryAddressSnapshot.value) {
+    // Skip overwriting saved snapshots during initial edit hydration; refresh whenever customer is chosen/changed
+    const isInitialEditLoad = isHydratingOrder.value || (isEditMode.value && !oldId);
+    if (!isInitialEditLoad) {
       try {
         const detail = await contactsApiService.getContactById(newId);
-        if (detail?.addresses && detail.addresses.length > 0) {
-          const primary = detail.addresses.find((a) => a.isPrimary) || detail.addresses[0];
-          if (primary) {
-            const parts = [
-              primary.street,
-              primary.street2,
-              [primary.city, primary.postalCode].filter(Boolean).join(' '),
-              primary.province,
-            ].filter(Boolean);
-            const formatted = parts.join('\n');
-            if (formatted) {
-              if (!invoiceAddressSnapshot.value) invoiceAddressSnapshot.value = formatted;
-              if (!deliveryAddressSnapshot.value) deliveryAddressSnapshot.value = formatted;
-            }
-          }
-        }
+        const addrs = detail?.addresses ?? [];
+        invoiceAddressSnapshot.value = pickContactAddress(addrs, 'INVOICE');
+        deliveryAddressSnapshot.value = pickContactAddress(addrs, 'DELIVERY');
       } catch {
         // Non-blocking
       }
@@ -331,7 +358,11 @@ watch(
     termsAndConditions,
     lines,
   ],
-  () => (isDirty.value = true),
+  () => {
+    if (!isHydratingOrder.value && !isLoadingOrder.value) {
+      isDirty.value = true;
+    }
+  },
   { deep: true },
 );
 
@@ -410,6 +441,11 @@ const orderMargin = computed(() => {
     let cost = 0;
     if (line.costPrice !== undefined && line.costPrice !== null && line.costPrice !== '') {
       cost = Number(line.costPrice) || 0;
+    } else if (line.productId) {
+      const prod = productsStore.products.find((p) => p.id === line.productId);
+      if (prod) {
+        cost = Number(prod.averageCost) > 0 ? Number(prod.averageCost) : (Number(prod.purchasePrice) || 0);
+      }
     }
     totalCost += cost * qty;
   }
@@ -544,6 +580,9 @@ async function handleSave(sendAfterSave = false) {
       uomId: l.uomId || null,
       unitPrice: l.unitPrice,
       discountPercent: l.discountPercent,
+      ...(l.costPrice !== undefined && l.costPrice !== null && l.costPrice !== ''
+        ? { costPrice: Number(l.costPrice) }
+        : {}),
       taxCodeId: l.taxCodeId ?? null,
       analyticDistribution: l.analyticDistribution ?? null,
     }));

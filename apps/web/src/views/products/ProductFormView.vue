@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { ProductType, PurchaseBillingPolicy, TrackingMethod } from '@nusa-erp/core-manifest';
+import type { ProductType, PurchaseBillingPolicy, SalesInvoicePolicy, TrackingMethod } from '@nusa-erp/core-manifest';
 import { useProductsStore, type CreateProductPayload, type UpdateProductPayload } from '@/stores/products';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
@@ -26,6 +26,7 @@ const barcode = ref('');
 const description = ref('');
 const productType = ref<ProductType>('GOODS');
 const purchasePolicy = ref<PurchaseBillingPolicy>('ORDERED');
+const salesInvoicePolicy = ref<SalesInvoicePolicy>('ORDERED');
 type SplitMethod = 'EQUAL' | 'BY_QUANTITY' | 'BY_CURRENT_COST' | 'BY_WEIGHT' | 'BY_VOLUME';
 const landedCostOk = ref(false);
 const landedCostSplitMethod = ref<SplitMethod>('EQUAL');
@@ -96,6 +97,7 @@ onMounted(async () => {
         description.value = prod.description || '';
         productType.value = prod.productType;
         purchasePolicy.value = prod.purchasePolicy || 'ORDERED';
+        salesInvoicePolicy.value = prod.salesInvoicePolicy || 'ORDERED';
         landedCostOk.value = prod.landedCostOk ?? false;
         landedCostSplitMethod.value = (prod.landedCostSplitMethod as SplitMethod | null) ?? 'EQUAL';
         weight.value = prod.weight ? Number(prod.weight) : null;
@@ -130,7 +132,7 @@ onMounted(async () => {
 
 watch(
   [
-    name, internalReference, barcode, description, productType, purchasePolicy, landedCostOk, landedCostSplitMethod, weight, volume,
+    name, internalReference, barcode, description, productType, purchasePolicy, salesInvoicePolicy, landedCostOk, landedCostSplitMethod, weight, volume,
     trackingMethod, useExpirationDate, expirationTimeDays, useTimeDays, removalTimeDays, alertTimeDays,
     categoryId, baseUomId, purchaseUomId, salePrice, purchasePrice, canBeSold, canBePurchased, saleTaxCodeId, purchaseTaxCodeId
   ],
@@ -207,6 +209,7 @@ async function handleSave() {
         name: name.value.trim(),
         productType: productType.value,
         purchasePolicy: purchasePolicy.value,
+        salesInvoicePolicy: salesInvoicePolicy.value,
         landedCostOk: productType.value === 'SERVICE' ? landedCostOk.value : false,
         landedCostSplitMethod: productType.value === 'SERVICE' && landedCostOk.value ? landedCostSplitMethod.value : undefined,
         weight: productType.value === 'GOODS' ? weight.value ?? 0 : undefined,
@@ -242,6 +245,7 @@ async function handleSave() {
         name: name.value.trim(),
         productType: productType.value,
         purchasePolicy: purchasePolicy.value,
+        salesInvoicePolicy: salesInvoicePolicy.value,
         landedCostOk: productType.value === 'SERVICE' ? landedCostOk.value : false,
         landedCostSplitMethod: productType.value === 'SERVICE' && landedCostOk.value ? landedCostSplitMethod.value : undefined,
         weight: productType.value === 'GOODS' ? weight.value ?? 0 : undefined,
@@ -439,6 +443,17 @@ async function handleSave() {
             label="Reference purchase price"
             prefix="Rp"
             :error-messages="formErrors.purchasePrice"
+          />
+          <v-select
+            v-if="canBeSold && productType === 'GOODS'"
+            v-model="salesInvoicePolicy"
+            :items="[
+              { value: 'ORDERED', title: 'Ordered quantities' },
+              { value: 'DELIVERED', title: 'Delivered quantities' },
+            ]"
+            label="Sales invoicing policy"
+            hint="Controls whether customer invoices are based on ordered or delivered quantities"
+            persistent-hint
           />
           <v-select
             v-if="canBePurchased && productType === 'GOODS'"

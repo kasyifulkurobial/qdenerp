@@ -11,7 +11,7 @@ import {
   Min,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
-import { ProductType, PurchaseBillingPolicy, TrackingMethod } from '@prisma/client';
+import { ProductType, PurchaseBillingPolicy, SalesInvoicePolicy, TrackingMethod } from '@prisma/client';
 
 export class UpdateProductDto {
   @IsOptional()
@@ -41,6 +41,10 @@ export class UpdateProductDto {
   @IsOptional()
   @IsEnum(PurchaseBillingPolicy, { message: 'Purchase billing policy must be ORDERED or RECEIVED' })
   purchasePolicy?: PurchaseBillingPolicy;
+
+  @IsOptional()
+  @IsEnum(SalesInvoicePolicy, { message: 'Sales invoicing policy must be ORDERED or DELIVERED' })
+  salesInvoicePolicy?: SalesInvoicePolicy;
 
   @IsOptional()
   @IsBoolean()

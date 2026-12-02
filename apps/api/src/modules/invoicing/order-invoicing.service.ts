@@ -274,13 +274,20 @@ export class OrderInvoicingService {
       kind === 'purchase' &&
       invInstalled &&
       orderLines.some((l) => l.productType === 'GOODS' && l.purchasePolicy === 'RECEIVED');
-    const needsShipped = !byOrder || hasReceivedPolicyLine;
+    const hasDeliveredPolicyLine =
+      !recurring &&
+      kind === 'sales' &&
+      invInstalled &&
+      orderLines.some((l) => l.productType === 'GOODS' && l.salesInvoicePolicy === 'DELIVERED');
+    const needsShipped = !byOrder || hasReceivedPolicyLine || hasDeliveredPolicyLine;
     const shipped = needsShipped ? await this.quantities.shippedQuantities(tx, kind, orderLines) : null;
     const lines: LineCreate[] = [];
     for (const l of orderLines) {
       const useShippedForLine =
         l.productType === 'GOODS' &&
-        (!byOrder || (!recurring && kind === 'purchase' && invInstalled && l.purchasePolicy === 'RECEIVED'));
+        (!byOrder ||
+          (!recurring && kind === 'purchase' && invInstalled && l.purchasePolicy === 'RECEIVED') ||
+          (!recurring && kind === 'sales' && invInstalled && l.salesInvoicePolicy === 'DELIVERED'));
       // Billing what was delivered is not capped at what was ordered (Odoo bills qty_delivered): the excess of an upsell is invoiced
       const cap = shipped && useShippedForLine ? (kind === 'sales' ? shipped.get(l.id) ?? ZERO : Prisma.Decimal.min(l.quantity, shipped.get(l.id) ?? ZERO)) : l.quantity;
       const quantity = recurring ? cap : cap.sub(invoiced.get(l.id) ?? ZERO);
@@ -307,7 +314,7 @@ export class OrderInvoicingService {
       });
     }
     if (lines.length === 0) {
-      const usingShipped = !byOrder || hasReceivedPolicyLine;
+      const usingShipped = !byOrder || hasReceivedPolicyLine || hasDeliveredPolicyLine;
       throw new BadRequestException(
         !usingShipped
           ? 'Nothing to invoice: all order lines are already invoiced'
