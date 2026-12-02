@@ -112,6 +112,9 @@ const isLoadingOrder = ref(false);
 const documentNumber = ref('');
 /** Version of the document as loaded: sent back on save so an edit made on an older copy is refused */
 const loadedVersion = ref<number | null>(null);
+// A confirmed order can still be edited (lines, notes); the customer, currency, price list, payment term and warehouse are fixed
+const loadedStatus = ref<string | null>(null);
+const isConfirmedOrder = computed(() => loadedStatus.value === 'CONFIRMED');
 const isDirty = ref(false);
 const isDiscardConfirmOpen = ref(false);
 // Menu, tab and route changes ask before unsaved changes are lost
@@ -180,6 +183,7 @@ onMounted(async () => {
       if (existing) {
         documentNumber.value = existing.documentNumber;
         loadedVersion.value = existing.version;
+        loadedStatus.value = existing.status;
         customerId.value = existing.customerId;
         currentCustomer.value = { id: existing.customerId, name: existing.customerName };
         opportunityId.value = existing.opportunityId || null;
@@ -526,6 +530,8 @@ async function handleSave(sendAfterSave = false) {
 
   try {
     const lineInputs = lines.value.map((l, index) => ({
+      // The id of an existing line: a confirmed order is edited line by line
+      ...(isConfirmedOrder.value && l.id ? { id: l.id } : {}),
       sequence: index + 1,
       lineType: l.lineType || 'PRODUCT',
       isOptional: Boolean(l.isOptional),
@@ -580,7 +586,7 @@ async function handleSave(sendAfterSave = false) {
     }
 
     isDirty.value = false;
-    if (sendAfterSave && result?.id) {
+    if (sendAfterSave && result?.id && !isConfirmedOrder.value) {
       await salesStore.markAsSent(result.id);
     }
 
@@ -642,19 +648,31 @@ function openCustomerContact(id: string | null) {
   <div class="wp-page pa-4 pa-md-6">
     <PageHeader
       :title="isEditMode ? `Edit ${documentNumber || 'sales document'}` : 'New quotation'"
-      subtitle="Customer, validity and order lines of the quotation. A draft can be edited until it is confirmed."
+      :subtitle="isConfirmedOrder ? 'A confirmed order can still change: quantities, lines and notes.' : 'Customer, validity and order lines of the quotation. A draft can be edited until it is confirmed.'"
     >
       <template #actions>
         <v-btn variant="outlined" class="text-none" :disabled="isSubmitting" @click="handleCancel">Discard</v-btn>
-        <v-btn variant="outlined" class="text-none" prepend-icon="mdi-content-save-outline" :loading="isSubmitting" :disabled="isLoadingOrder" @click="handleSave(false)">
-          Save draft
+        <v-btn
+          :variant="isConfirmedOrder ? 'flat' : 'outlined'"
+          :color="isConfirmedOrder ? 'primary' : undefined"
+          class="text-none"
+          prepend-icon="mdi-content-save-outline"
+          :loading="isSubmitting"
+          :disabled="isLoadingOrder"
+          @click="handleSave(false)"
+        >
+          {{ isConfirmedOrder ? 'Save changes' : 'Save draft' }}
         </v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-send-outline" :loading="isSubmitting" :disabled="isLoadingOrder" @click="handleSave(true)">
+        <v-btn v-if="!isConfirmedOrder" color="primary" elevation="0" class="text-none" prepend-icon="mdi-send-outline" :loading="isSubmitting" :disabled="isLoadingOrder" @click="handleSave(true)">
           Save and mark as sent
         </v-btn>
       </template>
     </PageHeader>
 
+    <v-alert v-if="isConfirmedOrder" type="info" variant="tonal" density="compact" class="mb-4">
+      This order is confirmed. Changing a quantity or adding a line updates the open delivery and what is left to invoice; a quantity cannot go below what is
+      already delivered or invoiced, and such a line cannot be removed.
+    </v-alert>
     <v-alert v-if="formError" type="error" variant="tonal" density="compact" closable class="mb-4" @click:close="formError = null">
       {{ formError }}
     </v-alert>
@@ -683,6 +701,7 @@ function openCustomerContact(id: string | null) {
           <div class="so-grid-col">
             <v-autocomplete
               v-model="customerId"
+              :disabled="isConfirmedOrder"
               :items="customerOptions"
               item-title="displayName"
               item-value="id"
@@ -752,6 +771,7 @@ function openCustomerContact(id: string | null) {
             />
             <v-autocomplete
               v-model="priceListId"
+              :disabled="isConfirmedOrder"
               :items="priceLists"
               item-title="name"
               item-value="id"
@@ -944,6 +964,7 @@ function openCustomerContact(id: string | null) {
               <div class="wp-form-grid mb-4">
                 <v-autocomplete
                   v-model="paymentTermId"
+                  :disabled="isConfirmedOrder"
                   :items="paymentTerms"
                   item-title="name"
                   item-value="id"
@@ -956,6 +977,7 @@ function openCustomerContact(id: string | null) {
                 />
                 <v-autocomplete
                   v-model="warehouseId"
+                  :disabled="isConfirmedOrder"
                   :items="warehouses"
                   item-title="name"
                   item-value="id"

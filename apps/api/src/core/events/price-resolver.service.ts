@@ -10,6 +10,11 @@ export interface PriceQuery {
   /** POS register asking, for register-scoped price lists; null = no register context. */
   registerId: string | null;
   productIds: string[];
+  /**
+   * Quantity being priced per product, in the product's base unit. A price-list item with a minimum quantity applies only from that
+   * quantity on. Absent (a catalog or an estimate) means one unit, so a bulk price is not shown for a single piece.
+   */
+  quantities?: Map<string, Prisma.Decimal>;
   at: Date;
 }
 

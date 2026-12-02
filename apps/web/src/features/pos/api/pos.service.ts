@@ -25,6 +25,7 @@ import type {
   PosSessionPage,
   PosSessionStatus,
   PosSessionSummaryDto,
+  PosLotDto,
 } from '@nusa-erp/core-manifest';
 
 function qs(params: Record<string, string | number | boolean | undefined | null>): string {
@@ -58,6 +59,8 @@ export const posApi = {
   updateRegister: (id: string, payload: PosRegisterPayload) => apiClient.put<PosRegisterDto>(`/pos/registers/${id}`, payload),
   getCatalog: (registerId: string, params: { search?: string; categoryId?: string } = {}) =>
     apiClient.get<PosCatalogDto>(`/pos/registers/${registerId}/catalog${qs({ ...params })}`),
+  /** The lots of a tracked product the register can sell now, earliest expiry first */
+  getLots: (registerId: string, productId: string) => apiClient.get<PosLotDto[]>(`/pos/registers/${registerId}/lots${qs({ productId })}`),
   lookup: (registerId: string, code: string) => apiClient.get<PosCatalogItemDto>(`/pos/registers/${registerId}/lookup${qs({ code })}`),
 
   getPaymentMethods: () => apiClient.get<PosPaymentMethodDto[]>('/pos/payment-methods'),

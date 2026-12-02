@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { LandedCostSplitMethod, Prisma } from '@prisma/client';
+import { CostingMethod, LandedCostSplitMethod, Prisma } from '@prisma/client';
 import type {
   LandedCostAdjustmentDto,
   LandedCostDetailDto,
@@ -9,8 +9,9 @@ import type {
   PaginatedResult,
 } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { jakartaDay } from '../../common/date-range';
 import { AuditService } from '../../core/audit/audit.service';
-import { ZERO, lineUntaxed } from '../invoicing/invoicing.constants';
+import { ZERO, isControlRole, lineUntaxed } from '../invoicing/invoicing.constants';
 import { LedgerService, PostingLine } from '../invoicing/ledger.service';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import type { InventoryActor } from './stock-operations.service';
@@ -177,6 +178,10 @@ export class LandedCostsService {
         companyId: actor.companyId,
         type: 'RECEIPT',
         status: 'DONE',
+        // A customer return is not a purchase receipt; and the receipts of standard-cost products only are no use here (filtered in
+        // the query: filtering after the newest 100 left an AVCO or FIFO receipt out whenever 100 standard-cost ones were newer)
+        returnOfId: null,
+        valuationLayers: { some: { quantity: { gt: 0 }, product: { OR: [{ category: { is: null } }, { category: { costingMethod: { in: COSTING_ALLOWED as unknown as CostingMethod[] } } }] } } },
         ...(q.search ? { OR: [{ documentNumber: { contains: q.search, mode: 'insensitive' } }, { partner: { name: { contains: q.search, mode: 'insensitive' } } }] } : {}),
       },
       select: {
@@ -587,7 +592,7 @@ export class LandedCostsService {
     },
     remaining: Map<string, Prisma.Decimal>,
   ): Promise<PostingLine[]> {
-    await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
+    await this.ledger.ensureDefaults(actor.tenantId, actor.companyId, tx);
     const [inventory, cogs, clearing] = await Promise.all([
       this.ledger.accountByRole(tx, actor.companyId, 'INVENTORY_ASSET'),
       this.ledger.accountByRole(tx, actor.companyId, 'COGS'),
@@ -642,8 +647,16 @@ export class LandedCostsService {
     }
     const accountIds = Array.from(new Set(lines.map((l) => l.accountId).filter((v): v is string => Boolean(v))));
     if (accountIds.length) {
-      const ok = await this.prisma.financialAccount.count({ where: { id: { in: accountIds }, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true } });
-      if (ok !== accountIds.length) throw new BadRequestException('A cost line account is missing, archived or belongs to another company');
+      const [accounts, banks] = await Promise.all([
+        this.prisma.financialAccount.findMany({ where: { id: { in: accountIds }, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true }, select: { id: true, code: true, role: true } }),
+        this.prisma.financialJournal.findMany({ where: { companyId: actor.companyId, type: { in: ['BANK', 'CASH'] }, defaultAccountId: { in: accountIds } }, select: { defaultAccountId: true } }),
+      ]);
+      if (accounts.length !== accountIds.length) throw new BadRequestException('A cost line account is missing, archived or belongs to another company');
+      // The cost is credited to this account when the landed cost is validated: a receivable or payable control account is settled with
+      // documents, and a bank or cash account with statements, so neither can be the counterpart of a cost line (as in a manual entry)
+      const control = accounts.find((a) => isControlRole(a.role));
+      if (control) throw new BadRequestException(`Account ${control.code} is a receivable or payable control account: it cannot be the account of a cost line`);
+      if (banks.length > 0) throw new BadRequestException('A bank or cash account cannot be the account of a cost line');
     }
   }
 
@@ -669,7 +682,7 @@ export class LandedCostsService {
   }
 
   private async nextNumber(tx: Prisma.TransactionClient, actor: InventoryActor): Promise<string> {
-    const year = new Date().getFullYear();
+    const year = jakartaDay().getUTCFullYear();
     const seq = await tx.companyDocumentSequence.upsert({
       where: { companyId_type_year: { companyId: actor.companyId, type: 'LANDED_COST', year } },
       create: { tenantId: actor.tenantId, companyId: actor.companyId, type: 'LANDED_COST', year, lastNumber: 1 },

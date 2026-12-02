@@ -9,6 +9,7 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { TenantContext } from '@nusa-erp/core-manifest';
 import { UomService } from './uom.service';
@@ -64,7 +65,7 @@ export class UomController {
   @RequirePermissions('products.uom.manage')
   async updateUom(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateUomDto,
   ) {
     return this.uomService.updateUom(user.tenantId, user.userId, id, dto);

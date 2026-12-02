@@ -83,6 +83,9 @@ const canCancel = computed(() => authStore.hasPermission('purchase.cancel'));
 const canApprove = computed(() => authStore.hasPermission('purchase.approve'));
 const canCreate = computed(() => authStore.hasPermission('purchase.create'));
 
+const RECEIPT_LABEL: Record<string, string> = { PENDING: 'Waiting for the goods', PARTIAL: 'Partially received', FULL: 'Received in full' };
+const BILLING_LABEL: Record<string, string> = { TO_INVOICE: 'To bill', INVOICED: 'Billed' };
+
 const PO_STEPS = computed(() => [
   { key: 'DRAFT', label: 'RFQ' },
   { key: 'RFQ_SENT', label: 'RFQ sent' },
@@ -272,7 +275,7 @@ function printDocumentPdf() {
     order.value.id,
     isRfq.value ? 'rfq' : 'po',
   );
-  window.open(url, '_blank');
+  window.open(url, '_blank', 'noopener');
 }
 
 /** The next step of the workflow is the filled button: send a draft, confirm a sent RFQ, bill a confirmed order. */
@@ -301,7 +304,7 @@ const actions = computed<RecordAction[]>(() => {
   if (canCreate.value && isRfq.value) {
     list.push({ id: 'alternative', label: 'Create alternative', icon: 'mdi-content-copy', onClick: handleOpenAlternative });
   }
-  if (canUpdate.value && (o.status === 'DRAFT' || o.status === 'RFQ_SENT')) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: navigateToEdit });
+  if (canUpdate.value && (o.status === 'DRAFT' || o.status === 'RFQ_SENT' || o.status === 'CONFIRMED')) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: navigateToEdit });
   list.push({ id: 'pdf', label: isRfq.value ? 'Print RFQ (PDF)' : 'Print order (PDF)', icon: 'mdi-printer-outline', secondary: true, onClick: printDocumentPdf });
   if (canCancel.value && o.status !== 'CANCELLED') {
     list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, onClick: handleOpenCancel });
@@ -357,6 +360,8 @@ const actions = computed<RecordAction[]>(() => {
             <div><dt>Document date</dt><dd>{{ formatDate(order.orderDate) }}</dd></div>
             <div><dt>Expected arrival</dt><dd>{{ formatDate(order.expectedArrivalDate) }}</dd></div>
             <div v-if="order.warehouseName"><dt>Deliver to</dt><dd>{{ order.warehouseName }}</dd></div>
+            <div v-if="order.status === 'CONFIRMED' && order.receiptStatus !== 'NOTHING'"><dt>Receipt</dt><dd>{{ RECEIPT_LABEL[order.receiptStatus] }}</dd></div>
+            <div v-if="order.status === 'CONFIRMED' && order.invoiceStatus !== 'NOTHING'"><dt>Billing</dt><dd>{{ BILLING_LABEL[order.invoiceStatus] }}</dd></div>
             <div><dt>Currency</dt><dd>{{ order.currencyCode }}</dd></div>
             <div><dt>Created by</dt><dd>{{ order.creatorName || 'System' }}</dd></div>
             <div v-if="order.confirmedAt"><dt>Confirmed</dt><dd>{{ formatDate(order.confirmedAt) }}</dd></div>

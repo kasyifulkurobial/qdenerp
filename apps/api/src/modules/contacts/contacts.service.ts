@@ -7,6 +7,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { assertOwned } from '../../core/commercial/ownership';
 import { AuditService, providedFields } from '../../core/audit/audit.service';
 import { ContactsRepository } from './contacts.repository';
 import { CreateContactDto } from './dto/create-contact.dto';
@@ -108,6 +109,7 @@ export class ContactsService {
       type,
       isCustomer,
       isVendor,
+      tagId,
       isActive = true,
       page = 1,
       limit = 20,
@@ -137,6 +139,10 @@ export class ContactsService {
 
     if (isVendor !== undefined) {
       where.isVendor = isVendor;
+    }
+
+    if (tagId) {
+      where.tags = { some: { tagId } };
     }
 
     if (search && search.trim() !== '') {
@@ -182,6 +188,7 @@ export class ContactsService {
       notes: c.notes,
       isActive: c.isActive,
       primaryCity: c.addresses[0]?.city || null,
+      tags: c.tags.map((t) => t.tag),
       taxIdType: c.taxIdType,
       taxIdNumber: c.taxIdNumber,
       nitku: c.nitku,
@@ -236,6 +243,7 @@ export class ContactsService {
       notes: contact.notes,
       isActive: contact.isActive,
       addresses: contact.addresses,
+      tags: contact.tags.map((t) => t.tag),
       bankAccounts: contact.bankAccounts.map((b) => ({
         id: b.id,
         bankName: b.bankName,
@@ -269,6 +277,7 @@ export class ContactsService {
     if (dto.parentContactId) {
       await this.validateParentContact(tenantId, companyId, dto.parentContactId);
     }
+    await assertOwned(this.prisma, { tenantId, companyId }, { tag: dto.tagIds });
     const tax = this.checkTaxIdentity(dto);
 
     const contact = await this.contactsRepo.createWithAddress(
@@ -313,6 +322,8 @@ export class ContactsService {
       await this.validateParentContact(tenantId, companyId, dto.parentContactId, id);
     }
 
+    await assertOwned(this.prisma, { tenantId, companyId }, { tag: dto.tagIds });
+
     // Tax identity is validated as a whole; stored values fill in the fields the request leaves out
     const taxTouched = dto.taxIdType !== undefined || dto.taxIdNumber !== undefined || dto.nitku !== undefined || dto.isPkp !== undefined;
     const tax = taxTouched
@@ -323,6 +334,9 @@ export class ContactsService {
           isPkp: dto.isPkp ?? existing.isPkp,
         })
       : undefined;
+
+    // A credit limit belongs to a customer: a contact that is not one (any more) has none
+    if (!(dto.isCustomer ?? existing.isCustomer) && (dto.creditLimit !== undefined || existing.creditLimit.gt(0))) dto.creditLimit = 0;
 
     await this.contactsRepo.updateWithAddress(tenantId, companyId, id, userId, dto, tax);
 

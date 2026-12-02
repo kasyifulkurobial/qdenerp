@@ -255,7 +255,8 @@ export class RestaurantService {
       const order = await this.lock(tx, actor, id);
       if (order.status !== 'OPEN') throw new BadRequestException('The order is already closed');
       if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
-      if (order.posOrderId) throw new BadRequestException('Payment has started; the order items cannot be changed');
+      // from the moment the payment is claimed (paymentKey), not only once the POS order is stored: the charge was built from the lines as they were
+      if (order.posOrderId || order.paymentKey) throw new BadRequestException('Payment has started; the order items cannot be changed');
       const existing = await tx.restaurantOrderLine.findMany({ where: { orderId: id } });
       for (const line of existing) {
         const next = dto.lines.find((l) => l.id === line.id);
@@ -342,7 +343,14 @@ export class RestaurantService {
       if (dto.status === 'CANCELLED') {
         // Cancelled quantities can be changed or sent again
         const lines = await tx.kitchenTicketLine.findMany({ where: { ticketId } });
-        for (const l of lines) await tx.restaurantOrderLine.update({ where: { id: l.orderLineId }, data: { sentQuantity: { decrement: l.quantity } } });
+        // A split or an edit may have shrunk the line since the ticket was sent: the sent quantity never goes below 0 nor above the
+        // quantity the line has now (a negative value made the next send ask the kitchen for more than the bill holds)
+        for (const l of lines) {
+          const orderLine = await tx.restaurantOrderLine.findUnique({ where: { id: l.orderLineId }, select: { quantity: true, sentQuantity: true } });
+          if (!orderLine) continue;
+          const next = Prisma.Decimal.min(orderLine.quantity, Prisma.Decimal.max(new Prisma.Decimal(0), orderLine.sentQuantity.sub(l.quantity)));
+          await tx.restaurantOrderLine.update({ where: { id: l.orderLineId }, data: { sentQuantity: next } });
+        }
       }
     }, TX);
     await this.log(actor, 'restaurant.ticket.status_changed', ticketId, { from: t.status, to: dto.status }, 'KitchenTicket');
@@ -368,10 +376,14 @@ export class RestaurantService {
     let paymentKey = order.paymentKey;
     if (!paymentKey) {
       paymentKey = randomUUID();
+      // An edit that committed after the lines were read raised the version, so this claim (on that version) fails; every edit after
+      // the claim finds the paymentKey and is refused. The version stays as it is, so a retry with the same version still replays.
       const res = await this.prisma.restaurantOrder.updateMany({ where: { id, version: dto.version, paymentKey: null }, data: { paymentKey } });
       if (res.count === 0) throw new ConflictException(CONCURRENCY);
     }
-    const posOrder = await this.pos.checkout(actor, {
+    let posOrder: Awaited<ReturnType<PosOrdersService['checkout']>>;
+    try {
+      posOrder = await this.pos.checkout(actor, {
       idempotencyKey: paymentKey,
       sessionId: dto.sessionId,
       customerId: dto.customerId ?? null,
@@ -379,7 +391,14 @@ export class RestaurantService {
       loyaltyPointsSpent: dto.loyaltyPointsSpent ?? 0,
       lines: order.lines.sort((a, b) => a.sequence - b.sequence).map((l) => ({ productId: l.productId, quantity: Number(l.quantity) })),
       payments: dto.payments,
-    });
+      });
+    } catch (err) {
+      // The charge failed. If the POS never created an order for this key, nothing was charged: the claim is given back so the order
+      // can be edited or paid again (an order that does exist keeps the key, a retry replays it)
+      const created = await this.prisma.posOrder.findFirst({ where: { tenantId: actor.tenantId, companyId: actor.companyId, idempotencyKey: paymentKey }, select: { id: true } });
+      if (!created) await this.prisma.restaurantOrder.updateMany({ where: { id, posOrderId: null, paymentKey }, data: { paymentKey: null } });
+      throw err;
+    }
     await this.prisma.restaurantOrder.updateMany({ where: { id, posOrderId: null }, data: { posOrderId: posOrder.id } });
     await this.log(actor, 'restaurant.order.charged', id, { posOrderId: posOrder.id, posStatus: posOrder.status });
     return this.settle(actor, id);
@@ -406,7 +425,7 @@ export class RestaurantService {
       const order = await this.lock(tx, actor, id);
       if (order.status !== 'OPEN') throw new BadRequestException('The order is already closed');
       if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
-      if (order.posOrderId) throw new BadRequestException('The order is being paid in Point of Sale. Cancel its POS order first, then check the payment.');
+      if (order.posOrderId || order.paymentKey) throw new BadRequestException('The order is being paid in Point of Sale. Cancel its POS order first, then check the payment.');
       await tx.kitchenTicket.updateMany({ where: { orderId: id, status: { in: ['QUEUED', 'PREPARING', 'READY'] } }, data: { status: 'CANCELLED', version: { increment: 1 } } });
       await tx.restaurantOrder.update({ where: { id }, data: { status: 'CANCELLED', cancelReason: dto.reason.trim(), version: { increment: 1 } } });
       await this.releaseTable(tx, actor, id);
@@ -470,7 +489,7 @@ export class RestaurantService {
       const order = await this.lock(tx, actor, id);
       if (order.status !== 'OPEN') throw new BadRequestException('The order is already closed');
       if (order.version !== dto.version) throw new ConflictException(CONCURRENCY);
-      if (order.posOrderId) throw new BadRequestException('Payment has started; the bill cannot be split');
+      if (order.posOrderId || order.paymentKey) throw new BadRequestException('Payment has started; the bill cannot be split');
       const lines = await tx.restaurantOrderLine.findMany({ where: { orderId: id }, orderBy: { sequence: 'asc' } });
       if (lines.length === 0) throw new BadRequestException('The order has no menu items yet');
 
@@ -562,7 +581,7 @@ export class RestaurantService {
       const source = await tx.restaurantOrder.findUniqueOrThrow({ where: { id: dto.sourceId } });
       if (target.status !== 'OPEN' || source.status !== 'OPEN') throw new BadRequestException('Both orders must be open');
       if (target.version !== dto.version) throw new ConflictException(CONCURRENCY);
-      if (target.posOrderId || source.posOrderId) throw new BadRequestException('Payment has started on one of the orders; they cannot be merged');
+      if (target.posOrderId || source.posOrderId || target.paymentKey || source.paymentKey) throw new BadRequestException('Payment has started on one of the orders; they cannot be merged');
       if (target.registerId !== source.registerId) throw new BadRequestException('The orders belong to different registers');
       const count = await tx.restaurantOrderLine.count({ where: { orderId: id } });
       const moved = await tx.restaurantOrderLine.findMany({ where: { orderId: dto.sourceId }, orderBy: { sequence: 'asc' }, select: { id: true } });

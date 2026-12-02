@@ -8,6 +8,8 @@ export function useAccountingNavigation() {
     open,
     openAccount: (a: { id: string; code: string; name: string }) => open(`/accounting/accounts/${a.id}`, `${a.code} ${a.name}`, 'mdi-file-tree-outline', 'account', a.id),
     editAccount: (a: { id: string; code: string }) => open(`/accounting/accounts/${a.id}/edit`, `Edit ${a.code}`, 'mdi-pencil-outline', 'account-edit', a.id),
+    newReconcileModel: () => open('/accounting/reconcile-models/new', 'New reconciliation model', 'mdi-plus-box-outline', 'reconcile-model-new'),
+    editReconcileModel: (m: { id: string; name: string }) => open(`/accounting/reconcile-models/${m.id}`, m.name, 'mdi-pencil-outline', 'reconcile-model', m.id),
     newAccount: () => open('/accounting/accounts/new', 'New account', 'mdi-plus-box-outline', 'account-new'),
     openEntry: (e: { id: string; entryNumber: string | null }) => open(`/accounting/entries/${e.id}`, e.entryNumber ?? 'Draft journal entry', 'mdi-notebook-edit-outline', 'entry', e.id),
     editEntry: (e: { id: string; entryNumber: string | null }) => open(`/accounting/entries/${e.id}/edit`, `Edit ${e.entryNumber ?? 'draft'}`, 'mdi-pencil-outline', 'entry-edit', e.id),

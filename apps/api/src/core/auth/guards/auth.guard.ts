@@ -53,7 +53,8 @@ export class AuthGuard implements CanActivate {
         user: {
           include: {
             memberships: {
-              where: { isActive: true },
+              // a deactivated company is out of reach for its members, like a deactivated membership
+              where: { isActive: true, company: { isActive: true } },
               include: {
                 company: true,
                 roles: {

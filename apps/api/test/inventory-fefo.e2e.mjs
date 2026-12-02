@@ -186,6 +186,21 @@ test('Phase 18.11 — FEFO, expiry confirmation and traceability', async (t) => 
     assert.equal((await api('POST', '/inventory/lots/assign-fefo/00000000-0000-4000-8000-000000000000', A())).status, 404);
   });
 
+  await t.test('Z18b. Assigning lots waits for the operation and refuses one that was finished meanwhile', async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const d = await newDelivery(ctx.lotProduct, 2);
+    const holder = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM mod_inventory_operations WHERE id = ${d.id} FOR UPDATE`;
+      await sleep(1500);
+      await tx.stockOperation.update({ where: { id: d.id }, data: { status: 'CANCELLED' } });
+    }, { timeout: 20000 });
+    await sleep(300);
+    const res = await api('POST', `/inventory/lots/assign-fefo/${d.id}`, A());
+    await holder;
+    assert.equal(res.status, 400, `the assignment is refused for the finished operation (got ${res.status} ${JSON.stringify(res.data)})`);
+    assert.deepEqual(await lotsOf(d.id), [{ lot: null, planned: 2 }], 'and its lines were not rewritten');
+  });
+
   await t.test('06. Delivering an expired lot needs a confirmation', async () => {
     const d = await newDelivery(ctx.lotProduct, 3);
     const body = (confirmExpired) => ({ version: d.version, ...(confirmExpired ? { confirmExpired: true } : {}), lines: d.lines.map((l) => ({ lineId: l.id, doneQuantity: 3, lotNumber: `L4-${TAG}` })) });

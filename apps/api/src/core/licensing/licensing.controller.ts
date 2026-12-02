@@ -1,3 +1,4 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Request } from 'express';
@@ -22,6 +23,7 @@ export class LicensingController {
   constructor(private readonly licensing: LicensingService) {}
 
   /** Resolved edition and entitlements for menus and locked states; contains nothing sensitive. */
+  @Authenticated()
   @Get('entitlements')
   entitlements() {
     return this.licensing.entitlements();

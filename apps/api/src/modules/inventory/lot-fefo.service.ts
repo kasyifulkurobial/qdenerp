@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, StockOperationType } from '@prisma/client';
 import type { AssignFefoLineResultDto, AssignFefoResultDto, FefoPickDto, FefoSuggestionDto } from '@nusa-erp/core-manifest';
+import { lockStockOfProducts } from '../../common/sql/stock-lock';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
 import { StockLedgerRepository } from './stock-ledger.repository';
@@ -11,7 +12,11 @@ const ZERO = new Prisma.Decimal(0);
 const OUTGOING_TYPES: StockOperationType[] = ['DELIVERY', 'INTERNAL_TRANSFER'];
 const DAY = 86_400_000;
 
-type LotRow = { id: string; lotNumber: string; expirationDate: Date | null; removalDate: Date | null; qty: Prisma.Decimal };
+/** A lot's stock at one location: a lot that sits in several sub-locations has one row for each */
+type LotRow = { id: string; lotNumber: string; expirationDate: Date | null; removalDate: Date | null; qty: Prisma.Decimal; locationId: string };
+
+/** Key of a lot at a location in the maps of what earlier lines already took */
+export const lotAtKey = (lotId: string, locationId: string) => `${lotId}|${locationId}`;
 
 function lotStatus(expirationDate: Date | null, removalDate: Date | null, now: Date): FefoPickDto['status'] {
   if (!expirationDate && !removalDate) return 'NO_EXPIRY';
@@ -33,21 +38,65 @@ export class LotFefoService {
     private readonly ledger: StockLedgerRepository,
   ) {}
 
-  /** Lots with stock at `locationId`, in FEFO order, with the quantity on hand. */
+  /**
+   * Lots with stock at `locationId` or under it, in FEFO order, with the quantity on hand at each location (a lot that sits in
+   * the location and in a sub-location has a row for each, the location itself first).
+   */
   private async lotsAt(db: Prisma.TransactionClient | PrismaService, actor: InventoryActor, productId: string, locationId: string): Promise<LotRow[]> {
-    const rows = await db.$queryRaw<LotRow[]>`
-      SELECT lot.id, lot."lotNumber", lot."expirationDate", lot."removalDate",
-        SUM(CASE WHEN m."destinationLocationId" = ${locationId} THEN m."baseQuantity" ELSE 0 END)
-        - SUM(CASE WHEN m."sourceLocationId" = ${locationId} THEN m."baseQuantity" ELSE 0 END) AS qty
+    const locationIds = await this.ledger.subtreeIds(db, actor.companyId, locationId);
+    const locs = Prisma.join(locationIds);
+    const rows = await db.$queryRaw<Array<Omit<LotRow, 'qty'> & { qty: Prisma.Decimal.Value; createdAt: Date }>>`
+      SELECT lot.id, lot."lotNumber", lot."expirationDate", lot."removalDate", lot."createdAt", t.loc AS "locationId", SUM(t.q) AS qty
       FROM mod_inventory_lots_serials lot
-      JOIN mod_inventory_movements m ON m."lotId" = lot.id
+      JOIN (
+        SELECT "lotId", "destinationLocationId" AS loc, "baseQuantity" AS q FROM mod_inventory_movements
+        WHERE "companyId" = ${actor.companyId} AND "productId" = ${productId} AND "lotId" IS NOT NULL AND "destinationLocationId" IN (${locs})
+        UNION ALL
+        SELECT "lotId", "sourceLocationId" AS loc, -"baseQuantity" AS q FROM mod_inventory_movements
+        WHERE "companyId" = ${actor.companyId} AND "productId" = ${productId} AND "lotId" IS NOT NULL AND "sourceLocationId" IN (${locs})
+      ) t ON t."lotId" = lot.id
       WHERE lot."tenantId" = ${actor.tenantId} AND lot."companyId" = ${actor.companyId} AND lot."productId" = ${productId}
-        AND (m."destinationLocationId" = ${locationId} OR m."sourceLocationId" = ${locationId})
-      GROUP BY lot.id
-      HAVING SUM(CASE WHEN m."destinationLocationId" = ${locationId} THEN m."baseQuantity" ELSE 0 END)
-           - SUM(CASE WHEN m."sourceLocationId" = ${locationId} THEN m."baseQuantity" ELSE 0 END) > 0
-      ORDER BY COALESCE(lot."removalDate", lot."expirationDate") ASC NULLS LAST, lot."expirationDate" ASC NULLS LAST, lot."createdAt" ASC`;
-    return rows.map((r) => ({ ...r, qty: new Prisma.Decimal(r.qty) }));
+      GROUP BY lot.id, t.loc
+      HAVING SUM(t.q) > 0`;
+    const time = (d: Date | null) => (d ? d.getTime() : Number.POSITIVE_INFINITY);
+    return rows
+      .map(({ createdAt, ...r }) => ({ row: { ...r, qty: new Prisma.Decimal(r.qty) } as LotRow, createdAt }))
+      .sort(
+        (a, b) =>
+          time(a.row.removalDate ?? a.row.expirationDate) - time(b.row.removalDate ?? b.row.expirationDate) ||
+          time(a.row.expirationDate) - time(b.row.expirationDate) ||
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          a.row.id.localeCompare(b.row.id) ||
+          locationIds.indexOf(a.row.locationId) - locationIds.indexOf(b.row.locationId),
+      )
+      .map((x) => x.row);
+  }
+
+  /** Subtract, row by row, what other documents hold and what other operations reserved at the very location of the row. */
+  private async netOfHoldsAndReservations(
+    db: Prisma.TransactionClient | PrismaService,
+    actor: InventoryActor,
+    all: LotRow[],
+    opts: { excludeHold?: { type: string; id: string }; excludeOperationId?: string; taken?: Map<string, Prisma.Decimal> },
+  ): Promise<LotRow[]> {
+    const byLocation = new Map<string, string[]>();
+    for (const r of all) byLocation.set(r.locationId, [...(byLocation.get(r.locationId) ?? []), r.id]);
+    const held = new Map<string, Prisma.Decimal>();
+    const reserved = new Map<string, Prisma.Decimal>();
+    for (const [loc, lotIds] of byLocation) {
+      const [h, r] = await Promise.all([
+        this.ledger.heldOnLots(db, actor.companyId, loc, lotIds, opts.excludeHold, { exact: true }),
+        this.ledger.reservedOnLots(db, actor.companyId, loc, lotIds, opts.excludeOperationId, { exact: true }),
+      ]);
+      for (const [lotId, q] of h) held.set(lotAtKey(lotId, loc), q);
+      for (const [lotId, q] of r) reserved.set(lotAtKey(lotId, loc), q);
+    }
+    return all
+      .map((r) => {
+        const key = lotAtKey(r.id, r.locationId);
+        return { ...r, qty: r.qty.sub(held.get(key) ?? ZERO).sub(reserved.get(key) ?? ZERO).sub(opts.taken?.get(key) ?? ZERO) };
+      })
+      .filter((r) => r.qty.gt(0));
   }
 
   /**
@@ -55,13 +104,7 @@ export class LotFefoService {
    * lots a delivery can really take. `excludeOperationId` leaves out an operation's own reservation.
    */
   private async freeLotsAt(db: Prisma.TransactionClient | PrismaService, actor: InventoryActor, productId: string, locationId: string, excludeOperationId?: string): Promise<LotRow[]> {
-    const all = await this.lotsAt(db, actor, productId, locationId);
-    const ids = all.map((r) => r.id);
-    const [held, reserved] = await Promise.all([
-      this.ledger.heldOnLots(db, actor.companyId, locationId, ids),
-      this.ledger.reservedOnLots(db, actor.companyId, locationId, ids, excludeOperationId),
-    ]);
-    return all.map((r) => ({ ...r, qty: r.qty.sub(held.get(r.id) ?? ZERO).sub(reserved.get(r.id) ?? ZERO) })).filter((r) => r.qty.gt(0));
+    return this.netOfHoldsAndReservations(db, actor, await this.lotsAt(db, actor, productId, locationId), { excludeOperationId });
   }
 
   /** Picks the lots to take from rows already net of holds and reservations. */
@@ -88,6 +131,21 @@ export class LotFefoService {
    * Lots to take for `baseQuantity` of a tracked product at a location, earliest removal date first. Expired lots are
    * skipped. Returns the picks in base units and what no lot can cover.
    */
+  /** The lots of a product that can be sold at a location now (not expired, not held or reserved), earliest expiry first */
+  async availableLots(actor: InventoryActor, productId: string, locationId: string): Promise<Array<{ lotId: string; lotNumber: string; quantity: string; expirationDate: string | null }>> {
+    const now = new Date();
+    const rows = await this.freeLotsAt(this.prisma, actor, productId, locationId);
+    const byLot = new Map<string, { lotNumber: string; qty: Prisma.Decimal; expirationDate: Date | null; removalDate: Date | null }>();
+    for (const r of rows) {
+      const cur = byLot.get(r.id);
+      byLot.set(r.id, { lotNumber: r.lotNumber, expirationDate: r.expirationDate, removalDate: r.removalDate, qty: (cur?.qty ?? new Prisma.Decimal(0)).add(r.qty) });
+    }
+    return Array.from(byLot, ([lotId, l]) => ({ lotId, ...l }))
+      .filter((l) => !(l.expirationDate && l.expirationDate <= now) && !(l.removalDate && l.removalDate <= now))
+      .sort((a, b) => (a.removalDate ?? a.expirationDate ?? new Date(8.64e15)).getTime() - (b.removalDate ?? b.expirationDate ?? new Date(8.64e15)).getTime() || a.lotNumber.localeCompare(b.lotNumber))
+      .map((l) => ({ lotId: l.lotId, lotNumber: l.lotNumber, quantity: l.qty.toString(), expirationDate: l.expirationDate?.toISOString() ?? null }));
+  }
+
   async autoPick(
     db: Prisma.TransactionClient,
     actor: InventoryActor,
@@ -97,22 +155,14 @@ export class LotFefoService {
     serial: boolean,
     /**
      * `excludeHold`: the document's own hold does not count against it. `excludeOperationId`: neither does an operation's own
-     * reservation. `taken`: lots already used by earlier lines (base quantity).
+     * reservation. `taken`: lots already used by earlier lines (base quantity, by `lotAtKey`).
      */
     opts: { excludeHold?: { type: string; id: string }; excludeOperationId?: string; taken?: Map<string, Prisma.Decimal> } = {},
   ) {
     // What other documents hold on a lot, and what other operations reserved on it, is not free to pick
-    const all = await this.lotsAt(db, actor, productId, locationId);
-    const ids = all.map((r) => r.id);
-    const [held, reserved] = await Promise.all([
-      this.ledger.heldOnLots(db, actor.companyId, locationId, ids, opts.excludeHold),
-      this.ledger.reservedOnLots(db, actor.companyId, locationId, ids, opts.excludeOperationId),
-    ]);
-    const rows = all
-      .map((r) => ({ ...r, qty: r.qty.sub(held.get(r.id) ?? ZERO).sub(reserved.get(r.id) ?? ZERO).sub(opts.taken?.get(r.id) ?? ZERO) }))
-      .filter((r) => r.qty.gt(0));
+    const rows = await this.netOfHoldsAndReservations(db, actor, await this.lotsAt(db, actor, productId, locationId), opts);
     const { picks, shortage, skipped } = this.pick(rows, baseQuantity, serial, false, new Date());
-    return { picks: picks.map((p) => ({ lotId: p.row.id, lotNumber: p.row.lotNumber, base: p.take })), shortage, skippedExpired: skipped };
+    return { picks: picks.map((p) => ({ lotId: p.row.id, lotNumber: p.row.lotNumber, locationId: p.row.locationId, base: p.take })), shortage, skippedExpired: skipped };
   }
 
   async operationType(actor: InventoryActor, operationId: string): Promise<StockOperationType> {
@@ -160,6 +210,9 @@ export class LotFefoService {
   async assign(actor: InventoryActor, operationId: string): Promise<AssignFefoResultDto> {
     const result: AssignFefoLineResultDto[] = [];
     await this.prisma.$transaction(async (tx) => {
+      // The operation row first, like validate, reserve and cancel: the status is read under the lock, so a validation that commits
+      // meanwhile is seen (and refused) instead of having its lines rewritten from this stale snapshot
+      if (!(await this.ledger.lockOperation(tx, actor.tenantId, actor.companyId, operationId))) throw new NotFoundException('Operation not found');
       const op = await tx.stockOperation.findFirst({
         where: { id: operationId, tenantId: actor.tenantId, companyId: actor.companyId },
         include: { lines: { orderBy: [{ sequence: 'asc' }, { id: 'asc' }], include: { product: { select: { id: true, name: true, trackingMethod: true, baseUom: { select: { conversionFactor: true } } } }, uom: { select: { conversionFactor: true } } } } },
@@ -173,9 +226,12 @@ export class LotFefoService {
         throw new BadRequestException('This operation already holds stock: unreserve it before assigning lots');
       }
 
+      // Then the stock lock of the products, so the free lots read below cannot change under this run
+      await lockStockOfProducts(tx, actor.companyId, op.lines.filter((l) => l.product.trackingMethod !== 'NONE').map((l) => l.productId));
+
       const now = new Date();
-      const used = new Map<string, Prisma.Decimal>(); // lotId -> base quantity taken by earlier lines of this run
-      const out: Array<{ base: (typeof op.lines)[number]; planned: Prisma.Decimal; done: Prisma.Decimal; lotId: string | null; lotNumber: string | null; id?: string }> = [];
+      const used = new Map<string, Prisma.Decimal>(); // lotAtKey -> base quantity taken by earlier lines of this run
+      const out: Array<{ base: (typeof op.lines)[number]; planned: Prisma.Decimal; done: Prisma.Decimal; lotId: string | null; lotNumber: string | null; id?: string; sourceLocationId?: string | null }> = [];
 
       for (const line of op.lines) {
         const tracked = line.product.trackingMethod !== 'NONE';
@@ -184,7 +240,7 @@ export class LotFefoService {
           continue;
         }
         const baseQty = toBaseQuantity(line.plannedQuantity, line.uom.conversionFactor, line.product.baseUom.conversionFactor);
-        const rows = (await this.freeLotsAt(tx, actor, line.productId, op.sourceLocationId)).map((r) => ({ ...r, qty: r.qty.sub(used.get(r.id) ?? ZERO) })).filter((r) => r.qty.gt(0));
+        const rows = (await this.freeLotsAt(tx, actor, line.productId, op.sourceLocationId)).map((r) => ({ ...r, qty: r.qty.sub(used.get(lotAtKey(r.id, r.locationId)) ?? ZERO) })).filter((r) => r.qty.gt(0));
         const { picks, shortage } = this.pick(rows, baseQty, line.product.trackingMethod === 'SERIAL', false, now);
         if (picks.length === 0) {
           out.push({ base: line, planned: line.plannedQuantity, done: line.doneQuantity, lotId: null, lotNumber: null, id: line.id });
@@ -196,9 +252,9 @@ export class LotFefoService {
         const toLine = (base: Prisma.Decimal) => base.div(perLine).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP);
         const hadDone = line.doneQuantity.gt(0);
         picks.forEach((p, i) => {
-          used.set(p.row.id, (used.get(p.row.id) ?? ZERO).add(p.take));
+          used.set(lotAtKey(p.row.id, p.row.locationId), (used.get(lotAtKey(p.row.id, p.row.locationId)) ?? ZERO).add(p.take));
           const qty = toLine(p.take);
-          out.push({ base: line, planned: qty, done: hadDone ? qty : ZERO, lotId: p.row.id, lotNumber: p.row.lotNumber, id: i === 0 ? line.id : undefined });
+          out.push({ base: line, planned: qty, done: hadDone ? qty : ZERO, lotId: p.row.id, lotNumber: p.row.lotNumber, id: i === 0 ? line.id : undefined, sourceLocationId: p.row.locationId === op.sourceLocationId ? null : p.row.locationId });
         });
         if (shortage.gt(0)) out.push({ base: line, planned: toLine(shortage), done: ZERO, lotId: null, lotNumber: null });
         result.push({ lineId: line.id, productName: line.product.name, picks: picks.map((p) => ({ lotNumber: p.row.lotNumber, quantity: toLine(p.take).toString() })), shortage: toLine(shortage).toString() });
@@ -208,7 +264,7 @@ export class LotFefoService {
       // Rewrite the lines: existing ones are updated in place, split parts are created, order is kept
       for (let i = 0; i < out.length; i++) {
         const o = out[i]!;
-        const data = { sequence: i + 1, plannedQuantity: o.planned, doneQuantity: o.done, lotId: o.lotId, lotNumberSnapshot: o.lotNumber };
+        const data = { sequence: i + 1, plannedQuantity: o.planned, doneQuantity: o.done, lotId: o.lotId, lotNumberSnapshot: o.lotNumber, ...(o.sourceLocationId !== undefined ? { sourceLocationId: o.sourceLocationId } : {}) };
         if (o.id) await tx.stockOperationLine.update({ where: { id: o.id }, data });
         else {
           await tx.stockOperationLine.create({
@@ -220,6 +276,7 @@ export class LotFefoService {
               uomId: o.base.uomId,
               salesOrderLineId: o.base.salesOrderLineId,
               purchaseOrderLineId: o.base.purchaseOrderLineId,
+              returnOfLineId: o.base.returnOfLineId,
               ...data,
             },
           });

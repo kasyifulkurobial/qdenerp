@@ -10,6 +10,7 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { TenantContext } from '@nusa-erp/core-manifest';
 import { ProductsService } from './products.service';
@@ -54,7 +55,7 @@ export class ProductsController {
   @RequirePermissions('products.read')
   async findById(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.productsService.findById(user.tenantId, companyId, id);
@@ -81,7 +82,7 @@ export class ProductsController {
   @RequirePermissions('products.update')
   async update(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateProductDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -96,7 +97,7 @@ export class ProductsController {
   @RequirePermissions('products.archive')
   async archive(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.productsService.archive(user.tenantId, companyId, user.userId, id);
@@ -110,7 +111,7 @@ export class ProductsController {
   @RequirePermissions('products.archive')
   async restore(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.productsService.restore(user.tenantId, companyId, user.userId, id);

@@ -412,6 +412,7 @@ export class ImportBankCsvDto {
 
   @IsString()
   @MinLength(5, { message: 'Paste or upload a valid CSV file' })
+  @MaxLength(90_000, { message: 'The CSV file is too large. Import it in parts.' })
   csvText: string;
 
   @IsOptional()

@@ -12,7 +12,7 @@ import {
   type EfakturState,
 } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { AuditService } from '../../core/audit/audit.service';
+import { AuditService, changesOf } from '../../core/audit/audit.service';
 import { lineUntaxed } from './invoicing.constants';
 import { buildTaxInvoiceBulk, type CoretaxGoodService, type CoretaxTaxInvoice } from './coretax-xml';
 import type { InvoicingActor } from './invoices.service';
@@ -83,7 +83,13 @@ export class EfakturService {
 
     const xml = buildTaxInvoiceBulk(seller.npwp!, invoices.map((inv) => this.toCoretax(inv, seller)));
     const exportedAt = new Date();
-    await this.prisma.invoice.updateMany({ where: { id: { in: ids }, ...this.scope(actor) }, data: { efakturExportedAt: exportedAt } });
+    // An invoice cancelled while the file was built is no longer posted: the file would carry it, so none is handed out. The stamp is
+    // one transaction that is rolled back on a mismatch: the invoices that still matched must not stay flagged as exported (and so
+    // uncancellable) when no file leaves.
+    await this.prisma.$transaction(async (tx) => {
+      const stamped = await tx.invoice.updateMany({ where: { id: { in: ids }, ...this.scope(actor) }, data: { efakturExportedAt: exportedAt } });
+      if (stamped.count !== ids.length) throw new ConflictException('An invoice was changed or cancelled while the file was prepared. Select the invoices again.');
+    });
     await this.audit.log({
       tenantId: actor.tenantId,
       companyId: actor.companyId,
@@ -101,7 +107,7 @@ export class EfakturService {
   async update(actor: InvoicingActor, id: string, dto: UpdateEfakturDto): Promise<EfakturRowDto> {
     const inv = await this.prisma.invoice.findFirst({ where: { ...this.scope(actor), id }, include: invoiceInclude });
     if (!inv) throw new NotFoundException('Posted customer invoice with PPN not found');
-    const data: Prisma.InvoiceUpdateInput = {};
+    const data: Prisma.InvoiceUpdateManyMutationInput = {};
     if (dto.transactionCode !== undefined && dto.transactionCode !== inv.taxTransactionCode) {
       if (inv.taxInvoiceNumber) throw new BadRequestException('The transaction code cannot be changed once the NSFP is recorded');
       data.taxTransactionCode = dto.transactionCode;
@@ -116,20 +122,25 @@ export class EfakturService {
     }
     if (Object.keys(data).length === 0) return this.row(inv, await this.seller(actor));
     try {
-      await this.prisma.invoice.update({ where: { id: inv.id }, data });
+      await this.prisma.$transaction(async (tx) => {
+        // Only while the invoice is still the posted one that was read (the scope says POSTED): a cancel in between must not receive an NSFP
+        const written = await tx.invoice.updateMany({ where: { ...this.scope(actor), id: inv.id }, data });
+        if (written.count === 0) throw new ConflictException('This invoice was changed or cancelled by someone else. Reload and try again');
+        // The NSFP is the number the tax office knows the invoice by: the one it replaces is kept, in the same transaction
+        await this.audit.logIn(tx, {
+          tenantId: actor.tenantId,
+          companyId: actor.companyId,
+          userId: actor.userId,
+          action: 'INVOICE_EFAKTUR_UPDATED',
+          entity: 'Invoice',
+          entityId: inv.id,
+          payload: { documentNumber: inv.documentNumber, ...changesOf({ taxInvoiceNumber: inv.taxInvoiceNumber, taxTransactionCode: inv.taxTransactionCode }, data as Record<string, unknown>, ['taxInvoiceNumber', 'taxTransactionCode']) },
+        });
+      });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ConflictException('This NSFP is already recorded on another invoice');
       throw e;
     }
-    await this.audit.log({
-      tenantId: actor.tenantId,
-      companyId: actor.companyId,
-      userId: actor.userId,
-      action: 'INVOICE_EFAKTUR_UPDATED',
-      entity: 'Invoice',
-      entityId: inv.id,
-      payload: { documentNumber: inv.documentNumber, ...data },
-    });
     const fresh = await this.prisma.invoice.findUniqueOrThrow({ where: { id: inv.id }, include: invoiceInclude });
     return this.row(fresh, await this.seller(actor));
   }

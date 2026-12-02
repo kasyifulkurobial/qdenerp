@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable, OnModuleInit } from '@nestjs/common';
 import { PostingHooksService } from '../../core/events/posting-hooks.service';
+import { OrderQuantitiesService } from './order-quantities.service';
+import { ZERO } from './invoicing.constants';
 
 /**
  * What cancelling an order means for its invoices (Odoo `purchase.order.button_cancel`, `sale.order._action_cancel`).
@@ -7,7 +9,10 @@ import { PostingHooksService } from '../../core/events/posting-hooks.service';
  */
 @Injectable()
 export class OrderCancelGuardService implements OnModuleInit {
-  constructor(private readonly hooks: PostingHooksService) {}
+  constructor(
+    private readonly hooks: PostingHooksService,
+    private readonly quantities: OrderQuantitiesService,
+  ) {}
 
   onModuleInit(): void {
     // A purchase order with a posted vendor bill (or credit note) cannot be cancelled: cancel the bill first
@@ -20,6 +25,38 @@ export class OrderCancelGuardService implements OnModuleInit {
         throw new BadRequestException(
           `Unable to cancel the purchase order: cancel its related vendor bill${posted.documentNumber ? ` ${posted.documentNumber}` : ''} first.`,
         );
+      }
+    });
+
+    // Editing the lines of a confirmed order: nothing goes below what was delivered, received or invoiced already, a line that
+    // already moved or was billed stays, and the product, unit or price of an invoiced line is not rewritten
+    this.hooks.register('order.before-lines-update', async (tx, ctx) => {
+      const lines = await this.quantities.orderLines(tx, ctx.kind, ctx.documentId);
+      const invoiced = await this.quantities.invoicedQuantities(tx, ctx.kind, ctx.changes.map((c) => c.lineId), ['DRAFT', 'POSTED']);
+      const tenant = ctx.tenantId;
+      const shipped = (await this.quantities.inventoryInstalled(tx, tenant)) ? await this.quantities.shippedQuantities(tx, ctx.kind, lines) : new Map();
+      const verb = ctx.kind === 'sales' ? 'delivered' : 'received';
+      for (const change of ctx.changes) {
+        const billed = invoiced.get(change.lineId) ?? ZERO;
+        const moved = shipped.get(change.lineId) ?? ZERO;
+        if (billed.lte(0) && moved.lte(0)) continue;
+        const floor = billed.gt(moved) ? billed : moved;
+        const what = moved.gt(billed) ? verb : 'invoiced';
+        const name = change.productName;
+        if (change.removed) {
+          throw new BadRequestException(`"${name}" cannot be removed: ${floor.toString()} of it is already ${what}`);
+        }
+        if (change.newQuantity !== null && floor.gt(change.newQuantity)) {
+          throw new BadRequestException(`The quantity of "${name}" cannot go below ${floor.toString()}, which is already ${what}`);
+        }
+        if (change.productChanged) throw new BadRequestException(`The product or unit of "${name}" cannot change: it is already ${what}`);
+        if (change.priceChanged && billed.gt(0)) throw new BadRequestException(`The price of "${name}" cannot change: it is already invoiced`);
+      }
+      // The lines of the order are deleted right after this hook and invoice lines point at them: the ones of cancelled invoices let go
+      const removed = ctx.changes.filter((c) => c.removed).map((c) => c.lineId);
+      if (removed.length > 0) {
+        const col = ctx.kind === 'sales' ? 'salesOrderLineId' : 'purchaseOrderLineId';
+        await tx.invoiceLine.updateMany({ where: { [col]: { in: removed } }, data: { [col]: null } });
       }
     });
 

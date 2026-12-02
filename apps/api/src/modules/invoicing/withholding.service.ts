@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type {
   TaxPeriodSummaryDto,
@@ -62,6 +62,15 @@ export class WithholdingService {
     if (existing.status === 'CANCELLED') {
       throw new BadRequestException('A cancelled withholding certificate cannot be edited');
     }
+    // A certificate only moves forward (posted, settled, reported to the tax office): walking a reported one back would lift the guard
+    // that keeps its invoice from being cancelled, and clearing its NTPN or settlement date would erase the proof of payment
+    const rank: Record<string, number> = { POSTED: 0, SETTLED: 1, REPORTED: 2 };
+    if (dto.status && (rank[dto.status] ?? 0) < (rank[existing.status] ?? 0)) {
+      throw new BadRequestException(`A ${existing.status.toLowerCase()} withholding certificate cannot go back to ${dto.status.toLowerCase()}`);
+    }
+    if (existing.status !== 'POSTED' && ((dto.ntpn !== undefined && !dto.ntpn) || (dto.settledAt !== undefined && !dto.settledAt))) {
+      throw new BadRequestException('The NTPN and the settlement date of a settled or reported certificate cannot be cleared');
+    }
     // A correction certificate (negative, issued by a credit note) takes tax back; nothing is paid to the state on it
     if (existing.taxAmount.lt(0) && (dto.ntpn || dto.status === 'SETTLED' || dto.settledAt)) {
       throw new BadRequestException('A correction certificate has no payment: record the NTPN on the original certificate');
@@ -82,8 +91,10 @@ export class WithholdingService {
       status = 'SETTLED';
     }
 
-    const updated = await this.prisma.withholdingCertificate.update({
-      where: { id },
+    // Written only while the certificate is still in the state the checks above looked at: a cancel of its invoice (or another update)
+    // in between would otherwise be overwritten with a status computed from the old copy
+    const written = await this.prisma.withholdingCertificate.updateMany({
+      where: { id, tenantId: actor.tenantId, companyId: actor.companyId, status: existing.status },
       data: {
         certificateNumber: dto.certificateNumber?.trim(),
         certificateDate: dto.certificateDate ? new Date(dto.certificateDate) : undefined,
@@ -93,6 +104,10 @@ export class WithholdingService {
         status,
         notes: dto.notes !== undefined ? dto.notes?.trim() || null : undefined,
       },
+    });
+    if (written.count === 0) throw new ConflictException('This withholding certificate was changed or cancelled by someone else. Reload and try again');
+    const updated = await this.prisma.withholdingCertificate.findFirstOrThrow({
+      where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
       include: { invoice: { select: { documentNumber: true, documentType: true } } },
     });
 

@@ -11,6 +11,13 @@ export interface OrderLifecycleEvent {
   orderId: string;
 }
 
+/** A stock operation linked to an order was validated (kind says which kind of order); quantities delivered or received changed */
+export interface OrderOperationEvent extends OrderLifecycleEvent {
+  kind: 'sales' | 'purchase';
+  /** order.lines-updated: the lines whose quantity or product changed (a price edit touches no stock document) */
+  lineIds?: string[];
+}
+
 /**
  * Registry of in-process domain events. Modules communicate through these
  * events instead of importing each other (see .agents/rules/architecture.md §3).
@@ -21,6 +28,9 @@ export interface DomainEventMap {
   'purchase.order.confirmed': OrderLifecycleEvent;
   'purchase.order.approval-requested': OrderLifecycleEvent;
   'purchase.order.cancelled': OrderLifecycleEvent;
+  'inventory.order-operation.validated': OrderOperationEvent;
+  /** The lines of a confirmed order were edited (kind says which): open stock documents and billing statuses follow */
+  'order.lines-updated': OrderOperationEvent;
   /** A POS order left DRAFT after checkout: its last pending payment was confirmed (orderId = the POS order) */
   'pos.order.completed': OrderLifecycleEvent;
   /** A POS draft was cancelled (orderId = the POS order) */

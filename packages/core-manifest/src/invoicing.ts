@@ -228,6 +228,9 @@ export interface ContactInvoicingSummaryDto {
   payments: number;
   receivableDue: string;
   payableDue: string;
+  /** Open credits of the contact: payments received (or made) that are not applied to a document */
+  customerCredit: string;
+  vendorCredit: string;
   creditLimit?: string;
   availableCredit?: string;
   creditExceeded?: boolean;
@@ -244,7 +247,44 @@ export interface RegisterPaymentPayload {
   method: PaymentMethod;
   paymentDate?: string;
   reference?: string | null;
-  allocations: PaymentAllocationPayload[];
+  /** The total received or paid; more than the allocations leaves the rest open as a credit of the partner */
+  amount?: number;
+  /** Only when there is nothing to allocate to (an advance payment) */
+  partnerId?: string;
+  partnerType?: 'CUSTOMER' | 'VENDOR';
+  /** What to do with the difference between the amount and the allocations: keep an overpayment open (default) or write it off */
+  differenceHandling?: 'OPEN' | 'WRITE_OFF';
+  writeoffAccountId?: string;
+  writeoffLabel?: string;
+  allocations?: PaymentAllocationPayload[];
+}
+
+export interface RefundPaymentPayload {
+  idempotencyKey: string;
+  journalId: string;
+  method: PaymentMethod;
+  paymentDate?: string;
+  reference?: string | null;
+  /** Defaults to the whole open credit */
+  amount?: number;
+}
+
+/** An open balance that can be applied to a document of the same partner: a payment not fully allocated, or a credit note not fully applied */
+export interface OutstandingCreditDto {
+  kind: 'PAYMENT' | 'CREDIT_NOTE';
+  id: string;
+  number: string | null;
+  date: string;
+  /** Total of the payment or credit note */
+  amount: string;
+  /** What it still holds to apply */
+  available: string;
+}
+
+export interface ApplyCreditPayload {
+  paymentId?: string;
+  creditNoteId?: string;
+  amount?: number;
 }
 
 export interface CancelPaymentPayload {
@@ -263,6 +303,13 @@ export interface PaymentListItemDto {
   method: PaymentMethod;
   paymentDate: string;
   amount: string;
+  /** What is not applied to a document: an advance or an overpayment that stays open as a credit of the partner */
+  unallocatedAmount: string;
+  /** Given back to the partner by refund payments */
+  refundedAmount: string;
+  /** Set on a refund: the payment whose open credit it gave back */
+  refundOfId: string | null;
+  refundOfNumber: string | null;
   reference: string | null;
   status: PaymentStatus;
   createdAt: string;
@@ -287,7 +334,8 @@ export interface FinancialAccountDto {
   role: string | null;
   isActive: boolean;
   /** Posted debit − credit across all journal entries. */
-  balance: string;
+  /** The ledger balance; null for a user who may not read the accounting figures (accounting.read) */
+  balance: string | null;
 }
 
 export interface FinancialJournalDto {

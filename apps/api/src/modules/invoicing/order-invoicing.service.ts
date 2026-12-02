@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { ContactInvoicingSummaryDto, GeneratedInvoiceResult, OrderInvoicingSummaryDto } from '@nusa-erp/core-manifest';
 import { computePaymentSchedule } from '@nusa-erp/core-manifest';
@@ -28,7 +28,7 @@ export class OrderInvoicingService {
   // -------------------------------------------------------------
 
   async fromSalesOrder(actor: InvoicingActor, salesOrderId: string, dto: CreateFromSalesOrderDto): Promise<GeneratedInvoiceResult> {
-    const replay = await this.byRequestKey(actor, dto.requestKey);
+    const replay = await this.byRequestKey(actor, dto.requestKey, { salesOrderId, isDownPayment: dto.kind !== 'REGULAR' });
     if (replay) return replay;
     await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
     if (dto.basis === 'DELIVERED' && !(await this.quantities.inventoryInstalled(this.prisma, actor.tenantId))) {
@@ -84,6 +84,7 @@ export class OrderInvoicingService {
           isDownPayment: true,
           partner,
           salesOrderId,
+          paymentTermId: so.paymentTermId,
           requestKey: dto.requestKey,
           notes: label,
           lines: [
@@ -105,7 +106,7 @@ export class OrderInvoicingService {
       await this.afterGenerate(actor, result, { salesOrderId, kind: dto.kind });
       return result;
     } catch (err) {
-      return this.replayOnRace(actor, dto.requestKey, err);
+      return this.replayOnRace(actor, dto.requestKey, err, { salesOrderId, isDownPayment: dto.kind !== 'REGULAR' });
     }
   }
 
@@ -116,7 +117,7 @@ export class OrderInvoicingService {
    */
   async recurringFromSalesOrder(actor: InvoicingActor, salesOrderId: string, periodKey: string): Promise<GeneratedInvoiceResult> {
     const requestKey = `sub-${salesOrderId}-${periodKey}`;
-    const replay = await this.byRequestKey(actor, requestKey);
+    const replay = await this.byRequestKey(actor, requestKey, { salesOrderId, isDownPayment: false });
     if (replay) return replay;
     await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
     try {
@@ -143,12 +144,12 @@ export class OrderInvoicingService {
       await this.afterGenerate(actor, result, { salesOrderId, kind: 'RECURRING', period: periodKey });
       return result;
     } catch (err) {
-      return this.replayOnRace(actor, requestKey, err);
+      return this.replayOnRace(actor, requestKey, err, { salesOrderId, isDownPayment: false });
     }
   }
 
   async fromPurchaseOrder(actor: InvoicingActor, purchaseOrderId: string, dto: CreateFromPurchaseOrderDto): Promise<GeneratedInvoiceResult> {
-    const replay = await this.byRequestKey(actor, dto.requestKey);
+    const replay = await this.byRequestKey(actor, dto.requestKey, { purchaseOrderId });
     if (replay) return replay;
     await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
     if (dto.basis === 'RECEIVED' && !(await this.quantities.inventoryInstalled(this.prisma, actor.tenantId))) {
@@ -175,7 +176,7 @@ export class OrderInvoicingService {
       await this.afterGenerate(actor, result, { purchaseOrderId });
       return result;
     } catch (err) {
-      return this.replayOnRace(actor, dto.requestKey, err);
+      return this.replayOnRace(actor, dto.requestKey, err, { purchaseOrderId });
     }
   }
 
@@ -219,7 +220,7 @@ export class OrderInvoicingService {
       const agg = await this.prisma.invoice.aggregate({ where: { ...base, documentType, status: 'POSTED' }, _sum: { totalAmount: true, amountPaid: true } });
       return (agg._sum.totalAmount ?? ZERO).sub(agg._sum.amountPaid ?? ZERO);
     };
-    const [customerInvoices, vendorBills, payments, receivableDueDec, payableDueDec, contact] = await Promise.all([
+    const [customerInvoices, vendorBills, payments, receivableDueGross, payableDueGross, contact] = await Promise.all([
       this.prisma.invoice.count({ where: { ...base, documentType: 'CUSTOMER_INVOICE' } }),
       this.prisma.invoice.count({ where: { ...base, documentType: 'VENDOR_BILL' } }),
       this.prisma.payment.count({ where: base }),
@@ -231,6 +232,11 @@ export class OrderInvoicingService {
       }),
     ]);
 
+    // What the customer paid ahead or over is not owed: the credit limit works on the net balance (Odoo counts the open credits too)
+    const customerCredit = (await this.repo.unallocatedPayments(this.prisma, actor.tenantId, actor.companyId, { partnerId: contactId, partnerType: 'CUSTOMER', direction: 'INBOUND' })).reduce((s, r) => s.add(r.unallocated), ZERO);
+    const vendorCredit = (await this.repo.unallocatedPayments(this.prisma, actor.tenantId, actor.companyId, { partnerId: contactId, partnerType: 'VENDOR', direction: 'OUTBOUND' })).reduce((s, r) => s.add(r.unallocated), ZERO);
+    const receivableDueDec = receivableDueGross.sub(customerCredit);
+    const payableDueDec = payableDueGross.sub(vendorCredit);
     const creditLimitDec = contact?.creditLimit ?? ZERO;
     const creditLimit = creditLimitDec.toFixed(2);
     const availableCredit = creditLimitDec.gt(0)
@@ -244,6 +250,8 @@ export class OrderInvoicingService {
       payments,
       receivableDue: receivableDueDec.toFixed(2),
       payableDue: payableDueDec.toFixed(2),
+      customerCredit: customerCredit.toFixed(2),
+      vendorCredit: vendorCredit.toFixed(2),
       creditLimit,
       availableCredit,
       creditExceeded,
@@ -273,7 +281,8 @@ export class OrderInvoicingService {
       const useShippedForLine =
         l.productType === 'GOODS' &&
         (!byOrder || (!recurring && kind === 'purchase' && invInstalled && l.purchasePolicy === 'RECEIVED'));
-      const cap = shipped && useShippedForLine ? Prisma.Decimal.min(l.quantity, shipped.get(l.id) ?? ZERO) : l.quantity;
+      // Billing what was delivered is not capped at what was ordered (Odoo bills qty_delivered): the excess of an upsell is invoiced
+      const cap = shipped && useShippedForLine ? (kind === 'sales' ? shipped.get(l.id) ?? ZERO : Prisma.Decimal.min(l.quantity, shipped.get(l.id) ?? ZERO)) : l.quantity;
       const quantity = recurring ? cap : cap.sub(invoiced.get(l.id) ?? ZERO);
       if (quantity.lte(0)) continue;
       lines.push({
@@ -313,7 +322,8 @@ export class OrderInvoicingService {
    * Orders whose lines carry different taxes (or a mix of taxed and untaxed lines) cannot be split fairly here.
    */
   private async downPaymentTax(tx: Prisma.TransactionClient, salesOrderId: string): Promise<TaxSnapshot> {
-    const lines = await tx.salesOrderLine.findMany({ where: { salesOrderId } });
+    // Sections, notes and optional lines carry no tax of the order: only the lines that are sold count
+    const lines = await tx.salesOrderLine.findMany({ where: { salesOrderId, lineType: 'PRODUCT', isOptional: false } });
     const key = (l: TaxSnapshot) => (l.taxCodeId ? `${l.taxCodeId}|${l.taxRate.toFixed(2)}|${l.taxDppNumerator}/${l.taxDppDenominator}` : 'none');
     const kinds = new Set(lines.map(key));
     if (kinds.size > 1) {
@@ -335,7 +345,8 @@ export class OrderInvoicingService {
     let room = productTotal;
     for (const dp of dps) {
       if (!room.gt(0)) break;
-      const remaining = dp.totalAmount.sub(await this.quantities.deductedAmount(tx, dp.id));
+      // A down payment that was credited (refunded) has nothing left to deduct
+      const remaining = dp.totalAmount.sub(await this.quantities.creditedAmount(tx, dp.id)).sub(await this.quantities.deductedAmount(tx, dp.id));
       const amount = money(Prisma.Decimal.min(remaining, room));
       if (!amount.gt(0)) continue;
       room = room.sub(amount);
@@ -378,8 +389,8 @@ export class OrderInvoicingService {
   ): Promise<GeneratedInvoiceResult> {
     let dueDate: Date | null = null;
     if (d.paymentTermId) {
-      const term = await tx.paymentTerm.findUnique({
-        where: { id: d.paymentTermId },
+      const term = await tx.paymentTerm.findFirst({
+        where: { id: d.paymentTermId, tenantId: actor.tenantId, companyId: actor.companyId },
         include: { lines: { orderBy: { sequence: 'asc' } } },
       });
       if (term && term.lines.length > 0) {
@@ -417,23 +428,9 @@ export class OrderInvoicingService {
     });
 
     if (d.salesOrderId && !d.isDownPayment && !d.keepOrderStatus) {
-      const so = await tx.salesOrder.findUnique({
-        where: { id: d.salesOrderId },
-        select: { totalAmount: true },
-      });
-      if (so) {
-        const invoicedAmount = await this.quantities.regularInvoicedAmount(
-          tx,
-          d.salesOrderId,
-          ['DRAFT', 'POSTED'],
-        );
-        const nextStatus = invoicedAmount.gte(so.totalAmount) ? 'INVOICED' : 'TO_INVOICE';
-        await tx.salesOrder.update({
-          where: { id: d.salesOrderId },
-          data: { invoiceStatus: nextStatus },
-        });
-      }
+      await this.quantities.refreshSalesInvoiceStatus(tx, d.salesOrderId);
     }
+    if (d.purchaseOrderId && !d.isDownPayment) await this.quantities.refreshPurchaseStatus(tx, d.purchaseOrderId);
 
     return { invoice: toRef(created), created: true };
   }
@@ -445,15 +442,26 @@ export class OrderInvoicingService {
     return order;
   }
 
-  private async byRequestKey(actor: InvoicingActor, requestKey: string): Promise<GeneratedInvoiceResult | null> {
-    const existing = await this.prisma.invoice.findUnique({ where: { companyId_requestKey: { companyId: actor.companyId, requestKey } }, select: invoiceRefSelect });
-    return existing ? { invoice: toRef(existing), created: false } : null;
+  /**
+   * A request key returns the draft it created. It is only the same request when the stored document belongs to the same order and is
+   * of the same kind (a down payment or a regular invoice): a key reused for another document is refused, never answered with it.
+   */
+  private async byRequestKey(actor: InvoicingActor, requestKey: string, expect: { salesOrderId?: string; purchaseOrderId?: string; isDownPayment?: boolean }): Promise<GeneratedInvoiceResult | null> {
+    const existing = await this.prisma.invoice.findUnique({
+      where: { companyId_requestKey: { companyId: actor.companyId, requestKey } },
+      select: { ...invoiceRefSelect, salesOrderId: true, purchaseOrderId: true, isDownPayment: true },
+    });
+    if (!existing) return null;
+    const sameOrder = (expect.salesOrderId === undefined || existing.salesOrderId === expect.salesOrderId) && (expect.purchaseOrderId === undefined || existing.purchaseOrderId === expect.purchaseOrderId);
+    const sameKind = expect.isDownPayment === undefined || existing.isDownPayment === expect.isDownPayment;
+    if (!sameOrder || !sameKind) throw new ConflictException('This request key was already used for another invoice');
+    return { invoice: toRef(existing), created: false };
   }
 
   /** Two identical concurrent requests: the loser of the unique requestKey race returns the winner's draft. */
-  private async replayOnRace(actor: InvoicingActor, requestKey: string, err: unknown): Promise<GeneratedInvoiceResult> {
+  private async replayOnRace(actor: InvoicingActor, requestKey: string, err: unknown, expect: { salesOrderId?: string; purchaseOrderId?: string; isDownPayment?: boolean }): Promise<GeneratedInvoiceResult> {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-      const replay = await this.byRequestKey(actor, requestKey);
+      const replay = await this.byRequestKey(actor, requestKey, expect);
       if (replay) return replay;
     }
     throw err;

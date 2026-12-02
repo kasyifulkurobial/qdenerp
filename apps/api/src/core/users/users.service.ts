@@ -1,3 +1,4 @@
+import { changesOf } from '../audit/audit.service';
 import {
   Injectable,
   NotFoundException,
@@ -44,11 +45,64 @@ export class UsersService {
   }
 
   /**
+   * A company administrator manages the users of the companies they administer, not of the whole tenant: the companies where the actor
+   * holds an active membership whose role carries users.manage. A user outside those companies is out of reach, and so is a company
+   * the actor does not administer.
+   */
+  private async administeredCompanyIds(tenantId: string, actorId: string): Promise<Set<string>> {
+    const rows = await this.prisma.membership.findMany({
+      where: {
+        tenantId,
+        userId: actorId,
+        isActive: true,
+        roles: { some: { role: { permissions: { some: { permission: { code: 'users.manage' } } } } } },
+      },
+      select: { companyId: true },
+    });
+    return new Set(rows.map((r) => r.companyId));
+  }
+
+  private async assertMayManageCompanies(tenantId: string, actorId: string, companyIds: string[], actorIsSystemAdmin: boolean) {
+    if (actorIsSystemAdmin) return;
+    const mine = await this.administeredCompanyIds(tenantId, actorId);
+    if (companyIds.some((id) => !mine.has(id))) throw new ForbiddenException('You can only manage users of the companies you administer');
+  }
+
+  /** The target has to belong to a company the actor administers (or to none yet, which only a system administrator may touch) */
+  private async assertMayReachUser(tenantId: string, actorId: string, userId: string, actorIsSystemAdmin: boolean) {
+    if (actorIsSystemAdmin || actorId === userId) return;
+    const mine = await this.administeredCompanyIds(tenantId, actorId);
+    const shared = await this.prisma.membership.findFirst({ where: { tenantId, userId, isActive: true, companyId: { in: Array.from(mine) } }, select: { id: true } });
+    if (!shared) throw new ForbiddenException('You can only manage users of the companies you administer');
+  }
+
+  /**
+   * A password and the active flag belong to the person, not to one company: changing them reaches every company the user works in.
+   * So they are only changed by an administrator of every company the user has an active membership in (or a system administrator).
+   */
+  private async assertMayChangeAccount(tenantId: string, actorId: string, userId: string, actorIsSystemAdmin: boolean) {
+    if (actorIsSystemAdmin) return;
+    const mine = await this.administeredCompanyIds(tenantId, actorId);
+    const memberships = await this.prisma.membership.findMany({ where: { tenantId, userId, isActive: true }, select: { companyId: true } });
+    if (memberships.some((m) => !mine.has(m.companyId))) {
+      throw new ForbiddenException('This user also works in a company you do not administer: only a system administrator can change their password or deactivate them');
+    }
+  }
+
+  /** The companies the actor is an active member of: a user list shows the people of those companies only */
+  private async memberCompanyIds(tenantId: string, actorId: string): Promise<string[]> {
+    const rows = await this.prisma.membership.findMany({ where: { tenantId, userId: actorId, isActive: true }, select: { companyId: true } });
+    return rows.map((r) => r.companyId);
+  }
+
+  /**
    * List all users within the authorized tenant
    */
-  async findAll(tenantId: string) {
+  async findAll(tenantId: string, viewer?: { actorId: string; isSystemAdmin: boolean }) {
+    // A viewer who is not a system administrator sees the people of their own companies, with the memberships in those companies
+    const visible = viewer && !viewer.isSystemAdmin ? await this.memberCompanyIds(tenantId, viewer.actorId) : null;
     const users = await this.prisma.user.findMany({
-      where: { tenantId },
+      where: { tenantId, ...(visible ? { memberships: { some: { companyId: { in: visible } } } } : {}) },
       select: {
         id: true,
         email: true,
@@ -58,6 +112,7 @@ export class UsersService {
         lastLoginAt: true,
         createdAt: true,
         memberships: {
+          ...(visible ? { where: { companyId: { in: visible } } } : {}),
           select: {
             id: true,
             isDefault: true,
@@ -103,9 +158,10 @@ export class UsersService {
   /**
    * Get specific user detail
    */
-  async findById(tenantId: string, id: string) {
+  async findById(tenantId: string, id: string, viewer?: { actorId: string; isSystemAdmin: boolean }) {
+    const visible = viewer && !viewer.isSystemAdmin ? await this.memberCompanyIds(tenantId, viewer.actorId) : null;
     const user = await this.prisma.user.findFirst({
-      where: { id, tenantId },
+      where: { id, tenantId, ...(visible ? { memberships: { some: { companyId: { in: visible } } } } : {}) },
       select: {
         id: true,
         email: true,
@@ -115,6 +171,7 @@ export class UsersService {
         lastLoginAt: true,
         createdAt: true,
         memberships: {
+          ...(visible ? { where: { companyId: { in: visible } } } : {}),
           select: {
             id: true,
             isDefault: true,
@@ -165,6 +222,7 @@ export class UsersService {
    */
   async create(tenantId: string, dto: CreateUserDto, actorId: string, actorIsSystemAdmin = false) {
     this.assertMayGrantRoles(dto.roleCodes, actorIsSystemAdmin);
+    await this.assertMayManageCompanies(tenantId, actorId, dto.companyIds, actorIsSystemAdmin);
     const emailLower = dto.email.trim().toLowerCase();
 
     // Check duplicate
@@ -275,6 +333,8 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
     await this.assertMayModifyUser(tenantId, id, actorIsSystemAdmin);
+    await this.assertMayReachUser(tenantId, actorId, id, actorIsSystemAdmin);
+    if (dto.password || typeof dto.isActive === 'boolean') await this.assertMayChangeAccount(tenantId, actorId, id, actorIsSystemAdmin);
 
     const updateData: any = {};
     if (dto.fullName) updateData.fullName = dto.fullName.trim();
@@ -290,20 +350,19 @@ export class UsersService {
       const saved = await tx.user.update({ where: { id }, data: updateData });
       // A new password or a deactivation ends every open session of the user: a stolen token must not outlive a reset
       if (dto.password || dto.isActive === false) await tx.session.deleteMany({ where: { tenantId, userId: id } });
+      // A deactivation, a reactivation and a password reset are security events: traced in the same transaction, with the old values
+      await this.auditService.logIn(tx, {
+        tenantId,
+        userId: actorId,
+        action: 'USER_UPDATED',
+        entity: 'User',
+        entityId: id,
+        payload: {
+          ...changesOf({ fullName: user.fullName, isActive: user.isActive }, { fullName: updateData.fullName, isActive: updateData.isActive }, ['fullName', 'isActive']),
+          passwordChanged: Boolean(dto.password),
+        },
+      });
       return saved;
-    });
-
-    await this.auditService.log({
-      tenantId,
-      userId: actorId,
-      action: 'USER_UPDATED',
-      entity: 'User',
-      entityId: id,
-      payload: {
-        fullName: dto.fullName,
-        isActive: dto.isActive,
-        passwordChanged: Boolean(dto.password),
-      },
     });
 
     return this.findById(tenantId, updated.id);
@@ -328,6 +387,9 @@ export class UsersService {
       throw new NotFoundException('User not found');
     }
     await this.assertMayModifyUser(tenantId, userId, actorIsSystemAdmin);
+    await this.assertMayManageCompanies(tenantId, actorId, [dto.companyId], actorIsSystemAdmin);
+    // A user of another company cannot be pulled into an administered one (that would make them reachable for a password reset)
+    await this.assertMayReachUser(tenantId, actorId, userId, actorIsSystemAdmin);
 
     const company = await this.prisma.company.findFirst({
       where: { id: dto.companyId, tenantId },
@@ -364,6 +426,9 @@ export class UsersService {
         });
       }
 
+      // The roles being replaced are kept for the audit row: it must say from what to what
+      const previousRoleCodes = (await tx.membershipRole.findMany({ where: { membershipId: membership.id }, select: { role: { select: { code: true } } } })).map((r) => r.role.code).sort();
+
       // Delete existing role assignments
       await tx.membershipRole.deleteMany({
         where: { membershipId: membership.id },
@@ -378,16 +443,17 @@ export class UsersService {
           },
         });
       }
-    });
 
-    await this.auditService.log({
-      tenantId,
-      companyId: dto.companyId,
-      userId: actorId,
-      action: 'ROLE_ASSIGNED',
-      entity: 'Membership',
-      entityId: userId,
-      payload: { companyId: dto.companyId, roleCodes: dto.roleCodes },
+      // In the same transaction as the change: a role grant never commits without its trace
+      await this.auditService.logIn(tx, {
+        tenantId,
+        companyId: dto.companyId,
+        userId: actorId,
+        action: 'ROLE_ASSIGNED',
+        entity: 'Membership',
+        entityId: userId,
+        payload: { companyId: dto.companyId, roleCodes: dto.roleCodes, previousRoleCodes },
+      });
     });
 
     return this.findById(tenantId, userId);

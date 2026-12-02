@@ -355,6 +355,30 @@ test('Nusa ERP — Lots & Serial Numbers with Expiration & Traceability (Phase 1
     ok(okValidate, 'Validating 1 unit of serial product succeeds');
   });
 
+  await t.test('Z20. One serial is one base unit: a larger unit or the same serial on two lines is refused', async () => {
+    // a dozen is twelve base units: it cannot sit on one serial number
+    let dozen = await prisma.uom.findFirst({ where: { tenantId: user.tenantId, categoryId: baseUom.categoryId, symbol: 'dz-z20' } });
+    if (!dozen) dozen = await prisma.uom.create({ data: { tenantId: user.tenantId, categoryId: baseUom.categoryId, name: 'Lusin uji Z20', symbol: 'dz-z20', conversionFactor: 12, roundingPrecision: 1 } });
+    const bigUnit = await api('POST', '/inventory/operations', { token, body: { type: 'RECEIPT', destinationLocationId: internalLocation.id, lines: [{ productId: productSerialTracked.id, uomId: dozen.id, plannedQuantity: 1 }] } });
+    ok(bigUnit, 'receipt of one dozen');
+    ctx.operations.push(bigUnit.data.id);
+    const refusedDozen = await api('POST', `/inventory/operations/${bigUnit.data.id}/validate`, { token, body: { version: bigUnit.data.version, lines: [{ lineId: bigUnit.data.lines[0].id, doneQuantity: 1, lotNumber: `SN-DZ-${TAG}` }], createBackorder: false } });
+    assert.equal(refusedDozen.status, 400, `a dozen on one serial: ${JSON.stringify(refusedDozen.data)}`);
+
+    // the same serial on two lines of one receipt
+    const twice = await api('POST', '/inventory/operations', { token, body: { type: 'RECEIPT', destinationLocationId: internalLocation.id, lines: [{ productId: productSerialTracked.id, uomId: baseUom.id, plannedQuantity: 1 }, { productId: productSerialTracked.id, uomId: baseUom.id, plannedQuantity: 1 }] } });
+    ok(twice, 'receipt with two lines');
+    ctx.operations.push(twice.data.id);
+    const dup = `SN-DUP-${TAG}`;
+    const refusedTwice = await api('POST', `/inventory/operations/${twice.data.id}/validate`, {
+      token,
+      body: { version: twice.data.version, lines: twice.data.lines.map((l) => ({ lineId: l.id, doneQuantity: 1, lotNumber: dup })), createBackorder: false },
+    });
+    assert.equal(refusedTwice.status, 400, `the same serial twice: ${JSON.stringify(refusedTwice.data)}`);
+    assert.match(JSON.stringify(refusedTwice.data), /more than once/);
+    assert.equal(await prisma.lotSerial.count({ where: { tenantId: user.tenantId, lotNumber: dup } }), 0, 'nothing was created');
+  });
+
   // 6. Outgoing Moves (Delivery) & Lot Stock Validation
   let deliveryOp;
   await t.test('Outgoing Delivery with Lot Balance Check', async () => {

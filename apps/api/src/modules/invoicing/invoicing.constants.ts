@@ -46,6 +46,7 @@ export type AccountRole =
   | 'INVENTORY_ASSET'
   | 'COGS'
   | 'INVENTORY_ADJUSTMENT'
+  | 'INVENTORY_REVALUATION'
   | 'CASH_ROUNDING';
 
 /** Operational accounts created per company on first use. Codes are stable identifiers. */
@@ -80,6 +81,8 @@ export const DEFAULT_ACCOUNTS: Array<{ role: AccountRole; code: string; name: st
   { role: 'PURCHASE_PRICE_DIFFERENCE', code: '5110', name: 'Selisih Harga Pembelian (Standard Cost)', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
   { role: 'PRODUCTION_ABSORBED', code: '5400', name: 'Biaya Produksi Dibebankan', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
   { role: 'INVENTORY_ADJUSTMENT', code: '5300', name: 'Selisih & Penyesuaian Persediaan', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
+  // Revaluation of stock on hand when a standard price or a costing method changes
+  { role: 'INVENTORY_REVALUATION', code: '5310', name: 'Selisih Revaluasi Persediaan', type: 'EXPENSE', reportGroup: 'COST_OF_SALES', reconcilable: false },
 ];
 
 /** Accounts settled through documents (invoices, bills, payments): never posted to by manual entries. */

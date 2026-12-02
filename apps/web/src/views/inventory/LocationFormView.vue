@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useTabBack } from '@/composables/useTabNavigation';
-import type { StockLocationDto, StockLocationType, WarehouseDto } from '@nusa-erp/core-manifest';
+import type { StockLocationDto, StockLocationType, StorageCategoryDto, WarehouseDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
@@ -27,6 +27,8 @@ const code = ref('');
 const type = ref<StockLocationType>('INTERNAL');
 const warehouseId = ref<string | null>(null);
 const parentId = ref<string | null>(null);
+const storageCategoryId = ref<string | null>(null);
+const storageCategories = ref<StorageCategoryDto[]>([]);
 const isActive = ref(true);
 
 const loading = ref(true);
@@ -42,6 +44,7 @@ onMounted(async () => {
     const [w, l] = await Promise.all([inventoryApi.getWarehouses(), inventoryApi.getLocations({ includeInactive: true })]);
     warehouses.value = w;
     allLocations.value = l;
+    storageCategories.value = await inventoryApi.getStorageCategories(true);
     if (isEdit.value) {
       const loc = await inventoryApi.getLocation(id.value!);
       existing.value = loc;
@@ -50,6 +53,7 @@ onMounted(async () => {
       type.value = loc.type;
       warehouseId.value = loc.warehouseId;
       parentId.value = loc.parentId;
+      storageCategoryId.value = loc.storageCategoryId ?? null;
       isActive.value = loc.isActive;
     } else {
       warehouseId.value = (route.query.warehouseId as string) || w[0]?.id || null;
@@ -63,7 +67,7 @@ onMounted(async () => {
   }
 });
 
-watch([name, code, type, warehouseId, parentId, isActive], () => (isDirty.value = true));
+watch([name, code, type, warehouseId, parentId, storageCategoryId, isActive], () => (isDirty.value = true));
 watch(warehouseId, (wid, old) => {
   if (!loading.value && !isEdit.value && wid !== old) {
     parentId.value = warehouses.value.find((x) => x.id === wid)?.stockLocationId ?? null;
@@ -93,7 +97,7 @@ async function save() {
   saving.value = true;
   try {
     if (isEdit.value) {
-      await inventoryApi.updateLocation(id.value!, { name: name.value.trim(), parentId: parentId.value, isActive: isActive.value });
+      await inventoryApi.updateLocation(id.value!, { name: name.value.trim(), parentId: parentId.value, storageCategoryId: storageCategoryId.value, isActive: isActive.value });
     } else {
       await inventoryApi.createLocation({
         name: name.value.trim(),
@@ -101,6 +105,7 @@ async function save() {
         type: type.value,
         warehouseId: warehouseId.value,
         parentId: parentId.value,
+        storageCategoryId: storageCategoryId.value,
       });
     }
     isDirty.value = false;
@@ -185,6 +190,16 @@ function stayOnForm() {
           :error-messages="errors.warehouse"
         />
         <v-select v-model="parentId" :items="parentOptions" label="Parent location" density="comfortable" variant="outlined" />
+        <v-select
+          v-if="type === 'INTERNAL'"
+          v-model="storageCategoryId"
+          :items="[{ value: null, title: '— None —' }, ...storageCategories.filter((c) => c.isActive).map((c) => ({ value: c.id, title: c.name }))]"
+          label="Storage category"
+          density="comfortable"
+          variant="outlined"
+          hint="Limits what putaway rules may store here: capacity per product, one product or several"
+          persistent-hint
+        />
       </div>
       <v-switch
         v-if="isEdit"

@@ -4,7 +4,7 @@ import { Invoice, InvoiceLine, Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { InvoicingRepository } from './invoicing.repository';
 import { ZERO, formatIdr } from './invoicing.constants';
-import { TaxSnapshot, snapshotOfLine } from '../../core/taxes/tax-amounts';
+import { TaxSnapshot, documentTotals, snapshotOfLine } from '../../core/taxes/tax-amounts';
 
 type Db = Prisma.TransactionClient | PrismaService;
 export type OrderKind = 'sales' | 'purchase';
@@ -35,7 +35,8 @@ const POSTED = ['POSTED'] as const;
 
 /**
  * Order-linked quantity and amount rules shared by draft generation and posting.
- * Reads Sales/Purchase/Inventory tables but never writes them.
+ * Reads Sales/Purchase/Inventory tables; the one thing it writes is the invoicing status of a sales order
+ * (refreshSalesInvoiceStatus), which only these rules can know.
  */
 @Injectable()
 export class OrderQuantitiesService {
@@ -56,7 +57,7 @@ export class OrderQuantitiesService {
       uom: { select: { conversionFactor: true } },
     } as const;
     const lines = kind === 'sales'
-      ? await db.salesOrderLine.findMany({ where: { salesOrderId: orderId, lineType: 'PRODUCT' }, include, orderBy: { sequence: 'asc' } })
+      ? await db.salesOrderLine.findMany({ where: { salesOrderId: orderId, lineType: 'PRODUCT', isOptional: false }, include, orderBy: { sequence: 'asc' } })
       : await db.purchaseOrderLine.findMany({ where: { purchaseOrderId: orderId }, include, orderBy: { sequence: 'asc' } });
     const productLines = lines.filter((l: any) => l.uomId && l.uom);
     return productLines.map((l: any) => ({
@@ -77,6 +78,69 @@ export class OrderQuantitiesService {
       tax: snapshotOfLine(l),
       analyticDistribution: readDistribution(l.analyticDistribution),
     }));
+  }
+
+  /**
+   * Keeps the invoicing status of a confirmed sales order in step with its documents (Odoo invoice_status): TO_INVOICE while
+   * what is invoiced (draft and posted invoices minus posted credit notes) is below the order total, INVOICED once it reaches it,
+   * UPSELLING when it is invoiced in full but more was delivered than was ordered. Called whenever an invoice of the order is
+   * created, posted or cancelled and when a credit note is posted, inside that transaction. Down payments do not count.
+   */
+  async refreshSalesInvoiceStatus(tx: Prisma.TransactionClient, salesOrderId: string): Promise<void> {
+    const order = await tx.salesOrder.findUnique({ where: { id: salesOrderId }, select: { tenantId: true, status: true, invoiceStatus: true, isSubscription: true } });
+    if (!order || order.status !== 'CONFIRMED') return;
+    // A subscription is billed again every period, so it is never "invoiced in full": it stays to invoice while it runs
+    if (order.isSubscription) {
+      if (order.invoiceStatus !== 'TO_INVOICE') await tx.salesOrder.update({ where: { id: salesOrderId }, data: { invoiceStatus: 'TO_INVOICE' } });
+      return;
+    }
+    // By quantity, like Odoo (qty_to_invoice): a sum of amounts would be off by the tax and the withholding of the order
+    const lines = await this.orderLines(tx, 'sales', salesOrderId);
+    const invoicedQty = await this.invoicedQuantities(tx, 'sales', lines.map((l) => l.id), ACTIVE);
+    let next: 'TO_INVOICE' | 'INVOICED' | 'UPSELLING' = lines.every((l) => (invoicedQty.get(l.id) ?? ZERO).gte(l.quantity)) ? 'INVOICED' : 'TO_INVOICE';
+    if (next === 'INVOICED' && (await this.inventoryInstalled(tx, order.tenantId))) {
+      const shipped = await this.shippedQuantities(tx, 'sales', lines);
+      if (lines.some((l) => (shipped.get(l.id) ?? ZERO).gt(l.quantity))) next = 'UPSELLING';
+    }
+    if (next !== order.invoiceStatus) await tx.salesOrder.update({ where: { id: salesOrderId }, data: { invoiceStatus: next } });
+  }
+
+  /**
+   * Keeps the billing and receipt status of a purchase order in step with its documents (Odoo invoice_status and receipt_status).
+   * Receipt: PENDING until something is received, PARTIAL while some line is short, FULL once every goods line is received in full
+   * (NOTHING without goods lines or without Inventory). Billing: TO_INVOICE while some line has a quantity left to bill (what was
+   * ordered, or only what was received for a product billed on receipt), INVOICED once everything that can be billed is, NOTHING
+   * while nothing can be billed yet. A cancelled or unconfirmed order has neither. Runs inside the transaction that changed the
+   * bills, or after the one that validated a receipt.
+   */
+  async refreshPurchaseStatus(db: Db, purchaseOrderId: string): Promise<void> {
+    const order = await db.purchaseOrder.findUnique({ where: { id: purchaseOrderId }, select: { tenantId: true, status: true, invoiceStatus: true, receiptStatus: true } });
+    if (!order) return;
+    let invoiceStatus: 'NOTHING' | 'TO_INVOICE' | 'INVOICED' = 'NOTHING';
+    let receiptStatus: 'NOTHING' | 'PENDING' | 'PARTIAL' | 'FULL' = 'NOTHING';
+    if (order.status === 'CONFIRMED') {
+      const lines = (await this.orderLines(db, 'purchase', purchaseOrderId)).filter((l) => l.productId);
+      const invInstalled = await this.inventoryInstalled(db, order.tenantId);
+      const received = invInstalled ? await this.shippedQuantities(db, 'purchase', lines) : new Map<string, Prisma.Decimal>();
+      const billed = await this.invoicedQuantities(db, 'purchase', lines.map((l) => l.id), ACTIVE);
+      const goods = invInstalled ? lines.filter((l) => l.productType === 'GOODS') : [];
+      if (goods.length > 0) {
+        const total = goods.reduce((sum, l) => sum.add(received.get(l.id) ?? ZERO), ZERO);
+        receiptStatus = total.lte(0) ? 'PENDING' : goods.every((l) => (received.get(l.id) ?? ZERO).gte(l.quantity)) ? 'FULL' : 'PARTIAL';
+      }
+      let anyBilled = false;
+      let anyToBill = false;
+      for (const l of lines) {
+        const billedQty = billed.get(l.id) ?? ZERO;
+        if (billedQty.gt(0)) anyBilled = true;
+        const billable = invInstalled && l.productType === 'GOODS' && l.purchasePolicy === 'RECEIVED' ? received.get(l.id) ?? ZERO : l.quantity;
+        if (billable.gt(billedQty)) anyToBill = true;
+      }
+      invoiceStatus = anyToBill ? 'TO_INVOICE' : anyBilled ? 'INVOICED' : 'NOTHING';
+    }
+    if (invoiceStatus !== order.invoiceStatus || receiptStatus !== order.receiptStatus) {
+      await db.purchaseOrder.update({ where: { id: purchaseOrderId }, data: { invoiceStatus, receiptStatus } });
+    }
   }
 
   /** Invoiced quantity per order line: regular documents in `statuses` minus posted credit notes. */
@@ -116,7 +180,9 @@ export class OrderQuantitiesService {
       FROM mod_inventory_movements m
       JOIN mod_inventory_operation_lines l ON l.id = m."operationLineId"
       JOIN mod_inventory_operations o ON o.id = m."operationId"
-      WHERE ${col} IN (${Prisma.join(goods.map((g) => g.id))})
+      -- only the documents that move goods to or from the outside (and their returns): the internal steps of a multi-step route (pick,
+      -- pack, store) carry the same order line and would count the same goods once per step
+      WHERE ${col} IN (${Prisma.join(goods.map((g) => g.id))}) AND (o.type IN ('DELIVERY', 'RECEIPT') OR (o."returnOfId" IS NOT NULL AND EXISTS (SELECT 1 FROM mod_inventory_operations src WHERE src.id = o."returnOfId" AND src.type IN ('DELIVERY', 'RECEIPT'))))
       GROUP BY ${col}`;
     for (const r of rows) {
       const line = goods.find((g) => g.id === r.lineId)!;
@@ -130,19 +196,38 @@ export class OrderQuantitiesService {
     return inst?.status === 'INSTALLED';
   }
 
-  /** Net product amount of regular customer invoices for a sales order. */
+  /**
+   * Product amount of the regular customer invoices of a sales order (credit notes subtracted), in the units of the order total:
+   * untaxed amount plus PPN minus PPh. Summing the priced line amounts alone would leave the tax of every line out of it and
+   * never reach the total of an order that carries PPN.
+   */
   async regularInvoicedAmount(db: Db, salesOrderId: string, statuses: readonly ('DRAFT' | 'POSTED')[], excludeInvoiceId?: string) {
-    const [invoiced, credited] = await Promise.all([
-      db.invoiceLine.aggregate({
-        where: { lineKind: 'PRODUCT', invoice: { salesOrderId, documentType: 'CUSTOMER_INVOICE', isDownPayment: false, status: { in: [...statuses] }, ...(excludeInvoiceId ? { id: { not: excludeInvoiceId } } : {}) } },
-        _sum: { totalAmount: true },
-      }),
-      db.invoiceLine.aggregate({
-        where: { lineKind: 'PRODUCT', invoice: { salesOrderId, documentType: 'CUSTOMER_CREDIT_NOTE', isDownPayment: false, status: 'POSTED' } },
-        _sum: { totalAmount: true },
-      }),
-    ]);
-    return (invoiced._sum.totalAmount ?? ZERO).sub(credited._sum.totalAmount ?? ZERO);
+    const rows = await db.invoiceLine.findMany({
+      where: {
+        lineKind: 'PRODUCT',
+        invoice: {
+          salesOrderId,
+          isDownPayment: false,
+          OR: [
+            { documentType: 'CUSTOMER_INVOICE', status: { in: [...statuses] }, ...(excludeInvoiceId ? { id: { not: excludeInvoiceId } } : {}) },
+            { documentType: 'CUSTOMER_CREDIT_NOTE', status: 'POSTED' },
+          ],
+        },
+      },
+      select: { totalAmount: true, taxAmount: true, taxPriceIncluded: true, withholdingTaxAmount: true, invoice: { select: { documentType: true } } },
+    });
+    let total = ZERO;
+    for (const r of rows) {
+      const amount = documentTotals([r]).totalAmount;
+      total = r.invoice.documentType === 'CUSTOMER_CREDIT_NOTE' ? total.sub(amount) : total.add(amount);
+    }
+    return total;
+  }
+
+  /** Posted credit notes of a document, the amount they take back from it. */
+  async creditedAmount(db: Db, invoiceId: string): Promise<Prisma.Decimal> {
+    const credited = await db.invoice.aggregate({ where: { reversedInvoiceId: invoiceId, status: 'POSTED' }, _sum: { totalAmount: true } });
+    return credited._sum.totalAmount ?? ZERO;
   }
 
   /** Net down-payment amount invoiced for a sales order. */
@@ -168,8 +253,7 @@ export class OrderQuantitiesService {
     });
     let total = ZERO;
     for (const dp of dps) {
-      const credited = await db.invoice.aggregate({ where: { reversedInvoiceId: dp.id, status: 'POSTED' }, _sum: { totalAmount: true } });
-      total = total.add(dp.totalAmount.sub(credited._sum.totalAmount ?? ZERO).sub(await this.deductedAmount(db, dp.id)));
+      total = total.add(dp.totalAmount.sub(await this.creditedAmount(db, dp.id)).sub(await this.deductedAmount(db, dp.id)));
     }
     return total;
   }
@@ -212,6 +296,23 @@ export class OrderQuantitiesService {
     }
 
     const lines = await this.orderLines(tx, kind, orderId);
+    // A recurring (subscription) invoice bills the whole order every period: earlier periods do not use up the quantity, so the
+    // only rule is that one period does not bill more than the order says
+    if (inv.invoicingBasis === 'RECURRING') {
+      const perLine = new Map<string, Prisma.Decimal>();
+      for (const l of inv.lines) {
+        const key = kind === 'sales' ? l.salesOrderLineId : l.purchaseOrderLineId;
+        if (key && l.lineKind === 'PRODUCT') perLine.set(key, (perLine.get(key) ?? ZERO).add(l.quantity));
+      }
+      for (const [lineId, qty] of perLine) {
+        const orderLine = lines.find((l) => l.id === lineId);
+        if (!orderLine) throw new BadRequestException('Source order line not found');
+        if (qty.gt(orderLine.quantity)) {
+          throw new BadRequestException(`The quantity of "${orderLine.productName}" exceeds the subscription quantity: ${orderLine.quantity.toString()} ${orderLine.uomName} per period, ${qty.toString()} invoiced`);
+        }
+      }
+      return;
+    }
     const linked = inv.lines.filter((l) => (kind === 'sales' ? l.salesOrderLineId : l.purchaseOrderLineId));
     const lineIds = linked.map((l) => (kind === 'sales' ? l.salesOrderLineId : l.purchaseOrderLineId)!);
     const invoiced = await this.invoicedQuantities(tx, kind, lineIds, POSTED, inv.id);
@@ -232,9 +333,12 @@ export class OrderQuantitiesService {
         orderLine.productType === 'GOODS' &&
         ((inv.invoicingBasis && inv.invoicingBasis !== 'ORDERED') ||
           (kind === 'purchase' && invInstalled && orderLine.purchasePolicy === 'RECEIVED'));
+      // Billing what was delivered is not capped at what was ordered (Odoo bills qty_delivered): the excess of an upsell is invoiced
       const cap =
         shipped && useShippedForLine
-          ? Prisma.Decimal.min(orderLine.quantity, shipped.get(lineId) ?? ZERO)
+          ? kind === 'sales'
+            ? shipped.get(lineId) ?? ZERO
+            : Prisma.Decimal.min(orderLine.quantity, shipped.get(lineId) ?? ZERO)
           : orderLine.quantity;
       const remaining = cap.sub(invoiced.get(lineId) ?? ZERO);
       if (qty.gt(remaining)) {
@@ -250,7 +354,8 @@ export class OrderQuantitiesService {
         throw new BadRequestException('The deducted down payment is invalid or not posted');
       }
       const deducted = await this.deductedAmount(tx, dp.id, inv.id);
-      if (deducted.add(d.totalAmount.neg()).gt(dp.totalAmount)) {
+      // A down payment that was credited (refunded) has nothing left to deduct
+      if (deducted.add(d.totalAmount.neg()).gt(dp.totalAmount.sub(await this.creditedAmount(tx, dp.id)))) {
         throw new BadRequestException(`The deduction of down payment ${dp.documentNumber} exceeds the remaining down payment amount`);
       }
     }

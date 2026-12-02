@@ -1,3 +1,4 @@
+import { startOfLocalDay } from '../../common/date-range';
 import type {
   OperationGraphPointDto,
   OperationScheduleBucket,
@@ -24,10 +25,9 @@ const BUCKETS: { bucket: OperationScheduleBucket; label: string; kind: Operation
 
 export const SCHEDULE_BUCKET_KEYS = BUCKETS.map((b) => b.bucket);
 
+/** First instant of the Jakarta day of `now`: "today", "late" and the schedule buckets follow the business day, not the server's clock */
 export function startOfDay(now: Date = new Date()): Date {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  return d;
+  return startOfLocalDay(now);
 }
 
 /**

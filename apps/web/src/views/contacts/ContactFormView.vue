@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { TAX_ID_TYPES, TAX_ID_TYPE_LABELS, validateTaxIdentity, type ContactType, type TaxIdType } from '@nusa-erp/core-manifest';
+import { CONTACT_ADDRESS_TYPES, TAX_ID_TYPES, TAX_ID_TYPE_LABELS, validateTaxIdentity, type ContactAddressType, type ContactType, type TagDto, type TaxIdType } from '@nusa-erp/core-manifest';
+import { commercialApi } from '@/features/commercial/api';
+import { contactsApiService } from '@/features/contacts/contacts.service';
+import type { ContactDuplicateDto } from '@nusa-erp/core-manifest';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, watch, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useContactsStore, type CreateContactPayload, type UpdateContactPayload } from '@/stores/contacts';
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -76,6 +79,49 @@ function setPrimaryBankAccount(index: number) {
   onFormChanged();
 }
 
+// Warning while a contact is entered: another active contact already has this email, tax number or name
+const duplicates = ref<ContactDuplicateDto[]>([]);
+const DUPLICATE_REASON: Record<ContactDuplicateDto['reasons'][number], string> = { EMAIL: 'same email', TAX_ID: 'same tax number', NAME: 'same name' };
+let duplicateTimer: ReturnType<typeof setTimeout> | undefined;
+async function checkDuplicates() {
+  try {
+    duplicates.value = await contactsApiService.findDuplicates({
+      name: name.value,
+      email: email.value,
+      taxIdNumber: taxIdNumber.value,
+      excludeId: contactId.value || undefined,
+    });
+  } catch {
+    duplicates.value = [];
+  }
+}
+function openDuplicate(d: ContactDuplicateDto) {
+  openTab(`/contacts/${d.id}`, d.name, 'mdi-account-outline', 'contact-detail', d.id);
+}
+onBeforeUnmount(() => clearTimeout(duplicateTimer));
+
+// Tags (Odoo contact tags): the shared commercial tags
+const tagIds = ref<string[]>([]);
+const availableTags = ref<TagDto[]>([]);
+
+// Further addresses: where invoices and deliveries go (Odoo child contact types)
+interface ExtraAddressRow { type: ContactAddressType; label: string; street: string; street2: string; city: string; province: string; postalCode: string }
+const extraAddresses = ref<ExtraAddressRow[]>([]);
+const ADDRESS_TYPE_LABELS: Record<ContactAddressType, string> = { CONTACT: 'Contact', INVOICE: 'Invoice address', DELIVERY: 'Delivery address', OTHER: 'Other address' };
+const extraTypeItems = CONTACT_ADDRESS_TYPES.filter((t) => t !== 'CONTACT').map((t) => ({ value: t, title: ADDRESS_TYPE_LABELS[t] }));
+
+function addExtraAddress() {
+  const used = new Set(extraAddresses.value.map((a) => a.type));
+  const type = (['INVOICE', 'DELIVERY'] as const).find((t) => !used.has(t)) ?? 'OTHER';
+  extraAddresses.value.push({ type, label: ADDRESS_TYPE_LABELS[type], street: '', street2: '', city: '', province: '', postalCode: '' });
+  onFormChanged();
+}
+
+function removeExtraAddress(index: number) {
+  extraAddresses.value.splice(index, 1);
+  onFormChanged();
+}
+
 // Address States
 const addressLabel = ref('Head office');
 const street = ref('');
@@ -95,10 +141,16 @@ const isDiscardConfirmOpen = ref(false);
 // Menu, tab and route changes ask before unsaved changes are lost
 const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 
+watch([name, email, taxIdNumber], () => {
+  clearTimeout(duplicateTimer);
+  duplicateTimer = setTimeout(() => void checkDuplicates(), 600);
+});
+
 onMounted(async () => {
   if (contactsStore.companyOptions.length === 0) {
     await contactsStore.fetchCompanyOptions();
   }
+  commercialApi.listTags().then((tags) => (availableTags.value = tags)).catch(() => undefined);
 
   if (isEditMode.value) {
     isLoadingContact.value = true;
@@ -127,6 +179,19 @@ onMounted(async () => {
           branch: b.branch || '',
           isPrimary: Boolean(b.isPrimary),
         }));
+
+        tagIds.value = (contact.tags ?? []).map((t) => t.id);
+        extraAddresses.value = (contact.addresses ?? [])
+          .filter((a) => !a.isPrimary)
+          .map((a) => ({
+            type: (a.type && a.type !== 'CONTACT' ? a.type : 'OTHER') as ContactAddressType,
+            label: a.label,
+            street: a.street || '',
+            street2: a.street2 || '',
+            city: a.city || '',
+            province: a.province || '',
+            postalCode: a.postalCode || '',
+          }));
 
         const primaryAddr = contact.addresses?.find((a) => a.isPrimary) || contact.addresses?.[0];
         if (primaryAddr) {
@@ -210,6 +275,8 @@ async function handleSave() {
   const startedAddress = Boolean(street.value.trim() || street2.value.trim() || city.value.trim() || province.value.trim() || postalCode.value.trim());
   if (startedAddress && !street.value.trim()) formErrors.value.street = 'Enter the street for the address';
   if (startedAddress && !city.value.trim()) formErrors.value.city = 'Enter the city for the address';
+  const incompleteExtra = extraAddresses.value.findIndex((a) => !a.street.trim() || !a.city.trim());
+  if (incompleteExtra >= 0) formErrors.value.extraAddresses = `Address ${incompleteExtra + 1} needs a street and a city`;
   if (Object.keys(formErrors.value).length > 0) return;
   const taxPayload = tax.ok ? tax.value : null;
 
@@ -229,6 +296,17 @@ async function handleSave() {
         }
       : undefined;
 
+    const extraPayload = extraAddresses.value.map((a) => ({
+      type: a.type,
+      label: a.label.trim() || ADDRESS_TYPE_LABELS[a.type],
+      street: a.street.trim(),
+      street2: a.street2.trim() || undefined,
+      city: a.city.trim(),
+      province: a.province.trim() || undefined,
+      postalCode: a.postalCode.trim() || undefined,
+      countryCode: 'ID',
+    }));
+
     const cleanBankAccounts = bankAccounts.value
       .filter((b) => b.bankName.trim() && b.accountNumber.trim() && b.accountHolder.trim())
       .map((b) => ({
@@ -245,16 +323,19 @@ async function handleSave() {
         type: type.value,
         isCustomer: isCustomer.value,
         isVendor: isVendor.value,
-        email: email.value.trim() || undefined,
-        phone: phone.value.trim() || undefined,
-        mobile: mobile.value.trim() || undefined,
-        website: website.value.trim() || undefined,
+        // An empty box clears the value: null, not "left out"
+        email: email.value.trim() || null,
+        phone: phone.value.trim() || null,
+        mobile: mobile.value.trim() || null,
+        website: website.value.trim() || null,
         parentContactId: type.value === 'PERSON' ? parentContactId.value : null,
-        notes: notes.value.trim() || undefined,
+        notes: notes.value.trim() || null,
         creditLimit: isCustomer.value ? Math.max(0, Number(creditLimit.value) || 0) : 0,
         bankAccounts: cleanBankAccounts,
         ...taxPayload,
         address: addressData,
+        extraAddresses: extraPayload,
+        tagIds: tagIds.value,
       };
 
       const result = await contactsStore.updateContact(contactId.value, payload);
@@ -281,6 +362,8 @@ async function handleSave() {
         bankAccounts: cleanBankAccounts,
         ...taxPayload,
         address: addressData,
+        extraAddresses: extraPayload,
+        tagIds: tagIds.value,
       };
 
       const result = await contactsStore.createContact(payload);
@@ -346,6 +429,15 @@ async function handleSave() {
           </div>
         </fieldset>
       </div>
+
+      <v-alert v-if="duplicates.length" type="warning" variant="tonal" density="compact" class="mb-4">
+        <div class="mb-1">A contact like this already exists:</div>
+        <div v-for="d in duplicates" :key="d.id">
+          <button type="button" class="inline-link" @click="openDuplicate(d)">{{ d.name }}</button>
+          <span class="wp-muted"> ({{ d.reasons.map((r) => DUPLICATE_REASON[r]).join(', ') }})</span>
+        </div>
+        <div class="wp-muted mt-1">You can still save. To combine two contacts, open the one to keep and choose Merge duplicates.</div>
+      </v-alert>
 
       <section class="form-section">
         <h2 class="wp-section-title">Identity and communication</h2>
@@ -440,6 +532,27 @@ async function handleSave() {
       </section>
 
       <section class="form-section">
+        <h2 class="wp-section-title">Tags</h2>
+        <v-select
+          v-model="tagIds"
+          :items="availableTags"
+          item-value="id"
+          item-title="name"
+          label="Contact tags"
+          placeholder="Assign tags"
+          hint="Tags are managed under Configuration, Contact Tags"
+          persistent-hint
+          multiple
+          chips
+          closable-chips
+          clearable
+          variant="outlined"
+          density="comfortable"
+          @update:model-value="onFormChanged"
+        />
+      </section>
+
+      <section class="form-section">
         <h2 class="wp-section-title">Primary address</h2>
         <div class="form-grid">
           <v-text-field v-model="addressLabel" label="Address label" hint="For example Head office or Warehouse" persistent-hint variant="outlined" density="comfortable" @update:model-value="onFormChanged" />
@@ -450,6 +563,26 @@ async function handleSave() {
           <v-text-field v-model="postalCode" label="Postal code" variant="outlined" density="comfortable" @update:model-value="onFormChanged" />
           <v-text-field v-model="countryCode" label="Country" readonly disabled variant="outlined" density="comfortable" />
         </div>
+      </section>
+
+      <section class="form-section">
+        <div class="d-flex align-center justify-space-between mb-3">
+          <h2 class="wp-section-title mb-0">Other addresses</h2>
+          <v-btn variant="outlined" size="small" class="text-none" prepend-icon="mdi-map-marker-plus" @click="addExtraAddress">Add address</v-btn>
+        </div>
+        <p class="wp-muted mb-3">Documents use the invoice address for invoices and the delivery address for deliveries; without one they use the primary address.</p>
+        <v-alert v-if="formErrors.extraAddresses" type="error" variant="tonal" density="compact" class="mb-3">{{ formErrors.extraAddresses }}</v-alert>
+        <div v-for="(a, i) in extraAddresses" :key="i" class="form-grid mb-4">
+          <v-select v-model="a.type" :items="extraTypeItems" label="Type" variant="outlined" density="comfortable" @update:model-value="onFormChanged" />
+          <v-text-field v-model="a.label" label="Label" variant="outlined" density="comfortable" @update:model-value="onFormChanged" />
+          <v-text-field v-model="a.street" label="Street" variant="outlined" density="comfortable" @update:model-value="onFormChanged" />
+          <v-text-field v-model="a.street2" label="Building, floor or unit" variant="outlined" density="comfortable" @update:model-value="onFormChanged" />
+          <v-text-field v-model="a.city" label="City or regency" variant="outlined" density="comfortable" @update:model-value="onFormChanged" />
+          <v-text-field v-model="a.province" label="Province" variant="outlined" density="comfortable" @update:model-value="onFormChanged" />
+          <v-text-field v-model="a.postalCode" label="Postal code" variant="outlined" density="comfortable" @update:model-value="onFormChanged" />
+          <div class="d-flex align-center"><v-btn variant="text" color="error" size="small" class="text-none" prepend-icon="mdi-delete-outline" @click="removeExtraAddress(i)">Remove</v-btn></div>
+        </div>
+        <p v-if="extraAddresses.length === 0" class="wp-muted">No other address.</p>
       </section>
 
       <section class="form-section">
@@ -574,6 +707,21 @@ async function handleSave() {
 </template>
 
 <style scoped>
+.inline-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--erp-link);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.inline-link:focus-visible {
+  outline: 2px solid var(--erp-link);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 .form-card {
   background-color: var(--erp-surface);
   border: 1px solid var(--erp-border);

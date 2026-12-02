@@ -192,6 +192,11 @@ export class CheckoutLineDto {
   @IsUUID('all')
   uomId?: string;
 
+  /** The lot or serial of a tracked product; without one the sale takes the earliest-expiring free lots */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid lot' })
+  lotId?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsNumber(MONEY)

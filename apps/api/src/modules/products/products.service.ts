@@ -8,8 +8,9 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common';
+import { lockStockOfProducts } from '../../common/sql/stock-lock';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { AuditService } from '../../core/audit/audit.service';
+import { AuditService, changesOf } from '../../core/audit/audit.service';
 import { ProductsRepository } from './products.repository';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
@@ -462,14 +463,7 @@ export class ProductsService {
     if (dto.baseUomId !== undefined && dto.baseUomId !== existing.baseUomId) structureChanges.push('unit of measure');
     if (dto.trackingMethod !== undefined && dto.trackingMethod !== existing.trackingMethod) structureChanges.push('tracking');
     if (dto.productType !== undefined && dto.productType !== existing.productType) structureChanges.push('product type');
-    if (structureChanges.length > 0) {
-      await this.hooks.run('product.before-structure-change', this.prisma as unknown as Prisma.TransactionClient, {
-        tenantId,
-        companyId,
-        productId: id,
-        changes: structureChanges,
-      });
-    }
+    // (the check itself runs with the update, under the stock lock: see below)
 
     // Validate Category
     if (dto.categoryId !== undefined && dto.categoryId !== null) {
@@ -558,9 +552,39 @@ export class ProductsService {
     if (dto.currencyCode !== undefined) updateData.currencyCode = dto.currencyCode;
     if (dto.canBeSold !== undefined) updateData.canBeSold = dto.canBeSold;
     if (dto.canBePurchased !== undefined) updateData.canBePurchased = dto.canBePurchased;
-    if (dto.isActive !== undefined) updateData.isActive = dto.isActive;
 
-    await this.productsRepo.update(id, updateData);
+    // Archiving and restoring go through their own routes (products.archive); isActive is not an edit field
+
+    // A new standard price or category changes what the stock on hand is worth: the revaluation happens in the same transaction
+    const costChanged =
+      (dto.purchasePrice !== undefined && !new Prisma.Decimal(dto.purchasePrice).eq(existing.purchasePrice)) ||
+      (dto.categoryId !== undefined && (dto.categoryId ?? null) !== (existing.categoryId ?? null));
+    if (costChanged || structureChanges.length > 0) {
+      await this.prisma.$transaction(async (tx) => {
+        // the stock lock before the product row: a stock posting holds that lock and then updates this row, the revaluation the hook runs
+        // takes the same lock, so every path locks in the same order
+        await lockStockOfProducts(tx, companyId, [id]);
+        // A unit, tracking or type that changes under existing stock moves would change what those moves mean. The check runs under the
+        // stock lock and in the transaction of the update: a posting that validates meanwhile waits for it (or is seen by it) instead of
+        // slipping in between the check and the write.
+        if (structureChanges.length > 0) {
+          await this.hooks.run('product.before-structure-change', tx, { tenantId, companyId, productId: id, changes: structureChanges });
+        }
+        await tx.product.update({ where: { id }, data: updateData });
+        if (costChanged) {
+          await this.hooks.run('product.cost-changed', tx, {
+            tenantId,
+            companyId,
+            productId: id,
+            userId,
+            previousPurchasePrice: existing.purchasePrice.toString(),
+            previousCategoryId: existing.categoryId ?? null,
+          });
+        }
+      }, { timeout: 30000, maxWait: 10000 });
+    } else {
+      await this.productsRepo.update(id, updateData);
+    }
 
     await this.audit.log({
       tenantId,
@@ -569,7 +593,8 @@ export class ProductsService {
       action: 'PRODUCT_UPDATED',
       entity: 'Product',
       entityId: id,
-      payload: { ...dto },
+      // The prices drive the stock valuation and the documents: the value they replaced is kept next to the new one
+      payload: { ...dto, changes: changesOf(existing as unknown as Record<string, unknown>, dto as unknown as Record<string, unknown>, ['name', 'salePrice', 'purchasePrice', 'categoryId', 'baseUomId', 'trackingMethod', 'productType', 'canBeSold', 'canBePurchased', 'purchasePolicy']) },
     });
 
     return this.findById(tenantId, companyId, id);

@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { MrpCostAnalysisRowDto, MrpLotGenealogyDto, MrpProductionDetailDto, MrpProductionListItemDto, PageResult } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -8,7 +9,7 @@ import { StockOperationsService } from '../inventory/stock-operations.service';
 import { StockHoldService } from '../inventory/stock-hold.service';
 import { ScrapService } from '../inventory/scrap.service';
 import type { CreateScrapOrderDto } from '../inventory/dto/inventory.dto';
-import { LotFefoService } from '../inventory/lot-fefo.service';
+import { LotFefoService, lotAtKey } from '../inventory/lot-fefo.service';
 import { StockLedgerRepository } from '../inventory/stock-ledger.repository';
 import { toBaseQuantity } from '../inventory/inventory.constants';
 import { TX, nextDocumentNumber } from '../../common/module-support';
@@ -53,8 +54,13 @@ function toListItem(p: Row): MrpProductionListItemDto {
   };
 }
 
+/** A scrap claim that is still pending after this long was left by a request that stopped */
+const STALE_SCRAP_CLAIM_MS = 10 * 60 * 1000;
+
 @Injectable()
 export class ProductionsService {
+  private readonly logger = new Logger(ProductionsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -168,7 +174,7 @@ export class ProductionsService {
         totalCost: c.totalCost.toFixed(2),
       })),
       workOrders: p.workOrders.map((w) => ({ id: w.id, name: w.name, workCenterId: w.workCenterId, workCenterName: w.workCenter.name, plannedMinutes: w.plannedMinutes.toFixed(2), actualMinutes: w.actualMinutes.toFixed(2), costPerHour: w.costPerHour.toFixed(2), status: w.status, startedAt: w.startedAt?.toISOString() ?? null, finishedAt: w.finishedAt?.toISOString() ?? null, times: w.times.map((t) => ({ id: t.id, userId: t.userId, userName: users.find((u) => u.id === t.userId)?.fullName ?? 'Unknown', startedAt: t.startedAt.toISOString(), finishedAt: t.finishedAt?.toISOString() ?? null, minutes: t.minutes.toFixed(2) })) })),
-      scraps: p.scraps.map((x) => ({ id: x.id, productId: x.productId, productName: scrapProducts.find((r) => r.id === x.productId)?.name ?? '', quantity: x.quantity.toFixed(4), uomSymbol: uomSymbols.find((u) => u.id === x.uomId)?.symbol ?? '', lotNumber: scrapLots.find((l) => l.id === x.lotId)?.lotNumber ?? null, reason: x.reason, scrapNumber: scrapOrders.find((o) => o.id === x.scrapOrderId)?.scrapNumber ?? '', totalCost: x.totalCost.toFixed(2), createdAt: x.createdAt.toISOString() })),
+      scraps: p.scraps.filter((x) => !x.scrapOrderId.startsWith('pending:')).map((x) => ({ id: x.id, productId: x.productId, productName: scrapProducts.find((r) => r.id === x.productId)?.name ?? '', quantity: x.quantity.toFixed(4), uomSymbol: uomSymbols.find((u) => u.id === x.uomId)?.symbol ?? '', lotNumber: scrapLots.find((l) => l.id === x.lotId)?.lotNumber ?? null, reason: x.reason, scrapNumber: scrapOrders.find((o) => o.id === x.scrapOrderId)?.scrapNumber ?? '', totalCost: x.totalCost.toFixed(2), createdAt: x.createdAt.toISOString() })),
       bomRevision: p.bomRevision,
       subcontractorName: subcontractor?.name ?? null,
       serviceCost: p.serviceCost.toFixed(2),
@@ -374,15 +380,81 @@ export class ProductionsService {
     if (p.status !== 'CONFIRMED' && p.status !== 'IN_PROGRESS') throw new BadRequestException('Material can only be scrapped while the order is confirmed or in progress');
     const comp = p.components.find((c) => c.productId === dto.productId);
     if (!comp) throw new BadRequestException('Only a component of this order can be scrapped here');
-    await this.prisma.$transaction((tx) => this.releaseFor(tx, actor, id), TX);
+    // Scrap during an order covers spoiled material, not stock the order never needed: all scrap of a component on one order together
+    // stays within what the order plans to use of it. A larger write-off is an inventory scrap (inventory.adjustments.manage).
+    // The room is claimed first: under a lock per order (held for these few statements only, on one connection) the scrap of the
+    // component so far, claims included, is read and a claim row for this request is written. Parallel requests then see each other's
+    // claims instead of all reading the same unused room; the write-off follows, and a failed one gives its claim back.
+    const claim = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`mo-scrap:${id}`}))`;
+      await this.settleStaleScrapClaims(tx, actor, id, p.number);
+      const scrapped = await tx.mrpProductionScrap.aggregate({ where: { productionId: id, productId: dto.productId }, _sum: { quantity: true } });
+      const room = comp.plannedQuantity.sub(scrapped._sum.quantity ?? ZERO);
+      if (new Prisma.Decimal(dto.quantity).gt(room)) {
+        throw new BadRequestException(`At most ${room.gt(0) ? room.toString() : '0'} more of this component can be scrapped on this order (it plans to use ${comp.plannedQuantity.toString()}). A larger write-off is a stock scrap in Inventory.`);
+      }
+      return tx.mrpProductionScrap.create({ data: { productionId: id, productId: dto.productId, quantity: dto.quantity, uomId: comp.uomId, lotId: dto.lotId ?? null, reason: dto.reason?.trim() || null, scrapOrderId: `pending:${randomUUID()}`, totalCost: ZERO, createdById: actor.userId }, select: { id: true } });
+    }, TX);
+    let written = false;
     try {
-      const done = await this.scrap.create(actor, { productId: dto.productId, lotId: dto.lotId ?? null, sourceLocationId: p.componentLocationId, quantity: dto.quantity, uomId: comp.uomId, reason: dto.reason?.trim() || null, origin: p.number, autoValidate: true } as CreateScrapOrderDto);
-      await this.prisma.mrpProductionScrap.create({ data: { productionId: id, productId: dto.productId, quantity: dto.quantity, uomId: comp.uomId, lotId: done.lotId, reason: dto.reason?.trim() || null, scrapOrderId: done.id, totalCost: new Prisma.Decimal(done.totalCost), createdById: actor.userId } });
-    } finally {
-      await this.prisma.$transaction((tx) => this.reserveFor(tx, actor, p), TX);
+      await this.prisma.$transaction((tx) => this.releaseFor(tx, actor, id), TX);
+      try {
+        const done = await this.scrap.create(actor, { productId: dto.productId, lotId: dto.lotId ?? null, sourceLocationId: p.componentLocationId, quantity: dto.quantity, uomId: comp.uomId, reason: dto.reason?.trim() || null, origin: p.number, autoValidate: true } as CreateScrapOrderDto);
+        // The stock IS written off from here on: the claim must not be given back whatever happens next (the room stays used). A failed
+        // link is retried; if it still fails the claim stays pending and is matched to this write-off later (settleStaleScrapClaims).
+        written = true;
+        await this.linkScrapClaim(claim.id, done);
+      } finally {
+        // The order may have been cancelled or finished while the write-off ran: its status is read again under the order lock, and the
+        // components are held only for an order that is still running (holds of a finished order would never be released)
+        await this.prisma.$transaction(async (tx) => {
+          const current = await this.lock(tx, actor, id);
+          if (current.status === 'CONFIRMED' || current.status === 'IN_PROGRESS') await this.reserveFor(tx, actor, current);
+        }, TX);
+      }
+    } catch (err) {
+      // nothing was written off: the room that was claimed is free again (after a write-off the claim stays: the stock is gone)
+      if (!written) await this.prisma.mrpProductionScrap.deleteMany({ where: { id: claim.id, scrapOrderId: { startsWith: 'pending:' } } });
+      throw err;
     }
     await this.log(actor, 'manufacturing.order.scrapped', id, { productId: dto.productId, quantity: dto.quantity });
     return this.get(actor, id);
+  }
+
+  /** Attach the validated write-off to the claim made for it; three tries, then the claim is matched later by settleStaleScrapClaims. */
+  private async linkScrapClaim(claimId: string, done: { id: string; lotId?: string | null; totalCost?: unknown }): Promise<void> {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await this.prisma.mrpProductionScrap.update({ where: { id: claimId }, data: { lotId: done.lotId ?? null, scrapOrderId: done.id, totalCost: new Prisma.Decimal((done.totalCost as Prisma.Decimal.Value) ?? 0) } });
+        return;
+      } catch (err) {
+        if (attempt === 3) {
+          // not rethrown: the write-off is real, the request succeeded; the claim keeps the room used until it is matched
+          this.logger.error(`Scrap claim ${claimId} could not be linked to write-off ${done.id}: ${(err as Error).message}`);
+          return;
+        }
+      }
+    }
+  }
+
+  /**
+   * A claim that stays "pending" (the process stopped between the claim and the end of the write-off) is settled the next time the
+   * order scraps: when a validated write-off exists for what the claim was made for, the claim is linked to it, otherwise nothing was
+   * written off and the claim is dropped (it would hold scrap room for good). Runs under the per-order scrap lock.
+   */
+  private async settleStaleScrapClaims(tx: Prisma.TransactionClient, actor: ModuleActor, productionId: string, number: string): Promise<void> {
+    const stale = await tx.mrpProductionScrap.findMany({ where: { productionId, scrapOrderId: { startsWith: 'pending:' }, createdAt: { lt: new Date(Date.now() - STALE_SCRAP_CLAIM_MS) } } });
+    for (const claim of stale) {
+      const candidates = await tx.scrapOrder.findMany({
+        where: { tenantId: actor.tenantId, companyId: actor.companyId, origin: number, productId: claim.productId, quantity: claim.quantity, status: 'VALIDATED', createdAt: { gte: claim.createdAt } },
+        select: { id: true, lotId: true, totalCost: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      const linked = new Set((await tx.mrpProductionScrap.findMany({ where: { scrapOrderId: { in: candidates.map((c) => c.id) } }, select: { scrapOrderId: true } })).map((x) => x.scrapOrderId));
+      const match = candidates.find((c) => !linked.has(c.id));
+      if (match) await tx.mrpProductionScrap.update({ where: { id: claim.id }, data: { scrapOrderId: match.id, lotId: match.lotId, totalCost: match.totalCost } });
+      else await tx.mrpProductionScrap.delete({ where: { id: claim.id } });
+    }
   }
 
   /**
@@ -445,7 +517,7 @@ export class ProductionsService {
           if (needBase.lte(0)) break;
           const use = Prisma.Decimal.min(needBase, h.baseQuantity);
           parts.push({ lotId: h.lotId!, base: use });
-          taken.set(h.lotId!, (taken.get(h.lotId!) ?? ZERO).add(use));
+          taken.set(lotAtKey(h.lotId!, p.componentLocationId), (taken.get(lotAtKey(h.lotId!, p.componentLocationId)) ?? ZERO).add(use));
           needBase = needBase.sub(use);
         }
         if (needBase.gt(0)) {

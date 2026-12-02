@@ -11,6 +11,7 @@ import { DomainEventsService } from '../../core/events/domain-events.service';
 import { LedgerService } from '../invoicing/ledger.service';
 import { ZERO, money, sum } from '../invoicing/invoicing.constants';
 import { entryInclude, toEntryDto } from '../invoicing/invoicing.repository';
+import { LotFefoService } from '../inventory/lot-fefo.service';
 import { StockOperationsService } from '../inventory/stock-operations.service';
 import { StockLedgerRepository } from '../inventory/stock-ledger.repository';
 import { PosActor } from './pos-access';
@@ -108,6 +109,7 @@ export class PosOrdersService {
     private readonly pricing: PriceResolverService,
     private readonly loyalty: PosLoyaltyService,
     private readonly events: DomainEventsService,
+    private readonly fefo: LotFefoService,
   ) {}
 
   // -------------------------------------------------------------
@@ -168,8 +170,8 @@ export class PosOrdersService {
   }
 
   /** Authoritative per-base-unit prices from an installed pricing module (Retail); master price otherwise. */
-  private prices(actor: PosActor, registerId: string, productIds: string[]): Promise<Map<string, ResolvedPrice>> {
-    return this.pricing.resolve(this.prisma, { tenantId: actor.tenantId, companyId: actor.companyId, registerId, productIds, at: new Date() });
+  private prices(actor: PosActor, registerId: string, productIds: string[], quantities?: Map<string, Prisma.Decimal>): Promise<Map<string, ResolvedPrice>> {
+    return this.pricing.resolve(this.prisma, { tenantId: actor.tenantId, companyId: actor.companyId, registerId, productIds, quantities, at: new Date() });
   }
 
   private async availability(locationId: string, companyId: string, productIds: string[]): Promise<Map<string, Prisma.Decimal>> {
@@ -181,6 +183,12 @@ export class PosOrdersService {
     ]);
     for (const id of productIds) result.set(id, (onHand.get(id) ?? ZERO).sub(reserved.get(id) ?? ZERO));
     return result;
+  }
+
+  /** The lots a cashier can sell of a product at the register's location, earliest expiry first */
+  async lots(actor: PosActor, registerId: string, productId: string) {
+    const register = await this.activeRegister(actor, registerId);
+    return this.fefo.availableLots({ tenantId: actor.tenantId, companyId: actor.companyId, userId: actor.userId }, productId, register.stockLocationId);
   }
 
   private toCatalogItem(
@@ -197,6 +205,7 @@ export class PosOrdersService {
       sku: p.internalReference,
       barcode: p.barcode,
       productType: p.productType,
+      trackingMethod: p.trackingMethod,
       categoryId: p.categoryId,
       categoryName: p.category?.name ?? null,
       uomId: p.baseUomId,
@@ -536,7 +545,15 @@ export class PosOrdersService {
     const isPkp = await this.isPkp(actor);
     const uomIds = dto.lines.map((l) => l.uomId).filter((v): v is string => Boolean(v));
     const uoms = uomIds.length ? await this.prisma.uom.findMany({ where: { id: { in: uomIds }, tenantId: actor.tenantId, isActive: true } }) : [];
-    const prices = await this.prices(actor, registerId, products.map((p) => p.id));
+    // Quantity per product in base units (all lines of the product together), for price-list minimum quantities
+    const baseQuantities = new Map<string, Prisma.Decimal>();
+    for (const l of dto.lines) {
+      const p = products.find((x) => x.id === l.productId);
+      const u = p && l.uomId ? uoms.find((x) => x.id === l.uomId) : p?.baseUom;
+      if (!p || !u) continue;
+      baseQuantities.set(p.id, (baseQuantities.get(p.id) ?? ZERO).add(new Prisma.Decimal(l.quantity).mul(u.conversionFactor).div(p.baseUom.conversionFactor)));
+    }
+    const prices = await this.prices(actor, registerId, products.map((p) => p.id), baseQuantities);
     return dto.lines.map((l) => {
       const p = products.find((x) => x.id === l.productId);
       if (!p) throw new BadRequestException('The product was not found, is inactive, is not sold, or belongs to another company');
@@ -561,6 +578,7 @@ export class PosOrdersService {
         unitPrice,
         priceListName: resolved?.priceListName ?? null,
         discountPercent: pct,
+        lotId: p.productType === 'GOODS' && p.trackingMethod !== 'NONE' ? (l.lotId ?? null) : null,
       };
     });
   }
@@ -677,7 +695,7 @@ export class PosOrdersService {
         locationId: order.register.stockLocationId,
         partnerId: order.customerId,
         notes: `Penjualan POS ${orderNumber}`,
-        lines: goods.map((l) => ({ productId: l.productId, uomId: l.uomId, quantity: l.quantity })),
+        lines: goods.map((l) => ({ productId: l.productId, uomId: l.uomId, quantity: l.quantity, lotId: l.lotId })),
       });
       stockOperationId = posted.operationId;
       for (const [i, l] of goods.entries()) {

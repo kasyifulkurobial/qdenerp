@@ -655,6 +655,7 @@ model Contact {
   parentContact           Contact?                 @relation("ContactHierarchy", fields: [parentContactId], references: [id], onDelete: SetNull)
   subContacts             Contact[]                @relation("ContactHierarchy")
   addresses               ContactAddress[]
+  tags                    ContactTag[]
   bankAccounts            ContactBankAccount[]
   crmRecords              CrmRecord[]
   salesOrders             SalesOrder[]
@@ -684,25 +685,47 @@ model Contact {
   @@map("mod_contacts")
 }
 
+/// What an address is used for (Odoo child contact types): the main one, the one invoices go to, the one goods go to
+enum ContactAddressType {
+  CONTACT
+  INVOICE
+  DELIVERY
+  OTHER
+}
+
 model ContactAddress {
-  id          String   @id @default(uuid())
+  id          String             @id @default(uuid())
   tenantId    String
   contactId   String
-  label       String   @default("Kantor Utama")
+  type        ContactAddressType @default(CONTACT)
+  label       String             @default("Kantor Utama")
   street      String
   street2     String?
   city        String
   province    String
   postalCode  String
-  countryCode String   @default("ID")
-  isPrimary   Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  countryCode String             @default("ID")
+  isPrimary   Boolean            @default(true)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
 
   contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, contactId])
   @@map("mod_contact_addresses")
+}
+
+/// Contact tags (Odoo res.partner.category): the shared commercial tags, applied to contacts
+model ContactTag {
+  contactId String
+  tagId     String
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  tag     Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, tagId])
+  @@index([tagId])
+  @@map("mod_contact_tags")
 }
 
 model ContactBankAccount {
@@ -1351,6 +1374,21 @@ enum PurchaseOrderStatus {
   CANCELLED
 }
 
+/// Billing status of a purchase order (Odoo invoice_status), kept by Invoicing as bills are created, posted and cancelled
+enum PurchaseOrderInvoiceStatus {
+  NOTHING
+  TO_INVOICE
+  INVOICED
+}
+
+/// Receipt status of a purchase order (Odoo receipt_status), kept by Invoicing from the receipts Inventory validates
+enum PurchaseOrderReceiptStatus {
+  NOTHING
+  PENDING
+  PARTIAL
+  FULL
+}
+
 /// Purchase configuration per company (Phase 18.7): two-step PO approval like Odoo 19 "Purchase Order Approval"
 model PurchaseSettings {
   id                     String   @id @default(uuid())
@@ -1376,6 +1414,8 @@ model PurchaseOrder {
   vendorId              String
   vendorReference       String?             @db.VarChar(100)
   status                PurchaseOrderStatus @default(DRAFT)
+  invoiceStatus         PurchaseOrderInvoiceStatus @default(NOTHING)
+  receiptStatus         PurchaseOrderReceiptStatus @default(NOTHING)
   orderDate             DateTime            @default(now())
   expectedArrivalDate   DateTime?
   /// Where the goods are received (Odoo "Deliver To"); empty = the default receiving warehouse
@@ -1604,6 +1644,8 @@ model StockLocation {
   companyId   String
   warehouseId String?
   parentId    String?
+  /// Odoo storage category: what the location can hold (capacity per product, one or several products)
+  storageCategoryId String?
   name        String            @db.VarChar(120)
   code        String            @db.VarChar(60)
   type        StockLocationType @default(INTERNAL)
@@ -1727,6 +1769,10 @@ model StockOperationLine {
   returnOfLineId      String?
   purchaseOrderLineId String?
   salesOrderLineId    String?
+  /// Outgoing lines: the (sub-)location the line takes its stock from, set when stock is reserved in a sub-location of the operation's source (null = the source itself)
+  sourceLocationId    String?
+  /// Incoming lines: the location a putaway rule sends the goods to (null = the destination of the operation)
+  destinationLocationId String?
   lotId               String?
   lotNumberSnapshot   String?  @db.VarChar(100)
   createdAt           DateTime @default(now())
@@ -1854,6 +1900,80 @@ model StockValuationLayer {
   @@index([operationId])
   @@index([journalEntryId])
   @@map("mod_inventory_valuation_layers")
+}
+
+/// Odoo putaway rule: goods that arrive at `locationInId` (or below it) are stored at `locationOutId`; a rule names a product,
+/// a product category, or neither (every product). The most specific rule of the closest location wins.
+model PutawayRule {
+  id            String   @id @default(uuid())
+  tenantId      String
+  companyId     String
+  locationInId  String
+  productId     String?
+  categoryId    String?
+  locationOutId String
+  sequence      Int      @default(10)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([companyId, locationInId, isActive])
+  @@index([companyId, productId])
+  @@map("mod_inventory_putaway_rules")
+}
+
+/// Odoo storage category: how much of each product a location may hold and whether products may be mixed there.
+model StorageCategory {
+  id              String   @id @default(uuid())
+  tenantId        String
+  companyId       String
+  name            String   @db.VarChar(120)
+  /// EMPTY: only into an empty location; SAME: only where nothing else is stored; MIXED: no restriction
+  allowNewProduct String   @default("MIXED") @db.VarChar(10)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([companyId, name])
+  @@map("mod_inventory_storage_categories")
+}
+
+/// The most of a product (base unit) a location of the storage category can hold (a product without a line has no limit).
+model StorageCapacity {
+  id                String   @id @default(uuid())
+  tenantId          String
+  companyId         String
+  storageCategoryId String
+  productId         String
+  quantity          Decimal  @db.Decimal(20, 6)
+  createdAt         DateTime @default(now())
+
+  @@unique([storageCategoryId, productId])
+  @@map("mod_inventory_storage_capacities")
+}
+
+/// A revaluation of the stock on hand of one product (Odoo: a change of the standard price or of the costing method revalues the
+/// stock): the difference between the value the books carry and the value at the new cost, posted Dr/Cr Inventory.
+model StockRevaluation {
+  id              String   @id @default(uuid())
+  tenantId        String
+  companyId       String
+  productId       String
+  /// STANDARD_PRICE | COSTING_METHOD
+  trigger         String   @db.VarChar(30)
+  quantity        Decimal  @db.Decimal(20, 6)
+  /// What the books carried for the stock on hand, and what it is worth at the new cost
+  bookValue       Decimal  @db.Decimal(15, 2)
+  newValue        Decimal  @db.Decimal(15, 2)
+  /// newValue - bookValue (+ raises the inventory asset)
+  difference      Decimal  @db.Decimal(15, 2)
+  reason          String   @db.VarChar(255)
+  journalEntryId  String?
+  createdById     String?
+  createdAt       DateTime @default(now())
+
+  @@index([companyId, productId, createdAt])
+  @@map("mod_inventory_revaluations")
 }
 
 /// Tracking lots and serial numbers with expiration dates (Phase 18.5a).
@@ -2368,6 +2488,10 @@ model Payment {
   reference      String?          @db.VarChar(255)
   status         PaymentStatus    @default(POSTED)
   idempotencyKey String           @db.VarChar(100)
+  /// A refund of the open credit of another payment (an advance or an overpayment given back): the payment it takes the credit from
+  refundOfId     String?
+  /// What was received above the documents and written off to the difference account instead of kept open as a credit
+  writtenOffAmount Decimal         @default(0) @db.Decimal(15, 2)
   version        Int              @default(1)
   cancelledAt    DateTime?
   cancelReason   String?
@@ -2383,7 +2507,10 @@ model Payment {
   createdBy   User?                @relation("PaymentCreator", fields: [createdById], references: [id], onDelete: SetNull)
   allocations DocumentAllocation[]
   entries     JournalEntry[]
+  refundOf    Payment?             @relation("PaymentRefund", fields: [refundOfId], references: [id], onDelete: Restrict)
+  refunds     Payment[]            @relation("PaymentRefund")
 
+  @@index([refundOfId])
   @@unique([companyId, paymentNumber])
   @@unique([companyId, idempotencyKey])
   @@index([tenantId, companyId, status])
@@ -2629,6 +2756,71 @@ model BankReconciliationMatch {
   @@index([statementLineId, status])
   @@index([entryLineId, status])
   @@map("mod_acc_bank_matches")
+}
+
+/// Lock dates of a company (Odoo 19 res.company lock dates): nothing is posted on or before them
+model AccountingLockDates {
+  id               String    @id @default(uuid())
+  tenantId         String
+  companyId        String    @unique
+  /// No entry of any journal on or before this date
+  fiscalLockDate   DateTime? @db.Date
+  /// No entry that carries tax (PPN) on or before this date
+  taxLockDate      DateTime? @db.Date
+  /// No entry of a sales journal on or before this date
+  saleLockDate     DateTime? @db.Date
+  /// No entry of a purchase journal on or before this date
+  purchaseLockDate DateTime? @db.Date
+  /// Nothing at all, for everyone, and it can only move forward
+  hardLockDate     DateTime? @db.Date
+  updatedById      String?
+  updatedAt        DateTime  @updatedAt
+
+  @@map("mod_acc_lock_dates")
+}
+
+enum ReconcileAmountType {
+  PERCENTAGE
+  FIXED
+}
+
+/// Reconciliation model (Odoo account.reconcile.model, "button to generate counterpart entry"): a recipe for the entry that
+/// settles a bank statement line nothing else explains (bank charges, interest, rounding)
+model ReconcileModel {
+  id          String   @id @default(uuid())
+  tenantId    String
+  companyId   String
+  name        String   @db.VarChar(120)
+  isActive    Boolean  @default(true)
+  /// When set, the model only applies to the statement lines of this bank or cash journal
+  journalId   String?
+  createdById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  lines ReconcileModelLine[]
+
+  @@unique([companyId, name])
+  @@index([tenantId, companyId, isActive])
+  @@map("mod_acc_reconcile_models")
+}
+
+model ReconcileModelLine {
+  id         String                  @id @default(uuid())
+  tenantId   String
+  companyId  String
+  modelId    String
+  sequence   Int
+  accountId  String
+  label      String?                 @db.VarChar(120)
+  amountType ReconcileAmountType
+  /// A percentage of what is left on the statement line, or a fixed amount
+  amount     Decimal                 @db.Decimal(15, 2)
+
+  model ReconcileModel @relation(fields: [modelId], references: [id], onDelete: Cascade)
+
+  @@index([modelId])
+  @@map("mod_acc_reconcile_model_lines")
 }
 
 model BillMatchPolicy {
@@ -2885,6 +3077,8 @@ model PosOrderLine {
   refundedQuantity     Decimal     @default(0) @db.Decimal(15, 4)
   /// Traceability to the Inventory movement source; Inventory never reads POS tables
   stockOperationLineId String?     @unique
+  /// The lot or serial the cashier chose for a tracked product (null = the earliest-expiring free lots, picked at the sale)
+  lotId                String?
   /// Tax snapshot (Phase 17.2); untaxed = totalAmount Ã¢Ë†â€™ taxAmount when taxPriceIncluded, else totalAmount
   taxCodeId            String?
   taxNameSnapshot      String?     @db.VarChar(100)
@@ -3688,6 +3882,7 @@ model Tag {
   company     Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   crmRecords  CrmRecordTag[]
   salesOrders SalesOrderTag[]
+  contacts    ContactTag[]
 
   @@unique([companyId, name])
   @@index([tenantId, companyId])

@@ -16,6 +16,7 @@ import {
   Matches,
   Min,
   Max,
+  ArrayMaxSize,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 
@@ -105,6 +106,10 @@ export class CreateStockLocationDto {
   @IsOptional()
   @IsUUID('all', { message: 'Invalid parent location ID' })
   parentId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid storage category ID' })
+  storageCategoryId?: string | null;
 }
 
 export class UpdateStockLocationDto {
@@ -117,6 +122,10 @@ export class UpdateStockLocationDto {
   @IsOptional()
   @IsUUID('all', { message: 'Invalid parent location ID' })
   parentId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid storage category ID' })
+  storageCategoryId?: string | null;
 
   @IsOptional()
   @IsBoolean()
@@ -224,6 +233,7 @@ export class CreateStockOperationDto {
   @ArrayMinSize(1, { message: 'A stock operation needs at least 1 product line' })
   @ValidateNested({ each: true })
   @Type(() => StockOperationLineDto)
+  @ArrayMaxSize(500)
   lines: StockOperationLineDto[];
 }
 
@@ -262,6 +272,7 @@ export class UpdateStockOperationDto {
   @ArrayMinSize(1, { message: 'A stock operation needs at least 1 product line' })
   @ValidateNested({ each: true })
   @Type(() => StockOperationLineDto)
+  @ArrayMaxSize(500)
   lines?: StockOperationLineDto[];
 }
 
@@ -300,6 +311,7 @@ export class ValidateStockOperationDto extends OperationVersionDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => DoneQuantityDto)
+  @ArrayMaxSize(500)
   lines?: DoneQuantityDto[];
 
   @IsOptional()
@@ -358,6 +370,11 @@ export class QueryOperationsDto {
   @IsOptional()
   @IsUUID('all')
   purchaseOrderId?: string;
+
+  /** The returns of one operation */
+  @IsOptional()
+  @IsUUID('all')
+  returnOfId?: string;
 
   @IsOptional()
   @IsUUID('all')
@@ -731,6 +748,7 @@ export class RunReplenishmentDto {
   @ArrayMinSize(1, { message: 'Select at least one replenishment item to order' })
   @ValidateNested({ each: true })
   @Type(() => ReplenishmentItemDto)
+  @ArrayMaxSize(500)
   items: ReplenishmentItemDto[];
 }
 
@@ -767,6 +785,7 @@ export class QueryScrapOrdersDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(200)
   limit?: number;
 }
 
@@ -834,6 +853,7 @@ export class CreateReturnOperationDto {
   @ArrayMinSize(1, { message: 'At least one line to return is required' })
   @ValidateNested({ each: true })
   @Type(() => CreateReturnLineDto)
+  @ArrayMaxSize(500)
   lines: CreateReturnLineDto[];
 
   @IsOptional()

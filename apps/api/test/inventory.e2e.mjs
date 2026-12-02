@@ -102,6 +102,8 @@ test('Nusa ERP — Inventory & Warehouse Management E2E (Phase 10)', async (t) =
     const uom = (symbol) => uoms.find((u) => u.symbol === symbol);
     ctx.pcs = uom('pcs').id;
     ctx.dozen = uom('dozen').id;
+    // The seeded dozen counts whole dozens (Odoo rounds quantities to the unit); this suite receives half a dozen
+    await prisma.uom.update({ where: { id: ctx.dozen }, data: { roundingPrecision: 0.1 } });
     ctx.kg = uom('kg').id;
     ctx.gram = uom('g').id;
     ctx.serviceUom = uom('service').id;

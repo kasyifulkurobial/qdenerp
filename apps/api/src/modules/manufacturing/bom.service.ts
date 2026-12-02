@@ -5,7 +5,8 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
 import type { ModuleActor } from '../../core/modules/module-active.guard';
 import { toBaseQuantity } from '../inventory/inventory.constants';
-import { explodeKits } from './bom-explosion';
+import { explodeKits, MAX_KIT_EXPANSION } from './bom-explosion';
+import { endOfLocalDay, startOfLocalDay } from '../../common/date-range';
 import { BomDto, QueryBomsDto, WorkCenterDto } from './dto/manufacturing.dto';
 
 const ZERO = new Prisma.Decimal(0);
@@ -186,7 +187,7 @@ export class BomService {
     if (subs.length === 0) return out;
     const now = new Date();
     const prices = await this.prisma.vendorProductPrice.findMany({
-      where: { tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, currencyCode: 'IDR', productId: { in: subs.map((b) => b.productId) }, vendorId: { in: subs.flatMap((b) => b.subcontractors.map((x) => x.partnerId)) }, AND: [{ OR: [{ validFrom: null }, { validFrom: { lte: now } }] }, { OR: [{ validTo: null }, { validTo: { gte: now } }] }] },
+      where: { tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, currencyCode: 'IDR', productId: { in: subs.map((b) => b.productId) }, vendorId: { in: subs.flatMap((b) => b.subcontractors.map((x) => x.partnerId)) }, AND: [{ OR: [{ validFrom: null }, { validFrom: { lte: endOfLocalDay(now) } }] }, { OR: [{ validTo: null }, { validTo: { gte: startOfLocalDay(now) } }] }] },
       include: { uom: { select: { conversionFactor: true } } },
     });
     const bomUoms = await this.prisma.uom.findMany({ where: { id: { in: subs.map((b) => b.uomId) } }, select: { id: true, conversionFactor: true } });
@@ -213,11 +214,13 @@ export class BomService {
     if (ids.length === 0) return out;
     const kitProducts = new Set((await this.prisma.mrpBom.findMany({ where: { tenantId: actor.tenantId, companyId: actor.companyId, isActive: true, type: 'PHANTOM', productId: { in: ids } }, select: { productId: true } })).map((k) => k.productId));
     if (kitProducts.size === 0) return out;
+    // One allowance for the whole list: a page of BOMs with very wide kit trees cannot cost more than one explosion would
+    const budget = { left: MAX_KIT_EXPANSION };
     for (const b of rows) {
       for (const l of b.lines) {
         if (!kitProducts.has(l.componentId)) continue;
         // A broken kit (a loop stored before the check existed) must not make the whole list unreadable
-        const parts = await explodeKits(this.prisma, actor.tenantId, actor.companyId, [{ componentId: l.componentId, quantity: l.quantity, uomId: l.uomId }]).catch(() => []);
+        const parts = await explodeKits(this.prisma, actor.tenantId, actor.companyId, [{ componentId: l.componentId, quantity: l.quantity, uomId: l.uomId }], 0, budget).catch(() => []);
         const products = await this.prisma.product.findMany({ where: { id: { in: parts.map((p) => p.componentId) } }, select: { id: true, averageCost: true, purchasePrice: true, baseUom: { select: { conversionFactor: true } } } });
         const uoms = await this.prisma.uom.findMany({ where: { id: { in: parts.map((p) => p.uomId) } }, select: { id: true, conversionFactor: true } });
         let cost = ZERO;

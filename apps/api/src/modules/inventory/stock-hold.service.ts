@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { StockLedgerRepository } from './stock-ledger.repository';
-import { LotFefoService } from './lot-fefo.service';
+import { LotFefoService, lotAtKey } from './lot-fefo.service';
 import { toBaseQuantity } from './inventory.constants';
 import type { InventoryActor } from './inventory-access';
 
@@ -48,6 +48,8 @@ export class StockHoldService {
     const free = new Map(productIds.map((id) => [id, Prisma.Decimal.max(ZERO, (onHand.get(id) ?? ZERO).sub(reserved.get(id) ?? ZERO))]));
     const held = new Map<string, Prisma.Decimal>();
     const rows: Prisma.StockHoldCreateManyInput[] = [];
+    // Lots already picked by earlier wants of this call, by lotAtKey (two wants of one tracked product must not take the same lot twice)
+    const taken = new Map<string, Prisma.Decimal>();
     for (const w of req.wants) {
       const product = products.find((p) => p.id === w.productId);
       const uom = uoms.find((u) => u.id === w.uomId);
@@ -60,8 +62,9 @@ export class StockHoldService {
       if (product.trackingMethod === 'NONE') {
         rows.push({ tenantId, companyId, productId: w.productId, locationId: location.id, baseQuantity: take, sourceType: req.sourceType, sourceId: req.sourceId });
       } else {
-        const picked = await this.fefo.autoPick(tx, actor, w.productId, location.id, take, product.trackingMethod === 'SERIAL', { taken: new Map(rows.filter((r) => r.lotId).map((r) => [r.lotId!, new Prisma.Decimal(r.baseQuantity as Prisma.Decimal)])) });
+        const picked = await this.fefo.autoPick(tx, actor, w.productId, location.id, take, product.trackingMethod === 'SERIAL', { taken });
         heldBase = picked.picks.reduce((a, p) => a.add(p.base), ZERO);
+        for (const p of picked.picks) taken.set(lotAtKey(p.lotId, p.locationId), (taken.get(lotAtKey(p.lotId, p.locationId)) ?? ZERO).add(p.base));
         for (const p of picked.picks) rows.push({ tenantId, companyId, productId: w.productId, locationId: location.id, lotId: p.lotId, baseQuantity: p.base, sourceType: req.sourceType, sourceId: req.sourceId });
       }
       if (!heldBase.gt(0)) continue;

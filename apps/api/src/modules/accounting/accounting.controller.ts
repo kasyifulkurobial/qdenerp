@@ -25,6 +25,8 @@ import { AccountingActor, AccountsService } from './accounts.service';
 import { EntriesService } from './entries.service';
 import { ReportsService } from './reports.service';
 import { BankService } from './bank.service';
+import { ReconcileModelsService } from './reconcile-models.service';
+import { ApplyReconcileModelDto, AutoMatchDto, CreateReconcileModelDto, UpdateLockDatesDto, UpdateReconcileModelDto } from './dto/reconcile.dto';
 import { MatchingService } from './matching.service';
 import { InvoicingReportsService } from '../invoicing/invoicing-reports.service';
 import {
@@ -83,6 +85,7 @@ export class AccountingController {
     private readonly entries: EntriesService,
     private readonly reports: ReportsService,
     private readonly bank: BankService,
+    private readonly reconcileModelsService: ReconcileModelsService,
     private readonly matching: MatchingService,
     private readonly invoicingReports: InvoicingReportsService,
   ) {}
@@ -257,6 +260,18 @@ export class AccountingController {
     return this.accounts.createPeriod(actor(user), dto);
   }
 
+  @Get('lock-dates')
+  @RequirePermissions('accounting.read')
+  lockDates(@CurrentUser() user: AuthenticatedRequestUser) {
+    return this.accounts.lockDates(actor(user));
+  }
+
+  @Put('lock-dates')
+  @RequirePermissions('accounting.periods.manage')
+  setLockDates(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: UpdateLockDatesDto) {
+    return this.accounts.setLockDates(actor(user), dto);
+  }
+
   @Post('periods/:id/lock')
   @RequirePermissions('accounting.periods.manage')
   lockPeriod(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
@@ -315,6 +330,42 @@ export class AccountingController {
     return this.bank.match(actor(user), dto);
   }
 
+  @Post('bank/auto-match')
+  @RequirePermissions('accounting.reconcile')
+  autoMatch(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: AutoMatchDto) {
+    return this.bank.autoMatch(actor(user), dto.journalId);
+  }
+
+  @Post('bank/statement-lines/:id/apply-model')
+  @RequirePermissions('accounting.reconcile')
+  applyModel(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: ApplyReconcileModelDto) {
+    return this.bank.applyModel(actor(user), id, dto.modelId);
+  }
+
+  @Get('reconcile-models')
+  @RequirePermissions('accounting.read')
+  reconcileModels(@CurrentUser() user: AuthenticatedRequestUser, @Query('includeInactive') includeInactive?: string) {
+    return this.reconcileModelsService.list(actor(user), includeInactive === 'true');
+  }
+
+  @Get('reconcile-models/:id')
+  @RequirePermissions('accounting.read')
+  reconcileModel(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.reconcileModelsService.get(actor(user), id);
+  }
+
+  @Post('reconcile-models')
+  @RequirePermissions('accounting.journals.manage')
+  createReconcileModel(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateReconcileModelDto) {
+    return this.reconcileModelsService.create(actor(user), dto);
+  }
+
+  @Put('reconcile-models/:id')
+  @RequirePermissions('accounting.journals.manage')
+  updateReconcileModel(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: UpdateReconcileModelDto) {
+    return this.reconcileModelsService.update(actor(user), id, dto);
+  }
+
   @Post('bank/matches/:id/unmatch')
   @RequirePermissions('accounting.reconcile')
   unmatch(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
@@ -350,7 +401,8 @@ export class AccountingController {
   }
 
   @Post('matching/approvals')
-  @RequirePermissions('accounting.reconcile')
+  // Approving an exception lifts the block on posting a mismatching vendor bill: its own permission, not the bank reconciliation one
+  @RequirePermissions('accounting.matching.approve')
   approve(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: ApproveMatchDto) {
     return this.matching.approve(actor(user), dto);
   }

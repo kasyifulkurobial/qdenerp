@@ -27,6 +27,8 @@ export class AuthService {
   private static readonly MAX_ATTEMPTS = 5;
   private static readonly BLOCK_DURATION_MS = 60_000; // 1 minute lockout
   private static readonly ACCOUNT_MAX_FAILURES = 10;
+  /** Failures of one account from any address: far above what one source can reach, so a stranger cannot lock the owner out alone */
+  private static readonly ACCOUNT_MAX_FAILURES_ANY_SOURCE = 50;
   private static readonly ACCOUNT_WINDOW_MS = 15 * 60_000;
   private static dummyPasswordHash: string | null = null;
 
@@ -95,7 +97,7 @@ export class AuthService {
       include: {
         tenant: true,
         memberships: {
-          where: { isActive: true },
+          where: { isActive: true, company: { isActive: true } },
           include: {
             company: true,
             roles: {
@@ -116,39 +118,48 @@ export class AuthService {
       },
     });
 
-    // Per-account lockout from the audit trail (shared by every instance, survives a restart): a distributed attacker
-    // cannot dodge the per-ip counter by changing address. Only failures after the last successful sign-in count.
-    if (user) {
-      const windowStart = new Date(Math.max(Date.now() - AuthService.ACCOUNT_WINDOW_MS, user.lastLoginAt?.getTime() ?? 0));
-      const failures = await this.prisma.auditLog.count({
-        where: { tenantId: user.tenantId, action: 'AUTH_LOGIN_FAILED', entityId: user.id, timestamp: { gt: windowStart } },
-      });
-      if (failures >= AuthService.ACCOUNT_MAX_FAILURES) {
-        throw new BadRequestException('Too many failed attempts for this account. Try again in a few minutes.');
-      }
-    }
-
-    // Verify against a dummy hash when the email is unknown, so the response time does not reveal which emails exist
+    // Per-account lockout from the audit trail (shared by every instance, survives a restart). A failure counts against the address
+    // it came from (10) and, much higher, against the account as a whole (50): one stranger cannot lock the real owner out, and a
+    // distributed attacker is still stopped. Only failures after the last successful sign-in count. The count, the password check
+    // and the failure record run under one lock per account, so a burst of parallel attempts cannot all pass the count first.
     let passwordOk = false;
-    if (user) passwordOk = PasswordUtil.verify(dto.password, user.passwordHash);
-    else PasswordUtil.verify(dto.password, AuthService.dummyHash());
+    if (user) {
+      const outcome = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'login:' + user.id}))`;
+        const windowStart = new Date(Math.max(Date.now() - AuthService.ACCOUNT_WINDOW_MS, user.lastLoginAt?.getTime() ?? 0));
+        const base = { tenantId: user.tenantId, action: 'AUTH_LOGIN_FAILED', entityId: user.id, timestamp: { gt: windowStart } };
+        const [fromHere, anywhere] = await Promise.all([
+          // a failure recorded without an address cannot be told apart, so it counts against every address
+          tx.auditLog.count({ where: { ...base, OR: [{ ipAddress: meta.ipAddress ?? null }, { ipAddress: null }] } }),
+          tx.auditLog.count({ where: base }),
+        ]);
+        if (fromHere >= AuthService.ACCOUNT_MAX_FAILURES || anywhere >= AuthService.ACCOUNT_MAX_FAILURES_ANY_SOURCE) return 'LOCKED' as const;
+        const ok = PasswordUtil.verify(dto.password, user.passwordHash);
+        if (!ok) {
+          await tx.auditLog.create({
+            data: {
+              tenantId: user.tenantId,
+              userId: user.id,
+              action: 'AUTH_LOGIN_FAILED',
+              entity: 'User',
+              entityId: user.id,
+              payload: { email: dto.email, reason: 'Invalid password' },
+              ipAddress: meta.ipAddress,
+              userAgent: meta.userAgent,
+            },
+          });
+        }
+        return ok ? ('OK' as const) : ('BAD' as const);
+      }, { timeout: 20000 });
+      if (outcome === 'LOCKED') throw new BadRequestException('Too many failed attempts for this account. Try again in a few minutes.');
+      passwordOk = outcome === 'OK';
+    } else {
+      // Verify against a dummy hash when the email is unknown, so the response time does not reveal which emails exist
+      PasswordUtil.verify(dto.password, AuthService.dummyHash());
+    }
 
     if (!user || !passwordOk) {
       this.registerFailedAttempt(rateLimitKey);
-
-      if (user) {
-        await this.auditService.log({
-          tenantId: user.tenantId,
-          userId: user.id,
-          action: 'AUTH_LOGIN_FAILED',
-          entity: 'User',
-          entityId: user.id,
-          payload: { email: dto.email, reason: 'Invalid password' },
-          ipAddress: meta.ipAddress,
-          userAgent: meta.userAgent,
-        });
-      }
-
       throw new UnauthorizedException('Incorrect email or password');
     }
 
@@ -250,7 +261,7 @@ export class AuthService {
       include: {
         tenant: true,
         memberships: {
-          where: { isActive: true },
+          where: { isActive: true, company: { isActive: true } },
           include: {
             company: true,
             roles: {
@@ -361,6 +372,7 @@ export class AuthService {
         userId,
         companyId: targetCompanyId,
         isActive: true,
+        company: { isActive: true },
       },
       include: {
         company: true,

@@ -3,6 +3,7 @@ import { FinancialAccountType, Prisma } from '@prisma/client';
 import type { AccountingOverviewDto, BalanceSheetDto, GeneralLedgerDto, ProfitLossDto, ReportLineDto, TrialBalanceDto } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { ZERO } from '../invoicing/invoicing.constants';
+import { jakartaDay } from '../../common/date-range';
 import { AccountingActor, addDays } from './accounts.service';
 import { DEFAULT_GROUP, GROUP_LABELS, utcTimestamp } from './accounting.constants';
 import { QueryLedgerDto } from './dto/accounting.dto';
@@ -28,7 +29,7 @@ function day(value: string | undefined, fallback: Date): Date {
   return value ? new Date(value.slice(0, 10)) : fallback;
 }
 function today(): Date {
-  return new Date(new Date().toISOString().slice(0, 10));
+  return jakartaDay();
 }
 
 @Injectable()
@@ -133,7 +134,22 @@ export class ReportsService {
     const from = day(dateFrom, EPOCH);
     const to = day(dateTo, today());
     const split = (v: Prisma.Decimal) => (v.gte(0) ? { d: v, c: ZERO } : { d: ZERO, c: v.neg() });
-    const rows = (await this.balances(actor.companyId, from, to))
+    // Income and expense start over with the fiscal year (the calendar year), as in Odoo: what earlier years made is not in their
+    // opening balance but in one line of equity, "Previous years unallocated earnings", so that the opening totals stay equal
+    const base = await this.balances(actor.companyId, from, to);
+    const prior = new Map<string, Prisma.Decimal>();
+    if (dateFrom) {
+      const fiscalYearStart = new Date(Date.UTC(from.getUTCFullYear(), 0, 1));
+      for (const r of await this.balances(actor.companyId, fiscalYearStart, to)) {
+        if ((r.type === 'INCOME' || r.type === 'EXPENSE') && !r.opening.isZero()) prior.set(r.id, r.opening);
+      }
+    }
+    const adjusted = base.map((r) => (prior.has(r.id) ? { ...r, opening: r.opening.sub(prior.get(r.id)!) } : r));
+    const priorTotal = Array.from(prior.values()).reduce((s, v) => s.add(v), ZERO);
+    if (!priorTotal.isZero()) {
+      adjusted.push({ id: '', code: '', name: 'Previous years unallocated earnings', type: 'EQUITY', isActive: true, opening: priorTotal, periodDebit: ZERO, periodCredit: ZERO } as unknown as AccountBalanceRow);
+    }
+    const rows = adjusted
       .filter((r) => !r.opening.isZero() || !r.periodDebit.isZero() || !r.periodCredit.isZero())
       .map((r) => {
         const o = split(r.opening);
@@ -247,8 +263,15 @@ export class ReportsService {
     const liabilities = section('LIABILITY', -1);
     const equity = section('EQUITY', -1);
     const earnings = rows.filter((r) => r.type === 'INCOME' || r.type === 'EXPENSE').reduce((acc, r) => acc.sub(balance(r)), ZERO);
-    if (!earnings.isZero()) {
-      equity.push({ accountId: null, code: null, name: 'Current year earnings (not yet closed)', group: GROUP_LABELS.RETAINED_EARNINGS!, amount: earnings.toFixed(2), compareAmount: null });
+    // Odoo keeps "current year" and "previous years" unallocated earnings apart: the fiscal year is the calendar year
+    const yearRows = await this.balances(actor.companyId, new Date(Date.UTC(date.getUTCFullYear(), 0, 1)), date);
+    const currentYear = yearRows.filter((r) => r.type === 'INCOME' || r.type === 'EXPENSE').reduce((acc, r) => acc.sub(r.periodDebit.sub(r.periodCredit)), ZERO);
+    const previousYears = earnings.sub(currentYear);
+    if (!previousYears.isZero()) {
+      equity.push({ accountId: null, code: null, name: 'Previous years earnings (not yet closed)', group: GROUP_LABELS.RETAINED_EARNINGS!, amount: previousYears.toFixed(2), compareAmount: null });
+    }
+    if (!currentYear.isZero() || (previousYears.isZero() && !earnings.isZero())) {
+      equity.push({ accountId: null, code: null, name: 'Current year earnings (not yet closed)', group: GROUP_LABELS.RETAINED_EARNINGS!, amount: currentYear.toFixed(2), compareAmount: null });
     }
     const sumOf = (ls: ReportLineDto[]) => ls.reduce((acc, l) => acc.add(l.amount), ZERO);
     const totalAssets = sumOf(assets);

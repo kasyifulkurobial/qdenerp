@@ -51,7 +51,7 @@ export const productsApiService = {
   },
 
   async updateProduct(id: string, payload: UpdateProductPayload): Promise<ProductDetailDto> {
-    return apiClient.put<ProductDetailDto>(`/products/${id}`, payload);
+    return apiClient.patch<ProductDetailDto>(`/products/${id}`, payload);
   },
 
   async archiveProduct(id: string): Promise<{ success: boolean; message: string }> {
@@ -94,7 +94,7 @@ export const productsApiService = {
   },
 
   async updateUom(id: string, payload: any): Promise<UomDto> {
-    return apiClient.put<UomDto>(`/uom/${id}`, payload);
+    return apiClient.patch<UomDto>(`/uom/${id}`, payload);
   },
 
   async convertUom(payload: { fromUomId: string; toUomId: string; quantity: number | string }): Promise<UomConversionResultDto> {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router';
-import type { ContactListItemDto, FinancialJournalDto, InvoiceListItemDto, PaymentMethod } from '@nusa-erp/core-manifest';
+import type { ContactListItemDto, FinancialAccountDto, FinancialJournalDto, InvoiceListItemDto, PaymentMethod } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import AppDatePicker from '@/components/common/AppDatePicker.vue';
@@ -25,7 +25,7 @@ const partners = ref<ContactListItemDto[]>([]);
 const journals = ref<FinancialJournalDto[]>([]);
 const journalId = ref<string | null>(null);
 const method = ref<PaymentMethod>('BANK_TRANSFER');
-const paymentDate = ref(new Date().toISOString().slice(0, 10));
+const paymentDate = ref(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date()));
 const reference = ref('');
 const documents = ref<InvoiceListItemDto[]>([]);
 const amounts = ref<Record<string, number | null>>({});
@@ -39,6 +39,7 @@ const idempotencyKey = newKey();
 onMounted(async () => {
   journals.value = (await invoicingApi.getJournals()).filter((j) => j.isActive && (j.type === 'CASH' || j.type === 'BANK'));
   journalId.value = journals.value.find((j) => j.type === 'BANK')?.id ?? journals.value[0]?.id ?? null;
+  accounts.value = (await invoicingApi.getAccounts()).filter((a) => a.isActive && !a.role);
   await loadPartners();
   await loadDocuments();
 });
@@ -75,7 +76,15 @@ watch(side, async () => {
 watch(partnerId, loadDocuments);
 
 const total = computed(() => Object.values(amounts.value).reduce<number>((acc, v) => acc + (v ?? 0), 0));
-const isDirty = computed(() => total.value > 0);
+// The amount received or paid (Odoo Register Payment: Amount): the total of the documents unless it is typed. More than the
+// documents stays open as a credit of the partner ("Keep open"); with no document at all it is an advance payment.
+const amountInput = ref<number | null>(null);
+const handling = ref<'OPEN' | 'WRITE_OFF'>('OPEN');
+const writeoffAccountId = ref<string | null>(null);
+const accounts = ref<FinancialAccountDto[]>([]);
+const amount = computed(() => Math.round((amountInput.value ?? total.value) * 100) / 100);
+const difference = computed(() => Math.round((amount.value - total.value) * 100) / 100);
+const isDirty = computed(() => amount.value > 0);
 
 function payAll() {
   amounts.value = Object.fromEntries(documents.value.map((d) => [d.id, Number(d.amountDue)]));
@@ -88,7 +97,11 @@ async function submit() {
     .map((d) => ({ invoiceId: d.id, amount: Math.round((amounts.value[d.id] ?? 0) * 100) / 100 }));
   const over = documents.value.find((d) => (amounts.value[d.id] ?? 0) > Number(d.amountDue));
   if (over) return void (error.value = `The allocation for ${over.documentNumber} exceeds the amount due of ${formatIdr(over.amountDue)}`);
-  if (allocations.length === 0) return void (error.value = 'Enter an amount on at least one document');
+  if (!partnerId.value) return void (error.value = side.value === 'CUSTOMER' ? 'Select a customer' : 'Select a vendor');
+  if (amount.value <= 0) return void (error.value = 'Enter an amount, or an amount on at least one document');
+  const writeOff = handling.value === 'WRITE_OFF' && difference.value !== 0 && allocations.length > 0;
+  if (writeOff && !writeoffAccountId.value) return void (error.value = 'Choose the difference account');
+  if (difference.value < 0 && !writeOff) return void (error.value = `The amount is less than the documents it pays (${formatIdr(total.value)}). Mark the difference as written off, or allocate less.`);
   if (!journalId.value) return void (error.value = 'Select a cash or bank journal');
   saving.value = true;
   try {
@@ -99,8 +112,12 @@ async function submit() {
       paymentDate: new Date(paymentDate.value).toISOString(),
       reference: reference.value.trim() || null,
       allocations,
+      ...(difference.value !== 0 || allocations.length === 0 ? { amount: amount.value } : {}),
+      ...(writeOff ? { differenceHandling: 'WRITE_OFF' as const, writeoffAccountId: writeoffAccountId.value! } : {}),
+      ...(allocations.length === 0 ? { partnerId: partnerId.value, partnerType: side.value } : {}),
     });
     amounts.value = {};
+    amountInput.value = null;
     nav.openPayment(payment);
   } catch (err) {
     error.value = err instanceof Error ? err.message : 'The payment could not be registered';
@@ -119,6 +136,7 @@ onBeforeRouteLeave((to: RouteLocationNormalized) => {
 function confirmDiscard() {
   discardOpen.value = false;
   amounts.value = {};
+  amountInput.value = null;
   const target = pendingTarget;
   pendingTarget = null;
   if (target) router.push(target);
@@ -133,11 +151,11 @@ function stay() {
 
 <template>
   <div class="fin-page pa-4 pa-md-6">
-    <PageHeader title="New payment" subtitle="One payment can settle several documents of the same partner. The payment amount is the total of the allocations.">
+    <PageHeader title="New payment" subtitle="One payment can settle several documents of the same partner. Whatever is not allocated stays open as a credit of the partner, to apply to a document later.">
       <template #actions>
         <v-btn variant="outlined" class="text-none" :disabled="saving" @click="tabBack(() => router.push('/invoicing/payments'))">Discard</v-btn>
-        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-cash-check" :loading="saving" :disabled="total <= 0" @click="submit">
-          Register {{ formatIdr(total) }}
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-cash-check" :loading="saving" :disabled="amount <= 0" @click="submit">
+          Register {{ formatIdr(amount) }}
         </v-btn>
       </template>
     </PageHeader>
@@ -156,9 +174,49 @@ function stay() {
         <v-autocomplete v-model="partnerId" :items="partners.map((c) => ({ value: c.id, title: c.name }))" :label="side === 'CUSTOMER' ? 'Customer *' : 'Vendor *'" density="comfortable" variant="outlined" />
         <v-select v-model="journalId" :items="journals.map((j) => ({ value: j.id, title: `${j.code} — ${j.name}` }))" label="Cash or bank journal *" density="comfortable" variant="outlined" />
         <v-select v-model="method" :items="Object.entries(METHOD_LABELS).map(([value, title]) => ({ value, title }))" label="Method" density="comfortable" variant="outlined" />
+        <v-text-field
+          :model-value="amountInput ?? (total > 0 ? total : '')"
+          type="number"
+          min="0"
+          step="any"
+          label="Amount *"
+          density="comfortable"
+          variant="outlined"
+          :hint="total > 0 ? 'Defaults to the documents below; enter more to keep the rest as a credit' : 'Without documents this is an advance payment'"
+          persistent-hint
+          @update:model-value="(v: string) => (amountInput = v === '' ? null : Number(v))"
+        />
         <AppDatePicker v-model="paymentDate" label="Date" />
         <v-text-field v-model="reference" label="Reference" density="comfortable" variant="outlined" maxlength="255" />
       </div>
+      <template v-if="difference !== 0 && total > 0">
+        <v-radio-group v-model="handling" density="compact" hide-details class="mt-3" label="Payment difference">
+          <v-radio
+            value="OPEN"
+            :label="difference > 0 ? `Keep open: ${formatIdr(difference)} stays as a credit of the ${side === 'CUSTOMER' ? 'customer' : 'vendor'}, to apply to a document later` : `Keep open: not allowed, the amount is less than the documents it pays (${formatIdr(total)})`"
+            :disabled="difference < 0"
+          />
+          <v-radio value="WRITE_OFF" :label="`Mark as fully paid: write ${formatIdr(Math.abs(difference))} off to a difference account`" />
+        </v-radio-group>
+        <v-select
+          v-if="handling === 'WRITE_OFF'"
+          v-model="writeoffAccountId"
+          :items="accounts.map((a) => ({ value: a.id, title: `${a.code} — ${a.name}` }))"
+          label="Difference account *"
+          density="comfortable"
+          variant="outlined"
+          class="mt-3"
+          hide-details
+        />
+      </template>
+      <v-alert v-else-if="difference > 0" type="info" variant="tonal" density="compact" class="mt-3">
+        {{ formatIdr(difference) }} is not allocated to a document. It stays open as a credit of the {{ side === 'CUSTOMER' ? 'customer' : 'vendor' }}
+        and can be applied to an invoice later.
+      </v-alert>
+      <v-alert v-if="total <= 0 && amount > 0" type="warning" variant="tonal" density="compact" class="mt-3">
+        An advance payment has no tax invoice. When the money is an advance for a sales or purchase order, use a down payment invoice from the order instead,
+        so that the PPN on the advance is invoiced.
+      </v-alert>
     </section>
 
     <section class="card">

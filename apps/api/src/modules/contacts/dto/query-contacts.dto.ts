@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsEnum, IsIn, IsInt, Min, Max } from 'class-validator';
+import { IsOptional, IsString, IsEnum, IsIn, IsInt, IsUUID, Min, Max } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { ContactTypeEnum } from './create-contact.dto';
 
@@ -10,6 +10,10 @@ export class QueryContactsDto {
   @IsOptional()
   @IsEnum(ContactTypeEnum)
   type?: ContactTypeEnum;
+
+  @IsOptional()
+  @IsUUID('all')
+  tagId?: string;
 
   @IsOptional()
   @Transform(({ value }) => {

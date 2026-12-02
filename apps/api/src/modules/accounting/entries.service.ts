@@ -126,7 +126,7 @@ export class EntriesService {
   }
 
   async post(actor: AccountingActor, id: string, version: number): Promise<ManualEntryDetailDto> {
-    const entryNumber = await this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx) => {
       const e = await this.lock(tx, actor, id);
       if (e.status !== 'DRAFT') throw new ConflictException(`The journal entry is already ${e.status} and cannot be posted again`);
       if (e.version !== version) throw new ConflictException(CONCURRENCY);
@@ -147,9 +147,10 @@ export class EntriesService {
         data: { status: 'POSTED', journalEntryId, postedAt: new Date(), postedById: actor.userId, version: { increment: 1 } },
       });
       if (res.count === 0) throw new ConflictException(CONCURRENCY);
-      return (await tx.journalEntry.findUniqueOrThrow({ where: { id: journalEntryId }, select: { entryNumber: true } })).entryNumber;
+      const posted = (await tx.journalEntry.findUniqueOrThrow({ where: { id: journalEntryId }, select: { entryNumber: true, totalDebit: true } }));
+      await this.accounts.logIn(tx, actor, 'accounting.entry.posted', id, { entryNumber: posted.entryNumber, total: posted.totalDebit.toFixed(2), reference: e.reference });
+      return posted.entryNumber;
     }, TX);
-    await this.accounts.log(actor, 'accounting.entry.posted', id, { entryNumber });
     return this.get(actor, id);
   }
 
@@ -159,8 +160,11 @@ export class EntriesService {
       const e = await this.lock(tx, actor, id);
       if (e.status !== 'POSTED' || !e.journalEntryId) throw new ConflictException('Only POSTED journal entries can be reversed');
       if (e.version !== dto.version) throw new ConflictException(CONCURRENCY);
+      // the entry is locked before the count: a match that is being made right now either finishes before it or waits and sees the reversal
+      await this.ledger.lockEntries(tx, { tenantId: actor.tenantId, companyId: actor.companyId, where: { id: e.journalEntryId } });
       const reconciled = await tx.bankReconciliationMatch.count({ where: { status: 'ACTIVE', entryLine: { entryId: e.journalEntryId } } });
       if (reconciled > 0) throw new BadRequestException('This journal entry is reconciled with a bank statement line. Remove the match first.');
+      await this.ledger.assertOriginalsInOpenPeriod(tx, { tenantId: actor.tenantId, companyId: actor.companyId, where: { id: e.journalEntryId }, what: 'This journal entry' });
       const count = await this.ledger.reverseEntries(tx, {
         tenantId: actor.tenantId,
         companyId: actor.companyId,
@@ -175,8 +179,8 @@ export class EntriesService {
         data: { status: 'REVERSED', reversedAt: new Date(), reversedById: actor.userId, reversalReason: reason, version: { increment: 1 } },
       });
       if (res.count === 0) throw new ConflictException(CONCURRENCY);
+      await this.accounts.logIn(tx, actor, 'accounting.entry.reversed', id, { reason, journalEntryId: e.journalEntryId });
     }, TX);
-    await this.accounts.log(actor, 'accounting.entry.reversed', id, { reason });
     return this.get(actor, id);
   }
 

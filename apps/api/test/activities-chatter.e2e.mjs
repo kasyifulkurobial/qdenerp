@@ -241,7 +241,7 @@ test('Phase 18.3 — Activities & Chatter E2E Suite', async (t) => {
         fileName: 'kebutuhan_integrasi.pdf',
         fileSize: 10240,
         mimeType: 'application/pdf',
-        fileData: 'data:application/pdf;base64,JVBERi0xLjQK...',
+        fileData: 'data:application/pdf;base64,JVBERi0xLjQK',
       }),
     });
 

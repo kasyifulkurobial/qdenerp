@@ -9,6 +9,7 @@ import type {
   StockOperationListItemDto,
 } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { endOfLocalDay, jakartaDay, startOfLocalDay } from '../../common/date-range';
 import { OPERATION_SEQUENCE, fromBaseQuantity } from './inventory.constants';
 import { QueryMovementsDto, QueryOperationsDto } from './dto/inventory.dto';
 import { scheduleBucketRange, startOfDay } from './operation-dashboard';
@@ -75,7 +76,7 @@ export class StockOperationsRepository {
     const effectiveSeqType = customPrefix
       ? `OP_${customPrefix.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 45).toUpperCase()}`
       : sequenceType;
-    const year = new Date().getFullYear();
+    const year = jakartaDay().getUTCFullYear();
     const seq = await tx.companyDocumentSequence.upsert({
       where: { companyId_type_year: { companyId, type: effectiveSeqType, year } },
       create: { tenantId, companyId, type: effectiveSeqType, year, lastNumber: 1 },
@@ -105,6 +106,7 @@ export class StockOperationsRepository {
       ...(q.late ? { scheduledDate: { lt: startOfToday }, status: { in: ['DRAFT', 'READY'] } } : {}),
       ...(q.backorders ? { backorderOfId: { not: null }, status: { in: ['DRAFT', 'READY'] } } : {}),
       ...(bucketRange ? { scheduledDate: bucketRange, status: { in: ['DRAFT', 'READY'] } } : {}),
+      ...(q.returnOfId ? { returnOfId: q.returnOfId } : {}),
       ...(q.salesOrderId ? { salesOrderId: q.salesOrderId } : {}),
       ...(q.purchaseOrderId ? { purchaseOrderId: q.purchaseOrderId } : {}),
       ...(q.productId ? { lines: { some: { productId: q.productId } } } : {}),
@@ -161,7 +163,7 @@ export class StockOperationsRepository {
       ...(q.productId ? { productId: q.productId } : {}),
       ...(q.operationId ? { operationId: q.operationId } : {}),
       ...(q.dateFrom || q.dateTo
-        ? { effectiveAt: { ...(q.dateFrom ? { gte: new Date(q.dateFrom) } : {}), ...(q.dateTo ? { lte: endOfDay(q.dateTo) } : {}) } }
+        ? { effectiveAt: { ...(q.dateFrom ? { gte: startOfLocalDay(q.dateFrom) } : {}), ...(q.dateTo ? { lte: endOfLocalDay(q.dateTo) } : {}) } }
         : {}),
       ...(and.length ? { AND: and } : {}),
     };
@@ -276,18 +278,13 @@ export class StockOperationsRepository {
           returnOfLineId: l.returnOfLineId,
           lotId: l.lotId,
           lotNumberSnapshot: l.lotNumberSnapshot,
+          destinationLocationId: l.destinationLocationId ?? null,
           unitCost: l.movement ? l.movement.unitCost.toFixed(2) : null,
           totalValue: l.movement ? l.movement.totalValue.toFixed(2) : null,
         };
       }),
     };
   }
-}
-
-function endOfDay(date: string): Date {
-  const d = new Date(date);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) d.setUTCHours(23, 59, 59, 999);
-  return d;
 }
 
 function toMovementDto(m: Prisma.StockMovementGetPayload<{ include: typeof movementInclude }>): StockMovementDto {

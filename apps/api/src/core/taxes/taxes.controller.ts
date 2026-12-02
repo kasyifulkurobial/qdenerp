@@ -1,3 +1,4 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -20,6 +21,7 @@ const actorOf = (u: AuthenticatedRequestUser): TaxActor => ({ tenantId: u.tenant
 export class TaxesController {
   constructor(private readonly taxes: TaxesService) {}
 
+  @Authenticated()
   @Get()
   list(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryTaxCodesDto) {
     return this.taxes.list(actorOf(user), q);
@@ -41,6 +43,7 @@ export class TaxesController {
   // WITHHOLDING TAX CODES (PPh 23, 4(2), 21, 22 — Phase 18.4a)
   // -------------------------------------------------------------
 
+  @Authenticated()
   @Get('withholding')
   listWithholding(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryTaxCodesDto) {
     return this.taxes.listWithholding(actorOf(user), q);

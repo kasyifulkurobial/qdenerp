@@ -138,7 +138,7 @@ export function useContactInvoiceButtons(contactId: Ref<string | undefined>, fla
       items.push({
         id: `contact-pay-${id}`,
         icon: 'mdi-cash-multiple',
-        label: 'Payments',
+        label: s && Number(s.customerCredit) + Number(s.vendorCredit) > 0 ? `Payments (${formatIdr(Number(s.customerCredit) + Number(s.vendorCredit))} open credit)` : 'Payments',
         count: s?.payments ?? null,
         module: 'invoicing',
         permission: 'invoicing.payments.read',

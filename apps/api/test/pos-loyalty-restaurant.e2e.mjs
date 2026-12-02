@@ -266,6 +266,32 @@ test('Nusa ERP — POS loyalty and restaurant split bill E2E (18.12)', async (t)
     assert.equal((await prisma.contact.findUnique({ where: { id: ctx.member } })).loyaltyPoints, before - 4 + 8);
   });
 
+  await t.test('Y2. From the moment a payment is claimed the items cannot change; a failed charge gives the order back', async () => {
+    const tbl = (await api('POST', '/restaurant/tables', { ...A(), body: { areaId: (await prisma.diningArea.findFirst({ where: { name: `Hall ${TAG}` } })).id, name: `Y-${TAG}`, capacity: 2 } })).data.find((x) => x.name === `Y-${TAG}`).id;
+    let o = (await api('POST', '/restaurant/orders', { ...A(), body: { type: 'DINE_IN', registerId: ctx.register, tableId: tbl } })).data;
+    o = (await api('PUT', `/restaurant/orders/${o.id}/lines`, { ...A(), body: { version: o.version, lines: [{ productId: ctx.nasi, quantity: 1 }] } })).data;
+    // a payment is under way: the claim is on the order, the POS order is not stored yet (the window of the checkout)
+    await prisma.restaurantOrder.update({ where: { id: o.id }, data: { paymentKey: randomUUID() } });
+    const edit = await api('PUT', `/restaurant/orders/${o.id}/lines`, { ...A(), body: { version: o.version, lines: [{ productId: ctx.nasi, quantity: 1 }, { productId: ctx.teh, quantity: 5 }] } });
+    assert.equal(edit.status, 400, 'items cannot be added while the payment is claimed');
+    assert.match(JSON.stringify(edit.data), /Payment has started/);
+    const split = await api('POST', `/restaurant/orders/${o.id}/split`, { ...A(), body: { version: o.version, mode: 'LINES', lines: [{ lineId: o.lines[0].id, quantity: 1 }] } });
+    assert.equal(split.status, 400, 'nor split');
+    assert.match(JSON.stringify(split.data), /Payment has started/);
+    const cancel = await api('POST', `/restaurant/orders/${o.id}/cancel`, { ...A(), body: { version: o.version, reason: 'uji pembatalan' } });
+    assert.equal(cancel.status, 400, 'nor cancelled');
+    assert.match(JSON.stringify(cancel.data), /being paid/);
+    await prisma.restaurantOrder.update({ where: { id: o.id }, data: { paymentKey: null } });
+
+    // a charge that fails (too little cash) leaves no claim behind: the order can be edited again
+    const failed = await api('POST', `/restaurant/orders/${o.id}/pay`, { ...A(), body: { version: o.version, sessionId: ctx.session, payments: [{ paymentMethodId: ctx.cash, amount: 1 }] } });
+    assert.ok(failed.status >= 400 && failed.status < 500, `the charge is refused (got ${failed.status})`);
+    assert.equal((await prisma.restaurantOrder.findUniqueOrThrow({ where: { id: o.id } })).paymentKey, null, 'the failed charge gave the claim back');
+    ok(await api('PUT', `/restaurant/orders/${o.id}/lines`, { ...A(), body: { version: o.version, lines: [{ productId: ctx.nasi, quantity: 2 }] } }), 'the items can change again');
+    const fresh = (await api('GET', `/restaurant/orders/${o.id}`, A())).data;
+    await api('POST', `/restaurant/orders/${o.id}/cancel`, { ...A(), body: { version: fresh.version, reason: 'uji selesai' } });
+  });
+
   await t.test('11. Loyalty programs can be managed: validation, unique code, permission', async () => {
     const body = { name: `Promo Admin ${TAG}`, programType: 'COUPON', rewardType: 'FIXED', rewardValue: 7000, minPurchase: 0, promoCode: `adm${TAG}`, isActive: true };
     const staff = (await api('POST', '/auth/login', { body: { email: 'staff@nusa.erp', password: 'Staff123!' } })).data.token;
@@ -322,6 +348,25 @@ test('Nusa ERP — POS loyalty and restaurant split bill E2E (18.12)', async (t)
     assert.equal((await prisma.contact.findUnique({ where: { id: m } })).loyaltyPoints, 100 - 19 + 5, 'all earned points taken back, all spent points returned');
     const order = await prisma.posOrder.findUnique({ where: { id: sale.data.id } });
     assert.deepEqual([order.loyaltyPointsReversed, order.loyaltyPointsRestored], [19, 5]);
+  });
+
+  await t.test('X3. A refund changes the balance relative to the current one: points that arrive meanwhile are not lost', async () => {
+    const m = (await prisma.contact.create({ data: { tenantId: ctx.tenantId, companyId: ctx.hqId, type: 'PERSON', name: `Refund paralel ${TAG}`, isCustomer: true, loyaltyPoints: 10 } })).id;
+    const sale = await checkout({ customerId: m, loyaltyPointsSpent: 5, lines: [{ productId: ctx.nasi, quantity: 2 }], payments: [{ paymentMethodId: ctx.cash, amount: 195000 }] });
+    ok(sale, 'sale');
+    await prisma.contact.update({ where: { id: m }, data: { loyaltyPoints: 100 } });
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // another sale of the same member commits +30 points while the refund waits for the contact row
+    const arriving = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE mod_contacts SET "loyaltyPoints" = "loyaltyPoints" + 30 WHERE id = ${m}`;
+      await sleep(1500);
+    }, { timeout: 20000 });
+    await sleep(300);
+    const refund = await api('POST', `/pos/orders/${sale.data.id}/refunds`, { ...A(), body: { idempotencyKey: randomUUID(), paymentMethodId: ctx.cash, sessionId: ctx.session, reason: 'Tidak jadi makan', confirmed: true, lines: [{ orderLineId: sale.data.lines[0].id, quantity: 1, restock: false }] } });
+    await arriving;
+    ok(refund, 'half refund');
+    // half of the 19 earned (10 rounded) is taken back, half of the 5 spent (3 rounded) is handed back, on top of the 30 that arrived
+    assert.equal((await prisma.contact.findUnique({ where: { id: m } })).loyaltyPoints, 100 + 30 - 10 + 3, 'the 30 points are still there');
   });
 
   await t.test('14. Earn and redeem rates come from the loyalty card', async () => {
@@ -474,5 +519,64 @@ test('Nusa ERP — POS loyalty and restaurant split bill E2E (18.12)', async (t)
     ok(refund, 'refund with restock');
     assert.equal(await reserved(), 3, 'the 2 pieces that came back are reserved by the waiting delivery');
     await api('POST', `/inventory/operations/${delivery.data.id}/cancel`, { ...A(), body: { version: (await api('GET', `/inventory/operations/${delivery.data.id}`, A())).data.version, reason: 'test' } });
+  });
+
+  await t.test('Z25. A refund of two lines of one lot-tracked product returns each line to the lot it was sold from', async () => {
+    const reg = await prisma.posRegister.findUniqueOrThrow({ where: { id: ctx.register } });
+    const product = (await prisma.product.create({ data: { tenantId: ctx.tenantId, companyId: ctx.hqId, name: `Barang Lot ${TAG}`, internalReference: `LY-${TAG}-LOT`, productType: 'GOODS', trackingMethod: 'LOT', baseUomId: ctx.pcs, salePrice: 10000, purchasePrice: 5000 } })).id;
+    const receipt = await api('POST', '/inventory/operations', { ...A(), body: { type: 'RECEIPT', destinationLocationId: reg.stockLocationId, lines: [{ productId: product, uomId: ctx.pcs, plannedQuantity: 1 }, { productId: product, uomId: ctx.pcs, plannedQuantity: 1 }] } });
+    ok(receipt, 'receipt');
+    ok(await api('POST', `/inventory/operations/${receipt.data.id}/validate`, { ...A(), body: { version: receipt.data.version, lines: receipt.data.lines.map((l, i) => ({ lineId: l.id, doneQuantity: 1, lotNumber: `Z25${i === 0 ? 'A' : 'B'}-${TAG}` })) } }), 'validate receipt');
+    const lotA = await prisma.lotSerial.findFirstOrThrow({ where: { productId: product, lotNumber: `Z25A-${TAG}` } });
+    const lotB = await prisma.lotSerial.findFirstOrThrow({ where: { productId: product, lotNumber: `Z25B-${TAG}` } });
+    const sale = await checkout({ lines: [{ productId: product, quantity: 1, lotId: lotA.id }, { productId: product, quantity: 1, lotId: lotB.id }], payments: [{ paymentMethodId: ctx.cash, amount: 20000 }] });
+    ok(sale, 'sale of one piece from each lot');
+    const refund = await api('POST', `/pos/orders/${sale.data.id}/refunds`, { ...A(), body: { idempotencyKey: randomUUID(), paymentMethodId: ctx.cash, sessionId: ctx.session, reason: 'Retur dua lot', confirmed: true, lines: sale.data.lines.map((l) => ({ orderLineId: l.id, quantity: 1, restock: true })) } });
+    ok(refund, 'refund of both lines');
+    const posted = await prisma.posRefund.findFirstOrThrow({ where: { orderId: sale.data.id }, select: { stockOperationId: true } });
+    const back = await prisma.stockMovement.groupBy({ by: ['lotId'], where: { operationId: posted.stockOperationId }, _sum: { baseQuantity: true } });
+    const byLot = Object.fromEntries(back.map((r) => [r.lotId, Number(r._sum.baseQuantity)]));
+    assert.deepEqual(byLot, { [lotA.id]: 1, [lotB.id]: 1 }, 'one piece back into each lot, not two into the first');
+  });
+
+  await t.test('Z26. Cancelling a kitchen ticket after a split never leaves a negative sent quantity', async () => {
+    const area = await prisma.diningArea.findFirstOrThrow({ where: { tenantId: ctx.tenantId, name: `Hall ${TAG}` } });
+    const table = (await api('POST', '/restaurant/tables', { ...A(), body: { areaId: area.id, name: `Z-${TAG}`, capacity: 4 } })).data.find((x) => x.name === `Z-${TAG}`);
+    let o = (await api('POST', '/restaurant/orders', { ...A(), body: { type: 'DINE_IN', registerId: ctx.register, tableId: table.id, guestCount: 2 } })).data;
+    o = (await api('PUT', `/restaurant/orders/${o.id}/lines`, { ...A(), body: { version: o.version, lines: [{ productId: ctx.nasi, quantity: 4 }] } })).data;
+    const sent = await api('POST', `/restaurant/orders/${o.id}/send`, { ...A(), body: { version: o.version, sendKey: randomUUID() } });
+    ok(sent, 'send');
+    const ticket = sent.data.tickets[0];
+    const line = sent.data.lines[0];
+    ok(await api('POST', `/restaurant/orders/${o.id}/split`, { ...A(), body: { version: sent.data.version, mode: 'LINES', lines: [{ lineId: line.id, quantity: 2 }] } }), 'split two to another bill');
+    ok(await api('POST', `/restaurant/tickets/${ticket.id}/status`, { ...A(), body: { version: ticket.version, status: 'CANCELLED' } }), 'cancel the ticket');
+    const kept = await prisma.restaurantOrderLine.findUniqueOrThrow({ where: { id: line.id } });
+    assert.ok(Number(kept.sentQuantity) >= 0, `sent quantity ${kept.sentQuantity} is not negative`);
+    assert.ok(Number(kept.sentQuantity) <= Number(kept.quantity), 'and not above what the line holds');
+    // the next send asks the kitchen for what the bill holds, not more
+    const again = await api('POST', `/restaurant/orders/${o.id}/send`, { ...A(), body: { version: (await api('GET', `/restaurant/orders/${o.id}`, A())).data.version, sendKey: randomUUID() } });
+    ok(again, 'send again');
+    const newest = again.data.tickets.filter((x) => x.status === 'QUEUED').flatMap((x) => x.lines).reduce((a, l) => a + Number(l.quantity), 0);
+    assert.equal(newest, 2, 'the kitchen is asked for the 2 that are still on the bill');
+  });
+
+  await t.test('Z14. A loyalty program that discounted sales is not deleted (it is deactivated); creating and deleting one leaves a trace', async () => {
+    // the voucher used in test 03 sits on a completed sale
+    const used = await api('DELETE', `/sales/loyalty-programs/${ctx.programId}`, A());
+    assert.equal(used.status, 400, `a used program is kept: ${JSON.stringify(used.data)}`);
+    assert.match(JSON.stringify(used.data), /Deactivate it/);
+    const sales = await prisma.posOrder.count({ where: { loyaltyProgramId: ctx.programId } });
+    assert.ok(sales > 0, 'the sale keeps its link to the program');
+
+    const admin = await prisma.user.findFirstOrThrow({ where: { tenantId: ctx.tenantId, email: 'admin@nusa.erp' } });
+    const code = `Z14${TAG}`;
+    const created = await api('POST', '/sales/loyalty-programs', { ...A(), body: { name: `Program Z14 ${TAG}`, programType: 'COUPON', rewardType: 'PERCENT', rewardValue: 5, minPurchase: 0, promoCode: code } });
+    ok(created, 'create an unused program');
+    const createdRow = await prisma.auditLog.findFirstOrThrow({ where: { tenantId: ctx.tenantId, action: 'sales.loyalty_program.created', entityId: created.data.id } });
+    assert.equal(createdRow.userId, admin.id);
+    ok(await api('DELETE', `/sales/loyalty-programs/${created.data.id}`, A()), 'an unused program can be deleted');
+    const deletedRow = await prisma.auditLog.findFirstOrThrow({ where: { tenantId: ctx.tenantId, action: 'sales.loyalty_program.deleted', entityId: created.data.id } });
+    assert.equal(deletedRow.payload.promoCode, code, 'the delete says what went');
+    assert.equal(await prisma.loyaltyProgram.count({ where: { id: created.data.id } }), 0);
   });
 });

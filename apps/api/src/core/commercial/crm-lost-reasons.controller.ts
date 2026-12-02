@@ -1,3 +1,4 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -18,6 +19,7 @@ const actorOf = (u: AuthenticatedRequestUser): CommercialActor => ({
 export class CrmLostReasonsController {
   constructor(private readonly service: CrmLostReasonsService) {}
 
+  @Authenticated()
   @Get()
   list(@CurrentUser() user: AuthenticatedRequestUser, @Query('includeInactive') inc?: string) {
     return this.service.list(actorOf(user), inc === 'true' || inc === '1');

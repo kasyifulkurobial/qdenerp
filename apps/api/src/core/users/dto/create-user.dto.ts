@@ -6,6 +6,7 @@ import {
   IsArray,
   IsOptional,
   IsUUID,
+  ArrayMaxSize,
 } from 'class-validator';
 
 export class CreateUserDto {
@@ -25,10 +26,12 @@ export class CreateUserDto {
 
   @IsArray({ message: 'Company IDs must be an array' })
   @IsUUID('4', { each: true, message: 'Invalid company ID' })
+  @ArrayMaxSize(50)
   companyIds!: string[];
 
   @IsArray({ message: 'Role codes must be an array' })
   @IsString({ each: true, message: 'Role code must be text' })
+  @ArrayMaxSize(20)
   roleCodes!: string[];
 
   @IsOptional()

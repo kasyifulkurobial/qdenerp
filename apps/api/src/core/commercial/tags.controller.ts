@@ -1,3 +1,4 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -18,6 +19,7 @@ const actorOf = (u: AuthenticatedRequestUser): CommercialActor => ({
 export class TagsController {
   constructor(private readonly service: TagsService) {}
 
+  @Authenticated()
   @Get()
   list(@CurrentUser() user: AuthenticatedRequestUser) {
     return this.service.list(actorOf(user));

@@ -10,6 +10,7 @@ import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import JournalEntriesPanel from '@/features/invoicing/components/JournalEntriesPanel.vue';
+import RefundPaymentDialog from '@/features/invoicing/components/RefundPaymentDialog.vue';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
@@ -42,6 +43,12 @@ async function load() {
 }
 watch(() => route.params.id, (id) => id && route.name === 'invoicing-payment-detail' && load(), { immediate: true });
 
+const refundOpen = ref(false);
+function onRefunded(refund: PaymentDetailDto) {
+  nav.openPayment(refund);
+  load();
+}
+const canRefund = computed(() => p.value?.status === 'POSTED' && Number(p.value.unallocatedAmount) > 0 && !p.value.refundOfId && auth.hasPermission('invoicing.payments.register'));
 const canCancel = computed(() => p.value?.status === 'POSTED' && auth.hasPermission('invoicing.cancel') && auth.hasPermission('invoicing.payments.register'));
 
 async function cancel() {
@@ -87,6 +94,7 @@ const actions = computed<RecordAction[]>(() => {
   const list: RecordAction[] = [
     { id: 'pdf', label: p.value.direction === 'INBOUND' ? 'Payment receipt' : 'Payment voucher', icon: 'mdi-printer-outline', secondary: true, onClick: openPdf },
   ];
+  if (canRefund.value) list.push({ id: 'refund', label: 'Refund open credit', icon: 'mdi-cash-refund', primary: true, onClick: () => (refundOpen.value = true) });
   if (canCancel.value) list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, onClick: () => (cancelOpen.value = true) });
   return list;
 });
@@ -130,6 +138,17 @@ const actions = computed<RecordAction[]>(() => {
             </dd>
           </div>
           <div><dt>Amount</dt><dd class="amount">{{ formatIdr(p.amount) }}</dd></div>
+          <div v-if="p.refundOfId">
+            <dt>Refund of</dt>
+            <dd>
+              <button type="button" class="link-btn" @click="nav.openPayment({ id: p.refundOfId, paymentNumber: p.refundOfNumber ?? '' })">{{ p.refundOfNumber }}</button>
+            </dd>
+          </div>
+          <div v-if="Number(p.refundedAmount) > 0"><dt>Refunded</dt><dd>{{ formatIdr(p.refundedAmount) }}</dd></div>
+          <div v-if="p.status === 'POSTED' && Number(p.unallocatedAmount) > 0">
+            <dt>Open credit</dt>
+            <dd class="amount">{{ formatIdr(p.unallocatedAmount) }} <span class="muted">not applied to a document</span></dd>
+          </div>
           <div><dt>Date</dt><dd>{{ formatDate(p.paymentDate) }}</dd></div>
           <div><dt>Journal</dt><dd>{{ p.journalCode }} — {{ p.journalName }}</dd></div>
           <div><dt>Method</dt><dd>{{ METHOD_LABELS[p.method] }}</dd></div>
@@ -163,6 +182,7 @@ const actions = computed<RecordAction[]>(() => {
 
       <JournalEntriesPanel :entries="p.journalEntries" />
 
+      <RefundPaymentDialog v-model="refundOpen" :payment="p" @refunded="onRefunded" />
       <ConfirmDialog
         v-model="cancelOpen"
         title="Cancel payment?"

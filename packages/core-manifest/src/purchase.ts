@@ -27,6 +27,9 @@ export interface PurchaseOrderLineDto extends TaxedLineFields {
   updatedAt?: string;
 }
 
+export type PurchaseOrderInvoiceStatus = 'NOTHING' | 'TO_INVOICE' | 'INVOICED';
+export type PurchaseOrderReceiptStatus = 'NOTHING' | 'PENDING' | 'PARTIAL' | 'FULL';
+
 export interface PurchaseOrderListItemDto {
   id: string;
   documentNumber: string;
@@ -34,6 +37,9 @@ export interface PurchaseOrderListItemDto {
   vendorName: string;
   vendorReference: string | null;
   status: PurchaseOrderStatus;
+  /** Billing and receipt progress of a confirmed order (kept by Invoicing; NOTHING until it is known) */
+  invoiceStatus: PurchaseOrderInvoiceStatus;
+  receiptStatus: PurchaseOrderReceiptStatus;
   orderDate: string;
   expectedArrivalDate: string | null;
   totalAmount: number | string;
@@ -50,6 +56,8 @@ export interface PurchaseOrderDetailDto extends TaxedDocumentFields {
   vendorId: string;
   vendorReference: string | null;
   status: PurchaseOrderStatus;
+  invoiceStatus: PurchaseOrderInvoiceStatus;
+  receiptStatus: PurchaseOrderReceiptStatus;
   orderDate: string;
   expectedArrivalDate: string | null;
   /** Warehouse the goods are received into (null = the default receiving warehouse) */
@@ -82,6 +90,8 @@ export interface PurchaseOrderDetailDto extends TaxedDocumentFields {
 }
 
 export interface CreatePurchaseOrderLinePayload {
+  /** The line of a confirmed order this one edits (without it the line is new) */
+  id?: string;
   productId?: string | null;
   description?: string | null;
   quantity: number;
@@ -111,6 +121,8 @@ export interface CreatePurchaseOrderPayload {
 }
 
 export interface UpdatePurchaseOrderPayload {
+  /** The version the form was loaded with: a newer one in the database is a 409 instead of a silent overwrite */
+  version?: number;
   vendorId?: string;
   vendorReference?: string | null;
   orderDate?: string;

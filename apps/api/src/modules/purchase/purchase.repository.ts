@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { readDistribution } from '../../core/analytics/analytic-distribution';
 import { taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
 import { PrismaService } from '../../core/prisma/prisma.service.js';
-import { Prisma, PurchaseOrderStatus } from '@prisma/client';
+import { endOfLocalDay, startOfLocalDay } from '../../common/date-range';
+import { Prisma, PurchaseOrderInvoiceStatus, PurchaseOrderReceiptStatus, PurchaseOrderStatus } from '@prisma/client';
 import { resolveOrderBy } from '../../common/sorting';
 import { PURCHASE_SORT } from './purchase-sort';
 import type {
@@ -102,7 +103,8 @@ export class PurchaseRepository {
           FROM mod_inventory_movements m
           JOIN mod_inventory_operation_lines l ON l.id = m."operationLineId"
           JOIN mod_inventory_operations o ON o.id = m."operationId"
-          WHERE l."purchaseOrderLineId" IN (${Prisma.join(goodsLines.map((g) => g.id))})
+          WHERE l."purchaseOrderLineId" IN (${Prisma.join(goodsLines.map((g) => g.id))}) 
+            AND (o.type IN ('DELIVERY', 'RECEIPT') OR (o."returnOfId" IS NOT NULL AND EXISTS (SELECT 1 FROM mod_inventory_operations src WHERE src.id = o."returnOfId" AND src.type IN ('DELIVERY', 'RECEIPT'))))
           GROUP BY l."purchaseOrderLineId"
         `;
         for (const r of moveRows) {
@@ -164,6 +166,8 @@ export class PurchaseRepository {
       vendorId: order.vendorId,
       vendorReference: order.vendorReference,
       status: order.status as any,
+      invoiceStatus: order.invoiceStatus,
+      receiptStatus: order.receiptStatus,
       orderDate: order.orderDate.toISOString(),
       expectedArrivalDate: order.expectedArrivalDate?.toISOString() || null,
       warehouseId: order.warehouseId ?? null,
@@ -231,6 +235,8 @@ export class PurchaseRepository {
       alternativeGroupId?: string;
       search?: string;
       isRfq?: boolean;
+      receiptStatuses?: PurchaseOrderReceiptStatus[];
+      invoiceStatuses?: PurchaseOrderInvoiceStatus[];
       sortBy?: string;
       sortOrder?: string;
     },
@@ -257,6 +263,8 @@ export class PurchaseRepository {
     if (params.vendorId) {
       where.vendorId = params.vendorId;
     }
+    if (params.receiptStatuses?.length) where.receiptStatus = { in: params.receiptStatuses };
+    if (params.invoiceStatuses?.length) where.invoiceStatus = { in: params.invoiceStatuses };
 
     if (params.alternativeGroupId) {
       where.alternativeGroupId = params.alternativeGroupId;
@@ -293,6 +301,8 @@ export class PurchaseRepository {
       vendorName: o.vendorNameSnapshot,
       vendorReference: o.vendorReference,
       status: o.status as any,
+      invoiceStatus: o.invoiceStatus,
+      receiptStatus: o.receiptStatus,
       orderDate: o.orderDate.toISOString(),
       expectedArrivalDate: o.expectedArrivalDate?.toISOString() || null,
       totalAmount: o.totalAmount.toString(),
@@ -385,9 +395,11 @@ export class PurchaseRepository {
       approvedById?: string;
       updatedById?: string;
     } = {},
+    /** The version the caller based its decision on: an edit in between (which raises it) makes the transition fail instead of confirming the new content */
+    expectedVersion?: number,
   ): Promise<boolean> {
     const res = await this.prisma.purchaseOrder.updateMany({
-      where: { id, tenantId, companyId, status: { in: from } },
+      where: { id, tenantId, companyId, status: { in: from }, ...(expectedVersion !== undefined ? { version: expectedVersion } : {}) },
       data: { status: to, ...extraFields, version: { increment: 1 } },
     });
     return res.count > 0;
@@ -455,8 +467,8 @@ export class PurchaseRepository {
     const orderWhere: Prisma.PurchaseOrderWhereInput = { tenantId, companyId, status: 'CONFIRMED' };
     if (query.startDate || query.endDate) {
       orderWhere.orderDate = {};
-      if (query.startDate) orderWhere.orderDate.gte = new Date(query.startDate);
-      if (query.endDate) orderWhere.orderDate.lte = new Date(query.endDate);
+      if (query.startDate) orderWhere.orderDate.gte = startOfLocalDay(query.startDate);
+      if (query.endDate) orderWhere.orderDate.lte = endOfLocalDay(query.endDate);
     }
 
     type Acc = { id: string; name: string; subtitle: string; orders: Set<string>; quantity: number; untaxed: number; total: number };
@@ -567,6 +579,8 @@ export class PurchaseRepository {
         vendorName: o.vendorNameSnapshot,
         vendorReference: o.vendorReference,
         status: o.status as any,
+        invoiceStatus: o.invoiceStatus,
+        receiptStatus: o.receiptStatus,
         orderDate: o.orderDate.toISOString(),
         expectedArrivalDate: o.expectedArrivalDate?.toISOString() || null,
         totalAmount: o.totalAmount.toString(),
@@ -649,8 +663,9 @@ export class PurchaseRepository {
         productId,
         isActive: true,
         currencyCode: opts.currencyCode ?? 'IDR',
-        OR: [{ validFrom: null }, { validFrom: { lte: date } }],
-        AND: [{ OR: [{ validTo: null }, { validTo: { gte: date } }] }],
+        // validFrom and validTo are days: the price is still valid all through its last day
+        OR: [{ validFrom: null }, { validFrom: { lte: endOfLocalDay(date) } }],
+        AND: [{ OR: [{ validTo: null }, { validTo: { gte: startOfLocalDay(date) } }] }],
       },
       include: {
         vendor: { select: { name: true } },

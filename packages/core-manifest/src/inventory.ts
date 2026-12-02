@@ -69,6 +69,8 @@ export interface StockLocationDto {
   warehouseCode: string | null;
   parentId: string | null;
   parentCode: string | null;
+  /** Odoo storage category: what the location may hold */
+  storageCategoryId?: string | null;
   name: string;
   code: string;
   type: StockLocationType;
@@ -85,11 +87,13 @@ export interface CreateStockLocationPayload {
   type: StockLocationType;
   warehouseId?: string | null;
   parentId?: string | null;
+  storageCategoryId?: string | null;
 }
 
 export interface UpdateStockLocationPayload {
   name?: string;
   parentId?: string | null;
+  storageCategoryId?: string | null;
   isActive?: boolean;
 }
 
@@ -119,6 +123,8 @@ export interface StockOperationLineDto {
   lotNumberSnapshot?: string | null;
   unitCost?: string | null;
   totalValue?: string | null;
+  /** The location a putaway rule stored the goods at (null = the destination of the operation) */
+  destinationLocationId?: string | null;
 }
 
 export interface StockOperationListItemDto {
@@ -588,8 +594,9 @@ export interface ScrapOrderDto {
   quantity: string;
   uomId: string;
   uomSymbol: string;
-  unitCost: string;
-  totalCost: string;
+  /** Null for a user who may not see costs (inventory.reports.read or inventory.manage) */
+  unitCost: string | null;
+  totalCost: string | null;
   reason: string | null;
   status: ScrapStatus;
   origin: string | null;
@@ -761,4 +768,50 @@ export interface StockMovesAnalysisDto {
   categoryBreakdown: InventoryCategoryBreakdown[];
   productBreakdown: InventoryProductBreakdown[];
   warehouseBreakdown: InventoryWarehouseBreakdown[];
+}
+
+/** Odoo putaway rule: goods arriving at `locationIn` (or below it) are stored at `locationOut` */
+export interface PutawayRuleDto {
+  id: string;
+  locationInId: string;
+  locationInCode: string;
+  locationOutId: string;
+  locationOutCode: string;
+  productId: string | null;
+  productName: string | null;
+  productSku: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
+  sequence: number;
+  isActive: boolean;
+}
+
+/** A revaluation of the stock on hand (standard price or costing method changed) */
+export interface StockRevaluationDto {
+  id: string;
+  createdAt: string;
+  productId: string;
+  productName: string;
+  productSku: string | null;
+  trigger: 'STANDARD_PRICE' | 'COSTING_METHOD' | 'MANUAL';
+  quantity: string;
+  bookValue: string;
+  newValue: string;
+  difference: string;
+  reason: string;
+  journalEntryId: string | null;
+  journalEntryNumber: string | null;
+}
+
+export type StorageAllowNewProduct = 'EMPTY' | 'SAME' | 'MIXED';
+
+/** Odoo storage category: capacity per product and whether products may be mixed at a location */
+export interface StorageCategoryDto {
+  id: string;
+  name: string;
+  allowNewProduct: StorageAllowNewProduct;
+  isActive: boolean;
+  /** Capacity in the base unit of each product */
+  capacities: Array<{ productId: string; productName: string; productSku: string | null; baseUomSymbol: string; quantity: string }>;
+  locationCount: number;
 }

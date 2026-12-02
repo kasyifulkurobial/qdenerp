@@ -68,8 +68,9 @@ export class ReorderingRulesController {
     return this.reorderingRulesService.getReplenishmentSuggestions(toActor(user));
   }
 
+  // It creates purchase orders: the purchase permission is needed too
   @Post('replenishment/order')
-  @RequirePermissions('inventory.warehouses.manage')
+  @RequirePermissions('inventory.warehouses.manage', 'purchase.create')
   runReplenishment(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: RunReplenishmentDto) {
     return this.reorderingRulesService.runReplenishment(toActor(user), dto);
   }

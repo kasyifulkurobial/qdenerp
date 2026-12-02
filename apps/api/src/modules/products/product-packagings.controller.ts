@@ -8,6 +8,7 @@ import {
   Body,
   UseGuards,
   BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { TenantContext } from '@nusa-erp/core-manifest';
 import { ProductPackagingsService } from './product-packagings.service';
@@ -56,7 +57,7 @@ export class ProductPackagingsController {
   @RequirePermissions('products.read')
   async findByProductId(
     @CurrentUser() user: TenantContext,
-    @Param('productId') productId: string,
+    @Param('productId', new ParseUUIDPipe()) productId: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.packagingService.findByProductId(user.tenantId, companyId, productId);
@@ -69,7 +70,7 @@ export class ProductPackagingsController {
   @RequirePermissions('products.update')
   async create(
     @CurrentUser() user: any,
-    @Param('productId') productId: string,
+    @Param('productId', new ParseUUIDPipe()) productId: string,
     @Body() dto: CreateProductPackagingDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -83,7 +84,7 @@ export class ProductPackagingsController {
   @RequirePermissions('products.read')
   async findById(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.packagingService.findById(user.tenantId, companyId, id);
@@ -96,7 +97,7 @@ export class ProductPackagingsController {
   @RequirePermissions('products.update')
   async update(
     @CurrentUser() user: any,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateProductPackagingDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -110,7 +111,7 @@ export class ProductPackagingsController {
   @RequirePermissions('products.update')
   async delete(
     @CurrentUser() user: any,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.packagingService.delete(user.tenantId, companyId, user.id, id);

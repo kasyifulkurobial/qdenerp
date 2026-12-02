@@ -89,6 +89,12 @@ export class PosController {
     return this.orders.catalog(posActor(user), id, q);
   }
 
+  @Get('registers/:id/lots')
+  @RequirePermissions('pos.sell')
+  lots(@CurrentUser() user: User, @Param('id', uuid) id: string, @Query('productId', uuid) productId: string) {
+    return this.orders.lots(posActor(user), id, productId);
+  }
+
   @Get('registers/:id/lookup')
   @RequirePermissions('pos.sell')
   lookup(@CurrentUser() user: User, @Param('id', uuid) id: string, @Query() q: LookupDto) {

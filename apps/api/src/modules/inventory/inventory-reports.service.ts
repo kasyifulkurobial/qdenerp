@@ -17,6 +17,7 @@ import { StockOperationsRepository } from './stock-operations.repository';
 import { InventoryValuationService } from './inventory-valuation.service';
 import { QueryMovementsDto, QueryStockDto, QueryValuationDto, QueryValuationLayersDto, QueryMovesAnalysisDto } from './dto/inventory.dto';
 import { buildOperationCards } from './operation-dashboard';
+import { endOfLocalDay, startOfLocalDay } from '../../common/date-range';
 
 @Injectable()
 export class InventoryReportsService {
@@ -181,8 +182,8 @@ export class InventoryReportsService {
       ...(q.startDate || q.endDate
         ? {
             effectiveAt: {
-              ...(q.startDate ? { gte: new Date(q.startDate) } : {}),
-              ...(q.endDate ? { lte: new Date(q.endDate.length === 10 ? `${q.endDate}T23:59:59.999Z` : q.endDate) } : {}),
+              ...(q.startDate ? { gte: startOfLocalDay(q.startDate) } : {}),
+              ...(q.endDate ? { lte: endOfLocalDay(q.endDate) } : {}),
             },
           }
         : {}),
@@ -235,7 +236,7 @@ export class InventoryReportsService {
       }
 
       // 1. Monthly
-      const period = m.effectiveAt.toISOString().slice(0, 7); // YYYY-MM
+      const period = new Date(m.effectiveAt.getTime() + 7 * 3_600_000).toISOString().slice(0, 7); // YYYY-MM of the Jakarta day
       const mon = monthlyMap.get(period) ?? { inQty: 0, outQty: 0, netQty: 0 };
       if (isIn) mon.inQty += qty;
       if (isOut) mon.outQty += qty;

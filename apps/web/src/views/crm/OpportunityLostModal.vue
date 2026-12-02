@@ -68,11 +68,12 @@ async function handleConfirm() {
 
   try {
     const selectedObj = lostReasonsList.value.find((r) => r.id === selectedReasonId.value);
+    const kind = (props.opportunity as { recordType?: string }).recordType === 'LEAD' ? 'leads' : 'opportunities';
     const res = await crmStore.markOpportunityLost(props.opportunity.id, {
       lostReasonId: selectedReasonId.value || undefined,
       lostReason: selectedObj?.name || lostReasonDetail.value.trim(),
       lostReasonDetail: lostReasonDetail.value.trim() || undefined,
-    });
+    }, kind);
     emit('confirmed', res);
     closeModal();
   } catch (err: any) {

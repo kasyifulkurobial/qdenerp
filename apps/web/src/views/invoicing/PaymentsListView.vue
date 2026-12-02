@@ -19,7 +19,7 @@ const auth = useAuthStore();
 const nav = useInvoicingNavigation();
 const { openContact } = useMasterDataNavigation();
 
-const filter = ref<'all' | 'INBOUND' | 'OUTBOUND' | 'CANCELLED'>('all');
+const filter = ref<'all' | 'INBOUND' | 'OUTBOUND' | 'CREDITS' | 'CANCELLED'>('all');
 const search = ref('');
 const page = ref(1);
 const limit = ref(20);
@@ -30,6 +30,7 @@ const list = useRequest(() =>
   invoicingApi.getPayments({
     ...(filter.value === 'INBOUND' || filter.value === 'OUTBOUND' ? { direction: filter.value } : {}),
     ...(filter.value === 'CANCELLED' ? { status: 'CANCELLED' } : {}),
+    ...(filter.value === 'CREDITS' ? { unallocated: 'true' as const } : {}),
     ...link.value,
     search: search.value.trim() || undefined,
     page: page.value,
@@ -43,6 +44,7 @@ const filters: FilterOption[] = [
   { id: 'all', label: 'All' },
   { id: 'INBOUND', label: 'Incoming', icon: 'mdi-arrow-down' },
   { id: 'OUTBOUND', label: 'Outgoing', icon: 'mdi-arrow-up' },
+  { id: 'CREDITS', label: 'Open credit', icon: 'mdi-cash-plus' },
   { id: 'CANCELLED', label: 'Cancelled' },
 ];
 const columns: DataTableColumn[] = [
@@ -53,6 +55,7 @@ const columns: DataTableColumn[] = [
   { key: 'method', label: 'Method', width: '130px' },
   { key: 'reference', label: 'Reference', width: '170px' },
   { key: 'amount', label: 'Amount', width: '160px' },
+  { key: 'unallocatedAmount', label: 'Open credit', width: '140px' },
   { key: 'status', label: 'Status', width: '150px' },
 ];
 </script>
@@ -117,6 +120,10 @@ const columns: DataTableColumn[] = [
       <template #cell:reference="{ item }"><span class="muted">{{ item.reference || '—' }}</span></template>
       <template #cell:amount="{ item }">
         <span class="num" :class="item.direction === 'INBOUND' ? 'in' : 'out'">{{ item.direction === 'INBOUND' ? '+' : '−' }} {{ formatIdr(item.amount) }}</span>
+      </template>
+      <template #cell:unallocatedAmount="{ item }">
+        <span v-if="Number(item.unallocatedAmount) > 0" class="num">{{ formatIdr(item.unallocatedAmount) }}</span>
+        <span v-else class="muted">—</span>
       </template>
       <template #cell:status="{ item }">
         <span class="chip" :class="item.status === 'POSTED' ? 'posted' : 'cancelled'">{{ item.status === 'POSTED' ? 'Recorded' : 'Cancelled' }}</span>

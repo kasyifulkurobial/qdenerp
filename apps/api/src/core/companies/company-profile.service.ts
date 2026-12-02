@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isSafeLogoImage } from '../../common/pdf/safe-logo';
 
 /** Seller identity printed on documents: only what the company profile holds, nothing invented. */
 export interface CompanyDocumentHeader {
@@ -41,7 +42,8 @@ export class CompanyProfileService {
       email: c.email,
       npwp: c.npwp,
       isPkp: c.isPkp,
-      logo: c.logo ? Buffer.from(c.logo.data) : null,
+      // A logo stored before the upload was checked is left out of the document when it is not safe to decode
+      logo: c.logo && isSafeLogoImage(Buffer.from(c.logo.data)) ? Buffer.from(c.logo.data) : null,
       receiptHeader: c.receiptHeader,
       receiptFooter: c.receiptFooter,
     };

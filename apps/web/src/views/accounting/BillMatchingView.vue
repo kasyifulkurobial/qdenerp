@@ -19,7 +19,7 @@ const route = useRoute();
 const openPurchase = useTabNavigation('purchase');
 const auth = useAuthStore();
 const invoicingNav = useInvoicingNavigation();
-const canApprove = computed(() => auth.hasPermission('accounting.reconcile'));
+const canApprove = computed(() => auth.hasPermission('accounting.matching.approve'));
 
 const purchaseOrderId = route.query.purchaseOrderId as string | undefined;
 const filter = ref<'DRAFT' | 'POSTED' | 'all'>('DRAFT');

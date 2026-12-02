@@ -15,6 +15,9 @@ const COMPANY_OWNED = {
   salesTeam: 'sales team',
   priceList: 'price list',
   paymentTerm: 'payment term',
+  quotationTemplate: 'quotation template',
+  activityType: 'activity type',
+  subscriptionPlan: 'subscription plan',
   warehouse: 'warehouse',
   contact: 'contact',
 } as const;

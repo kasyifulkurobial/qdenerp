@@ -257,6 +257,8 @@ async function handleDeleteAttachment(id: string) {
 async function handleDownloadAttachment(att: ChatterAttachmentDto) {
   try {
     const full = await collaborationApi.getAttachment(att.id);
+    // The server only stores base64 data URIs; refuse anything else here too
+    if (typeof full.fileData !== 'string' || !full.fileData.startsWith('data:')) throw new Error('The file cannot be downloaded');
     const link = document.createElement('a');
     link.href = full.fileData;
     link.download = full.fileName;

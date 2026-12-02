@@ -70,7 +70,19 @@ function normalizeHeader(h: string): string {
     .trim();
 }
 
-export function parseFlexibleDate(raw: string, yearHint: number): string | null {
+/** A date that exists on the calendar, as YYYY-MM-DD; an impossible one (31/02, month 13) is an error in the file, not a footer row. */
+function calendarDate(y: string, m: string, d: string, raw: string): string {
+  const year = Number(y);
+  const month = Number(m);
+  const day = Number(d);
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (!(month >= 1 && month <= 12) || probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) {
+    throw new BadRequestException(`The date "${raw}" does not exist`);
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function parseFlexibleDate(raw: string, yearHint: number, rollBackFuture = false): string | null {
   const cleaned = raw.replace(/^['"]+|['"]+$/g, '').trim();
   if (!cleaned || cleaned.toUpperCase() === 'PEND') return null;
 
@@ -81,7 +93,7 @@ export function parseFlexibleDate(raw: string, yearHint: number): string | null 
   const isoMatch = datePart.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
   if (isoMatch) {
     const [, y, m, d] = isoMatch;
-    return `${y}-${m!.padStart(2, '0')}-${d!.padStart(2, '0')}`;
+    return calendarDate(y!, m!, d!, raw);
   }
 
   // DD/MM/YYYY or DD-MM-YYYY
@@ -89,7 +101,7 @@ export function parseFlexibleDate(raw: string, yearHint: number): string | null 
   if (dmyMatch) {
     const [, d, m, yRaw] = dmyMatch;
     const y = yRaw!.length === 2 ? `20${yRaw}` : yRaw!;
-    return `${y}-${m!.padStart(2, '0')}-${d!.padStart(2, '0')}`;
+    return calendarDate(y, m!, d!, raw);
   }
 
   // DD/MM (BCA KlikBCA style without year)
@@ -99,7 +111,10 @@ export function parseFlexibleDate(raw: string, yearHint: number): string | null 
     const monthNum = parseInt(m!, 10);
     const dayNum = parseInt(d!, 10);
     if (monthNum >= 1 && monthNum <= 12 && dayNum >= 1 && dayNum <= 31) {
-      return `${yearHint}-${m!.padStart(2, '0')}-${d!.padStart(2, '0')}`;
+      const date = calendarDate(String(yearHint), m!, d!, raw);
+      // Without a year the current one is assumed; a date more than a month ahead is the one of the year before
+      if (rollBackFuture && new Date(`${date}T00:00:00Z`).getTime() > Date.now() + 31 * 86_400_000) return calendarDate(String(yearHint - 1), m!, d!, raw);
+      return date;
     }
   }
 
@@ -110,7 +125,7 @@ export function parseFlexibleDate(raw: string, yearHint: number): string | null 
     const mon = MONTHS[monRaw!.toUpperCase()];
     if (mon) {
       const y = yRaw!.length === 2 ? `20${yRaw}` : yRaw!;
-      return `${y}-${mon}-${d!.padStart(2, '0')}`;
+      return calendarDate(y, mon, d!, raw);
     }
   }
 
@@ -314,7 +329,7 @@ export function parseBankStatementCsv(
     if (row.every((c) => !c)) continue;
 
     const rawDate = row[dateCol] ?? '';
-    const dateStr = parseFlexibleDate(rawDate, effectiveYear);
+    const dateStr = parseFlexibleDate(rawDate, effectiveYear, yearHint === undefined);
     if (!dateStr) continue; // Skip footer/summary rows like "Saldo Awal", "Total Mutasi", etc.
 
     const rawDesc = (descCol !== -1 ? row[descCol] : '') ?? '';

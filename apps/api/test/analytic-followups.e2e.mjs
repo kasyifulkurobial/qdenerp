@@ -252,6 +252,12 @@ test('Phase 18.8 — Analytic accounting and follow-ups', async (t) => {
     const log = await api('GET', `/accounting/follow-ups/log?partnerId=${ctx.customer}`, A());
     ok(log, 'log');
     assert.equal(log.data.length, 2);
+
+    // the same level is not sent to the same customer twice in a week, unless it is done on purpose
+    const repeat = await api('POST', `/accounting/follow-ups/${ctx.customer}/send`, { ...A(), body: { recordOnly: true, levelId: levels.data[0].id } });
+    assert.equal(repeat.status, 400, JSON.stringify(repeat.data));
+    assert.match(JSON.stringify(repeat.data), /already sent/);
+    ok(await api('POST', `/accounting/follow-ups/${ctx.customer}/send`, { ...A(), body: { recordOnly: true, levelId: levels.data[0].id, sendAgain: true } }), 'send again on purpose');
   });
 
   await t.test('07. An invoice that is not yet due is not listed as overdue', async () => {

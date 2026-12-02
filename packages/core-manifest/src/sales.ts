@@ -198,6 +198,8 @@ export interface SalesDashboardMetricsDto {
 }
 
 export interface CreateSalesOrderLineInput {
+  /** The line of a confirmed order this one edits (without it the line is new) */
+  id?: string;
   sequence?: number;
   lineType?: SalesOrderLineType;
   isOptional?: boolean;

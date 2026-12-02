@@ -44,10 +44,12 @@ export class CrmRepository {
     });
   }
 
+  /** The default stage; without one, the first open stage of the pipeline, so a record never ends up without a stage */
   async findDefaultStage(tenantId: string, companyId: string) {
-    return this.prisma.crmStage.findFirst({
-      where: { tenantId, companyId, isDefault: true, isActive: true },
-    });
+    return (
+      (await this.prisma.crmStage.findFirst({ where: { tenantId, companyId, isDefault: true, isActive: true } })) ??
+      (await this.prisma.crmStage.findFirst({ where: { tenantId, companyId, isActive: true, isWonStage: false }, orderBy: { sequence: 'asc' } }))
+    );
   }
 
   async findStageByName(companyId: string, name: string, excludeId?: string) {
@@ -72,15 +74,9 @@ export class CrmRepository {
     return this.prisma.crmStage.delete({ where: { id } });
   }
 
+  /** Every record that sits in the stage, whatever its type or status: deleting the stage would strip it from them */
   async countStageOpportunities(companyId: string, stageId: string) {
-    return this.prisma.crmRecord.count({
-      where: {
-        companyId,
-        stageId,
-        recordType: 'OPPORTUNITY',
-        status: 'ACTIVE',
-      },
-    });
+    return this.prisma.crmRecord.count({ where: { companyId, stageId } });
   }
 
   // -------------------------------------------------------------

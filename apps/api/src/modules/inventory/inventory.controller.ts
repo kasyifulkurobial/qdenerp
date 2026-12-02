@@ -1,12 +1,14 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
 import { AuthGuard } from '../../core/auth/guards/auth.guard';
 import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
 import { CurrentUser, type AuthenticatedRequestUser } from '../../core/auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../../core/auth/decorators/require-permissions.decorator';
-import { InventoryActiveGuard, assertOperationPermission, toActor } from './inventory-access';
+import { InventoryActiveGuard, CostVisibilityInterceptor, assertOperationPermission, toActor } from './inventory-access';
 import { WarehousesService } from './warehouses.service';
 import { StockOperationsService } from './stock-operations.service';
 import { InventoryReportsService } from './inventory-reports.service';
+import { CreateRevaluationDto } from './dto/putaway.dto';
+import { InventoryRevaluationService } from './inventory-revaluation.service';
 import {
   CancelStockOperationDto,
   CreateReturnOperationDto,
@@ -31,11 +33,13 @@ const uuid = new ParseUUIDPipe();
 
 @Controller('inventory')
 @UseGuards(AuthGuard, PermissionsGuard, InventoryActiveGuard)
+@UseInterceptors(CostVisibilityInterceptor)
 export class InventoryController {
   constructor(
     private readonly warehouses: WarehousesService,
     private readonly operations: StockOperationsService,
     private readonly reports: InventoryReportsService,
+    private readonly revaluation: InventoryRevaluationService,
   ) {}
 
   // -------------------------------------------------------------
@@ -60,6 +64,18 @@ export class InventoryController {
   valuation(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryValuationDto) {
     const a = toActor(user);
     return this.reports.valuationReport(a.tenantId, a.companyId, q);
+  }
+
+  @Get('valuation/revaluations')
+  @RequirePermissions('inventory.reports.read')
+  revaluations(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryValuationLayersDto) {
+    return this.revaluation.list(toActor(user), q);
+  }
+
+  @Post('valuation/revaluations')
+  @RequirePermissions('inventory.manage')
+  revalue(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateRevaluationDto) {
+    return this.revaluation.revalueManually(toActor(user), dto);
   }
 
   @Get('valuation/layers')
@@ -158,6 +174,15 @@ export class InventoryController {
   @RequirePermissions('inventory.read')
   listOperations(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryOperationsDto) {
     return this.operations.listOperations(toActor(user), q);
+  }
+
+  /** Odoo "Run scheduler": reserve the operations of a type that reserves by date and are now due */
+  @Post('operations/reserve-due')
+  @RequirePermissions('inventory.read')
+  async reserveDue(@CurrentUser() user: AuthenticatedRequestUser) {
+    assertOperationPermission(user, 'DELIVERY', 'create');
+    const actor = toActor(user);
+    return { reserved: await this.operations.reserveDueOperations({ tenantId: actor.tenantId, companyId: actor.companyId }) };
   }
 
   @Get('operations/:id')

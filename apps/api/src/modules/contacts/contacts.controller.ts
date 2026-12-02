@@ -10,9 +10,12 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { TenantContext } from '@nusa-erp/core-manifest';
 import { ContactsService } from './contacts.service';
+import { ContactMergeService } from './contact-merge.service';
+import { MergeContactsDto, QueryContactDuplicatesDto } from './dto/merge-contacts.dto';
 import { CreateContactDto } from './dto/create-contact.dto';
 import { UpdateContactDto } from './dto/update-contact.dto';
 import { QueryContactsDto } from './dto/query-contacts.dto';
@@ -24,7 +27,10 @@ import { RequirePermissions } from '../../core/auth/decorators/require-permissio
 @Controller('contacts')
 @UseGuards(AuthGuard, PermissionsGuard)
 export class ContactsController {
-  constructor(private readonly contactsService: ContactsService) {}
+  constructor(
+    private readonly contactsService: ContactsService,
+    private readonly mergeService: ContactMergeService,
+  ) {}
 
   private getActiveCompanyId(user: any): string {
     const companyId = user?.activeCompanyId || user?.companyId;
@@ -76,13 +82,27 @@ export class ContactsController {
   }
 
   /**
+   * Contacts that already have this email, tax number or name (warning when a contact is entered)
+   */
+  @Get('duplicates')
+  @RequirePermissions('contacts.read')
+  async duplicates(
+    @CurrentUser() user: TenantContext,
+    @Query() query: QueryContactDuplicatesDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    await this.contactsService.assertModuleActive(user.tenantId);
+    return this.mergeService.findDuplicates(user.tenantId, companyId, query);
+  }
+
+  /**
    * Get detail of a single contact with addresses and hierarchy
    */
   @Get(':id')
   @RequirePermissions('contacts.read')
   async findOne(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.contactsService.findOne(user.tenantId, companyId, id);
@@ -109,11 +129,27 @@ export class ContactsController {
   @RequirePermissions('contacts.update')
   async update(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateContactDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.contactsService.update(user.tenantId, companyId, user.userId, id, dto);
+  }
+
+  /**
+   * Merge duplicate contacts into this one (they are archived; their records move here)
+   */
+  @Post(':id/merge')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions('contacts.update', 'contacts.archive')
+  async merge(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: MergeContactsDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    await this.contactsService.assertModuleActive(user.tenantId);
+    return this.mergeService.merge(user.tenantId, companyId, user.userId, id, dto.sourceIds);
   }
 
   /**
@@ -124,7 +160,7 @@ export class ContactsController {
   @RequirePermissions('contacts.archive')
   async archive(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.contactsService.archive(user.tenantId, companyId, user.userId, id);
@@ -138,7 +174,7 @@ export class ContactsController {
   @RequirePermissions('contacts.archive')
   async restore(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.contactsService.restore(user.tenantId, companyId, user.userId, id);

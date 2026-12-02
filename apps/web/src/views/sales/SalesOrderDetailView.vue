@@ -262,7 +262,7 @@ async function openWhatsAppDialog() {
 
 function openWhatsAppShareUrl() {
   if (waShareUrl.value) {
-    window.open(waShareUrl.value, '_blank');
+    window.open(waShareUrl.value, '_blank', 'noopener');
   }
 }
 
@@ -463,8 +463,8 @@ const actions = computed<RecordAction[]>(() => {
     list.push({ id: 'set-to-quotation', label: 'Set to quotation', icon: 'mdi-undo-variant', secondary: true, onClick: promptSetToQuotation });
   }
 
-  // Edit (only when not locked)
-  if (canUpdate.value && isQuotation.value && !o.isLocked) {
+  // Edit (only when not locked); a confirmed order can still change its lines, a subscription cannot
+  if (canUpdate.value && (isQuotation.value || (o.status === 'CONFIRMED' && !o.isSubscription)) && !o.isLocked) {
     list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: navigateToEdit });
   }
 

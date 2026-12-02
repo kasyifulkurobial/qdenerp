@@ -65,6 +65,10 @@ export class InventoryValuationService {
               select: {
                 unitPrice: true,
                 discountPercent: true,
+                quantity: true,
+                totalAmount: true,
+                taxAmount: true,
+                taxPriceIncluded: true,
                 uom: { select: { conversionFactor: true } },
               },
             },
@@ -124,9 +128,11 @@ export class InventoryValuationService {
       let poBaseUnitCost: Prisma.Decimal | null = null;
       const poLine = m.operationLine.purchaseOrderLine;
       if (poLine && poLine.uom) {
-        const netLineUnit = new Prisma.Decimal(poLine.unitPrice)
-          .mul(new Prisma.Decimal(100).sub(poLine.discountPercent ?? 0))
-          .div(100);
+        // A price that includes PPN is valued without it (Odoo purchase_stock: price_subtotal / qty): the tax is not a cost of the goods
+        const netLineUnit =
+          poLine.taxPriceIncluded && new Prisma.Decimal(poLine.quantity).gt(0)
+            ? new Prisma.Decimal(poLine.totalAmount).sub(poLine.taxAmount ?? 0).div(poLine.quantity)
+            : new Prisma.Decimal(poLine.unitPrice).mul(new Prisma.Decimal(100).sub(poLine.discountPercent ?? 0)).div(100);
         const baseFactor = new Prisma.Decimal(m.product.baseUom.conversionFactor);
         const lineFactor = new Prisma.Decimal(poLine.uom.conversionFactor);
         if (lineFactor.gt(0)) {
@@ -312,7 +318,7 @@ export class InventoryValuationService {
     });
     if (invoicingInstalled?.status !== 'INSTALLED') return;
 
-    await this.ledgerService.ensureDefaults(tenantId, companyId);
+    await this.ledgerService.ensureDefaults(tenantId, companyId, tx);
     const [stkJournal, inventoryAccount] = await Promise.all([
       this.ledgerService.journalByCode(tx, companyId, 'STK'),
       this.ledgerService.accountByRole(tx, companyId, 'INVENTORY_ASSET'),
@@ -474,7 +480,7 @@ export class InventoryValuationService {
 
     const installed = await tx.moduleInstallation.findUnique({ where: { tenantId_moduleId: { tenantId, moduleId: 'invoicing' } }, select: { status: true } });
     if (installed?.status === 'INSTALLED' && amount.gt(0)) {
-      await this.ledgerService.ensureDefaults(tenantId, companyId);
+      await this.ledgerService.ensureDefaults(tenantId, companyId, tx);
       const [journal, inventory, wip] = await Promise.all([
         this.ledgerService.journalByCode(tx, companyId, 'STK'),
         this.ledgerService.accountByRole(tx, companyId, 'INVENTORY_ASSET'),
@@ -505,7 +511,7 @@ export class InventoryValuationService {
     const { tenantId, companyId } = actor;
     const installed = await tx.moduleInstallation.findUnique({ where: { tenantId_moduleId: { tenantId, moduleId: 'invoicing' } }, select: { status: true } });
     if (installed?.status !== 'INSTALLED') return null;
-    await this.ledgerService.ensureDefaults(tenantId, companyId);
+    await this.ledgerService.ensureDefaults(tenantId, companyId, tx);
     const [journal, wip, absorbed] = await Promise.all([
       this.ledgerService.journalByCode(tx, companyId, 'STK'),
       this.ledgerService.accountByRole(tx, companyId, 'WIP'),

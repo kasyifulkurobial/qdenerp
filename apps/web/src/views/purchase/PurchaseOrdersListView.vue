@@ -25,7 +25,7 @@ const authStore = useAuthStore();
 
 const currentViewMode = ref<ViewMode>('list');
 
-type FilterPreset = 'all' | 'rfq' | 'orders' | 'DRAFT' | 'RFQ_SENT' | 'TO_APPROVE' | 'CONFIRMED' | 'CANCELLED';
+type FilterPreset = 'all' | 'rfq' | 'orders' | 'toReceive' | 'toBill' | 'DRAFT' | 'RFQ_SENT' | 'TO_APPROVE' | 'CONFIRMED' | 'CANCELLED';
 const presetFromRoute = (): FilterPreset => (route.path.includes('/rfqs') ? 'rfq' : route.path.includes('/orders') ? 'orders' : 'all');
 const activePreset = ref<FilterPreset>(presetFromRoute());
 
@@ -35,6 +35,8 @@ const filterOptions: FilterOption[] = [
   { id: 'rfq', label: 'RFQ' },
   { id: 'TO_APPROVE', label: 'To approve' },
   { id: 'orders', label: 'Purchase order' },
+  { id: 'toReceive', label: 'To receive' },
+  { id: 'toBill', label: 'To bill' },
   { id: 'CANCELLED', label: 'Cancelled' },
 ];
 
@@ -107,6 +109,8 @@ const columns: DataTableColumn[] = [
   { key: 'orderDate', label: 'Date', width: '130px', sortable: true },
   { key: 'expectedArrivalDate', label: 'Expected arrival', width: '140px' },
   { key: 'totalAmount', label: 'Total', sortable: true, width: '160px' },
+  { key: 'receiptStatus', label: 'Receipt', width: '130px' },
+  { key: 'invoiceStatus', label: 'Billing', width: '130px' },
   { key: 'status', label: 'Status', width: '150px' },
 ];
 
@@ -124,6 +128,12 @@ function buildQueryParams() {
     params.isRfq = true;
   } else if (activePreset.value === 'orders') {
     params.status = 'CONFIRMED';
+  } else if (activePreset.value === 'toReceive') {
+    params.status = 'CONFIRMED';
+    params.receiptStatus = 'PENDING,PARTIAL';
+  } else if (activePreset.value === 'toBill') {
+    params.status = 'CONFIRMED';
+    params.invoiceStatus = 'TO_INVOICE';
   } else if (activePreset.value !== 'all') {
     params.status = activePreset.value;
   }
@@ -344,6 +354,17 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdF
       <template #cell:expectedArrivalDate="{ item }">{{ formatDate(item.expectedArrivalDate) }}</template>
       <template #cell:totalAmount="{ item }">
         <span class="wp-num wp-strong">{{ formatIdr(item.totalAmount) }}</span>
+      </template>
+      <template #cell:receiptStatus="{ item }">
+        <v-chip v-if="item.receiptStatus === 'PENDING'" size="small" color="warning" variant="flat" prepend-icon="mdi-truck-delivery-outline">Waiting</v-chip>
+        <v-chip v-else-if="item.receiptStatus === 'PARTIAL'" size="small" color="info" variant="flat" prepend-icon="mdi-package-variant">Partially received</v-chip>
+        <v-chip v-else-if="item.receiptStatus === 'FULL'" size="small" color="success" variant="flat" prepend-icon="mdi-check-circle-outline">Received</v-chip>
+        <span v-else class="text-caption text-muted">-</span>
+      </template>
+      <template #cell:invoiceStatus="{ item }">
+        <v-chip v-if="item.invoiceStatus === 'TO_INVOICE'" size="small" color="warning" variant="flat" prepend-icon="mdi-receipt-text-outline">To bill</v-chip>
+        <v-chip v-else-if="item.invoiceStatus === 'INVOICED'" size="small" color="success" variant="flat" prepend-icon="mdi-check-circle-outline">Billed</v-chip>
+        <span v-else class="text-caption text-muted">-</span>
       </template>
       <template #cell:status="{ item }">
         <ErpStatusChip :status="item.status" :label="getStatusLabel(item.status)" />

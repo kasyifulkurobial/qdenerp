@@ -42,7 +42,7 @@ function openAccount(a: { accountId: string | null; code: string | null; name: s
 }
 
 function downloadCsv() {
-  window.open(accountingApi.cashFlowExportUrl({ dateFrom: dateFrom.value || undefined, dateTo: dateTo.value || undefined, journalIds: journalIds.value }), '_blank');
+  window.open(accountingApi.cashFlowExportUrl({ dateFrom: dateFrom.value || undefined, dateTo: dateTo.value || undefined, journalIds: journalIds.value }), '_blank', 'noopener');
 }
 
 // ---- Liquidity trend chart (420px, as in the brief) ----

@@ -59,6 +59,8 @@ export const inventoryManifest: ModuleManifest = {
     { id: 'inventory-valuation', label: 'Valuation', icon: 'mdi-calculator-variant-outline', path: '/inventory/valuation', order: 95, permissions: ['inventory.reports.read'] },
     { id: 'inventory-warehouses', label: 'Warehouses', icon: 'mdi-warehouse', path: '/inventory/warehouses', order: 100, permissions: READ },
     { id: 'inventory-operation-types', label: 'Operation Types', icon: 'mdi-cog-transfer-outline', path: '/inventory/operation-types', order: 105, permissions: READ },
+    { id: 'inventory-putaway-rules', label: 'Putaway Rules', icon: 'mdi-arrow-down-box', path: '/inventory/putaway-rules', order: 108, permissions: READ },
+    { id: 'inventory-storage-categories', label: 'Storage Categories', icon: 'mdi-archive-outline', path: '/inventory/storage-categories', order: 109, permissions: READ },
     { id: 'inventory-locations', label: 'Locations', icon: 'mdi-map-marker-radius-outline', path: '/inventory/locations', order: 110, permissions: READ },
   ],
 };

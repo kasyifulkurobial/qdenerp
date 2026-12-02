@@ -80,6 +80,11 @@ const actions = computed<RecordAction[]>(() => {
     if (!r.ownerId) {
       list.push({ id: 'auto-assign', label: 'Auto-Assign', icon: 'mdi-account-arrow-right-outline', onClick: handleAutoAssign });
     }
+    list.push({ id: 'lost', label: 'Mark as lost', icon: 'mdi-close-circle-outline', danger: true, onClick: () => (isLostModalOpen.value = true) });
+  }
+  // A lost or archived lead comes back as a lead (a converted one is an opportunity already)
+  if (isLead.value && r.status !== 'ACTIVE' && canUpdate.value) {
+    list.push({ id: 'reopen', label: 'Reopen', icon: 'mdi-refresh', onClick: handleReopen });
   }
   if (canQuote.value) list.push({ id: 'quote', label: 'New quotation', icon: 'mdi-file-document-plus-outline', primary: true, onClick: newQuotation });
   if (isOpportunity.value && canUpdate.value) {
@@ -174,7 +179,7 @@ async function handleMarkWon() {
 
 async function handleReopen() {
   if (!record.value) return;
-  await crmStore.reopenOpportunity(record.value.id);
+  await crmStore.reopenOpportunity(record.value.id, isLead.value ? 'leads' : 'opportunities');
   await loadRecord();
 }
 

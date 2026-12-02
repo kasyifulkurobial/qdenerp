@@ -1,3 +1,4 @@
+import { AuditService, changesOf } from '../../core/audit/audit.service';
 import { validateDistribution, distributionJson, readDistribution } from '../../core/analytics/analytic-distribution';
 import {
   Injectable,
@@ -7,7 +8,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service.js';
-import { PostingHooksService } from '../../core/events/posting-hooks.service';
+import { OrderLineChange, PostingHooksService } from '../../core/events/posting-hooks.service';
 import { PurchaseRepository } from './purchase.repository.js';
 import { PdfService } from '../../common/pdf/pdf.service.js';
 import { CompanyProfileService } from '../../core/companies/company-profile.service.js';
@@ -16,7 +17,7 @@ import { documentTotals, taxFieldsOf, taxRuleOfLine, taxedLine, taxedLineAmounts
 import { taxRowsFor } from '../../common/pdf/pdf.service.js';
 import { DomainEventsService } from '../../core/events/domain-events.service.js';
 import { assertOwned } from '../../core/commercial/ownership';
-import { Prisma, PurchaseOrderStatus } from '@prisma/client';
+import { Prisma, PurchaseOrderInvoiceStatus, PurchaseOrderReceiptStatus, PurchaseOrderStatus } from '@prisma/client';
 import type {
   CreatePurchaseOrderPayload,
   UpdatePurchaseOrderPayload,
@@ -45,7 +46,13 @@ export class PurchaseService {
     private readonly companyProfile: CompanyProfileService,
     private readonly taxes: TaxesService,
     private readonly hooks: PostingHooksService,
+    private readonly audit: AuditService,
   ) {}
+
+  /** Audit trail of the purchase documents and of the settings that gate them (who confirmed, who approved, who changed the threshold). */
+  private trace(tenantId: string, companyId: string, userId: string | null, action: string, entity: string, entityId: string | null, payload: Record<string, unknown>): Promise<void> {
+    return this.audit.log({ tenantId, companyId, userId, action, entity, entityId, payload });
+  }
 
   // -------------------------------------------------------------
   // PURCHASE ORDER / RFQ LIFECYCLE
@@ -165,6 +172,7 @@ export class PurchaseService {
 
     const result = await this.purchaseRepository.findById(tenantId, companyId, createdId);
     if (!result) throw new NotFoundException('The order could not be loaded after it was created');
+    await this.trace(tenantId, companyId, userId, 'purchase.order.created', 'PurchaseOrder', createdId, { documentNumber: result.documentNumber, totalAmount: result.totalAmount });
     return result;
   }
 
@@ -174,12 +182,24 @@ export class PurchaseService {
     userId: string,
     id: string,
     payload: UpdatePurchaseOrderPayload,
+    canApprove = true,
   ): Promise<PurchaseOrderDetailDto> {
     const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
     if (!existing) {
       throw new NotFoundException('Purchase order not found');
     }
 
+    // The editor sends the version it loaded: someone who saved in the meantime is not overwritten
+    if (payload.version !== undefined && payload.version !== existing.version) {
+      throw new ConflictException('This document was changed by another user. Reload and try again');
+    }
+
+    // A confirmed order can still be edited (quantities, new lines, notes), within what was received and billed already
+    if (existing.status === 'CONFIRMED') {
+      const editedConfirmed = await this.updateConfirmedOrder(tenantId, companyId, userId, id, existing, payload, canApprove);
+      await this.trace(tenantId, companyId, userId, 'purchase.order.updated', 'PurchaseOrder', id, { documentNumber: editedConfirmed.documentNumber, status: 'CONFIRMED', totalFrom: existing.totalAmount, totalTo: editedConfirmed.totalAmount });
+      return editedConfirmed;
+    }
     if (existing.status !== 'DRAFT' && existing.status !== 'RFQ_SENT') {
       throw new BadRequestException(
         `An order with status "${existing.status}" can no longer be edited`,
@@ -256,7 +276,15 @@ export class PurchaseService {
     }
 
     // Replacing the lines and updating the header is one transaction: a failure in between must not leave an order without lines
-    await this.prisma.$transaction((tx) => this.purchaseRepository.update(
+    await this.prisma.$transaction(async (tx) => {
+      // The status and version were checked on a copy read before this transaction: claim the row on exactly that state, so a
+      // confirmation or another edit in between cannot be overwritten (the lines below would be replaced on a confirmed order)
+      const claimed = await tx.purchaseOrder.updateMany({
+        where: { id, tenantId, companyId, status: existing.status as PurchaseOrderStatus, version: existing.version },
+        data: { updatedById: userId },
+      });
+      if (claimed.count === 0) throw new ConflictException('This document was changed by another user. Reload and try again');
+      return this.purchaseRepository.update(
       tenantId,
       companyId,
       id,
@@ -288,8 +316,145 @@ export class PurchaseService {
       },
       lineCreates,
       tx,
-    ));
+    );
+    });
 
+    const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!updated) throw new NotFoundException('The order could not be loaded after it was updated');
+    await this.trace(tenantId, companyId, userId, 'purchase.order.updated', 'PurchaseOrder', id, { documentNumber: updated.documentNumber, totalFrom: existing.totalAmount, totalTo: updated.totalAmount });
+    return updated;
+  }
+
+  /**
+   * Editing a CONFIRMED purchase order (Odoo lets a purchase order be changed after confirmation). The lines are edited in place by
+   * id so the receipts and bills that point at them keep their link: a line with an id is updated, one without is new, one that is
+   * left out is removed. Invoicing refuses what would go below what is received or billed (hook order.before-lines-update);
+   * Inventory then adjusts the open receipt to what is still outstanding and Invoicing refreshes the billing and receipt status
+   * (event order.lines-updated). The vendor, warehouse and date are fixed once the order is confirmed.
+   */
+  private async updateConfirmedOrder(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+    existing: PurchaseOrderDetailDto,
+    payload: UpdatePurchaseOrderPayload,
+    canApprove = true,
+  ): Promise<PurchaseOrderDetailDto> {
+    const fixed: Array<[string, unknown, unknown]> = [
+      ['vendor', payload.vendorId, existing.vendorId],
+      ['warehouse', payload.warehouseId, existing.warehouseId ?? null],
+    ];
+    for (const [label, given, current] of fixed) {
+      if (given !== undefined && given !== null && given !== current) {
+        throw new BadRequestException(`The ${label} cannot be changed once the order is confirmed`);
+      }
+    }
+
+    const current = await this.prisma.purchaseOrderLine.findMany({ where: { purchaseOrderId: id }, orderBy: { sequence: 'asc' } });
+    const byId = new Map(current.map((l) => [l.id, l]));
+    const changes: OrderLineChange[] = [];
+    let validated: Awaited<ReturnType<PurchaseService['validateAndCalculateLines']>> | null = null;
+    if (payload.lines) {
+      if (payload.lines.length === 0) throw new BadRequestException('A purchase order needs at least one line');
+      for (const l of payload.lines) {
+        if (l.id && !byId.has(l.id)) throw new BadRequestException('A line to edit does not belong to this order');
+      }
+      const ids = payload.lines.map((l) => l.id).filter(Boolean);
+      if (new Set(ids).size !== ids.length) throw new BadRequestException('A line is listed twice');
+      validated = await this.validateAndCalculateLines(tenantId, companyId, payload.lines);
+
+      const kept = new Set(ids);
+      for (const old of current) {
+        if (kept.has(old.id)) continue;
+        changes.push({ lineId: old.id, oldQuantity: old.quantity.toString(), newQuantity: null, removed: true, productChanged: false, priceChanged: false, productName: old.productNameSnapshot || old.description || 'line' });
+      }
+      validated.forEach((line, idx) => {
+        const old = payload.lines![idx]!.id ? byId.get(payload.lines![idx]!.id!) : undefined;
+        if (!old) return;
+        const quantity = new Prisma.Decimal(line.quantity);
+        const productChanged = (old.productId ?? null) !== (line.productId || null) || old.uomId !== line.uomId;
+        const priceChanged =
+          !new Prisma.Decimal(old.unitPrice).equals(line.unitPrice) ||
+          !new Prisma.Decimal(old.discountPercent).equals(line.discountPercent) ||
+          (old.taxCodeId ?? null) !== (taxFieldsOf(line).taxCodeId ?? null);
+        if (!quantity.equals(old.quantity) || productChanged || priceChanged) {
+          changes.push({ lineId: old.id, oldQuantity: old.quantity.toString(), newQuantity: quantity.toString(), removed: false, productChanged, priceChanged, productName: old.productNameSnapshot || old.description || 'line' });
+        }
+      });
+    }
+
+    // The approval settings are read before the transaction opens: reading them inside through the pool would need a second connection
+    // while this one holds the order row (parallel edits of one order would then starve the pool)
+    const settingsForRaise = !canApprove && validated ? await this.purchaseRepository.getSettings(tenantId, companyId) : null;
+    const createdLineIds: string[] = [];
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.purchaseOrder.updateMany({
+        where: { id, tenantId, companyId, status: 'CONFIRMED', version: existing.version },
+        data: { updatedById: userId },
+      });
+      if (claimed.count === 0) throw new ConflictException('This document was changed by another user. Reload and try again');
+
+      if (changes.length > 0) {
+        await this.hooks.run('order.before-lines-update', tx, { tenantId, companyId, kind: 'purchase', documentId: id, userId, changes });
+      }
+      let totals: ReturnType<typeof documentTotals> | null = null;
+      if (validated) {
+        totals = documentTotals(validated);
+        if (settingsForRaise && new Prisma.Decimal(totals.totalAmount).gt(existing.totalAmount)) {
+          // The approval threshold applies when the order is confirmed: raising a confirmed order to or above it would skip it
+          const settings = settingsForRaise;
+          if (settings.doubleValidation && Number(totals.totalAmount) >= Number(settings.doubleValidationAmount)) {
+            throw new ForbiddenException('Raising a confirmed order to this amount needs approval (purchase.approve), because it is above the double validation threshold');
+          }
+        }
+        const removedIds = changes.filter((c) => c.removed).map((c) => c.lineId);
+        if (removedIds.length > 0) await tx.purchaseOrderLine.deleteMany({ where: { id: { in: removedIds } } });
+        for (const [idx, l] of validated.entries()) {
+          const lineId = payload.lines![idx]!.id;
+          const data = {
+            sequence: idx + 1,
+            productId: l.productId || null,
+            productNameSnapshot: l.productNameSnapshot,
+            productSkuSnapshot: l.productSkuSnapshot,
+            description: l.description,
+            quantity: l.quantity,
+            uomId: l.uomId,
+            uomNameSnapshot: l.uomNameSnapshot,
+            unitPrice: l.unitPrice,
+            discountPercent: l.discountPercent,
+            subtotal: l.subtotal,
+            discountAmount: l.discountAmount,
+            totalAmount: l.totalAmount,
+            leadTimeDays: l.leadTimeDays,
+            analyticDistribution: distributionJson(l.analyticDistribution ?? null),
+            ...taxFieldsOf(l),
+          };
+          if (lineId) await tx.purchaseOrderLine.update({ where: { id: lineId }, data });
+          else createdLineIds.push((await tx.purchaseOrderLine.create({ data: { ...data, tenantId, companyId, purchaseOrderId: id } })).id);
+        }
+      }
+      await tx.purchaseOrder.update({
+        where: { id },
+        data: {
+          ...(totals
+            ? { subtotal: totals.subtotal, discountTotal: totals.discountTotal, taxTotal: totals.taxTotal, withholdingTaxTotal: totals.withholdingTaxTotal, totalAmount: totals.totalAmount }
+            : {}),
+          vendorReference: payload.vendorReference !== undefined ? payload.vendorReference?.trim() || null : undefined,
+          expectedArrivalDate: payload.expectedArrivalDate !== undefined ? (payload.expectedArrivalDate ? new Date(payload.expectedArrivalDate) : null) : undefined,
+          notes: payload.notes !== undefined ? payload.notes?.trim() || null : undefined,
+          termsAndConditions: payload.termsAndConditions !== undefined ? payload.termsAndConditions?.trim() || null : undefined,
+          updatedById: userId,
+          version: { increment: 1 },
+        },
+      });
+    });
+
+    if (validated) {
+      // Only a changed quantity or product reaches the stock documents; a price edit never does
+      const lineIds = [...changes.filter((c) => !c.removed && (c.productChanged || !new Prisma.Decimal(c.oldQuantity).equals(c.newQuantity ?? c.oldQuantity))).map((c) => c.lineId), ...createdLineIds];
+      await this.domainEvents.emit('order.lines-updated', { tenantId, companyId, userId, orderId: id, kind: 'purchase', lineIds });
+    }
     const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
     if (!updated) throw new NotFoundException('The order could not be loaded after it was updated');
     return updated;
@@ -309,6 +474,7 @@ export class PurchaseService {
     }
 
     this.assertMoved(await this.purchaseRepository.transition(tenantId, companyId, id, ['DRAFT'], 'RFQ_SENT', { updatedById: userId }));
+    await this.trace(tenantId, companyId, userId, 'purchase.order.sent', 'PurchaseOrder', id, { documentNumber: existing.documentNumber });
 
     const updated = await this.purchaseRepository.findById(tenantId, companyId, id);
     return updated!;
@@ -346,13 +512,15 @@ export class PurchaseService {
 
     if (needsApproval) {
       this.assertMoved(
-        await this.purchaseRepository.transition(tenantId, companyId, id, ['DRAFT', 'RFQ_SENT'], 'TO_APPROVE', { approvalRequestedAt: new Date(), updatedById: userId }),
+        await this.purchaseRepository.transition(tenantId, companyId, id, ['DRAFT', 'RFQ_SENT'], 'TO_APPROVE', { approvalRequestedAt: new Date(), updatedById: userId }, existing.version),
       );
+      await this.trace(tenantId, companyId, userId, 'purchase.order.approval_requested', 'PurchaseOrder', id, { documentNumber: existing.documentNumber, totalAmount: existing.totalAmount, threshold: String(settings.doubleValidationAmount) });
       await this.domainEvents.emit('purchase.order.approval-requested', { tenantId, companyId, userId, orderId: id });
       return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
     }
 
-    return this.finalizeConfirmation(tenantId, companyId, userId, id, canApprove && settings.doubleValidation, ['DRAFT', 'RFQ_SENT']);
+    // The threshold was judged on the total read above: confirm only that version (an edit raising the total in between is a 409)
+    return this.finalizeConfirmation(tenantId, companyId, userId, id, canApprove && settings.doubleValidation, ['DRAFT', 'RFQ_SENT'], existing.version);
   }
 
   /** The status was checked on a copy that may be stale: a lost race is a 409, never a silent overwrite (CANCELLED -> CONFIRMED). */
@@ -372,7 +540,7 @@ export class PurchaseService {
     if (existing.status !== 'TO_APPROVE') {
       throw new BadRequestException('Only an order waiting for approval can be approved');
     }
-    return this.finalizeConfirmation(tenantId, companyId, userId, id, true, ['TO_APPROVE']);
+    return this.finalizeConfirmation(tenantId, companyId, userId, id, true, ['TO_APPROVE'], existing.version);
   }
 
   private async finalizeConfirmation(
@@ -382,6 +550,7 @@ export class PurchaseService {
     id: string,
     recordApproval: boolean,
     from: Array<'DRAFT' | 'RFQ_SENT' | 'TO_APPROVE'>,
+    expectedVersion?: number,
   ): Promise<PurchaseOrderDetailDto> {
     const now = new Date();
     this.assertMoved(
@@ -389,11 +558,18 @@ export class PurchaseService {
         confirmedAt: now,
         ...(recordApproval ? { approvedAt: now, approvedById: userId } : {}),
         updatedById: userId,
-      }),
+      }, expectedVersion),
     );
 
+    const confirmed = (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+    // Who confirmed, and who approved it (an order at or above the approval threshold is confirmed by an approver)
+    await this.trace(tenantId, companyId, userId, from.includes('TO_APPROVE') ? 'purchase.order.approved' : 'purchase.order.confirmed', 'PurchaseOrder', id, {
+      documentNumber: confirmed.documentNumber,
+      totalAmount: confirmed.totalAmount,
+      approvedByConfirmer: recordApproval,
+    });
     await this.domainEvents.emit('purchase.order.confirmed', { tenantId, companyId, userId, orderId: id });
-    return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+    return confirmed;
   }
 
   async getSettings(tenantId: string, companyId: string): Promise<PurchaseSettingsDto> {
@@ -406,7 +582,11 @@ export class PurchaseService {
     userId: string,
     data: { doubleValidation: boolean; doubleValidationAmount: number },
   ): Promise<PurchaseSettingsDto> {
-    return this.purchaseRepository.saveSettings(tenantId, companyId, userId, data);
+    const before = await this.purchaseRepository.getSettings(tenantId, companyId);
+    const saved = await this.purchaseRepository.saveSettings(tenantId, companyId, userId, data);
+    // The approval threshold gates large orders: a change (and the value it replaced) must leave a trace
+    await this.trace(tenantId, companyId, userId, 'purchase.settings.updated', 'PurchaseSettings', null, changesOf(before as unknown as Record<string, unknown>, data, ['doubleValidation', 'doubleValidationAmount']));
+    return saved;
   }
 
   async getAnalysis(
@@ -478,6 +658,7 @@ export class PurchaseService {
       });
       if (changed.count === 0) throw new ConflictException('This document was changed by another user. Reload and try again');
       await this.hooks.run('purchase-order.before-cancel', tx, { tenantId, companyId, documentId: id, userId });
+      await this.audit.logIn(tx, { tenantId, companyId, userId, action: 'purchase.order.cancelled', entity: 'PurchaseOrder', entityId: id, payload: { documentNumber: existing.documentNumber, from: existing.status, reason: reason.trim() } });
     });
 
     await this.domainEvents.emit('purchase.order.cancelled', { tenantId, companyId, userId, orderId: id });
@@ -506,6 +687,8 @@ export class PurchaseService {
       vendorId?: string;
       search?: string;
       isRfq?: boolean;
+      receiptStatuses?: PurchaseOrderReceiptStatus[];
+      invoiceStatuses?: PurchaseOrderInvoiceStatus[];
       sortBy?: string;
       sortOrder?: string;
     },
@@ -532,6 +715,7 @@ export class PurchaseService {
   async createVendorPrice(
     tenantId: string,
     companyId: string,
+    userId: string,
     payload: CreateVendorProductPricePayload,
   ): Promise<any> {
     // Validate vendor & product
@@ -541,6 +725,7 @@ export class PurchaseService {
       }),
       this.prisma.product.findFirst({
         where: { id: payload.productId, tenantId, companyId, isActive: true },
+        include: { baseUom: { select: { categoryId: true } } },
       }),
       this.prisma.uom.findFirst({
         where: { id: payload.uomId, tenantId, isActive: true },
@@ -550,24 +735,37 @@ export class PurchaseService {
     if (!vendor) throw new NotFoundException('Vendor not found');
     if (!product) throw new NotFoundException('Product not found');
     if (!uom) throw new NotFoundException('Invalid unit of measure');
+    // A price per kilogram for a product counted in pieces would be converted across unit categories
+    if (uom.categoryId !== product.baseUom.categoryId) {
+      throw new BadRequestException(`Unit "${uom.name}" is not compatible with the unit category of product "${product.name}"`);
+    }
 
-    return this.purchaseRepository.createVendorPrice(tenantId, companyId, {
+    const created = await this.purchaseRepository.createVendorPrice(tenantId, companyId, {
       vendorId: payload.vendorId,
       productId: payload.productId,
-      minQuantity: new Prisma.Decimal(payload.minQuantity || 1.0),
+      minQuantity: new Prisma.Decimal(payload.minQuantity ?? 1),
       uomId: payload.uomId,
       currencyCode: payload.currencyCode || 'IDR',
       unitPrice: new Prisma.Decimal(payload.unitPrice),
-      leadTimeDays: payload.leadTimeDays || 1,
+      leadTimeDays: payload.leadTimeDays ?? 1,
       validFrom: payload.validFrom ? new Date(payload.validFrom) : null,
       validTo: payload.validTo ? new Date(payload.validTo) : null,
       isActive: payload.isActive !== undefined ? payload.isActive : true,
     });
+    await this.trace(tenantId, companyId, userId, 'purchase.vendor_price.created', 'VendorProductPrice', (created as { id?: string })?.id ?? null, {
+      vendorId: payload.vendorId,
+      productId: payload.productId,
+      unitPrice: String(payload.unitPrice),
+      minQuantity: String(payload.minQuantity ?? 1),
+      currencyCode: payload.currencyCode || 'IDR',
+    });
+    return created;
   }
 
   async updateVendorPrice(
     tenantId: string,
     companyId: string,
+    userId: string,
     id: string,
     payload: UpdateVendorProductPricePayload,
   ): Promise<any> {
@@ -576,7 +774,19 @@ export class PurchaseService {
     });
     if (!existing) throw new NotFoundException('Vendor price not found');
 
-    return this.purchaseRepository.updateVendorPrice(tenantId, companyId, id, {
+    // The unit must exist, belong to the tenant and be of the unit category of the product (as when the price is created)
+    if (payload.uomId && payload.uomId !== existing.uomId) {
+      const [uom, product] = await Promise.all([
+        this.prisma.uom.findFirst({ where: { id: payload.uomId, tenantId, isActive: true } }),
+        this.prisma.product.findFirst({ where: { id: existing.productId, tenantId, companyId }, include: { baseUom: { select: { categoryId: true } } } }),
+      ]);
+      if (!uom) throw new NotFoundException('Invalid unit of measure');
+      if (product && uom.categoryId !== product.baseUom.categoryId) {
+        throw new BadRequestException(`Unit "${uom.name}" is not compatible with the unit category of product "${product.name}"`);
+      }
+    }
+
+    const updatedPrice = await this.purchaseRepository.updateVendorPrice(tenantId, companyId, id, {
       minQuantity: payload.minQuantity !== undefined ? new Prisma.Decimal(payload.minQuantity) : undefined,
       uomId: payload.uomId,
       currencyCode: payload.currencyCode,
@@ -586,14 +796,27 @@ export class PurchaseService {
       validTo: payload.validTo !== undefined ? (payload.validTo ? new Date(payload.validTo) : null) : undefined,
       isActive: payload.isActive,
     });
+    await this.trace(tenantId, companyId, userId, 'purchase.vendor_price.updated', 'VendorProductPrice', id, {
+      vendorId: existing.vendorId,
+      productId: existing.productId,
+      ...changesOf(existing as unknown as Record<string, unknown>, payload as unknown as Record<string, unknown>, ['unitPrice', 'minQuantity', 'uomId', 'currencyCode', 'leadTimeDays', 'validFrom', 'validTo', 'isActive']),
+    });
+    return updatedPrice;
   }
 
-  async deleteVendorPrice(tenantId: string, companyId: string, id: string): Promise<any> {
+  async deleteVendorPrice(tenantId: string, companyId: string, userId: string, id: string): Promise<any> {
     const existing = await this.prisma.vendorProductPrice.findFirst({
       where: { id, tenantId, companyId },
     });
     if (!existing) throw new NotFoundException('Vendor price not found');
-    return this.purchaseRepository.deleteVendorPrice(tenantId, companyId, id);
+    const removed = await this.purchaseRepository.deleteVendorPrice(tenantId, companyId, id);
+    await this.trace(tenantId, companyId, userId, 'purchase.vendor_price.deleted', 'VendorProductPrice', id, {
+      vendorId: existing.vendorId,
+      productId: existing.productId,
+      unitPrice: existing.unitPrice.toString(),
+      minQuantity: existing.minQuantity.toString(),
+    });
+    return removed;
   }
 
   async getSuggestedVendorPrice(
@@ -630,6 +853,16 @@ export class PurchaseService {
     if (source.vendorId === payload.targetVendorId) {
       throw new BadRequestException('The alternative vendor must differ from the original vendor');
     }
+    if (!['DRAFT', 'RFQ_SENT', 'TO_APPROVE'].includes(source.status)) {
+      throw new BadRequestException('An alternative can only be made from an open RFQ (not a confirmed or cancelled order)');
+    }
+
+    // Validate target vendor before anything is written
+    const vendor = await this.prisma.contact.findFirst({
+      where: { id: payload.targetVendorId, tenantId, companyId, isActive: true },
+      include: { addresses: { where: { isPrimary: true }, take: 1 } },
+    });
+    if (!vendor) throw new NotFoundException('The alternative vendor was not found');
 
     // Determine or generate shared alternativeGroupId
     let groupId = source.alternativeGroupId;
@@ -642,13 +875,6 @@ export class PurchaseService {
       });
     }
 
-    // Validate target vendor
-    const vendor = await this.prisma.contact.findFirst({
-      where: { id: payload.targetVendorId, tenantId, companyId, isActive: true },
-      include: { addresses: { where: { isPrimary: true }, take: 1 } },
-    });
-    if (!vendor) throw new NotFoundException('The alternative vendor was not found');
-
     const primaryAddress = vendor.addresses[0];
     const vendorAddressSnapshot = primaryAddress
       ? [primaryAddress.street, primaryAddress.city, primaryAddress.postalCode]
@@ -660,7 +886,7 @@ export class PurchaseService {
     const linesToClone = await Promise.all(
       source.lines.map(async (l) => {
         let unitPrice = Number(l.unitPrice);
-        let leadTimeDays = l.leadTimeDays || 1;
+        let leadTimeDays = l.leadTimeDays ?? 1;
 
         if (l.productId) {
           const suggested = await this.purchaseRepository.findApplicableVendorPrice(
@@ -759,7 +985,7 @@ export class PurchaseService {
           taxTotal,
           withholdingTaxTotal,
           totalAmount,
-          notes: payload.notes?.trim() || `Alternatif penawaran untuk ${source.documentNumber}`,
+          notes: payload.notes?.trim() || `Alternative quotation for ${source.documentNumber}`,
           termsAndConditions: source.termsAndConditions,
           alternativeGroupId: groupId,
           createdById: userId,
@@ -792,6 +1018,7 @@ export class PurchaseService {
 
     const result = await this.purchaseRepository.findById(tenantId, companyId, createdId);
     if (!result) throw new NotFoundException('The order could not be loaded after it was created');
+    await this.trace(tenantId, companyId, userId, 'purchase.order.created', 'PurchaseOrder', createdId, { documentNumber: result.documentNumber, totalAmount: result.totalAmount });
     return result;
   }
 
@@ -989,7 +1216,7 @@ export class PurchaseService {
         uomNameSnapshot: uom.name,
         unitPrice: priceDecimal,
         discountPercent: discPercentDecimal,
-        leadTimeDays: l.leadTimeDays || 1,
+        leadTimeDays: l.leadTimeDays ?? 1,
         analyticDistribution: distributions[lineIndex] ?? null,
       };
     });

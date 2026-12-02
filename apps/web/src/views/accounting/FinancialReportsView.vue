@@ -246,13 +246,13 @@ function drillPartnerLedger(partnerId: string, partnerName: string, side: 'CUSTO
           <tbody>
             <tr
               v-for="r in tbData.rows"
-              :key="r.accountId"
-              class="wp-clickable"
-              tabindex="0"
-              @click="nav.openLedger(r.accountId, r.code, { dateFrom: dateFrom || undefined, dateTo: dateTo || undefined })"
-              @keydown.enter="nav.openLedger(r.accountId, r.code, { dateFrom: dateFrom || undefined, dateTo: dateTo || undefined })"
+              :key="r.accountId || r.name"
+              :class="{ 'wp-clickable': r.accountId }"
+              :tabindex="r.accountId ? 0 : undefined"
+              @click="r.accountId && nav.openLedger(r.accountId, r.code, { dateFrom: dateFrom || undefined, dateTo: dateTo || undefined })"
+              @keydown.enter="r.accountId && nav.openLedger(r.accountId, r.code, { dateFrom: dateFrom || undefined, dateTo: dateTo || undefined })"
             >
-              <td><span class="wp-code">{{ r.code }}</span> {{ r.name }}<span v-if="!r.isActive" class="wp-muted"> (archived)</span></td>
+              <td><span v-if="r.code" class="wp-code">{{ r.code }}</span> {{ r.name }}<span v-if="!r.isActive" class="wp-muted"> (archived)</span></td>
               <td class="wp-num">{{ Number(r.openingDebit) ? formatIdr(r.openingDebit) : '' }}</td>
               <td class="wp-num">{{ Number(r.openingCredit) ? formatIdr(r.openingCredit) : '' }}</td>
               <td class="wp-num">{{ Number(r.periodDebit) ? formatIdr(r.periodDebit) : '' }}</td>

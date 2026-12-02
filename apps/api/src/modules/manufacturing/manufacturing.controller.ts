@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
+import { CostVisibility, CostVisibilityInterceptor } from '../../common/cost-visibility.interceptor';
 import { AuthGuard } from '../../core/auth/guards/auth.guard';
 import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
 import { CurrentUser, type AuthenticatedRequestUser } from '../../core/auth/decorators/current-user.decorator';
@@ -15,6 +16,12 @@ type User = AuthenticatedRequestUser;
 
 @Controller('manufacturing')
 @UseGuards(AuthGuard, PermissionsGuard, ManufacturingActiveGuard)
+// The cost of a bill of materials, of a work center and of a finished order is cost data: for stock managers and for those who manage manufacturing
+@UseInterceptors(CostVisibilityInterceptor)
+@CostVisibility({
+  keys: ['lineCost', 'materialCost', 'laborCost', 'serviceCost', 'costPerHour', 'cost', 'costShare'],
+  visibleTo: ['manufacturing.boms.manage', 'manufacturing.orders.manage', 'manufacturing.config.manage'],
+})
 export class ManufacturingController {
   constructor(
     private readonly boms: BomService,

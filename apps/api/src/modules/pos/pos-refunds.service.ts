@@ -88,8 +88,19 @@ export class PosRefundsService {
         const amount = sum(planned.map((p) => p.amount));
         if (!amount.gt(0)) throw new BadRequestException('The refund amount must be greater than 0');
         const taxAmount = sum(planned.map((p) => p.taxAmount));
-        // A cash payout rounds like the register's sales; the difference goes to the cash rounding account
-        const rounding = new Prisma.Decimal(cashRoundingOf(amount.toFixed(2), cashStep));
+        // A cash payout rounds like the register's sales: only an order that was paid entirely in cash, and on the CUMULATIVE cash
+        // refunded so far (rounding each refund document on its own would pay up to half a step extra per refund, and many small
+        // refunds of one line would pay out far more than the goods were worth). The difference goes to the cash rounding account.
+        let rounding = new Prisma.Decimal(0);
+        if (method.type === 'CASH' && cashStep > 0) {
+          const payments = await tx.posPayment.findMany({ where: { orderId }, select: { methodType: true } });
+          if (payments.length > 0 && payments.every((pm) => pm.methodType === 'CASH')) {
+            const earlierCash = await tx.posRefund.findMany({ where: { orderId, methodType: 'CASH' }, select: { amount: true, roundingAmount: true } });
+            const cashBefore = sum(earlierCash.map((x) => x.amount));
+            const roundedBefore = sum(earlierCash.map((x) => x.roundingAmount));
+            rounding = new Prisma.Decimal(cashRoundingOf(cashBefore.add(amount).toFixed(2), cashStep)).sub(roundedBefore);
+          }
+        }
         const payout = amount.add(rounding);
 
         const refundNumber = await nextDocumentNumber(tx, actor.tenantId, actor.companyId, 'POS_REFUND', 'POSR');
@@ -119,17 +130,53 @@ export class PosRefundsService {
         let stockOperationId: string | null = null;
         const restock = planned.filter((p) => p.restock);
         if (restock.length > 0) {
+          // A tracked product comes back into the lots it was sold from (the movements of the sale), in the order they were taken
+          const requestLines: Array<{ productId: string; uomId: string; quantity: Prisma.Decimal; lotId?: string | null }> = [];
+          const firstIndex: number[] = [];
+          // What earlier lines of THIS refund already send back into each lot: two lines of one tracked product must not both take the
+          // same lot (the sale's movements are read per product, not per line)
+          const returningNow = new Map<string, Prisma.Decimal>();
+          for (const p of restock) {
+            firstIndex.push(requestLines.length);
+            // What each lot of the sale still has to take back: what was sold from it, less what earlier refunds returned to it
+            const soldRows = order.stockOperationId
+              ? await tx.stockMovement.findMany({ where: { operationId: order.stockOperationId, productId: p.line.productId, lotId: { not: null } }, orderBy: [{ operationLine: { sequence: 'asc' } }, { id: 'asc' }], select: { lotId: true, quantity: true } })
+              : [];
+            const earlier = await tx.posRefund.findMany({ where: { orderId, stockOperationId: { not: null } }, select: { stockOperationId: true } });
+            const returnedRows = earlier.length
+              ? await tx.stockMovement.findMany({ where: { operationId: { in: earlier.map((r) => r.stockOperationId!) }, productId: p.line.productId, lotId: { not: null } }, select: { lotId: true, quantity: true } })
+              : [];
+            const returned = new Map<string, Prisma.Decimal>();
+            for (const m of returnedRows) returned.set(m.lotId!, (returned.get(m.lotId!) ?? new Prisma.Decimal(0)).add(m.quantity));
+            for (const [lotId, q] of returningNow) returned.set(lotId, (returned.get(lotId) ?? new Prisma.Decimal(0)).add(q));
+            const sold = soldRows
+              .map((m) => {
+                const back = Prisma.Decimal.min(returned.get(m.lotId!) ?? new Prisma.Decimal(0), m.quantity);
+                returned.set(m.lotId!, (returned.get(m.lotId!) ?? new Prisma.Decimal(0)).sub(back));
+                return { lotId: m.lotId, quantity: m.quantity.sub(back) };
+              })
+              .filter((m) => m.quantity.gt(0));
+            let left = p.quantity;
+            for (const m of sold) {
+              if (!left.gt(0)) break;
+              const take = Prisma.Decimal.min(left, m.quantity);
+              requestLines.push({ productId: p.line.productId, uomId: p.line.uomId, quantity: take, lotId: m.lotId });
+              returningNow.set(m.lotId!, (returningNow.get(m.lotId!) ?? new Prisma.Decimal(0)).add(take));
+              left = left.sub(take);
+            }
+            if (left.gt(0) || soldRows.length === 0) requestLines.push({ productId: p.line.productId, uomId: p.line.uomId, quantity: left.gt(0) ? left : p.quantity });
+          }
           const posted = await this.stock.postImmediate(tx, actor, {
             type: 'RECEIPT',
             locationId: register.stockLocationId,
             partnerId: order.customerId,
             notes: `Retur POS ${refundNumber} atas ${order.orderNumber}`,
-            lines: restock.map((p) => ({ productId: p.line.productId, uomId: p.line.uomId, quantity: p.quantity })),
+            lines: requestLines,
           });
           stockOperationId = posted.operationId;
           for (const [i, p] of restock.entries()) {
             const refundLine = refund.lines.find((rl) => rl.orderLineId === p.line.id)!;
-            await tx.posRefundLine.update({ where: { id: refundLine.id }, data: { stockOperationLineId: posted.lineIds[i] } });
+            await tx.posRefundLine.update({ where: { id: refundLine.id }, data: { stockOperationLineId: posted.lineIds[firstIndex[i]!] } });
           }
         }
 
@@ -171,9 +218,10 @@ export class PosRefundsService {
           const reverse = Math.round(updated.loyaltyPointsEarned * share) - updated.loyaltyPointsReversed;
           const restore = Math.round(updated.loyaltyPointsSpent * share) - updated.loyaltyPointsRestored;
           if (reverse !== 0 || restore !== 0) {
-            const member = await tx.contact.findUniqueOrThrow({ where: { id: updated.customerId }, select: { loyaltyPoints: true } });
-            // A balance never goes below zero: points the member already spent elsewhere cannot be taken back twice
-            await tx.contact.update({ where: { id: updated.customerId }, data: { loyaltyPoints: Math.max(0, member.loyaltyPoints - reverse + restore) } });
+            // A balance never goes below zero: points the member already spent elsewhere cannot be taken back twice. The change is one
+            // relative statement on the current row, so a sale or another refund of the same member that commits meanwhile is not lost
+            // (an absolute value computed from an earlier read would erase it)
+            await tx.$executeRaw`UPDATE mod_contacts SET "loyaltyPoints" = GREATEST(0, "loyaltyPoints" - ${reverse}::int + ${restore}::int) WHERE id = ${updated.customerId} AND "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId}`;
             await tx.posOrder.update({ where: { id: orderId }, data: { loyaltyPointsReversed: { increment: reverse }, loyaltyPointsRestored: { increment: restore } } });
           }
         }

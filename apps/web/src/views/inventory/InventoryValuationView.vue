@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import type { StockValuationLayerDto, StockValuationRowDto } from '@nusa-erp/core-manifest';
+import type { StockRevaluationDto, StockValuationLayerDto, StockValuationRowDto } from '@nusa-erp/core-manifest';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
+import { useAuthStore } from '@/stores/auth';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { useTabNavigation } from '@/composables/useTabNavigation';
@@ -20,8 +21,10 @@ const nav = useInventoryNavigation();
 const openAccounting = useTabNavigation('accounting');
 const { openProduct } = useMasterDataNavigation();
 
-type ViewMode = 'products' | 'layers';
-const mode = ref<ViewMode>(route.query.tab === 'layers' || route.query.operationId || route.query.productId ? 'layers' : 'products');
+const canRevalue = computed(() => useAuthStore().hasPermission('inventory.manage'));
+
+type ViewMode = 'products' | 'layers' | 'revaluations';
+const mode = ref<ViewMode>(route.query.tab === 'revaluations' ? 'revaluations' : route.query.tab === 'layers' || route.query.operationId || route.query.productId ? 'layers' : 'products');
 const costingMethod = ref<'AVCO' | 'FIFO' | 'STANDARD' | null>(null);
 const filterProductId = ref<string | null>((route.query.productId as string) || null);
 const filterOperationId = ref<string | null>((route.query.operationId as string) || null);
@@ -48,6 +51,10 @@ const layersReport = useRequest(() =>
   }),
 );
 
+const revaluationsReport = useRequest(() =>
+  inventoryApi.getRevaluations({ productId: filterProductId.value ?? undefined, search: search.value.trim() || undefined, page: page.value, limit: limit.value }),
+);
+
 watch([mode, costingMethod, filterProductId, filterOperationId, search], () => {
   page.value = 1;
 });
@@ -59,6 +66,9 @@ watch(
     if (mode.value === 'layers') {
       layersReport.run();
     }
+    if (mode.value === 'revaluations') {
+      revaluationsReport.run();
+    }
   },
   { immediate: true },
 );
@@ -66,7 +76,30 @@ watch(
 const modeOptions: FilterOption[] = [
   { id: 'products', label: 'Product Valuation', icon: 'mdi-package-variant-closed' },
   { id: 'layers', label: 'Valuation Layers (Ledger)', icon: 'mdi-layers-triple-outline' },
+  { id: 'revaluations', label: 'Revaluations', icon: 'mdi-scale-unbalanced' },
 ];
+
+const revaluationColumns: DataTableColumn[] = [
+  { key: 'createdAt', label: 'Date', width: '160px' },
+  { key: 'productName', label: 'Product' },
+  { key: 'trigger', label: 'Reason', width: '170px' },
+  { key: 'quantity', label: 'On Hand', width: '120px' },
+  { key: 'bookValue', label: 'Books Carried', width: '160px' },
+  { key: 'newValue', label: 'Worth Now', width: '160px' },
+  { key: 'difference', label: 'Difference', width: '160px' },
+  { key: 'journalEntryNumber', label: 'Journal Entry', width: '160px' },
+];
+
+const TRIGGER_LABELS: Record<StockRevaluationDto['trigger'], string> = {
+  STANDARD_PRICE: 'Standard price changed',
+  COSTING_METHOD: 'Costing method changed',
+  MANUAL: 'Revalued by hand',
+};
+
+function openRevaluationEntry(row: StockRevaluationDto) {
+  if (!row.journalEntryId) return;
+  openAccounting(`/accounting/entries/${row.journalEntryId}`, row.journalEntryNumber || 'Journal Entry', 'mdi-book-open-variant', 'entry', row.journalEntryId);
+}
 
 const methodItems = [
   { value: null, title: 'All costing methods' },
@@ -140,6 +173,9 @@ function openJournalEntry(row: StockValuationLayerDto) {
 
     <FilterToolbar v-model="mode" :options="modeOptions" class="mb-4">
       <template #append>
+        <v-btn v-if="mode === 'revaluations' && canRevalue" variant="outlined" class="text-none" prepend-icon="mdi-scale-unbalanced" @click="nav.open('/inventory/valuation/revalue', 'Revalue Stock', 'mdi-scale-unbalanced', 'stock-revaluation-new')">
+          Revalue stock
+        </v-btn>
         <v-select
           v-if="mode === 'products'"
           v-model="costingMethod"
@@ -160,8 +196,8 @@ function openJournalEntry(row: StockValuationLayerDto) {
       <button type="button" class="link-clear" @click="clearFilters">Clear filter</button>
     </div>
 
-    <v-alert v-if="valuationReport.error.value || layersReport.error.value" type="error" variant="tonal" density="compact" class="mb-4">
-      {{ valuationReport.error.value || layersReport.error.value }}
+    <v-alert v-if="valuationReport.error.value || layersReport.error.value || revaluationsReport.error.value" type="error" variant="tonal" density="compact" class="mb-4">
+      {{ valuationReport.error.value || layersReport.error.value || revaluationsReport.error.value }}
     </v-alert>
 
     <DataTable
@@ -211,6 +247,48 @@ function openJournalEntry(row: StockValuationLayerDto) {
       </template>
       <template #cell:totalValue="{ item }">
         <span class="num strong">{{ formatIdr(item.totalValue) }}</span>
+      </template>
+    </DataTable>
+
+    <DataTable
+      v-else-if="mode === 'revaluations'"
+      :columns="revaluationColumns"
+      :rows="revaluationsReport.data.value?.items ?? []"
+      :loading="revaluationsReport.loading.value"
+      :total="revaluationsReport.data.value?.total ?? 0"
+      :page="page"
+      :limit="limit"
+      empty-icon="mdi-scale-unbalanced"
+      empty-title="No revaluations yet"
+      empty-description="A new standard price, or a new costing method on a category with stock, revalues the stock on hand and appears here."
+      @update:page="page = $event"
+      @update:limit="limit = $event"
+    >
+      <template #cell:createdAt="{ item }">
+        <span class="num">{{ formatDate(item.createdAt, true) }}</span>
+      </template>
+      <template #cell:productName="{ item }">
+        <button type="button" class="link-btn strong" @click.stop="openProduct(item.productId, item.productName)">{{ item.productName }}</button>
+        <span v-if="item.productSku" class="muted ml-1">({{ item.productSku }})</span>
+      </template>
+      <template #cell:trigger="{ item }">
+        <span>{{ TRIGGER_LABELS[item.trigger as StockRevaluationDto['trigger']] ?? item.trigger }}</span>
+      </template>
+      <template #cell:quantity="{ item }">
+        <span class="num">{{ formatQty(item.quantity) }}</span>
+      </template>
+      <template #cell:bookValue="{ item }">
+        <span class="num">{{ formatIdr(item.bookValue) }}</span>
+      </template>
+      <template #cell:newValue="{ item }">
+        <span class="num">{{ formatIdr(item.newValue) }}</span>
+      </template>
+      <template #cell:difference="{ item }">
+        <span class="num strong" :class="Number(item.difference) >= 0 ? 'text-success' : 'text-error'">{{ Number(item.difference) > 0 ? '+' : '' }}{{ formatIdr(item.difference) }}</span>
+      </template>
+      <template #cell:journalEntryNumber="{ item }">
+        <button v-if="item.journalEntryId" type="button" class="link-btn strong" @click.stop="openRevaluationEntry(item)">{{ item.journalEntryNumber }}</button>
+        <span v-else class="muted">—</span>
       </template>
     </DataTable>
 

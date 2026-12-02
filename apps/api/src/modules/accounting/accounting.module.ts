@@ -7,6 +7,7 @@ import { AccountsService } from './accounts.service';
 import { EntriesService } from './entries.service';
 import { ReportsService } from './reports.service';
 import { BankService } from './bank.service';
+import { ReconcileModelsService } from './reconcile-models.service';
 import { MatchingService } from './matching.service';
 import { AnalyticController } from './analytic.controller';
 import { CashFlowController } from './cash-flow.controller';
@@ -19,6 +20,6 @@ import { MailService } from '../../common/mail/mail.service';
 @Module({
   imports: [InvoicingModule, CompaniesModule],
   controllers: [AccountingController, AnalyticController, CashFlowController],
-  providers: [AccountingActiveGuard, AccountsService, EntriesService, ReportsService, BankService, MatchingService, AnalyticService, FollowUpsService, CashFlowService, MailService, PdfService],
+  providers: [AccountingActiveGuard, AccountsService, EntriesService, ReportsService, BankService, ReconcileModelsService, MatchingService, AnalyticService, FollowUpsService, CashFlowService, MailService, PdfService],
 })
 export class AccountingModule {}

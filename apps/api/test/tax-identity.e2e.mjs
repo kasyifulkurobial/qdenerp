@@ -95,13 +95,19 @@ test('Nusa ERP — Tax identity and company profile E2E (Phase 17.1)', async (t)
     await prisma.companyLogo.deleteMany({ where: { companyId: ctx.hq } });
   });
 
-  await t.test('company profile is readable with companies.read (employee role) or membership', async () => {
+  await t.test('company profile is readable by a member and by a company manager, not by staff of another company', async () => {
     const r = await api('GET', `/companies/${ctx.hq}`, { token: ctx.admin });
     ok(r, 'admin reads HQ');
     for (const k of [...PROFILE_FIELDS, 'logoUpdatedAt']) assert.ok(k in r.data, `profile has ${k}`);
     assert.equal(r.data.logoUpdatedAt, null);
-    ok(await api('GET', `/companies/${ctx.hq}`, { token: ctx.staff }), 'staff holds companies.read');
+    // staff works in JKT01 only: the profile (tax identity, address, logo) of HQ is not theirs to read, whatever read permission the role holds
+    assert.equal((await api('GET', `/companies/${ctx.hq}`, { token: ctx.staff })).status, 404, 'staff of JKT01 cannot read HQ');
     if (ctx.jkt) ok(await api('GET', `/companies/${ctx.jkt}`, { token: ctx.staff }), 'staff reads its own company');
+    const listed = await api('GET', '/companies', { token: ctx.staff });
+    ok(listed, 'list');
+    assert.ok(!listed.data.some((c) => c.id === ctx.hq), 'HQ is not in the list of staff');
+    assert.ok(listed.data.some((c) => c.id === ctx.jkt), 'their own company is');
+    assert.ok((await api('GET', '/companies', { token: ctx.admin })).data.some((c) => c.id === ctx.hq), 'the administrator sees HQ');
     assert.equal((await api('GET', '/companies/00000000-0000-4000-8000-000000000000', { token: ctx.admin })).status, 404, 'unknown company');
     assert.equal((await api('GET', `/companies/${ctx.hq}`)).status, 401);
   });
@@ -142,13 +148,31 @@ test('Nusa ERP — Tax identity and company profile E2E (Phase 17.1)', async (t)
     ok(await patch({ nitku: '0012345678901000000000' }), 'restore NITKU');
 
     const audit = await prisma.auditLog.findFirst({ where: { entityId: ctx.hq, action: 'COMPANY_UPDATED' }, orderBy: { timestamp: 'desc' } });
-    assert.deepEqual(audit?.payload, { updatedFields: ['nitku'] }, 'audit records field names, not values');
+    // Z13: the trail keeps what the identity was and what it became (it prints on every tax document), not only the field names
+    assert.deepEqual(audit?.payload, { updatedFields: ['nitku'], before: { nitku: null }, after: { nitku: '0012345678901000000000' } }, 'audit records the old and the new value');
   });
 
   await t.test('logo accepts PNG/JPEG only', async () => {
     const put = (raw, type, token = ctx.admin) => api('PUT', `/companies/${ctx.hq}/logo`, { token, raw, type });
     rejects(await put(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/png'), /PNG or JPEG/, 'SVG disguised as PNG');
     rejects(await put(Buffer.concat([PNG, Buffer.alloc(300 * 1024)]), 'image/png'), /256 KB/, 'oversized logo');
+    // C: a PNG whose header claims a huge image, or whose data is corrupt, is refused before a PDF could decode it
+    const bigHeader = Buffer.from(PNG); bigHeader.writeUInt32BE(60000, 16); bigHeader.writeUInt32BE(60000, 20);
+    assert.equal((await put(bigHeader, 'image/png')).status, 400, 'oversized dimensions');
+    const corrupt = Buffer.from(PNG); corrupt.fill(0xaa, 41, 45);
+    assert.equal((await put(corrupt, 'image/png')).status, 400, 'corrupt image data');
+    // the decoder of the PDF library rejects a filter byte above 4 and re-reads a second IHDR, in a callback nobody can catch
+    const chunk = (type, body) => { const b = Buffer.alloc(12 + body.length); b.writeUInt32BE(body.length, 0); b.write(type, 4, 'latin1'); body.copy(b, 8); return b; };
+    const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const ihdr = (w, h, colorType = 6, interlace = 0) => { const b = Buffer.alloc(13); b.writeUInt32BE(w, 0); b.writeUInt32BE(h, 4); b[8] = 8; b[9] = colorType; b[12] = interlace; return chunk('IHDR', b); };
+    const { deflateSync } = await import('node:zlib');
+    const png = (parts) => Buffer.concat([sig, ...parts, chunk('IEND', Buffer.alloc(0))]);
+    const idat = (raw) => chunk('IDAT', deflateSync(Buffer.from(raw)));
+    assert.equal((await put(png([ihdr(1, 1), idat([9, 0, 0, 0, 0])]), 'image/png')).status, 400, 'a filter byte above 4');
+    assert.equal((await put(png([ihdr(1, 1), ihdr(30000, 30000), idat([0, 0, 0, 0, 0])]), 'image/png')).status, 400, 'a second IHDR');
+    assert.equal((await put(png([ihdr(1, 1, 6, 1), idat([0, 0, 0, 0, 0])]), 'image/png')).status, 400, 'an interlaced image');
+    assert.equal((await put(png([ihdr(1, 1), idat([0, 0, 0, 0, 0, 0, 0])]), 'image/png')).status, 400, 'more data than the header implies');
+    assert.equal((await put(png([ihdr(1, 1), idat([0, 255, 0, 0, 255])]), 'image/png')).status, 200, 'a well-formed RGBA pixel is accepted');
     assert.equal((await put(PNG, 'image/png', ctx.staff)).status, 403, 'staff cannot upload');
     const r = await put(PNG, 'image/png');
     ok(r, 'PNG upload');
@@ -158,7 +182,7 @@ test('Nusa ERP — Tax identity and company profile E2E (Phase 17.1)', async (t)
     assert.equal(g.status, 200);
     assert.match(g.type, /image\/png/);
     assert.ok(Buffer.compare(g.data, PNG) === 0, 'same bytes back');
-    ok(await api('GET', `/companies/${ctx.hq}/logo`, { token: ctx.staff }), 'readable with companies.read');
+    assert.equal((await api('GET', `/companies/${ctx.hq}/logo`, { token: ctx.staff })).status, 404, 'the logo of another company is not readable');
     const profile = await api('GET', `/companies/${ctx.hq}`, { token: ctx.admin });
     assert.equal(profile.data.logoUpdatedAt, r.data.logoUpdatedAt);
   });

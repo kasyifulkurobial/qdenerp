@@ -9,6 +9,7 @@ import {
   Body,
   UseGuards,
   BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { TenantContext } from '@nusa-erp/core-manifest';
 import { SubscriptionsService } from './subscriptions.service';
@@ -67,7 +68,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async updatePlan(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateSubscriptionPlanDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -78,7 +79,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async deletePlan(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.subscriptionsService.deletePlan(user.tenantId, companyId, id);
@@ -109,7 +110,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async updateCloseReason(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateSubscriptionCloseReasonDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -120,7 +121,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async deleteCloseReason(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.subscriptionsService.deleteCloseReason(user.tenantId, companyId, id);
@@ -155,7 +156,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async pauseSubscription(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.subscriptionsService.pauseSubscription(user.tenantId, companyId, id, user.userId);
@@ -165,7 +166,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async resumeSubscription(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.subscriptionsService.resumeSubscription(user.tenantId, companyId, id, user.userId);
@@ -175,7 +176,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async closeSubscription(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: CloseSubscriptionDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -186,7 +187,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async renewSubscription(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.subscriptionsService.renewSubscription(user.tenantId, companyId, id, user.userId);
@@ -196,7 +197,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async updateSettings(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateSubscriptionSettingsDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -207,7 +208,7 @@ export class SubscriptionsController {
   @RequirePermissions('sales.manage')
   async generateInvoice(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     const actor = {

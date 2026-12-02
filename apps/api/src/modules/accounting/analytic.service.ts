@@ -136,7 +136,8 @@ export class AnalyticService {
   async report(actor: AccountingActor, q: QueryAnalyticReportDto = {}): Promise<AnalyticReportDto> {
     const date: Prisma.DateTimeFilter = {};
     if (q.dateFrom) date.gte = new Date(q.dateFrom);
-    if (q.dateTo) date.lte = new Date(q.dateTo);
+    // The last day is included whole (the General Ledger reads it the same way)
+    if (q.dateTo) date.lt = new Date(new Date(`${q.dateTo.slice(0, 10)}T00:00:00Z`).getTime() + 86_400_000);
     const base: Prisma.AnalyticLineWhereInput = {
       tenantId: actor.tenantId,
       companyId: actor.companyId,

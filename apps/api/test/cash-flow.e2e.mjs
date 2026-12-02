@@ -219,7 +219,7 @@ test('Phase 18.9 — Cash Flow Statement', async (t) => {
   });
 
   await t.test('08. Cancelling a payment reverses its attribution exactly', async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
     const todayReport = async () => (await api('GET', `/accounting/reports/cash-flow?dateFrom=${today}&dateTo=${today}`, A())).data;
     const before = await todayReport();
     ok(await api('POST', `/invoicing/payments/${ctx.customerPayment.id}/cancel`, { ...A(), body: { reason: 'Uji pembatalan', version: ctx.customerPayment.version } }), 'cancel payment');

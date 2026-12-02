@@ -8,6 +8,7 @@ import {
 import { Prisma, ScrapStatus } from '@prisma/client';
 import type { PaginatedResult, ScrapOrderDto } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { jakartaDay } from '../../common/date-range';
 import { AuditService } from '../../core/audit/audit.service';
 import { StockLedgerRepository } from './stock-ledger.repository';
 import { WarehousesService } from './warehouses.service';
@@ -164,10 +165,11 @@ export class ScrapService {
       scrapLocationId = await this.warehouses.getOrCreateVirtualScrapLocation(this.prisma, tenantId, companyId);
     } else {
       const sloc = await this.prisma.stockLocation.findFirst({
-        where: { id: scrapLocationId, tenantId, companyId, isActive: true },
+        where: { id: scrapLocationId, tenantId, companyId, isActive: true, type: 'INVENTORY_ADJUSTMENT' },
         select: { id: true },
       });
-      if (!sloc) throw new BadRequestException('Scrap location not found or inactive');
+      // Scrap leaves the owned stock for a virtual loss location: a warehouse, customer or supplier location would hide a transfer as scrap
+      if (!sloc) throw new BadRequestException('Scrap location not found, inactive or not a stock loss (inventory adjustment) location');
     }
 
     if (sourceLocationId === scrapLocationId) {
@@ -269,7 +271,7 @@ export class ScrapService {
     }
 
     const now = new Date();
-    const year = now.getFullYear();
+    const year = jakartaDay(now).getUTCFullYear();
 
     await this.prisma.$transaction(async (tx) => {
       // 1. Lock product row to prevent concurrency races
@@ -307,16 +309,13 @@ export class ScrapService {
 
       // Check Lot balance if tracked
       if (existing.lotId) {
-        const lotBalanceRows = await tx.$queryRaw<Array<{ qty: Prisma.Decimal }>>`
-          SELECT COALESCE(SUM(t.q), 0) AS qty FROM (
-            SELECT "baseQuantity" AS q FROM mod_inventory_movements
-            WHERE "companyId" = ${companyId} AND "destinationLocationId" = ${existing.sourceLocationId} AND "lotId" = ${existing.lotId}
-            UNION ALL
-            SELECT -"baseQuantity" AS q FROM mod_inventory_movements
-            WHERE "companyId" = ${companyId} AND "sourceLocationId" = ${existing.sourceLocationId} AND "lotId" = ${existing.lotId}
-          ) t
-        `;
-        const lotBalance = new Prisma.Decimal(lotBalanceRows[0]?.qty ?? 0);
+        // What a delivery or transfer has reserved of this lot, or a hold keeps back, is not free to scrap (the same rule as a delivery)
+        const [onHandLot, heldLot, reservedLot] = await Promise.all([
+          this.ledger.onHandOfLots(tx, companyId, existing.sourceLocationId, [existing.lotId]),
+          this.ledger.heldOnLots(tx, companyId, existing.sourceLocationId, [existing.lotId]),
+          this.ledger.reservedOnLots(tx, companyId, existing.sourceLocationId, [existing.lotId]),
+        ]);
+        const lotBalance = (onHandLot.get(existing.lotId) ?? ZERO).sub(heldLot.get(existing.lotId) ?? ZERO).sub(reservedLot.get(existing.lotId) ?? ZERO);
         if (lotBalance.lt(baseQty)) {
           throw new BadRequestException(
             `Insufficient stock for Lot/Serial "${existing.lot?.lotNumber}" at source location. Available: ${lotBalance.toString()}, Requested: ${baseQty.toString()}`,
@@ -351,23 +350,7 @@ export class ScrapService {
         },
       });
 
-      // 5. Create StockOperationLine
-      const line = await tx.stockOperationLine.create({
-        data: {
-          tenantId,
-          companyId,
-          operationId: op.id,
-          sequence: 1,
-          productId: existing.productId,
-          uomId: existing.uomId,
-          plannedQuantity: existing.quantity,
-          doneQuantity: existing.quantity,
-          lotId: existing.lotId,
-          lotNumberSnapshot: existing.lot?.lotNumber ?? null,
-        },
-      });
-
-      // 6. Compute exact unit cost
+      // 5. Unit cost
       const latestVal = await tx.stockValuationLayer.findFirst({
         where: { tenantId, companyId, productId: existing.productId },
         orderBy: { createdAt: 'desc' },
@@ -376,27 +359,61 @@ export class ScrapService {
       const unitCost = latestVal?.unitCost ?? existing.product.purchasePrice ?? ZERO;
       const totalValue = unitCost.mul(baseQty).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
-      // 7. Create posted StockMovement
-      const movement = await tx.stockMovement.create({
-        data: {
-          tenantId,
-          companyId,
-          operationId: op.id,
-          operationLineId: line.id,
-          productId: existing.productId,
-          sourceLocationId: existing.sourceLocationId,
-          destinationLocationId: existing.scrapLocationId,
-          quantity: existing.quantity,
-          uomId: existing.uomId,
-          baseQuantity: baseQty,
-          lotId: existing.lotId,
-          lotNumberSnapshot: existing.lot?.lotNumber ?? null,
-          unitCost,
-          totalValue,
-          effectiveAt: now,
-          createdById: userId,
-        },
-      });
+      // 6. One line and one posted movement for each location the scrapped stock sits in (the source and the locations under it)
+      const pieces = await this.ledger.freePieces(tx, companyId, existing.sourceLocationId, existing.productId, existing.lotId, baseQty, undefined, new Map());
+      const got = pieces.reduce((sum, x) => sum.add(x.base), ZERO);
+      // Only free stock is scrapped: for a lot the pieces have to cover it (the check above said it is free), never an unallocated rest
+      if (baseQty.gt(got)) {
+        if (existing.lotId) throw new BadRequestException(`Insufficient free stock for Lot/Serial "${existing.lot?.lotNumber}" at the source location`);
+        pieces.push({ locationId: existing.sourceLocationId, base: baseQty.sub(got) });
+      }
+      let movement: { id: string } | null = null;
+      let quantityLeft = existing.quantity;
+      let valueLeft = totalValue;
+      for (let k = 0; k < pieces.length; k++) {
+        const piece = pieces[k]!;
+        const last = k === pieces.length - 1;
+        const quantity = last ? quantityLeft : existing.quantity.mul(piece.base).div(baseQty);
+        const value = last ? valueLeft : unitCost.mul(piece.base).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+        quantityLeft = quantityLeft.sub(quantity);
+        valueLeft = valueLeft.sub(value);
+        const line = await tx.stockOperationLine.create({
+          data: {
+            tenantId,
+            companyId,
+            operationId: op.id,
+            sequence: k + 1,
+            productId: existing.productId,
+            uomId: existing.uomId,
+            plannedQuantity: quantity,
+            doneQuantity: quantity,
+            lotId: existing.lotId,
+            lotNumberSnapshot: existing.lot?.lotNumber ?? null,
+            sourceLocationId: piece.locationId === existing.sourceLocationId ? null : piece.locationId,
+          },
+        });
+        const created = await tx.stockMovement.create({
+          data: {
+            tenantId,
+            companyId,
+            operationId: op.id,
+            operationLineId: line.id,
+            productId: existing.productId,
+            sourceLocationId: piece.locationId,
+            destinationLocationId: existing.scrapLocationId,
+            quantity,
+            uomId: existing.uomId,
+            baseQuantity: piece.base,
+            lotId: existing.lotId,
+            lotNumberSnapshot: existing.lot?.lotNumber ?? null,
+            unitCost,
+            totalValue: value,
+            effectiveAt: now,
+            createdById: userId,
+          },
+        });
+        movement ??= created;
+      }
 
       // 8. Record valuation layer write-off
       await this.valuation.recordOperationValuation(tx, actor, op.id);
@@ -409,7 +426,7 @@ export class ScrapService {
           unitCost,
           totalCost: totalValue,
           stockOperationId: op.id,
-          stockMovementId: movement.id,
+          stockMovementId: movement!.id,
           validatedById: userId,
           validatedAt: now,
           reason: dto.reason?.trim() || existing.reason,
@@ -470,7 +487,7 @@ export class ScrapService {
   // -------------------------------------------------------------
 
   private async generateScrapNumber(tx: Prisma.TransactionClient, tenantId: string, companyId: string): Promise<string> {
-    const year = new Date().getFullYear();
+    const year = jakartaDay().getUTCFullYear();
     const seq = await tx.companyDocumentSequence.upsert({
       where: { companyId_type_year: { companyId, type: 'STOCK_SCRAP', year } },
       create: { tenantId, companyId, type: 'STOCK_SCRAP', year, lastNumber: 1 },

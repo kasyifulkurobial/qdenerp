@@ -237,6 +237,11 @@ export class ProjectsService {
       const ms = await this.prisma.projectMilestone.count({ where: { id: dto.milestoneId, projectId: pid } });
       if (!ms) throw new BadRequestException('The milestone does not belong to this project');
     }
+    if (existing && !actor.can('projects.manage')) {
+      // The same rule as moving a task: the assignee edits their own task, and handing it to someone else is a manager's call
+      if (existing.assigneeId !== actor.userId) throw new ForbiddenException('Only the task assignee or a project manager can edit this task');
+      if ((dto.assigneeId ?? null) !== (existing.assigneeId ?? null)) throw new ForbiddenException('Only a project manager can reassign a task');
+    }
     const status = dto.status ?? existing?.status ?? 'TODO';
     const data = {
       title: dto.title.trim(),

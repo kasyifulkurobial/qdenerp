@@ -1,3 +1,4 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import {
   Controller,
   Get,
@@ -10,6 +11,7 @@ import {
   Req,
   Res,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { CompaniesService } from './companies.service';
@@ -20,17 +22,19 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
 import { CurrentUser, AuthenticatedRequestUser } from '../auth/decorators/current-user.decorator';
 
-/** System admins and holders of companies.read/manage see every company of the tenant; others only their own. */
-const canReadAll = (user: AuthenticatedRequestUser) =>
-  user.roles.includes('system-admin') ||
-  user.permissions.includes('companies.manage') ||
-  user.permissions.includes('companies.read');
+/**
+ * System admins and holders of companies.manage see every company of the tenant; everyone else, companies.read holders included, only
+ * the companies they are a member of. companies.read is granted to ordinary roles (it opens the Companies screen), so it must not lift
+ * the membership scope: the tax identity, address and logo of a sister company are not for the staff of another one.
+ */
+const canReadAll = (user: AuthenticatedRequestUser) => user.roles.includes('system-admin') || user.permissions.includes('companies.manage');
 
 @Controller('companies')
 @UseGuards(AuthGuard, PermissionsGuard)
 export class CompaniesController {
   constructor(private readonly companiesService: CompaniesService) {}
 
+  @Authenticated()
   @Get()
   async findAll(@CurrentUser() user: AuthenticatedRequestUser) {
     return this.companiesService.findAll(user.tenantId, user.id, canReadAll(user));
@@ -45,9 +49,10 @@ export class CompaniesController {
     return this.companiesService.create(user.tenantId, dto, user.id, user.roles.includes('system-admin'));
   }
 
+  @Authenticated()
   @Get(':id')
   async findById(
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
     return this.companiesService.findById(user.tenantId, id, user.id, canReadAll(user));
@@ -56,7 +61,7 @@ export class CompaniesController {
   @Patch(':id')
   @RequirePermissions('companies.manage')
   async update(
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateCompanyDto,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
@@ -64,8 +69,9 @@ export class CompaniesController {
   }
 
   // Logo: binary PNG/JPEG body (Content-Type image/png or image/jpeg), see main.ts body parsers
+  @Authenticated()
   @Get(':id/logo')
-  async getLogo(@Param('id') id: string, @CurrentUser() user: AuthenticatedRequestUser, @Res() res: Response) {
+  async getLogo(@Param('id', new ParseUUIDPipe()) id: string, @CurrentUser() user: AuthenticatedRequestUser, @Res() res: Response) {
     const logo = await this.companiesService.getLogo(user.tenantId, id, user.id, canReadAll(user));
     res.set({
       'Content-Type': logo.mimeType,
@@ -79,13 +85,13 @@ export class CompaniesController {
 
   @Put(':id/logo')
   @RequirePermissions('companies.manage')
-  async setLogo(@Param('id') id: string, @Req() req: Request, @CurrentUser() user: AuthenticatedRequestUser) {
+  async setLogo(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: Request, @CurrentUser() user: AuthenticatedRequestUser) {
     return this.companiesService.setLogo(user.tenantId, id, req.body, user.id);
   }
 
   @Delete(':id/logo')
   @RequirePermissions('companies.manage')
-  async removeLogo(@Param('id') id: string, @CurrentUser() user: AuthenticatedRequestUser) {
+  async removeLogo(@Param('id', new ParseUUIDPipe()) id: string, @CurrentUser() user: AuthenticatedRequestUser) {
     return this.companiesService.removeLogo(user.tenantId, id, user.id);
   }
 }

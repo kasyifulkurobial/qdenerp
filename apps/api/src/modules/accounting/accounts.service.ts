@@ -1,12 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { FinancialAccountType, Prisma } from '@prisma/client';
-import type { AccountDto, AccountingPeriodDto, JournalConfigDto, StarterChartResult } from '@nusa-erp/core-manifest';
+import type { AccountDto, AccountingPeriodDto, JournalConfigDto, LockDatesDto, StarterChartResult } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
 import { LedgerService } from '../invoicing/ledger.service';
 import { ZERO, isControlRole } from '../invoicing/invoicing.constants';
 import { DEFAULT_GROUP, REPORT_GROUPS, STARTER_CHART } from './accounting.constants';
 import { CreateAccountDto, CreatePeriodDto, QueryAccountsDto, UpdateAccountDto, UpdateJournalDto } from './dto/accounting.dto';
+import { UpdateLockDatesDto } from './dto/reconcile.dto';
 
 export interface AccountingActor {
   tenantId: string;
@@ -15,7 +16,7 @@ export interface AccountingActor {
 }
 
 /** Journals the posting engine depends on: they cannot be deactivated. */
-const SYSTEM_JOURNALS = ['INV', 'BILL', 'MISC'];
+const SYSTEM_JOURNALS = ['INV', 'BILL', 'MISC', 'STK'];
 
 @Injectable()
 export class AccountsService {
@@ -111,6 +112,11 @@ export class AccountsService {
     }
     if (account.role && dto.type !== undefined && dto.type !== account.type) {
       throw new BadRequestException('The type of a system account cannot be changed');
+    }
+    // A type that differs from the one of the sub-accounts (or of the parent) breaks the tree the reports are built on
+    if (dto.type !== undefined && dto.type !== account.type) {
+      const mismatched = await this.prisma.financialAccount.count({ where: { parentId: id, type: { not: dto.type } } });
+      if (mismatched > 0) throw new BadRequestException('The type cannot be changed while the account has sub-accounts of another type');
     }
     const type = dto.type ?? account.type;
     const reportGroup = dto.reportGroup !== undefined || dto.type !== undefined ? this.validGroup(type, dto.reportGroup ?? account.reportGroup) : undefined;
@@ -222,6 +228,42 @@ export class AccountsService {
   // PERIODS
   // -------------------------------------------------------------
 
+  /** The lock dates of the company (Odoo 19): hard, fiscal year, tax, sales and purchase. */
+  async lockDates(actor: AccountingActor): Promise<LockDatesDto> {
+    const row = await this.prisma.accountingLockDates.findUnique({ where: { companyId: actor.companyId } });
+    const d = (v: Date | null | undefined) => (v ? v.toISOString().slice(0, 10) : null);
+    return { fiscalLockDate: d(row?.fiscalLockDate), taxLockDate: d(row?.taxLockDate), saleLockDate: d(row?.saleLockDate), purchaseLockDate: d(row?.purchaseLockDate), hardLockDate: d(row?.hardLockDate) };
+  }
+
+  /**
+   * Set the lock dates. The hard lock date holds for everyone and can only move forward, never back or away, and cannot be in the
+   * future (a date ahead would stop the company from posting at all). The other dates can be moved or cleared.
+   */
+  async setLockDates(actor: AccountingActor, dto: UpdateLockDatesDto): Promise<LockDatesDto> {
+    const current = await this.prisma.accountingLockDates.findUnique({ where: { companyId: actor.companyId } });
+    const asDate = (v: string | null | undefined): Date | null | undefined => (v === undefined ? undefined : v === null ? null : new Date(v.slice(0, 10)));
+    const todayKey = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10);
+    const data: Partial<Record<'fiscalLockDate' | 'taxLockDate' | 'saleLockDate' | 'purchaseLockDate' | 'hardLockDate', Date | null>> = {};
+    for (const key of ['fiscalLockDate', 'taxLockDate', 'saleLockDate', 'purchaseLockDate'] as const) {
+      const v = asDate(dto[key]);
+      if (v !== undefined) data[key] = v;
+    }
+    const hard = asDate(dto.hardLockDate);
+    if (hard !== undefined) {
+      const before = current?.hardLockDate ?? null;
+      if (before && (hard === null || hard.getTime() < before.getTime())) throw new BadRequestException('The hard lock date holds for everyone: it can only move forward');
+      if (hard && hard.toISOString().slice(0, 10) > todayKey) throw new BadRequestException('The hard lock date cannot be in the future');
+      data.hardLockDate = hard;
+    }
+    await this.prisma.accountingLockDates.upsert({
+      where: { companyId: actor.companyId },
+      create: { tenantId: actor.tenantId, companyId: actor.companyId, ...data, updatedById: actor.userId },
+      update: { ...data, updatedById: actor.userId },
+    });
+    await this.log(actor, 'accounting.lock-dates.updated', actor.companyId, { ...dto });
+    return this.lockDates(actor);
+  }
+
   async periods(actor: AccountingActor): Promise<AccountingPeriodDto[]> {
     const rows = await this.prisma.accountingPeriod.findMany({ where: { tenantId: actor.tenantId, companyId: actor.companyId }, orderBy: { startDate: 'desc' } });
     const users = await this.prisma.user.findMany({ where: { id: { in: rows.map((r) => r.lockedById).filter((v): v is string => Boolean(v)) } }, select: { id: true, fullName: true } });
@@ -293,6 +335,11 @@ export class AccountsService {
 
   async log(actor: AccountingActor, action: string, entityId: string | null, payload: Record<string, unknown>) {
     await this.audit.log({ tenantId: actor.tenantId, companyId: actor.companyId, userId: actor.userId, action, entity: 'Accounting', entityId, payload });
+  }
+
+  /** The same event written inside the transaction of the change (a posting never commits without its trace). */
+  async logIn(tx: Prisma.TransactionClient, actor: AccountingActor, action: string, entityId: string | null, payload: Record<string, unknown>) {
+    await this.audit.logIn(tx, { tenantId: actor.tenantId, companyId: actor.companyId, userId: actor.userId, action, entity: 'Accounting', entityId, payload });
   }
 }
 

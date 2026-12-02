@@ -83,9 +83,30 @@ async function load() {
   }
 }
 
+/** Codes of the locations a putaway rule stored goods at (loaded when a line names one) */
+const locationCodes = ref<Record<string, string>>({});
+async function loadLocationCodes(res: StockOperationDetailDto) {
+  if (!res.lines.some((l) => l.destinationLocationId) || Object.keys(locationCodes.value).length > 0) return;
+  try {
+    locationCodes.value = Object.fromEntries((await inventoryApi.getLocations({ includeInactive: true })).map((l) => [l.id, l.code]));
+  } catch {
+    // The caption then shows nothing: the movement itself is unaffected
+  }
+}
+
 function setOperation(res: StockOperationDetailDto) {
   op.value = res;
-  done.value = Object.fromEntries(res.lines.map((l) => [l.id, Number(l.doneQuantity)]));
+  void loadLocationCodes(res);
+  // Odoo fills the done quantity itself: what is reserved for a delivery or transfer, what was planned for a receipt
+  const open = res.status === 'DRAFT' || res.status === 'READY';
+  const outgoing = res.type === 'DELIVERY' || res.type === 'INTERNAL_TRANSFER';
+  done.value = Object.fromEntries(
+    res.lines.map((l) => {
+      const typed = Number(l.doneQuantity);
+      if (typed > 0 || !open || res.type === 'ADJUSTMENT') return [l.id, typed];
+      return [l.id, outgoing ? Number(l.reservedQuantity) : Number(l.plannedQuantity)];
+    }),
+  );
   lineLots.value = Object.fromEntries(res.lines.map((l) => [l.id, l.lotNumberSnapshot || '']));
   workspace.updateTabTitle(`inventory:operation:${res.id}`, res.documentNumber);
 }
@@ -529,6 +550,7 @@ const actions = computed<RecordAction[]>(() => {
                       @update:model-value="(v: string) => onDoneInput(line.id, v)"
                     />
                     <template v-else>{{ formatQty(line.doneQuantity) }} <span class="uom">{{ line.uomSymbol }}</span></template>
+                    <div v-if="line.destinationLocationId && locationCodes[line.destinationLocationId]" class="muted">Stored at {{ locationCodes[line.destinationLocationId] }}</div>
                   </td>
                   <td>
                     <v-text-field

@@ -41,7 +41,7 @@ export class ManufacturingIntegrationListener implements OnModuleInit {
     if (!(await this.installed(e.tenantId))) return;
     const order = await this.prisma.salesOrder.findFirst({
       where: { id: e.orderId, tenantId: e.tenantId, companyId: e.companyId },
-      select: { documentNumber: true, warehouseId: true, lines: { where: { lineType: 'PRODUCT', productId: { not: null } }, orderBy: { sequence: 'asc' }, select: { id: true, productId: true, quantity: true, uomId: true } } },
+      select: { documentNumber: true, warehouseId: true, lines: { where: { lineType: 'PRODUCT', isOptional: false, productId: { not: null } }, orderBy: { sequence: 'asc' }, select: { id: true, productId: true, quantity: true, uomId: true } } },
     });
     if (!order || order.lines.length === 0) return;
 

@@ -18,6 +18,7 @@ import { StockLedgerRepository } from './stock-ledger.repository';
 import { PurchaseService } from '../purchase/purchase.service';
 import type { InventoryActor } from './inventory-access';
 import { toBaseQuantity } from './inventory.constants';
+import { assertOwned } from '../../core/commercial/ownership';
 import {
   CreateReorderingRuleDto,
   QueryReorderingRulesDto,
@@ -156,6 +157,7 @@ export class ReorderingRulesService {
       throw new ConflictException('A reordering rule already exists for this product at this location.');
     }
 
+    await assertOwned(this.prisma, { tenantId, companyId }, { warehouse: [dto.warehouseId] });
     let warehouseId = dto.warehouseId ?? location.warehouseId ?? null;
     if (dto.vendorId) {
       const vendor = await this.prisma.contact.findFirst({
@@ -403,7 +405,7 @@ export class ReorderingRulesService {
   // -------------------------------------------------------------
 
   private async calculateStockMetrics(
-    rule: { productId: string; locationId: string },
+    rule: { productId: string; locationId: string; warehouseId?: string | null },
     companyId: string,
   ): Promise<{ onHand: Prisma.Decimal; reserved: Prisma.Decimal; incoming: Prisma.Decimal; forecasted: Prisma.Decimal }> {
     const onHandMap = await this.ledger.onHandAtLocation(this.prisma, companyId, rule.locationId, [rule.productId]);
@@ -436,9 +438,14 @@ export class ReorderingRulesService {
       orderBy: { sequence: 'asc' },
       select: { defaultDestinationLocationId: true },
     });
-    if (receiptType?.defaultDestinationLocationId === rule.locationId) {
+    // An RFQ is destined for its own warehouse; one without a warehouse goes to the default receiving location
+    const rfqDestination = [
+      ...(receiptType?.defaultDestinationLocationId === rule.locationId ? [{ warehouseId: null }] : []),
+      ...(rule.warehouseId ? [{ warehouseId: rule.warehouseId }] : []),
+    ];
+    if (rfqDestination.length > 0) {
       const rfqLines = await this.prisma.purchaseOrderLine.findMany({
-        where: { productId: rule.productId, companyId, purchaseOrder: { status: { in: ['DRAFT', 'RFQ_SENT', 'TO_APPROVE'] } } },
+        where: { productId: rule.productId, companyId, purchaseOrder: { status: { in: ['DRAFT', 'RFQ_SENT', 'TO_APPROVE'] }, OR: rfqDestination } },
         select: { quantity: true, uom: { select: { conversionFactor: true } }, product: { select: { baseUom: { select: { conversionFactor: true } } } } },
       });
       incoming = incoming.add(
@@ -455,7 +462,15 @@ export class ReorderingRulesService {
       },
       select: lineSelect,
     });
-    const forecasted = onHand.sub(reserved).sub(sumLines(draftOut)).add(incoming);
+    // A waiting draft delivery may hold a partial reservation, which `reserved` already counts: only what it still lacks is subtracted
+    const draftReserved = (
+      await this.prisma.stockReservation.aggregate({
+        where: { productId: rule.productId, companyId, status: 'ACTIVE', operationLine: { operation: { sourceLocationId: rule.locationId, type: { in: ['DELIVERY', 'INTERNAL_TRANSFER'] }, status: 'DRAFT' } } },
+        _sum: { baseQuantity: true },
+      })
+    )._sum.baseQuantity ?? ZERO;
+    const draftLack = sumLines(draftOut).sub(draftReserved);
+    const forecasted = onHand.sub(reserved).sub(draftLack.gt(0) ? draftLack : ZERO).add(incoming);
 
     return { onHand, reserved, incoming, forecasted };
   }

@@ -19,6 +19,10 @@ import type {
   OperationTypeConfigDto,
   PaginatedResult,
   ProductStockSummaryDto,
+  PutawayRuleDto,
+  StockRevaluationDto,
+  StorageAllowNewProduct,
+  StorageCategoryDto,
   QueryScrapOrdersPayload,
   QueryMovesAnalysisParams,
   StockMovesAnalysisDto,
@@ -51,6 +55,22 @@ import type {
   WarehouseDto,
 } from '@nusa-erp/core-manifest';
 
+export interface StorageCategoryPayload {
+  name: string;
+  allowNewProduct: StorageAllowNewProduct;
+  isActive: boolean;
+  capacities: Array<{ productId: string; quantity: number }>;
+}
+
+export interface PutawayRulePayload {
+  locationInId: string;
+  locationOutId: string;
+  productId?: string | null;
+  categoryId?: string | null;
+  sequence?: number;
+  isActive?: boolean;
+}
+
 function qs(params: Record<string, string | number | boolean | undefined | null>): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -70,6 +90,8 @@ export interface OperationQuery {
   search?: string;
   salesOrderId?: string;
   purchaseOrderId?: string;
+  /** The returns of one operation */
+  returnOfId?: string;
   productId?: string;
   page?: number;
   limit?: number;
@@ -186,6 +208,26 @@ export const inventoryApi = {
     apiClient.get<ReplenishmentSuggestionDto[]>('/inventory/replenishment'),
   runReplenishment: (payload: RunReplenishmentPayload) =>
     apiClient.post<RunReplenishmentResultDto>('/inventory/replenishment/order', payload),
+
+  // Putaway rules (Odoo stock.putaway.rule)
+  getPutawayRules: (params: { search?: string; locationInId?: string; productId?: string; includeInactive?: boolean; page?: number; limit?: number } = {}) =>
+    apiClient.get<PaginatedResult<PutawayRuleDto>>(`/inventory/putaway-rules${qs({ ...params })}`),
+  getPutawayRule: (id: string) => apiClient.get<PutawayRuleDto>(`/inventory/putaway-rules/${id}`),
+  createPutawayRule: (payload: PutawayRulePayload) => apiClient.post<PutawayRuleDto>('/inventory/putaway-rules', payload),
+  updatePutawayRule: (id: string, payload: Partial<PutawayRulePayload>) => apiClient.put<PutawayRuleDto>(`/inventory/putaway-rules/${id}`, payload),
+  deletePutawayRule: (id: string) => apiClient.delete<{ deleted: true }>(`/inventory/putaway-rules/${id}`),
+
+  // Storage categories (capacity per product, mixing)
+  getStorageCategories: (includeInactive = false) => apiClient.get<StorageCategoryDto[]>(`/inventory/storage-categories${qs({ includeInactive })}`),
+  getStorageCategory: (id: string) => apiClient.get<StorageCategoryDto>(`/inventory/storage-categories/${id}`),
+  createStorageCategory: (payload: StorageCategoryPayload) => apiClient.post<StorageCategoryDto>('/inventory/storage-categories', payload),
+  updateStorageCategory: (id: string, payload: StorageCategoryPayload) => apiClient.put<StorageCategoryDto>(`/inventory/storage-categories/${id}`, payload),
+  deleteStorageCategory: (id: string) => apiClient.delete<{ deleted: true }>(`/inventory/storage-categories/${id}`),
+
+  // Revaluations of the stock on hand (standard price or costing method changed)
+  createRevaluation: (payload: { productId: string; newValue: number; reason: string }) => apiClient.post<StockRevaluationDto>('/inventory/valuation/revaluations', payload),
+  getRevaluations: (params: { search?: string; productId?: string; page?: number; limit?: number } = {}) =>
+    apiClient.get<PaginatedResult<StockRevaluationDto>>(`/inventory/valuation/revaluations${qs({ ...params })}`),
 
   // Scrap Orders (Phase 18.5c)
   getScraps: (params: QueryScrapOrdersPayload = {}) =>

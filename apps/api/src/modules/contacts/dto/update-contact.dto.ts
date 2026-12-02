@@ -12,6 +12,7 @@ import {
   IsNumber,
   Min,
   IsArray,
+  ArrayMaxSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { TAX_ID_TYPES, type TaxIdType } from '@nusa-erp/core-manifest';
@@ -73,6 +74,19 @@ export class UpdateContactDto {
   @Type(() => CreateContactAddressDto)
   address?: CreateContactAddressDto;
 
+  /** Further addresses (invoice, delivery, other); they replace the ones the contact had besides its main address */
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateContactAddressDto)
+  extraAddresses?: CreateContactAddressDto[];
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID('all', { each: true })
+  @ArrayMaxSize(50)
+  tagIds?: string[];
+
   // Tax identity (Phase 17.1); validated and normalised as a whole in ContactsService
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
@@ -106,5 +120,6 @@ export class UpdateContactDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreateContactBankAccountDto)
+  @ArrayMaxSize(20)
   bankAccounts?: CreateContactBankAccountDto[];
 }

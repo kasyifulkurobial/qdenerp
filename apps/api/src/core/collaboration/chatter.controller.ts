@@ -1,3 +1,4 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -19,6 +20,7 @@ const actorOf = (u: AuthenticatedRequestUser): CollaborationActor => ({
 export class ChatterController {
   constructor(private readonly service: ChatterService) {}
 
+  @Authenticated()
   @Get('feed')
   getFeed(
     @CurrentUser() user: AuthenticatedRequestUser,
@@ -28,21 +30,25 @@ export class ChatterController {
     return this.service.getDocumentFeed(actorOf(user), documentType, documentId);
   }
 
+  @Authenticated()
   @Post('messages')
   createMessage(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateChatterMessageDto) {
     return this.service.createMessage(actorOf(user), dto);
   }
 
+  @Authenticated()
   @Post('attachments')
   createAttachment(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateChatterAttachmentDto) {
     return this.service.createAttachment(actorOf(user), dto);
   }
 
+  @Authenticated()
   @Get('attachments/:id')
   getAttachment(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.getAttachment(actorOf(user), id);
   }
 
+  @Authenticated()
   @Delete('attachments/:id')
   deleteAttachment(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.deleteAttachment(actorOf(user), id);

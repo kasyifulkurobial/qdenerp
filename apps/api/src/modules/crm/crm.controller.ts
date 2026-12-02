@@ -9,6 +9,7 @@ import {
   Body,
   UseGuards,
   BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { TenantContext } from '@nusa-erp/core-manifest';
 import { CrmService } from './crm.service';
@@ -65,7 +66,7 @@ export class CrmController {
   @RequirePermissions('crm.manage')
   async autoAssignSingleLead(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     const result = await this.crmService.autoAssignLeads(user.tenantId, companyId, [id]);
@@ -77,7 +78,8 @@ export class CrmController {
   // -------------------------------------------------------------
 
   @Get('reports/forecast')
-  @RequirePermissions('crm.read')
+  // The forecast is the Reporting screen's data (menu and route need crm.reports.read); the overview dashboard stays on crm.read
+  @RequirePermissions('crm.reports.read')
   async getSalesForecast(
     @CurrentUser() user: TenantContext,
   ) {
@@ -130,7 +132,7 @@ export class CrmController {
   @RequirePermissions('crm.read')
   async findLeadById(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.findLeadById(user.tenantId, companyId, id);
@@ -140,7 +142,7 @@ export class CrmController {
   @RequirePermissions('crm.update')
   async updateLead(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateLeadDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -151,18 +153,39 @@ export class CrmController {
   @RequirePermissions('crm.update')
   async convertLead(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: ConvertLeadDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.convertLead(user.tenantId, companyId, user.userId, id, dto);
   }
 
+  @Post('leads/:id/lost')
+  @RequirePermissions('crm.update')
+  async markLeadLost(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: OpportunityLostDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.crmService.markLost(user.tenantId, companyId, user.userId, id, dto, 'LEAD');
+  }
+
+  @Post('leads/:id/reopen')
+  @RequirePermissions('crm.update')
+  async reopenLead(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.crmService.reopen(user.tenantId, companyId, user.userId, id, 'LEAD');
+  }
+
   @Post('leads/:id/archive')
   @RequirePermissions('crm.archive')
   async archiveLead(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.archiveLead(user.tenantId, companyId, user.userId, id);
@@ -199,7 +222,7 @@ export class CrmController {
   @RequirePermissions('crm.read')
   async findOpportunityById(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.findOpportunityById(user.tenantId, companyId, id);
@@ -209,7 +232,7 @@ export class CrmController {
   @RequirePermissions('crm.update')
   async updateOpportunity(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateOpportunityDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -220,7 +243,7 @@ export class CrmController {
   @RequirePermissions('crm.update')
   async changeOpportunityStage(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: ChangeOpportunityStageDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -231,7 +254,7 @@ export class CrmController {
   @RequirePermissions('crm.update')
   async markWon(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.markWon(user.tenantId, companyId, user.userId, id);
@@ -241,7 +264,7 @@ export class CrmController {
   @RequirePermissions('crm.update')
   async markLost(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: OpportunityLostDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -252,7 +275,7 @@ export class CrmController {
   @RequirePermissions('crm.update')
   async reopen(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.reopen(user.tenantId, companyId, user.userId, id);
@@ -262,7 +285,7 @@ export class CrmController {
   @RequirePermissions('crm.archive')
   async archiveOpportunity(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.archiveOpportunity(user.tenantId, companyId, user.userId, id);
@@ -315,7 +338,7 @@ export class CrmController {
   @RequirePermissions('crm.read')
   async findActivityById(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.findActivityById(user.tenantId, companyId, id);
@@ -325,7 +348,7 @@ export class CrmController {
   @RequirePermissions('crm.update')
   async updateActivity(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateActivityDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -357,7 +380,7 @@ export class CrmController {
   @RequirePermissions('crm.stages.manage')
   async updateStage(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateStageDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -368,7 +391,7 @@ export class CrmController {
   @RequirePermissions('crm.stages.manage')
   async deleteStage(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.deleteStage(user.tenantId, companyId, user.userId, id);

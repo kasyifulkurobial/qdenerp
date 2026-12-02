@@ -6,6 +6,7 @@ import {
   Body,
   Param,
   UseGuards,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -24,7 +25,7 @@ export class UsersController {
   @Get()
   @RequirePermissions('users.read')
   async findAll(@CurrentUser() user: AuthenticatedRequestUser) {
-    return this.usersService.findAll(user.tenantId);
+    return this.usersService.findAll(user.tenantId, { actorId: user.id, isSystemAdmin: user.roles.includes('system-admin') });
   }
 
   @Post()
@@ -39,16 +40,16 @@ export class UsersController {
   @Get(':id')
   @RequirePermissions('users.read')
   async findById(
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
-    return this.usersService.findById(user.tenantId, id);
+    return this.usersService.findById(user.tenantId, id, { actorId: user.id, isSystemAdmin: user.roles.includes('system-admin') });
   }
 
   @Patch(':id')
   @RequirePermissions('users.manage')
   async update(
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateUserDto,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {
@@ -58,7 +59,7 @@ export class UsersController {
   @Post(':id/memberships')
   @RequirePermissions('users.manage')
   async assignMembership(
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: AssignMembershipDto,
     @CurrentUser() user: AuthenticatedRequestUser,
   ) {

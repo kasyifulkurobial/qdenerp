@@ -191,4 +191,39 @@ test('Nusa ERP — PPN at the POS and cash rounding E2E (Phase 17.2c)', async (t
     assert.equal(r.data.totalAmount, '36000.00');
     assert.equal(byCode(entryOf(r.data), '4100'), -36000, 'all revenue');
   });
+
+  await t.test('Z3: cash refund rounding is cumulative and only for orders paid entirely in cash', async () => {
+    const svc = (await prisma.uom.findFirst({ where: { tenantId: ctx.tenantId, symbol: 'service' } })).id;
+    const papan = await prisma.product.create({ data: { tenantId: ctx.tenantId, companyId: ctx.hq, name: `Papan ${TAG}`, internalReference: `VP-${TAG}-PPN`, productType: 'SERVICE', baseUomId: svc, salePrice: 2350, purchasePrice: 0 } });
+    const refund = (orderId, lineId, quantity, method = ctx.cash) =>
+      api('POST', `/pos/orders/${orderId}/refunds`, { ...A(), body: { idempotencyKey: randomUUID(), paymentMethodId: method, sessionId: ctx.session, reason: 'Retur bertahap', confirmed: true, lines: [{ orderLineId: lineId, quantity, restock: false }] } });
+    try {
+      // 10 x 2.350 paid in cash. Each unit alone rounds UP to 2.400 (step 100 = +50): ten refunds used to pay out 24.000 for 23.500 of goods
+      const sale = await checkout([{ productId: papan.id, quantity: 10 }], [{ paymentMethodId: ctx.cash, amount: 23500 }]);
+      ok(sale, 'cash sale');
+      const lineId = sale.data.lines[0].id;
+      let goods = 0;
+      let payout = 0;
+      for (let i = 0; i < 10; i++) {
+        const r = await refund(sale.data.id, lineId, 1);
+        ok(r, `refund ${i + 1}`);
+        const last = r.data.refunds[r.data.refunds.length - 1];
+        goods += Number(last.amount);
+        payout += Number(last.amount) + Number(last.roundingAmount);
+      }
+      assert.equal(goods, 23500);
+      assert.equal(payout, 23500, 'the payouts add up to what was paid, not more');
+
+      // paid by transfer: a cash refund is not rounded (the sale was not)
+      const transferSale = await checkout([{ productId: papan.id, quantity: 1 }], [{ paymentMethodId: ctx.transfer, amount: 2350, reference: `TRF-Z3-${TAG}`, verified: true }]);
+      ok(transferSale, 'transfer sale');
+      const rt = await refund(transferSale.data.id, transferSale.data.lines[0].id, 1);
+      ok(rt, 'cash refund of a transfer sale');
+      const lastT = rt.data.refunds[rt.data.refunds.length - 1];
+      assert.equal(lastT.amount, '2350.00');
+      assert.equal(lastT.roundingAmount, '0.00', 'no cash rounding on an order that was not paid in cash');
+    } finally {
+      await prisma.product.update({ where: { id: papan.id }, data: { isActive: false } }).catch(() => {});
+    }
+  });
 });

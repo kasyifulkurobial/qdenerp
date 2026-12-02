@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
+import { PostingHooksService } from '../../core/events/posting-hooks.service';
 import { CreateProductCategoryDto, UpdateProductCategoryDto } from './dto/category.dto';
 import { ProductCategoryDto } from '@nusa-erp/core-manifest';
 import { Prisma } from '@prisma/client';
@@ -18,6 +19,7 @@ export class ProductCategoriesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly hooks: PostingHooksService,
   ) {}
 
   /**
@@ -252,14 +254,26 @@ export class ProductCategoriesService {
     if (dto.costingMethod !== undefined) updateData.costingMethod = dto.costingMethod;
     if (dto.valuationMode !== undefined) updateData.valuationMode = dto.valuationMode;
 
-    const updated = await this.prisma.productCategory.update({
-      where: { id },
-      data: updateData,
-      include: {
-        parent: { select: { id: true, name: true } },
-        _count: { select: { products: true } },
-      },
-    });
+    // A new costing method changes what the stock of the category is worth: Inventory re-bases it in the same transaction
+    const methodChanged = dto.costingMethod !== undefined && dto.costingMethod !== existing.costingMethod;
+    const modeChanged = dto.valuationMode !== undefined && dto.valuationMode !== existing.valuationMode;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.productCategory.update({
+        where: { id },
+        data: updateData,
+        include: {
+          parent: { select: { id: true, name: true } },
+          _count: { select: { products: true } },
+        },
+      });
+      if (modeChanged) {
+        await this.hooks.run('product-category.valuation-mode-changed', tx, { tenantId, companyId, categoryId: id, userId, previousValuationMode: existing.valuationMode });
+      }
+      if (methodChanged) {
+        await this.hooks.run('product-category.cost-method-changed', tx, { tenantId, companyId, categoryId: id, userId, previousCostingMethod: existing.costingMethod });
+      }
+      return row;
+    }, { timeout: 60000, maxWait: 10000 });
 
     await this.audit.log({
       tenantId,

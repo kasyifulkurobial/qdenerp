@@ -341,17 +341,21 @@ test('Nusa ERP Core — Sales Module E2E Test Suite (Phase 8)', async (t) => {
     testQuotationId = ''; // Transfer pointer
   });
 
-  await t.test('10. Rejection of line mutation on CONFIRMED order', async () => {
+  await t.test('10. A CONFIRMED order keeps its customer; its notes can still change', async () => {
     const res = await fetch(`${BASE_URL}/sales/orders/${testConfirmedOrderId}`, {
       method: 'PATCH',
       headers: adminHeaders,
-      body: JSON.stringify({
-        notes: 'Mencoba mengubah pesanan yang sudah dikonfirmasi',
-      }),
+      body: JSON.stringify({ customerId: '00000000-0000-4000-8000-000000000000' }),
     });
     assert.equal(res.status, 400);
     const data = await res.json();
-    assert.match(data.message, /Only DRAFT or SENT quotations can be edited/i);
+    assert.match(data.message, /customer cannot be changed once the order is confirmed/i);
+    const notes = await fetch(`${BASE_URL}/sales/orders/${testConfirmedOrderId}`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({ notes: 'Catatan setelah konfirmasi' }),
+    });
+    assert.equal(notes.status, 200);
   });
 
   await t.test('11. Cancel confirmed Sales Order with mandatory reason', async () => {

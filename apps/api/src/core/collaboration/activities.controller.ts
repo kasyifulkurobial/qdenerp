@@ -1,3 +1,4 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -30,11 +31,13 @@ export class ActivitiesController {
   // ACTIVITY TYPES MASTER
   // -------------------------------------------------------------
 
+  @Authenticated()
   @Get('types')
   listTypes(@CurrentUser() user: AuthenticatedRequestUser, @Query('includeInactive') includeInactive?: string) {
     return this.service.listActivityTypes(actorOf(user), includeInactive === 'true' || includeInactive === '1');
   }
 
+  @Authenticated()
   @Get('types/:id')
   getType(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.getActivityType(actorOf(user), id);
@@ -67,11 +70,13 @@ export class ActivitiesController {
   // RECORD ACTIVITIES
   // -------------------------------------------------------------
 
+  @Authenticated()
   @Get('summary')
   getSummary(@CurrentUser() user: AuthenticatedRequestUser, @Query('myOnly') myOnly?: string) {
     return this.service.getActivitySummary(actorOf(user), myOnly === 'true' || myOnly === '1' || myOnly === undefined);
   }
 
+  @Authenticated()
   @Get()
   listActivities(
     @CurrentUser() user: AuthenticatedRequestUser,
@@ -90,11 +95,13 @@ export class ActivitiesController {
     });
   }
 
+  @Authenticated()
   @Post()
   createActivity(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: CreateRecordActivityDto) {
     return this.service.createActivity(actorOf(user), dto);
   }
 
+  @Authenticated()
   @Patch(':id')
   updateActivity(
     @CurrentUser() user: AuthenticatedRequestUser,
@@ -104,6 +111,7 @@ export class ActivitiesController {
     return this.service.updateActivity(actorOf(user), id, dto);
   }
 
+  @Authenticated()
   @Post(':id/mark-done')
   markDone(
     @CurrentUser() user: AuthenticatedRequestUser,
@@ -113,6 +121,7 @@ export class ActivitiesController {
     return this.service.markActivityDone(actorOf(user), id, dto);
   }
 
+  @Authenticated()
   @Post(':id/cancel')
   cancelActivity(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.cancelActivity(actorOf(user), id);

@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import LineTaxCell from '@/components/erp/LineTaxCell.vue';
 import { useProductSearch } from '@/features/products/useProductSearch';
 import { retailApi } from '@/features/retail/retail.service';
+import { productsApiService } from '@/features/products/products.service';
 
 export interface EditableOrderLine {
   id?: string;
@@ -315,6 +316,20 @@ function getPricelistRule(productId: string | null, quantity: number) {
   return matches[0];
 }
 
+/** Base unit and sale price of products that are not in the loaded catalog (read when their unit changes) */
+const fetchedBaseUom = ref<Record<string, string>>({});
+const fetchedSalePrice = ref<Record<string, number>>({});
+
+/** How many units of the product one unit of the line is (a dozen of a product priced per piece = 12) */
+function unitRatio(line: { productId: string | null; uomId: string }): number {
+  // A product of an opened order may not be in the loaded catalog: its own unit is then read from the product itself
+  const baseUomId = (line.productId && fetchedBaseUom.value[line.productId]) || productOptions.value.find((p) => p.id === line.productId)?.uomId;
+  const base = productsStore.uoms.find((u) => u.id === baseUomId);
+  const chosen = productsStore.uoms.find((u) => u.id === line.uomId);
+  const ratio = base && chosen ? Number(chosen.conversionFactor) / Number(base.conversionFactor) : 1;
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+}
+
 function resolveLinePrice(productId: string | null, quantity: number, defaultSalePrice: number): number {
   const rule = getPricelistRule(productId, quantity);
   if (!rule) return defaultSalePrice;
@@ -327,6 +342,11 @@ function resolveLinePrice(productId: string | null, quantity: number, defaultSal
   return defaultSalePrice;
 }
 
+/** The catalog price of a line, per unit of the line */
+function catalogPrice(line: { productId: string | null; uomId: string }, quantity: number, salePrice: number): number {
+  return Math.round(resolveLinePrice(line.productId, quantity, salePrice) * unitRatio(line) * 100) / 100;
+}
+
 function recomputePricelistForLines() {
   if (!props.modelValue || props.modelValue.length === 0) return;
   const updated = [...props.modelValue];
@@ -336,7 +356,7 @@ function recomputePricelistForLines() {
     if (!line || line.lineType === 'SECTION' || line.lineType === 'NOTE' || !line.productId) continue;
     const prod = productOptions.value.find((p) => p.id === line.productId);
     const basePrice = prod?.salePrice ?? line.unitPrice;
-    const newPrice = resolveLinePrice(line.productId, line.quantity, basePrice);
+    const newPrice = catalogPrice(line, line.quantity, basePrice);
     if (newPrice !== line.unitPrice) {
       updated[i] = { ...line, unitPrice: newPrice };
       changed = true;
@@ -368,7 +388,8 @@ function handleProductChange(lineIndex: number, productId: string | null) {
     line.productNameSnapshot = selected.name;
     line.productSkuSnapshot = selected.sku || null;
     line.description = selected.displayName;
-    line.unitPrice = resolveLinePrice(selected.id, line.quantity, selected.salePrice);
+    line.uomId = selected.uomId;
+    line.unitPrice = catalogPrice(line, line.quantity, selected.salePrice);
     // The product's default sale tax, when the company may use it
     if (selected.taxCodeId && codeById.value.get(selected.taxCodeId)?.isActive) line.taxCodeId = selected.taxCodeId;
     if (selected.uomId) {
@@ -396,7 +417,31 @@ function handleQuantityChange(lineIndex: number, val: any) {
   if (line.productId) {
     const prod = productOptions.value.find((p) => p.id === line.productId);
     const basePrice = prod?.salePrice ?? line.unitPrice;
-    line.unitPrice = resolveLinePrice(line.productId, num, basePrice);
+    line.unitPrice = catalogPrice(line, num, basePrice);
+  }
+  emit('update:modelValue', updated);
+}
+
+/** A new unit reprices the line: the price of the product is per its own unit (a dozen costs twelve pieces) */
+async function handleUomChange(lineIndex: number) {
+  const updated = [...props.modelValue];
+  const line = updated[lineIndex];
+  if (!line) return;
+  const inCatalog = !!line.productId && productSearch.merged(productsStore.products).some((p) => p.id === line.productId);
+  if (line.productId && !inCatalog && !fetchedBaseUom.value[line.productId]) {
+    try {
+      const detail = await productsApiService.getProductById(line.productId);
+      fetchedBaseUom.value = { ...fetchedBaseUom.value, [line.productId]: detail.baseUomId };
+      fetchedSalePrice.value = { ...fetchedSalePrice.value, [line.productId]: Number(detail.salePrice) || 0 };
+    } catch {
+      return; // without the product's own unit the price is left as it is
+    }
+  }
+  const selected = uomOptions.value.find((u) => u.id === line.uomId);
+  if (selected) line.uomNameSnapshot = selected.name;
+  if (line.productId && line.lineType !== 'SECTION' && line.lineType !== 'NOTE') {
+    const prod = productOptions.value.find((p) => p.id === line.productId);
+    line.unitPrice = catalogPrice(line, line.quantity, (line.productId && fetchedSalePrice.value[line.productId]) || prod?.salePrice || line.unitPrice);
   }
   emit('update:modelValue', updated);
 }
@@ -641,7 +686,7 @@ function handleFieldChange() {
                   density="compact"
                   hide-details
                   aria-label="Unit"
-                  @update:model-value="handleFieldChange"
+                  @update:model-value="handleUomChange(idx)"
                 />
               </td>
 

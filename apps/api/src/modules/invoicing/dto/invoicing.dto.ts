@@ -108,6 +108,7 @@ export class CreateInvoiceDto {
   @ArrayMinSize(1, { message: 'A document needs at least 1 line' })
   @ValidateNested({ each: true })
   @Type(() => InvoiceLineDto)
+  @ArrayMaxSize(500)
   lines: InvoiceLineDto[];
 }
 
@@ -147,6 +148,7 @@ export class UpdateInvoiceDto {
   @ArrayMinSize(1, { message: 'A document needs at least 1 line' })
   @ValidateNested({ each: true })
   @Type(() => InvoiceLineDto)
+  @ArrayMaxSize(500)
   lines?: InvoiceLineDto[];
 }
 
@@ -186,7 +188,8 @@ export class CreateFromSalesOrderDto {
   amount?: number;
 
   @IsString()
-  @Matches(/^[A-Za-z0-9-]{8,100}$/, { message: 'Invalid request key' })
+  // `sub-` is reserved: the server derives the key of a subscription period as sub-<order>-<period>
+  @Matches(/^(?!sub-)[A-Za-z0-9-]{8,100}$/, { message: 'Invalid request key' })
   requestKey: string;
 }
 
@@ -196,7 +199,8 @@ export class CreateFromPurchaseOrderDto {
   basis?: 'ORDERED' | 'RECEIVED';
 
   @IsString()
-  @Matches(/^[A-Za-z0-9-]{8,100}$/, { message: 'Invalid request key' })
+  // `sub-` is reserved: the server derives the key of a subscription period as sub-<order>-<period>
+  @Matches(/^(?!sub-)[A-Za-z0-9-]{8,100}$/, { message: 'Invalid request key' })
   requestKey: string;
 }
 
@@ -231,11 +235,99 @@ export class RegisterPaymentDto {
   @MaxLength(255)
   reference?: string | null;
 
+  /**
+   * The total received or paid (Odoo Register Payment: Amount). Without it the payment is the sum of its allocations. More than
+   * the allocations leaves the rest open as a credit of the partner ("Keep open"), to apply to a document later.
+   */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber(MONEY, { message: 'The amount must be a number (max. 2 decimals)' })
+  @Min(0.01, { message: 'The amount must be greater than 0' })
+  @Max(MAX_AMOUNT)
+  amount?: number;
+
+  /** Needed only when there is no document to allocate to (an advance payment): who pays or is paid, and on which side */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid partner' })
+  partnerId?: string;
+
+  @IsOptional()
+  @IsIn(['CUSTOMER', 'VENDOR'], { message: 'Invalid partner type' })
+  partnerType?: 'CUSTOMER' | 'VENDOR';
+
+  /**
+   * What to do with the difference between the amount and the allocations (Odoo "Payment Difference Handling"): OPEN keeps an
+   * overpayment as a credit of the partner (the default); WRITE_OFF posts the difference, in either direction, to the account
+   * given, so that the documents are paid in full ("Mark as fully paid").
+   */
+  @IsOptional()
+  @IsIn(['OPEN', 'WRITE_OFF'], { message: 'Invalid payment difference handling' })
+  differenceHandling?: 'OPEN' | 'WRITE_OFF';
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid difference account' })
+  writeoffAccountId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  writeoffLabel?: string;
+
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1, { message: 'A payment must be allocated to at least one document' })
   @ValidateNested({ each: true })
   @Type(() => PaymentAllocationDto)
-  allocations: PaymentAllocationDto[];
+  @ArrayMaxSize(200)
+  allocations?: PaymentAllocationDto[];
+}
+
+/** Give back the open credit of a payment: an outgoing payment to the customer, or an incoming one from the vendor */
+export class RefundPaymentDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9-]{8,100}$/, { message: 'Invalid idempotency key' })
+  idempotencyKey: string;
+
+  @IsUUID('all', { message: 'A payment journal is required' })
+  journalId: string;
+
+  @IsIn(['CASH', 'BANK_TRANSFER', 'OTHER'], { message: 'Invalid payment method' })
+  method: 'CASH' | 'BANK_TRANSFER' | 'OTHER';
+
+  @IsOptional()
+  @IsDateString({}, { message: 'Invalid payment date format' })
+  paymentDate?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  reference?: string | null;
+
+  /** Defaults to the whole open credit */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber(MONEY, { message: 'The amount must be a number (max. 2 decimals)' })
+  @Min(0.01, { message: 'The amount must be greater than 0' })
+  @Max(MAX_AMOUNT)
+  amount?: number;
+}
+
+export class ApplyCreditDto {
+  /** The payment or the credit note whose open balance is applied to the document */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid payment' })
+  paymentId?: string;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid credit note' })
+  creditNoteId?: string;
+
+  /** Defaults to the smaller of what is due on the document and what the credit still holds */
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber(MONEY, { message: 'The amount must be a number (max. 2 decimals)' })
+  @Min(0.01, { message: 'The amount must be greater than 0' })
+  @Max(MAX_AMOUNT)
+  amount?: number;
 }
 
 export class CreatePaymentJournalDto {
@@ -334,6 +426,11 @@ export class QueryPaymentsDto {
   @IsOptional()
   @IsUUID('all')
   invoiceId?: string;
+
+  /** 'true': only posted payments that still hold an amount that is not applied to a document */
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  unallocated?: 'true' | 'false';
 
   @IsOptional()
   @IsString()

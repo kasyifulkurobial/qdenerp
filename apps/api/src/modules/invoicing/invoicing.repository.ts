@@ -1,3 +1,5 @@
+import { jakartaDay } from '../../common/date-range';
+import { utcTimestamp } from '../../common/sql/utc-timestamp';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type {
@@ -69,6 +71,9 @@ const detailInclude = {
 const paymentListInclude = {
   partner: { select: { name: true } },
   journal: { select: { code: true, name: true } },
+  allocations: { select: { amount: true, status: true } },
+  refunds: { select: { amount: true, status: true } },
+  refundOf: { select: { paymentNumber: true } },
 } satisfies Prisma.PaymentInclude;
 
 @Injectable()
@@ -76,7 +81,7 @@ export class InvoicingRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   async generateNumber(tx: Prisma.TransactionClient, tenantId: string, companyId: string, sequenceType: string, prefix: string, date: Date): Promise<string> {
-    const year = date.getFullYear();
+    const year = jakartaDay(date).getUTCFullYear();
     const seq = await tx.companyDocumentSequence.upsert({
       where: { companyId_type_year: { companyId, type: sequenceType, year } },
       create: { tenantId, companyId, type: sequenceType, year, lastNumber: 1 },
@@ -242,6 +247,7 @@ export class InvoicingRepository {
       ...(q.status ? { status: q.status } : {}),
       ...(q.partnerId ? { partnerId: q.partnerId } : {}),
       ...(q.invoiceId ? { allocations: { some: { invoiceId: q.invoiceId } } } : {}),
+      ...(q.unallocated === 'true' ? { status: 'POSTED' as const, id: { in: (await this.unallocatedPayments(this.prisma, tenantId, companyId, {})).map((r) => r.id) } } : {}),
       ...(q.search
         ? { OR: [{ paymentNumber: { contains: q.search, mode: 'insensitive' } }, { reference: { contains: q.search, mode: 'insensitive' } }, { partner: { name: { contains: q.search, mode: 'insensitive' } } }] }
         : {}),
@@ -251,6 +257,39 @@ export class InvoicingRepository {
       this.prisma.payment.findMany({ where, include: paymentListInclude, orderBy: [{ paymentDate: 'desc' }, { createdAt: 'desc' }], skip: (page - 1) * limit, take: limit }),
     ]);
     return { items: rows.map(toPaymentListDto), total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
+  }
+
+  /**
+   * Posted payments that hold an amount not applied to a document (amount minus active allocations). `asOf`: the state at the end
+   * of that day (payments dated up to it, allocations made up to it).
+   */
+  async unallocatedPayments(
+    db: Db,
+    tenantId: string,
+    companyId: string,
+    f: { partnerId?: string; partnerType?: 'CUSTOMER' | 'VENDOR'; direction?: 'INBOUND' | 'OUTBOUND'; asOf?: Date; paymentId?: string },
+  ): Promise<Array<{ id: string; paymentNumber: string; paymentDate: Date; partnerId: string; amount: Prisma.Decimal; unallocated: Prisma.Decimal }>> {
+    const upTo = f.asOf ? utcTimestamp(new Date(f.asOf.getTime() + 86_400_000)) : null;
+    const rows = await db.$queryRaw<Array<{ id: string; paymentNumber: string; paymentDate: Date; partnerId: string; amount: Prisma.Decimal; applied: Prisma.Decimal | null; refunded: Prisma.Decimal | null }>>`
+      SELECT p.id, p."paymentNumber", p."paymentDate", p."partnerId", p.amount - p."writtenOffAmount" AS amount,
+        (SELECT SUM(a.amount) FROM mod_invoicing_allocations a
+          WHERE a."paymentId" = p.id AND (a.status = 'ACTIVE' ${upTo ? Prisma.sql`OR a."updatedAt" >= ${upTo}` : Prisma.empty})
+            -- an allocation made when the payment was registered happened on the payment date; a later one when it was made
+            ${upTo ? Prisma.sql`AND (CASE WHEN a."createdAt" <= p."createdAt" + interval '10 seconds' THEN p."paymentDate" ELSE a."createdAt" END) < ${upTo}` : Prisma.empty}) AS applied,
+        (SELECT SUM(r.amount) FROM mod_invoicing_payments r
+          WHERE r."refundOfId" = p.id AND (r.status = 'POSTED' ${upTo ? Prisma.sql`OR r."cancelledAt" >= ${upTo}` : Prisma.empty})
+            ${upTo ? Prisma.sql`AND r."paymentDate" < ${upTo}` : Prisma.empty}) AS refunded
+      FROM mod_invoicing_payments p
+      WHERE p."tenantId" = ${tenantId} AND p."companyId" = ${companyId} AND p.status = 'POSTED' AND p."refundOfId" IS NULL
+        ${f.partnerId ? Prisma.sql`AND p."partnerId" = ${f.partnerId}` : Prisma.empty}
+        ${f.partnerType ? Prisma.sql`AND p."partnerType" = ${f.partnerType}` : Prisma.empty}
+        ${f.direction ? Prisma.sql`AND p.direction = ${f.direction}::"PaymentDirection"` : Prisma.empty}
+        ${f.paymentId ? Prisma.sql`AND p.id = ${f.paymentId}` : Prisma.empty}
+        ${upTo ? Prisma.sql`AND p."paymentDate" < ${upTo}` : Prisma.empty}
+      ORDER BY p."paymentDate" ASC, p."createdAt" ASC`;
+    return rows
+      .map((r) => ({ id: r.id, paymentNumber: r.paymentNumber, paymentDate: r.paymentDate, partnerId: r.partnerId, amount: new Prisma.Decimal(r.amount), unallocated: new Prisma.Decimal(r.amount).sub(new Prisma.Decimal(r.applied ?? 0)).sub(new Prisma.Decimal(r.refunded ?? 0)) }))
+      .filter((r) => r.unallocated.gt(0));
   }
 
   async recentPayments(tenantId: string, companyId: string, take: number): Promise<PaymentListItemDto[]> {
@@ -336,10 +375,35 @@ function toPaymentListDto(p: Prisma.PaymentGetPayload<{ include: typeof paymentL
     method: p.method as PaymentListItemDto['method'],
     paymentDate: p.paymentDate.toISOString(),
     amount: p.amount.toFixed(2),
+    unallocatedAmount: p.status === 'POSTED' ? unallocatedOf(p).toFixed(2) : '0.00',
+    refundedAmount: refundedOf(p).toFixed(2),
+    refundOfId: p.refundOfId,
+    refundOfNumber: p.refundOf?.paymentNumber ?? null,
     reference: p.reference,
     status: p.status,
     createdAt: p.createdAt.toISOString(),
   };
+}
+
+type PaymentCredit = {
+  amount: Prisma.Decimal;
+  writtenOffAmount: Prisma.Decimal;
+  refundOfId: string | null;
+  allocations: Array<{ amount: Prisma.Decimal; status: string }>;
+  refunds: Array<{ amount: Prisma.Decimal; status: string }>;
+};
+
+/** What refund payments gave back of a payment's credit */
+function refundedOf(p: Pick<PaymentCredit, 'refunds'>): Prisma.Decimal {
+  return p.refunds.filter((r) => r.status === 'POSTED').reduce((s, r) => s.add(r.amount), new Prisma.Decimal(0));
+}
+
+/** The part of a payment that no active allocation applies to a document and no refund gave back (a refund itself holds none) */
+function unallocatedOf(p: PaymentCredit): Prisma.Decimal {
+  if (p.refundOfId) return new Prisma.Decimal(0);
+  const applied = p.allocations.filter((a) => a.status === 'ACTIVE').reduce((s, a) => s.add(a.amount), new Prisma.Decimal(0));
+  const rest = p.amount.sub(applied).sub(refundedOf(p)).sub(p.writtenOffAmount);
+  return rest.isNegative() ? new Prisma.Decimal(0) : rest;
 }
 
 export function toWithholdingCertificateDto(

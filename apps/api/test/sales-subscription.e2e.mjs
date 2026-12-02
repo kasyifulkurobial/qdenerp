@@ -24,6 +24,14 @@ test('Phase 18.6 — Sales Subscriptions & Recurring Invoicing E2E Suite', async
   t.after(async () => {
     try {
       for (const invId of createdInvoiceIds) {
+        // posted invoices carry a journal entry (and possibly its reversal)
+        const entries = await prisma.journalEntry.findMany({ where: { invoiceId: invId }, select: { id: true } });
+        const ids = entries.map((e) => e.id);
+        const reversals = await prisma.journalEntry.findMany({ where: { reversalOfId: { in: ids } }, select: { id: true } });
+        const all = [...ids, ...reversals.map((e) => e.id)];
+        await prisma.journalEntryLine.deleteMany({ where: { entryId: { in: all } } });
+        await prisma.journalEntry.updateMany({ where: { id: { in: all } }, data: { reversalOfId: null } });
+        await prisma.journalEntry.deleteMany({ where: { id: { in: all } } });
         await prisma.invoiceLine.deleteMany({ where: { invoiceId: invId } });
         await prisma.invoice.deleteMany({ where: { id: invId } });
       }
@@ -277,6 +285,23 @@ test('Phase 18.6 — Sales Subscriptions & Recurring Invoicing E2E Suite', async
       'TO_INVOICE',
       'a subscription stays "to invoice" for the next period',
     );
+  });
+
+  await t.test('9c. Every period invoice can be posted, not only the first (earlier periods do not use up the order quantity)', async () => {
+    const [firstId, secondId, thirdId] = createdInvoiceIds;
+    const postOne = async (id) => {
+      const cur = await (await fetch(`${BASE_URL}/invoicing/invoices/${id}`, { headers: adminHeaders })).json();
+      const r = await fetch(`${BASE_URL}/invoicing/invoices/${id}/post`, { method: 'POST', headers: adminHeaders, body: JSON.stringify({ version: cur.version }) });
+      return { status: r.status, body: await r.json().catch(() => ({})) };
+    };
+    // out of order on purpose: period 3 first, then 1 and 2
+    for (const id of [thirdId, firstId, secondId]) {
+      const r = await postOne(id);
+      assert.ok(r.status === 200 || r.status === 201, `post ${id}: HTTP ${r.status} ${JSON.stringify(r.body)}`);
+    }
+    const rows = await prisma.invoice.findMany({ where: { id: { in: [firstId, secondId, thirdId] } }, select: { status: true } });
+    assert.deepEqual(rows.map((r) => r.status), ['POSTED', 'POSTED', 'POSTED']);
+    assert.equal((await prisma.salesOrder.findUniqueOrThrow({ where: { id: createdSubOrder.id } })).invoiceStatus, 'TO_INVOICE', 'the subscription stays to invoice');
   });
 
   await t.test('10. Pause and Resume subscription', async () => {

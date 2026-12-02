@@ -1,22 +1,40 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useTabNavigation } from '@/composables/useTabNavigation';
-import type { AccountDto, JournalConfigDto } from '@nusa-erp/core-manifest';
+import type { AccountDto, JournalConfigDto, ReconcileModelDto } from '@nusa-erp/core-manifest';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import { useRequest } from '@/composables/useRequest';
 import { useAuthStore } from '@/stores/auth';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
+import { useAccountingNavigation } from '@/features/accounting/composables/useAccountingNavigation';
 
 const openInvoicing = useTabNavigation('invoicing');
 const auth = useAuthStore();
 const canManage = computed(() => auth.hasPermission('accounting.journals.manage'));
 
+const nav = useAccountingNavigation();
+const models = useRequest(() => accountingApi.getReconcileModels(true));
+const modelColumns: DataTableColumn[] = [
+  { key: 'name', label: 'Model' },
+  { key: 'journalCode', label: 'Journal', width: '130px' },
+  { key: 'lines', label: 'Counterpart lines' },
+  { key: 'isActive', label: 'Active', width: '90px' },
+];
+async function toggleModel(id: string, active: boolean) {
+  error.value = null;
+  try {
+    await accountingApi.updateReconcileModel(id, { isActive: active });
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'The model could not be updated';
+  }
+  await models.run();
+}
 const journals = useRequest(() => accountingApi.getJournals());
 const accounts = ref<AccountDto[]>([]);
 const policy = useRequest(() => accountingApi.getMatchPolicy());
 onMounted(async () => {
-  await Promise.all([journals.run(), policy.run()]);
+  await Promise.all([journals.run(), policy.run(), models.run()]);
   accounts.value = await accountingApi.getAccounts({ type: 'ASSET' });
 });
 
@@ -158,6 +176,33 @@ async function savePolicy() {
       <a href="#" class="link" @click.prevent="openInvoicing('/invoicing/configuration', 'Configuration', 'mdi-cog-outline', 'configuration')">Invoicing configuration</a>.
       The bank/cash account cannot be changed once the journal has active reconciliations.
     </p>
+
+    <div class="wp-toolbar">
+      <h2 class="wp-section-title">Reconciliation models</h2>
+      <v-spacer />
+      <v-btn v-if="canManage" size="small" variant="tonal" color="primary" class="text-none" prepend-icon="mdi-plus" @click="nav.newReconcileModel()">New model</v-btn>
+    </div>
+    <DataTable
+      :columns="modelColumns"
+      :rows="models.data.value ?? []"
+      :loading="models.loading.value"
+      hide-pagination
+      empty-icon="mdi-bank-transfer"
+      empty-title="No reconciliation models"
+      empty-description="A model is the entry that settles a bank statement line nothing else explains, like bank charges or interest. Apply it from the Reconciliation screen."
+      @row-click="(m: ReconcileModelDto) => canManage && nav.editReconcileModel(m)"
+    >
+      <template #cell:journalCode="{ item }">{{ item.journalCode ?? 'All' }}</template>
+      <template #cell:lines="{ item }">
+        <span v-for="(l, i) in item.lines" :key="l.id" class="wp-muted">
+          {{ i > 0 ? ' + ' : '' }}{{ l.accountCode }}<template v-if="l.amountType === 'PERCENTAGE'"> {{ Number(l.amount) }}%</template><template v-else> {{ l.amount }}</template>
+        </span>
+      </template>
+      <template #cell:isActive="{ item }">
+        <v-switch :model-value="item.isActive" :disabled="!canManage" color="primary" density="compact" hide-details inset :aria-label="`Model ${item.name} active`" @click.stop @update:model-value="(v: boolean | null) => toggleModel(item.id, Boolean(v))" />
+      </template>
+    </DataTable>
+    <p class="wp-hint mb-6">Open a model to change its lines. Archiving it only takes it off the Reconciliation screen; entries it posted stay.</p>
 
     <h2 class="wp-section-title">Three-way matching</h2>
     <section class="wp-card" aria-label="Matching policy">

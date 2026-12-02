@@ -6,6 +6,7 @@ import { useContactsStore } from '@/stores/contacts';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import ContactArchiveModal from './ContactArchiveModal.vue';
+import ContactMergeModal from './ContactMergeModal.vue';
 import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
@@ -34,6 +35,8 @@ const errorMessage = ref<string | null>(null);
 // Modals
 const isArchiveModalOpen = ref(false);
 const archiveActionType = ref<'archive' | 'restore'>('archive');
+const isMergeModalOpen = ref(false);
+const mergeNotice = ref<string | null>(null);
 
 // Permissions
 const canUpdate = computed(() => authStore.hasPermission('contacts.update'));
@@ -132,6 +135,7 @@ const actions = computed<RecordAction[]>(() => {
   if (!c) return [];
   const list: RecordAction[] = [];
   if (canUpdate.value && c.isActive) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: openEditModal });
+  if (canUpdate.value && canArchive.value && c.isActive) list.push({ id: 'merge', label: 'Merge duplicates', icon: 'mdi-call-merge', onClick: () => (isMergeModalOpen.value = true) });
   if (canArchive.value && c.isActive) list.push({ id: 'archive', label: 'Archive', icon: 'mdi-archive-outline', danger: true, onClick: () => openArchiveModal('archive') });
   if (canArchive.value && !c.isActive) list.push({ id: 'restore', label: 'Restore', icon: 'mdi-restore', onClick: () => openArchiveModal('restore') });
   return list;
@@ -175,6 +179,12 @@ function openArchiveModal(action: 'archive' | 'restore') {
 }
 
 function handleArchiveConfirmed() {
+  loadDetail();
+}
+
+function handleMerged(result: { mergedContacts: number; moved: Record<string, number> }) {
+  const moved = Object.entries(result.moved).map(([what, n]) => `${n} ${what}`);
+  mergeNotice.value = `${result.mergedContacts} contact(s) merged and archived${moved.length ? `; moved here: ${moved.join(', ')}` : ''}.`;
   loadDetail();
 }
 
@@ -232,6 +242,8 @@ const formatIdr = (v: string | number | undefined) => {
         :smart-buttons="smartButtons"
       />
 
+      <v-alert v-if="mergeNotice" type="success" variant="tonal" density="compact" class="mb-4" closable @click:close="mergeNotice = null">{{ mergeNotice }}</v-alert>
+
       <p v-if="contact.parentContact" class="record-meta mb-4">
         Part of
         <button type="button" class="link link-btn" @click="navigateToSubContact(contact.parentContact)">{{ contact.parentContact.name }}</button>
@@ -274,6 +286,13 @@ const formatIdr = (v: string | number | undefined) => {
           </dl>
         </section>
 
+        <section v-if="contact.tags?.length" class="wp-doc-section">
+          <h2 class="wp-doc-section-title">Tags</h2>
+          <div>
+            <v-chip v-for="t in contact.tags" :key="t.id" size="small" variant="tonal" class="mr-1" :style="t.colorHex ? { color: t.colorHex } : undefined">{{ t.name }}</v-chip>
+          </div>
+        </section>
+
         <section class="wp-doc-section">
           <h2 class="wp-doc-section-title">Tax identity</h2>
           <p v-if="!contact.taxIdNumber" class="wp-hint">No tax identity yet. It is required for Faktur Pajak to PKP customers.</p>
@@ -289,13 +308,12 @@ const formatIdr = (v: string | number | undefined) => {
           <p v-if="!contact.addresses || contact.addresses.length === 0" class="wp-hint">This contact has no addresses yet.</p>
           <dl v-else class="wp-facts">
             <div v-for="addr in contact.addresses" :key="addr.id">
-              <dt>{{ addr.label }}<span v-if="addr.isPrimary"> · primary</span></dt>
+              <dt>{{ addr.label }}<span v-if="addr.isPrimary"> · primary</span><span v-else-if="addr.type === 'INVOICE'"> · invoice address</span><span v-else-if="addr.type === 'DELIVERY'"> · delivery address</span></dt>
               <dd class="address">
                 <span>{{ addr.street }}</span>
                 <span v-if="addr.street2">{{ addr.street2 }}</span>
                 <span>
-                  {{ addr.city }}<template v-if="addr.province">, {{ addr.province }}</template><template v-if="addr.postalCode"> {{ addr.postalCode }}</template>
-                  <template v-if="addr.countryCode"> ({{ addr.countryCode }})</template>
+                  {{ [addr.city, [addr.province, addr.postalCode].filter(Boolean).join(' ')].filter(Boolean).join(', ') }}<template v-if="addr.countryCode"> ({{ addr.countryCode }})</template>
                 </span>
               </dd>
             </div>
@@ -359,6 +377,7 @@ const formatIdr = (v: string | number | undefined) => {
     </template>
 
     <ContactArchiveModal v-model="isArchiveModalOpen" :contact="contact" :action="archiveActionType" @confirmed="handleArchiveConfirmed" />
+    <ContactMergeModal v-model="isMergeModalOpen" :contact="contact" @merged="handleMerged" />
   </div>
 </template>
 

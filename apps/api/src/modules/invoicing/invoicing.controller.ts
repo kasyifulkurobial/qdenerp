@@ -31,6 +31,7 @@ import { InvoicingPdfService } from './invoicing-pdf.service';
 import { EfakturService } from './efaktur.service';
 import { WithholdingService } from './withholding.service';
 import {
+  ApplyCreditDto,
   CancelDto,
   CreateFromPurchaseOrderDto,
   CreateFromSalesOrderDto,
@@ -41,6 +42,7 @@ import {
   UpdateEfakturDto,
   QueryInvoicesDto,
   QueryPaymentsDto,
+  RefundPaymentDto,
   RegisterPaymentDto,
   UpdateAccountDto,
   UpdateInvoiceDto,
@@ -240,6 +242,24 @@ export class InvoicingController {
     return this.withholding.update(actor(user), id, dto);
   }
 
+  @Get('invoices/:id/credits')
+  @RequirePermissions('invoicing.read')
+  outstandingCredits(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.invoices.outstandingCredits(actor(user), id);
+  }
+
+  @Post('invoices/:id/credits')
+  @RequirePermissions('invoicing.payments.register')
+  applyCredit(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: ApplyCreditDto) {
+    return this.invoices.applyCredit(actor(user), id, dto);
+  }
+
+  @Post('invoices/:id/credits/:allocationId/remove')
+  @RequirePermissions('invoicing.payments.register')
+  removeCredit(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Param('allocationId', uuid) allocationId: string) {
+    return this.invoices.removeCredit(actor(user), id, allocationId);
+  }
+
   // -------------------------------------------------------------
   // PAYMENTS
   // -------------------------------------------------------------
@@ -260,6 +280,12 @@ export class InvoicingController {
   @RequirePermissions('invoicing.payments.register')
   registerPayment(@CurrentUser() user: AuthenticatedRequestUser, @Body() dto: RegisterPaymentDto) {
     return this.payments.register(actor(user), dto);
+  }
+
+  @Post('payments/:id/refund')
+  @RequirePermissions('invoicing.payments.register')
+  refundPayment(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: RefundPaymentDto) {
+    return this.payments.refund(actor(user), id, dto);
   }
 
   @Post('payments/:id/cancel')
@@ -315,7 +341,8 @@ export class InvoicingController {
   @Get('accounts')
   @RequirePermissions('invoicing.read')
   accounts(@CurrentUser() user: AuthenticatedRequestUser) {
-    return this.reports.accounts(actor(user));
+    const mayReadLedger = user.roles.includes('system-admin') || user.permissions.some((p) => p === 'accounting.read' || p === 'accounting.reports.read');
+    return this.reports.accounts(actor(user), mayReadLedger);
   }
 
   @Put('accounts/:id')

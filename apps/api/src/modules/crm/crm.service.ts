@@ -386,7 +386,7 @@ export class CrmService {
       updateData.priority = priority;
       updateData.priorityStars = priorityStars;
     }
-    if (dto.status !== undefined) updateData.status = dto.status;
+    this.assertNoDirectStatusChange(dto.status, existing.status);
     if (dto.ownerId !== undefined) {
       updateData.owner = dto.ownerId ? { connect: { id: dto.ownerId } } : { disconnect: true };
     }
@@ -403,16 +403,18 @@ export class CrmService {
       updateData.utmSource = dto.utmSourceId ? { connect: { id: dto.utmSourceId } } : { disconnect: true };
     }
 
-    if (dto.tagIds !== undefined) {
-      await this.prisma.crmRecordTag.deleteMany({ where: { crmRecordId: id } });
-      if (dto.tagIds.length > 0) {
-        await this.prisma.crmRecordTag.createMany({
-          data: dto.tagIds.map((tagId) => ({ crmRecordId: id, tagId })),
-        });
+    // The tags and the record change together: a failure in between must not leave the record without its tags
+    await this.prisma.$transaction(async (tx) => {
+      if (dto.tagIds !== undefined) {
+        await tx.crmRecordTag.deleteMany({ where: { crmRecordId: id } });
+        if (dto.tagIds.length > 0) {
+          await tx.crmRecordTag.createMany({
+            data: Array.from(new Set(dto.tagIds)).map((tagId) => ({ crmRecordId: id, tagId })),
+          });
+        }
       }
-    }
-
-    await this.crmRepo.updateRecord(id, updateData);
+      await tx.crmRecord.update({ where: { id }, data: updateData });
+    });
 
     await this.audit.log({
       tenantId,
@@ -487,26 +489,41 @@ export class CrmService {
           'This lead has already been converted or archived',
         );
       }
+      if (lead.status !== 'ACTIVE') {
+        throw new BadRequestException('A lost lead cannot be converted: reopen it first');
+      }
 
       let contactId = dto.contactId || lead.contactId;
 
       // 2. Handle Master Contact creation/linking
       if (dto.createNewContact) {
-        const contactName = (dto.newContactName || lead.contactName || lead.title).trim();
-        const newContact = await tx.contact.create({
-          data: {
-            tenantId,
-            companyId,
-            name: contactName,
-            email: lead.email,
-            phone: lead.phone,
-            type: 'PERSON',
-            isCustomer: true,
-            notes: `Dibuat secara otomatis melalui konversi prospek CRM: ${lead.title}`,
-            createdById: userId,
-          },
-        });
-        contactId = newContact.id;
+        // Odoo links the lead to the customer that already has its email instead of creating a second one
+        const sameEmail = lead.email
+          ? await tx.contact.findFirst({
+              where: { tenantId, companyId, isActive: true, email: { equals: lead.email.trim(), mode: 'insensitive' } },
+              orderBy: { createdAt: 'asc' },
+              select: { id: true },
+            })
+          : null;
+        if (sameEmail) {
+          contactId = sameEmail.id;
+        } else {
+          const contactName = (dto.newContactName || lead.contactName || lead.title).trim();
+          const newContact = await tx.contact.create({
+            data: {
+              tenantId,
+              companyId,
+              name: contactName,
+              email: lead.email,
+              phone: lead.phone,
+              type: 'PERSON',
+              isCustomer: true,
+              notes: `Created automatically when the CRM lead was converted: ${lead.title}`,
+              createdById: userId,
+            },
+          });
+          contactId = newContact.id;
+        }
       } else if (contactId) {
         // Verify existing contact belongs to company
         const existingContact = await tx.contact.findFirst({
@@ -519,6 +536,7 @@ export class CrmService {
 
       // 3. Determine target pipeline stage
       let stageId = dto.stageId;
+      let intoWonStage = false;
       if (stageId) {
         const stage = await tx.crmStage.findFirst({
           where: { id: stageId, tenantId, companyId, isActive: true },
@@ -526,10 +544,11 @@ export class CrmService {
         if (!stage) {
           throw new BadRequestException('The selected stage is invalid or inactive');
         }
+        intoWonStage = stage.isWonStage;
       } else {
-        const defaultStage = await tx.crmStage.findFirst({
-          where: { tenantId, companyId, isDefault: true, isActive: true },
-        });
+        const defaultStage =
+          (await tx.crmStage.findFirst({ where: { tenantId, companyId, isDefault: true, isActive: true } })) ??
+          (await tx.crmStage.findFirst({ where: { tenantId, companyId, isActive: true, isWonStage: false }, orderBy: { sequence: 'asc' } }));
         stageId = defaultStage?.id || undefined;
       }
 
@@ -542,9 +561,11 @@ export class CrmService {
           contactId,
           contactName: dto.newContactName || lead.contactName,
           convertedAt: new Date(),
-          status: 'ACTIVE',
+          // Converting straight into a won stage wins the opportunity, as moving an opportunity there does
+          status: intoWonStage ? 'WON' : 'ACTIVE',
+          ...(intoWonStage ? { dateClosed: new Date() } : {}),
           expectedRevenue: dto.expectedRevenue != null ? new Prisma.Decimal(dto.expectedRevenue) : lead.expectedRevenue,
-          probability: dto.probability != null ? dto.probability : (lead.probability > 0 ? lead.probability : 20),
+          probability: intoWonStage ? 100 : dto.probability != null ? dto.probability : (lead.probability > 0 ? lead.probability : 20),
           expectedClosingDate: dto.expectedClosingDate ? new Date(dto.expectedClosingDate) : lead.expectedClosingDate,
           updatedById: userId,
           version: { increment: 1 },
@@ -857,11 +878,14 @@ export class CrmService {
       { contact: [dto.contactId], crmLostReason: [dto.lostReasonId], crmStage: [dto.stageId], utmCampaign: [dto.utmCampaignId], utmMedium: [dto.utmMediumId], utmSource: [dto.utmSourceId], tag: dto.tagIds },
     );
 
+    if (dto.stageId === null) {
+      throw new BadRequestException('An opportunity always has a stage');
+    }
     let isAutoWon = false;
     if (dto.stageId && dto.stageId !== existing.stageId) {
-      if (existing.status === 'WON' || existing.status === 'LOST') {
+      if (existing.status !== 'ACTIVE') {
         throw new BadRequestException(
-          'A won or lost opportunity cannot change stage. Reopen the opportunity first',
+          'A won, lost or archived opportunity cannot change stage. Reopen the opportunity first',
         );
       }
       const stage = await this.crmRepo.findStageById(tenantId, companyId, dto.stageId);
@@ -909,14 +933,14 @@ export class CrmService {
       updateData.priority = priority;
       updateData.priorityStars = priorityStars;
     }
-    if (dto.status !== undefined) updateData.status = dto.status;
+    this.assertNoDirectStatusChange(dto.status, existing.status);
     if (dto.lostReason !== undefined) updateData.lostReason = dto.lostReason || null;
     if (dto.lostReasonId !== undefined) {
       updateData.lostReasonRef = dto.lostReasonId ? { connect: { id: dto.lostReasonId } } : { disconnect: true };
     }
     if (dto.lostReasonDetail !== undefined) updateData.lostReasonDetail = dto.lostReasonDetail || null;
-    if (dto.stageId !== undefined) {
-      updateData.stage = dto.stageId ? { connect: { id: dto.stageId } } : { disconnect: true };
+    if (dto.stageId && dto.stageId !== existing.stageId) {
+      updateData.stage = { connect: { id: dto.stageId } };
       updateData.dateStageChange = new Date();
       if (isAutoWon) {
         updateData.status = 'WON';
@@ -940,16 +964,18 @@ export class CrmService {
       updateData.utmSource = dto.utmSourceId ? { connect: { id: dto.utmSourceId } } : { disconnect: true };
     }
 
-    if (dto.tagIds !== undefined) {
-      await this.prisma.crmRecordTag.deleteMany({ where: { crmRecordId: id } });
-      if (dto.tagIds.length > 0) {
-        await this.prisma.crmRecordTag.createMany({
-          data: dto.tagIds.map((tagId) => ({ crmRecordId: id, tagId })),
-        });
+    // The tags and the record change together: a failure in between must not leave the record without its tags
+    await this.prisma.$transaction(async (tx) => {
+      if (dto.tagIds !== undefined) {
+        await tx.crmRecordTag.deleteMany({ where: { crmRecordId: id } });
+        if (dto.tagIds.length > 0) {
+          await tx.crmRecordTag.createMany({
+            data: Array.from(new Set(dto.tagIds)).map((tagId) => ({ crmRecordId: id, tagId })),
+          });
+        }
       }
-    }
-
-    await this.crmRepo.updateRecord(id, updateData);
+      await tx.crmRecord.update({ where: { id }, data: updateData });
+    });
 
     await this.audit.log({
       tenantId,
@@ -1024,6 +1050,16 @@ export class CrmService {
     return this.findOpportunityById(tenantId, companyId, id);
   }
 
+  /**
+   * The status moves only through the actions that carry its side effects (won: probability and close date, lost: a reason,
+   * reopen, archive). Writing it through an update used to leave a "won" opportunity at its old probability.
+   */
+  private assertNoDirectStatusChange(requested: string | undefined, current: string): void {
+    if (requested !== undefined && requested !== current) {
+      throw new BadRequestException('The status cannot be edited directly: use Mark won, Mark lost, Reopen or Archive');
+    }
+  }
+
   async markWon(
     tenantId: string,
     companyId: string,
@@ -1035,6 +1071,12 @@ export class CrmService {
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
     if (!existing || existing.recordType !== 'OPPORTUNITY') {
       throw new NotFoundException(`Opportunity "${id}" not found`);
+    }
+
+    if (existing.status !== 'ACTIVE') {
+      throw new BadRequestException(
+        existing.status === 'WON' ? 'This opportunity is already won' : `A ${existing.status.toLowerCase()} opportunity cannot be won: reopen it first`,
+      );
     }
 
     const now = new Date();
@@ -1075,12 +1117,19 @@ export class CrmService {
     userId: string,
     id: string,
     dto: OpportunityLostDto,
+    type: 'LEAD' | 'OPPORTUNITY' = 'OPPORTUNITY',
   ) {
     await this.assertModuleActive(tenantId);
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
-    if (!existing || existing.recordType !== 'OPPORTUNITY') {
-      throw new NotFoundException(`Opportunity "${id}" not found`);
+    if (!existing || existing.recordType !== type) {
+      throw new NotFoundException(`${type === 'LEAD' ? 'Lead' : 'Opportunity'} "${id}" not found`);
+    }
+
+    if (existing.status !== 'ACTIVE') {
+      throw new BadRequestException(
+        existing.status === 'LOST' ? 'This record is already lost' : `A ${existing.status.toLowerCase()} record cannot be marked lost: reopen it first`,
+      );
     }
 
     let lostReasonText = dto.lostReason;
@@ -1118,7 +1167,7 @@ export class CrmService {
       tenantId,
       companyId,
       userId,
-      action: 'CRM_OPPORTUNITY_LOST',
+      action: type === 'LEAD' ? 'CRM_LEAD_LOST' : 'CRM_OPPORTUNITY_LOST',
       entity: 'CrmRecord',
       entityId: id,
       payload: {
@@ -1128,7 +1177,7 @@ export class CrmService {
       },
     });
 
-    return this.findOpportunityById(tenantId, companyId, id);
+    return type === 'LEAD' ? this.findLeadById(tenantId, companyId, id) : this.findOpportunityById(tenantId, companyId, id);
   }
 
   async reopen(
@@ -1136,36 +1185,42 @@ export class CrmService {
     companyId: string,
     userId: string,
     id: string,
+    type: 'LEAD' | 'OPPORTUNITY' = 'OPPORTUNITY',
   ) {
     await this.assertModuleActive(tenantId);
 
     const existing = await this.crmRepo.findRecordById(tenantId, companyId, id);
-    if (!existing || existing.recordType !== 'OPPORTUNITY') {
-      throw new NotFoundException(`Opportunity "${id}" not found`);
+    if (!existing || existing.recordType !== type) {
+      throw new NotFoundException(`${type === 'LEAD' ? 'Lead' : 'Opportunity'} "${id}" not found`);
     }
 
-    await this.crmRepo.updateRecord(id, {
-      status: 'ACTIVE',
-      lostReason: null,
-      lostReasonRef: { disconnect: true },
-      lostReasonDetail: null,
-      dateClosed: null,
-      probability: 20,
-      updatedById: userId,
-      version: { increment: 1 },
-    });
+    if (existing.status === 'ACTIVE') throw new BadRequestException('This record is already open');
+
+    // Restoring an archived opportunity gives it back as it was; a won or lost one starts again
+    await this.crmRepo.updateRecord(id, existing.status === 'ARCHIVED'
+      ? { status: 'ACTIVE', updatedById: userId, version: { increment: 1 } }
+      : {
+          status: 'ACTIVE',
+          lostReason: null,
+          lostReasonRef: { disconnect: true },
+          lostReasonDetail: null,
+          dateClosed: null,
+          probability: type === 'LEAD' ? 0 : 20,
+          updatedById: userId,
+          version: { increment: 1 },
+        });
 
     await this.audit.log({
       tenantId,
       companyId,
       userId,
-      action: 'CRM_OPPORTUNITY_REOPENED',
+      action: type === 'LEAD' ? 'CRM_LEAD_REOPENED' : 'CRM_OPPORTUNITY_REOPENED',
       entity: 'CrmRecord',
       entityId: id,
       payload: { title: existing.title },
     });
 
-    return this.findOpportunityById(tenantId, companyId, id);
+    return type === 'LEAD' ? this.findLeadById(tenantId, companyId, id) : this.findOpportunityById(tenantId, companyId, id);
   }
 
   async archiveOpportunity(
@@ -1508,6 +1563,14 @@ export class CrmService {
       }
     }
 
+    // Without a default stage new opportunities and conversions would have no stage and vanish from the pipeline
+    if (existing.isDefault && dto.isDefault === false) {
+      throw new BadRequestException('The default stage cannot stop being the default: set another stage as the default instead');
+    }
+    if (existing.isDefault && dto.isActive === false) {
+      throw new BadRequestException('The default stage cannot be deactivated: set another stage as the default first');
+    }
+
     if (dto.isDefault) {
       await this.prisma.crmStage.updateMany({
         where: { tenantId, companyId, isDefault: true, NOT: { id } },
@@ -1557,10 +1620,10 @@ export class CrmService {
       );
     }
 
-    const activeCount = await this.crmRepo.countStageOpportunities(companyId, id);
-    if (activeCount > 0) {
+    const inUse = await this.crmRepo.countStageOpportunities(companyId, id);
+    if (inUse > 0) {
       throw new BadRequestException(
-        `This stage cannot be deleted because ${activeCount} active opportunities still use it`,
+        `This stage cannot be deleted because ${inUse} opportunities (open, won, lost or archived) still use it. Deactivate it instead`,
       );
     }
 
@@ -1770,14 +1833,15 @@ export class CrmService {
 
     for (const lead of unassignedLeads) {
       // Find matching team based on assignmentDomain (if any)
-      let matchedTeam = teams.find((t) => {
+      const matchedTeam = teams.find((t) => {
         if (!t.assignmentDomain) return true;
         try {
           const domain = JSON.parse(t.assignmentDomain);
-          if (domain.city && lead.city && !lead.city.toLowerCase().includes(domain.city.toLowerCase())) {
+          // A rule on the city or the source is not met by a lead that does not say (Odoo: the domain must hold)
+          if (domain.city && !(lead.city && lead.city.toLowerCase().includes(domain.city.toLowerCase()))) {
             return false;
           }
-          if (domain.source && lead.source && lead.source !== domain.source) {
+          if (domain.source && lead.source !== domain.source) {
             return false;
           }
           if (domain.tagId) {
@@ -1786,17 +1850,12 @@ export class CrmService {
           }
           return true;
         } catch {
-          if (t.assignmentDomain && lead.city) {
-            return lead.city.toLowerCase().includes(t.assignmentDomain.toLowerCase());
-          }
-          return true;
+          // A plain text rule is a city name
+          return Boolean(lead.city && lead.city.toLowerCase().includes(t.assignmentDomain.toLowerCase()));
         }
       });
 
-      if (!matchedTeam) {
-        matchedTeam = teams[0];
-      }
-
+      // No team whose rule fits: the lead stays unassigned (Odoo does not hand it to the first team)
       if (!matchedTeam || !matchedTeam.members.length) {
         skippedCount++;
         continue;
@@ -1899,10 +1958,8 @@ export class CrmService {
 
     for (const opp of opps) {
       const revenue = Number(opp.expectedRevenue) || 0;
-      let prob = opp.probability;
-      if (prob === 0 && opp.stage) {
-        prob = opp.stage.isWonStage ? 100 : Math.min(100, Math.max(10, opp.stage.sequence * 20));
-      }
+      // The probability of the record is the probability: an explicit 0% is not replaced by a guess from the stage
+      const prob = opp.probability;
       const weighted = Math.round(revenue * (prob / 100));
 
       totalPipelineRevenue += revenue;

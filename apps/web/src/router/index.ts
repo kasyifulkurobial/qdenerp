@@ -65,6 +65,11 @@ import WarehouseDetailView from '@/views/inventory/WarehouseDetailView.vue';
 import LocationsListView from '@/views/inventory/LocationsListView.vue';
 import LocationFormView from '@/views/inventory/LocationFormView.vue';
 import OperationTypesListView from '@/views/inventory/OperationTypesListView.vue';
+import PutawayRulesListView from '@/views/inventory/PutawayRulesListView.vue';
+import PutawayRuleFormView from '@/views/inventory/PutawayRuleFormView.vue';
+import StorageCategoriesListView from '@/views/inventory/StorageCategoriesListView.vue';
+import StorageCategoryFormView from '@/views/inventory/StorageCategoryFormView.vue';
+import StockRevaluationFormView from '@/views/inventory/StockRevaluationFormView.vue';
 import OperationTypeFormView from '@/views/inventory/OperationTypeFormView.vue';
 import StockMovementsView from '@/views/inventory/StockMovementsView.vue';
 import StockReportView from '@/views/inventory/StockReportView.vue';
@@ -93,6 +98,7 @@ import WithholdingTaxCodeFormView from '@/views/invoicing/WithholdingTaxCodeForm
 import AccountingOverviewView from '@/views/accounting/AccountingOverviewView.vue';
 import AccountsListView from '@/views/accounting/AccountsListView.vue';
 import AccountFormView from '@/views/accounting/AccountFormView.vue';
+import ReconcileModelFormView from '@/views/accounting/ReconcileModelFormView.vue';
 import AccountDetailView from '@/views/accounting/AccountDetailView.vue';
 import EntriesListView from '@/views/accounting/EntriesListView.vue';
 import EntryFormView from '@/views/accounting/EntryFormView.vue';
@@ -714,6 +720,48 @@ const router = createRouter({
       component: OperationTypeFormView,
       meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'operation-type-edit', title: 'Edit Operation Type', icon: 'mdi-cog-outline' } },
     },
+    {
+      path: '/inventory/putaway-rules',
+      name: 'inventory-putaway-rules',
+      component: PutawayRulesListView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'putaway-rules', title: 'Putaway Rules', icon: 'mdi-arrow-down-box' } },
+    },
+    {
+      path: '/inventory/putaway-rules/new',
+      name: 'inventory-putaway-rule-new',
+      component: PutawayRuleFormView,
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'putaway-rule-new', title: 'New Putaway Rule', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/inventory/putaway-rules/:id/edit',
+      name: 'inventory-putaway-rule-edit',
+      component: PutawayRuleFormView,
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'putaway-rule-edit', title: 'Edit Putaway Rule', icon: 'mdi-arrow-down-box' } },
+    },
+    {
+      path: '/inventory/storage-categories',
+      name: 'inventory-storage-categories',
+      component: StorageCategoriesListView,
+      meta: { moduleId: 'inventory', permission: 'inventory.read', tab: { viewId: 'storage-categories', title: 'Storage Categories', icon: 'mdi-archive-outline' } },
+    },
+    {
+      path: '/inventory/storage-categories/new',
+      name: 'inventory-storage-category-new',
+      component: StorageCategoryFormView,
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'storage-category-new', title: 'New Storage Category', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/inventory/storage-categories/:id/edit',
+      name: 'inventory-storage-category-edit',
+      component: StorageCategoryFormView,
+      meta: { moduleId: 'inventory', permission: 'inventory.warehouses.manage', tab: { viewId: 'storage-category-edit', title: 'Edit Storage Category', icon: 'mdi-archive-outline' } },
+    },
+    {
+      path: '/inventory/valuation/revalue',
+      name: 'inventory-stock-revaluation-new',
+      component: StockRevaluationFormView,
+      meta: { moduleId: 'inventory', permission: 'inventory.manage', tab: { viewId: 'stock-revaluation-new', title: 'Revalue Stock', icon: 'mdi-scale-unbalanced' } },
+    },
     // CRM Module Routes
     {
       path: '/crm/overview',
@@ -1110,6 +1158,18 @@ const router = createRouter({
       name: 'accounting-accounts',
       component: AccountsListView,
       meta: { moduleId: 'accounting', permission: 'accounting.read', tab: { viewId: 'accounts', title: 'Chart of Accounts', icon: 'mdi-file-tree-outline' } },
+    },
+    {
+      path: '/accounting/reconcile-models/new',
+      name: 'accounting-reconcile-model-new',
+      component: ReconcileModelFormView,
+      meta: { moduleId: 'accounting', permission: 'accounting.journals.manage', tab: { viewId: 'reconcile-model-new', title: 'New Reconciliation Model', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/accounting/reconcile-models/:id',
+      name: 'accounting-reconcile-model-edit',
+      component: ReconcileModelFormView,
+      meta: { moduleId: 'accounting', permission: 'accounting.journals.manage', tab: { viewId: 'reconcile-model', title: 'Reconciliation Model', icon: 'mdi-pencil-outline' } },
     },
     {
       path: '/accounting/accounts/new',

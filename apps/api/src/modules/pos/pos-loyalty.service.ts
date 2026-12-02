@@ -158,9 +158,26 @@ export class PosLoyaltyService {
 
     // 1. Automatic Promotion (programs without promoCode)
     let appliedPromo: CalculateRewardsResultDto['appliedPromo'] = null;
-    const autoPromos = programs.filter(
-      (p) => p.programType === 'PROMOTION' && !p.promoCode && dto.subtotal >= p.minPurchase,
-    );
+    // A promotion with a usage limit is only offered while a use is left (the sale that takes the last use is counted at checkout), and
+    // never next to a voucher: the order records one program, so the use of the second one would never be counted against its limit.
+    const candidates = programs.filter((p) => p.programType === 'PROMOTION' && !p.promoCode && dto.subtotal >= p.minPurchase);
+    const limited = candidates.length
+      ? await this.prisma.loyaltyProgram.findMany({ where: { tenantId, companyId, id: { in: candidates.map((p) => p.id) }, OR: [{ usageLimit: { not: null } }, { perCustomerLimit: { not: null } }] }, select: { id: true, usageLimit: true, perCustomerLimit: true } })
+      : [];
+    const limitsOf = new Map(limited.map((l) => [l.id, l]));
+    const withCoupon = Boolean(dto.promoCode && dto.promoCode.trim());
+    const autoPromos: typeof candidates = [];
+    for (const promo of candidates) {
+      const limits = limitsOf.get(promo.id);
+      if (!limits) {
+        autoPromos.push(promo);
+        continue;
+      }
+      if (withCoupon) continue;
+      if (limits.usageLimit !== null && (await this.uses(promo.id)) >= limits.usageLimit) continue;
+      if (limits.perCustomerLimit !== null && dto.customerId && (await this.uses(promo.id, dto.customerId)) >= limits.perCustomerLimit) continue;
+      autoPromos.push(promo);
+    }
 
     if (autoPromos.length > 0) {
       // Pick best promotion

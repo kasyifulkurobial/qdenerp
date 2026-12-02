@@ -207,6 +207,7 @@ export class SplitOrderDto {
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => SplitLineDto)
+  @ArrayMaxSize(300)
   lines?: SplitLineDto[];
 
   @IsOptional()

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { ContactListItemDto } from '@nusa-erp/core-manifest';
+import type { ContactListItemDto, TagDto } from '@nusa-erp/core-manifest';
+import { commercialApi } from '@/features/commercial/api';
 import { useContactsStore, type ContactsQueryParams } from '@/stores/contacts';
 import { useAuthStore } from '@/stores/auth';
 import { useTabNavigation } from '@/composables/useTabNavigation';
@@ -29,6 +30,8 @@ const filterOptions: FilterOption[] = [
 ];
 
 const searchQuery = ref('');
+const tagFilter = ref<string | null>(null);
+const availableTags = ref<TagDto[]>([]);
 const sortBy = ref<'name' | 'createdAt' | 'type'>('name');
 const sortOrder = ref<'asc' | 'desc'>('asc');
 const currentPage = ref(1);
@@ -48,14 +51,16 @@ const columns: DataTableColumn[] = [
   { key: 'email', label: 'Email' },
   { key: 'phone', label: 'Phone', width: '160px' },
   { key: 'primaryCity', label: 'City', width: '160px' },
+  { key: 'tags', label: 'Tags', width: '200px' },
   { key: 'isActive', label: 'Status', width: '110px' },
 ];
 
-const isFiltered = computed(() => Boolean(searchQuery.value.trim()) || activePreset.value !== 'all');
+const isFiltered = computed(() => Boolean(searchQuery.value.trim()) || activePreset.value !== 'all' || Boolean(tagFilter.value));
 
 function buildQueryParams(): ContactsQueryParams {
   const params: ContactsQueryParams = {
     search: searchQuery.value.trim() || undefined,
+    tagId: tagFilter.value || undefined,
     sortBy: sortBy.value,
     sortOrder: sortOrder.value,
     page: currentPage.value,
@@ -93,6 +98,11 @@ function buildQueryParams(): ContactsQueryParams {
 
 async function loadData() {
   await contactsStore.fetchContacts(buildQueryParams());
+}
+
+function onTagFilter() {
+  currentPage.value = 1;
+  void loadData();
 }
 
 // Route query presets, e.g. /contacts?filter=customer
@@ -167,6 +177,7 @@ async function handleConfirmArchive() {
 
 onMounted(() => {
   contactsStore.fetchCompanyOptions();
+  commercialApi.listTags().then((tags) => (availableTags.value = tags)).catch(() => undefined);
 });
 </script>
 
@@ -180,6 +191,20 @@ onMounted(() => {
 
     <FilterToolbar v-model="activePreset" :options="filterOptions" class="mb-4" @change="onFilterChange">
       <template #append>
+        <v-select
+          v-model="tagFilter"
+          :items="availableTags"
+          item-value="id"
+          item-title="name"
+          placeholder="All tags"
+          aria-label="Filter by tag"
+          clearable
+          hide-details
+          variant="outlined"
+          density="compact"
+          class="tag-filter"
+          @update:model-value="onTagFilter"
+        />
         <SearchField v-model="searchQuery" placeholder="Search name, email or phone…" :loading="contactsStore.isLoading" @search="onSearch" />
       </template>
     </FilterToolbar>
@@ -215,6 +240,10 @@ onMounted(() => {
         <div v-if="item.parentContactName" class="wp-muted">{{ item.parentContactName }}</div>
       </template>
       <template #cell:type="{ item }">{{ item.type === 'PERSON' ? 'Individual' : 'Company' }}</template>
+      <template #cell:tags="{ item }">
+        <span v-if="!item.tags?.length" class="wp-muted">—</span>
+        <v-chip v-for="t in item.tags" :key="t.id" size="x-small" variant="tonal" class="mr-1" :style="t.colorHex ? { color: t.colorHex } : undefined">{{ t.name }}</v-chip>
+      </template>
       <template #cell:email="{ item }">
         <span v-if="item.email" class="ellipsis" :title="item.email">{{ item.email }}</span>
         <span v-else class="wp-muted">—</span>
@@ -268,6 +297,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.tag-filter {
+  min-width: 180px;
+  max-width: 220px;
+}
 .alert-row {
   display: flex;
   flex-wrap: wrap;

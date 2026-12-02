@@ -269,5 +269,70 @@ test('Phase 18.7 — Purchase approval, mass actions and analysis', async (t) =>
     const denied = await api(staffHeaders, 'GET', '/purchase/reports/analysis?groupBy=vendor');
     assert.ok([200, 403].includes(denied.status));
   });
+
+  await t.test('X2. A confirmation judged on an older total fails when the order was edited in between', async () => {
+    const o = await createRfq(1000, 1);
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // another transaction holds the order, edits it (which raises the version) and commits while the confirmation is waiting on it
+    const editor = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM mod_purchase_orders WHERE id = ${o.id} FOR UPDATE`;
+      await sleep(1500);
+      await tx.purchaseOrder.update({ where: { id: o.id }, data: { totalAmount: 50_000_000, version: { increment: 1 } } });
+    }, { timeout: 20000 });
+    await sleep(300);
+    const res = await api(adminHeaders, 'POST', `/purchase/orders/${o.id}/confirm`);
+    await editor;
+    assert.strictEqual(res.status, 409, `the confirmation is refused (got ${res.status})`);
+    const after = await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: o.id } });
+    assert.notStrictEqual(after.status, 'CONFIRMED', 'the order that was edited is not confirmed on the old judgement');
+  });
+
+  await t.test('Z11. The purchase module leaves an audit trail: settings (with the old value), vendor prices, confirmation, cancellation', async () => {
+    const admin = await prisma.user.findFirstOrThrow({ where: { tenantId, email: 'admin@nusa.erp' } });
+    const rows = (action, entityId) => prisma.auditLog.findMany({ where: { tenantId, action, ...(entityId ? { entityId } : {}) }, orderBy: { timestamp: 'desc' } });
+
+    // the approval threshold: who changed it, from what to what
+    const settingsBefore = await (await api(adminHeaders, 'GET', '/purchase/settings')).json();
+    const put = await api(adminHeaders, 'PUT', '/purchase/settings', { doubleValidation: true, doubleValidationAmount: 7777777 });
+    assert.ok(put.status === 200 || put.status === 201, `settings: ${put.status}`);
+    const changed = (await rows('purchase.settings.updated'))[0];
+    assert.ok(changed, 'the threshold change is recorded');
+    assert.equal(changed.userId, admin.id);
+    assert.match(String(changed.payload.after.doubleValidationAmount), /^7777777/);
+    assert.ok(Number(changed.payload.before.doubleValidationAmount) !== 7777777, `the value it replaced is kept (${JSON.stringify(changed.payload)})`);
+    void settingsBefore;
+
+    // a vendor price: created, changed (old and new), deleted
+    const created = await api(adminHeaders, 'POST', '/purchase/pricelists', { vendorId, productId, uomId, unitPrice: 1234, minQuantity: 1 });
+    assert.ok(created.status === 200 || created.status === 201, `price create: ${created.status} ${await created.clone().text()}`);
+    const price = await created.json();
+    assert.equal((await rows('purchase.vendor_price.created', price.id)).length, 1);
+    const upd = await api(adminHeaders, 'PUT', `/purchase/pricelists/${price.id}`, { unitPrice: 1500 });
+    assert.ok(upd.status === 200 || upd.status === 201, `price update: ${upd.status}`);
+    const updated = (await rows('purchase.vendor_price.updated', price.id))[0];
+    assert.ok(updated, 'the price change is recorded');
+    assert.match(String(updated.payload.before.unitPrice), /^1234/);
+    assert.match(String(updated.payload.after.unitPrice), /^1500/);
+    const del = await api(adminHeaders, 'DELETE', `/purchase/pricelists/${price.id}`);
+    assert.ok(del.status === 200 || del.status === 204 || del.status === 201, `price delete: ${del.status}`);
+    const deleted = (await rows('purchase.vendor_price.deleted', price.id))[0];
+    assert.ok(deleted, 'the delete is recorded, with the price that went');
+    assert.match(String(deleted.payload.unitPrice), /^1500/);
+
+    // confirmation and cancellation of an order
+    const small = await createRfq(100);
+    const conf = await api(adminHeaders, 'POST', `/purchase/orders/${small.id}/confirm`);
+    assert.ok(conf.status === 200 || conf.status === 201, `confirm: ${conf.status}`);
+    const confirmed = (await rows('purchase.order.confirmed', small.id)).concat(await rows('purchase.order.approved', small.id))[0];
+    assert.ok(confirmed, 'who confirmed the order is recorded');
+    assert.equal(confirmed.userId, admin.id);
+    const canc = await api(adminHeaders, 'POST', `/purchase/orders/${small.id}/cancel`, { reason: 'Uji jejak audit Z11' });
+    assert.ok(canc.status === 200 || canc.status === 201, `cancel: ${canc.status}`);
+    const cancelled = (await rows('purchase.order.cancelled', small.id))[0];
+    assert.ok(cancelled, 'the cancellation is recorded');
+    assert.equal(cancelled.payload.reason, 'Uji jejak audit Z11');
+    assert.equal(cancelled.payload.from, 'CONFIRMED');
+  });
+
 }
 );

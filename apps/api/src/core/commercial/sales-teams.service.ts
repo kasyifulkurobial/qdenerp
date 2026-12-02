@@ -230,10 +230,14 @@ export class SalesTeamsService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (dto.memberIds) {
-        await tx.salesTeamMember.deleteMany({ where: { teamId: id } });
-        if (dto.memberIds.length > 0) {
+        // Only the members that left are removed and only the new ones are added: the ones that stay keep their own limit
+        const wanted = Array.from(new Set(dto.memberIds));
+        await tx.salesTeamMember.deleteMany({ where: { teamId: id, userId: { notIn: wanted } } });
+        const staying = new Set((await tx.salesTeamMember.findMany({ where: { teamId: id }, select: { userId: true } })).map((m) => m.userId));
+        const joining = wanted.filter((uid) => !staying.has(uid));
+        if (joining.length > 0) {
           await tx.salesTeamMember.createMany({
-            data: dto.memberIds.map((uid) => ({
+            data: joining.map((uid) => ({
               tenantId: actor.tenantId,
               companyId: actor.companyId,
               teamId: id,

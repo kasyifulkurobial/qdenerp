@@ -13,6 +13,7 @@ import JournalEntriesPanel from '@/features/invoicing/components/JournalEntriesP
 import RecordChatter from '@/components/common/RecordChatter.vue';
 import EfakturPanel from '@/features/invoicing/components/EfakturPanel.vue';
 import RegisterPaymentDialog from '@/features/invoicing/components/RegisterPaymentDialog.vue';
+import OutstandingCreditsPanel from '@/features/invoicing/components/OutstandingCreditsPanel.vue';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
@@ -138,6 +139,13 @@ function openPdf() {
 }
 
 const payments = computed(() => (inv.value?.allocations ?? []).filter((a) => a.paymentId));
+const canApplyCredits = computed(() => auth.hasPermission('invoicing.payments.register'));
+const removeTarget = ref<AllocationDto | null>(null);
+async function removeCredit() {
+  const target = removeTarget.value;
+  if (!target) return;
+  if (await run(() => invoicingApi.removeCredit(inv.value!.id, target.id))) removeTarget.value = null;
+}
 const credits = computed(() => (inv.value?.allocations ?? []).filter((a) => a.creditNoteId));
 const canPay = computed(() => inv.value?.status === 'POSTED' && Number(inv.value.amountDue) > 0 && auth.hasPermission('invoicing.payments.register'));
 
@@ -405,12 +413,15 @@ const actions = computed<RecordAction[]>(() => {
         </div>
       </section>
 
+      <OutstandingCreditsPanel v-if="canApplyCredits" :invoice="inv" @updated="set" />
+
       <section v-if="payments.length || credits.length || inv.appliedTo.length" class="card mb-4">
         <h2 class="section-title">Settlements</h2>
         <div class="table-scroll">
           <table class="lines">
             <thead>
-              <tr><th>Document</th><th>Type</th><th>Date</th><th class="num">Amount</th><th>Status</th></tr>
+              <tr><th>Document</th><th>Type</th><th>Date</th><th class="num">Amount</th><th>Status</th><th v-if="canApplyCredits && inv.status === 'POSTED'" />
+              </tr>
             </thead>
             <tbody>
               <tr v-for="a in [...payments, ...credits, ...inv.appliedTo]" :key="a.id" class="clickable" tabindex="0" @click="openAllocation(a)" @keydown.enter="openAllocation(a)">
@@ -419,6 +430,11 @@ const actions = computed<RecordAction[]>(() => {
                 <td>{{ formatDate(a.createdAt) }}</td>
                 <td class="num">{{ formatIdr(a.amount) }}</td>
                 <td><span :class="a.status === 'ACTIVE' ? 'ok' : 'muted'">{{ a.status === 'ACTIVE' ? 'Active' : 'Cancelled' }}</span></td>
+                <td v-if="canApplyCredits && inv.status === 'POSTED'">
+                  <v-btn v-if="a.status === 'ACTIVE' && a.invoiceId === inv.id" size="small" variant="text" class="text-none" prepend-icon="mdi-link-variant-off" :disabled="busy" @click.stop="removeTarget = a" @keydown.enter.stop>
+                    Remove
+                  </v-btn>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -436,6 +452,16 @@ const actions = computed<RecordAction[]>(() => {
         class="mt-4 mb-4"
       />
 
+      <ConfirmDialog
+        :model-value="removeTarget !== null"
+        title="Remove this payment from the document?"
+        :message="removeTarget ? `${formatIdr(removeTarget.amount)} of ${removeTarget.paymentNumber ?? removeTarget.creditNoteNumber ?? 'the payment'} is taken off this document. The payment or credit note stays recorded and its amount is open again, to apply to this or another document.` : ''"
+        confirm-text="Remove"
+        icon="mdi-link-variant-off"
+        :loading="busy"
+        @update:model-value="(v: boolean) => !v && (removeTarget = null)"
+        @confirm="removeCredit"
+      />
       <ConfirmDialog
         v-model="postOpen"
         :title="`Post ${title.toLowerCase()}?`"

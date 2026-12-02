@@ -1,3 +1,4 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -17,11 +18,13 @@ const actorOf = (u: AuthenticatedRequestUser): CommercialActor => ({
 export class PaymentTermsController {
   constructor(private readonly service: PaymentTermsService) {}
 
+  @Authenticated()
   @Get()
   list(@CurrentUser() user: AuthenticatedRequestUser, @Query('includeInactive') includeInactive?: string) {
     return this.service.list(actorOf(user), includeInactive === 'true' || includeInactive === '1');
   }
 
+  @Authenticated()
   @Get(':id')
   get(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.get(actorOf(user), id);

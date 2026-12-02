@@ -1,6 +1,8 @@
 import { apiClient } from '@/lib/api-client';
 import type {
   AccountDto,
+  AutoMatchResult,
+  LockDatesDto,
   AgedPartnerBalanceDto,
   AccountingOverviewDto,
   AccountingPeriodDto,
@@ -13,9 +15,12 @@ import type {
   CreateManualEntryPayload,
   CreateMatchPayload,
   CreatePeriodPayload,
+  CreateReconcileModelPayload,
   CreateStatementLinesPayload,
   CreateStatementLinesResult,
   FinancialAccountType,
+  UpdateLockDatesPayload,
+  UpdateReconcileModelPayload,
   GeneralLedgerDto,
   ImportBankCsvPayload,
   ImportBankCsvResult,
@@ -27,6 +32,7 @@ import type {
   PartnerLedgerDto,
   ProfitLossDto,
   PurchaseOrderMatchDto,
+  ReconcileModelDto,
   ReconciliationCandidateDto,
   StarterChartResult,
   StatementLineDto,
@@ -120,6 +126,15 @@ export const accountingApi = {
   getCandidates: (statementLineId: string) => apiClient.get<ReconciliationCandidateDto[]>(`/accounting/bank/statement-lines/${statementLineId}/candidates`),
   match: (payload: CreateMatchPayload) => apiClient.post<StatementLineDto>('/accounting/bank/matches', payload),
   unmatch: (matchId: string) => apiClient.post<StatementLineDto>(`/accounting/bank/matches/${matchId}/unmatch`),
+  applyReconcileModel: (statementLineId: string, modelId: string) =>
+    apiClient.post<StatementLineDto>(`/accounting/bank/statement-lines/${statementLineId}/apply-model`, { modelId }),
+  autoMatch: (journalId: string) => apiClient.post<AutoMatchResult>('/accounting/bank/auto-match', { journalId }),
+  getLockDates: () => apiClient.get<LockDatesDto>('/accounting/lock-dates'),
+  setLockDates: (payload: UpdateLockDatesPayload) => apiClient.put<LockDatesDto>('/accounting/lock-dates', payload),
+  getReconcileModels: (includeInactive = false) => apiClient.get<ReconcileModelDto[]>(`/accounting/reconcile-models${includeInactive ? '?includeInactive=true' : ''}`),
+  getReconcileModel: (id: string) => apiClient.get<ReconcileModelDto>(`/accounting/reconcile-models/${id}`),
+  createReconcileModel: (payload: CreateReconcileModelPayload) => apiClient.post<ReconcileModelDto>('/accounting/reconcile-models', payload),
+  updateReconcileModel: (id: string, payload: UpdateReconcileModelPayload) => apiClient.put<ReconcileModelDto>(`/accounting/reconcile-models/${id}`, payload),
 
   getMatchPolicy: () => apiClient.get<BillMatchPolicyDto>('/accounting/matching/policy'),
   updateMatchPolicy: (payload: { quantityTolerancePercent: number; priceTolerancePercent: number; blockPosting: boolean; requirePurchaseOrder: boolean }) =>

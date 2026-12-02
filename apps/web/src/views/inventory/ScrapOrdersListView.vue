@@ -422,8 +422,8 @@ watch(search, () => {
         </template>
 
         <template #cell-totalCost="{ item }">
-          <span class="font-weight-medium">{{ formatCurrency(item.totalCost) }}</span>
-          <div class="text-caption text-medium-emphasis">@ {{ formatCurrency(item.unitCost) }}</div>
+          <span class="font-weight-medium">{{ item.totalCost === null ? '—' : formatCurrency(item.totalCost) }}</span>
+          <div v-if="item.unitCost !== null" class="text-caption text-medium-emphasis">@ {{ formatCurrency(item.unitCost) }}</div>
         </template>
 
         <template #cell-status="{ item }">
@@ -677,8 +677,8 @@ watch(search, () => {
             <v-list-item>
               <template #title><span class="text-medium-emphasis">Nilai Kerugian (Cost Write-Off)</span></template>
               <template #subtitle>
-                <span class="font-weight-bold text-high-emphasis">{{ formatCurrency(detailOrder.totalCost) }}</span>
-                <span class="text-caption text-medium-emphasis ml-1">(@ {{ formatCurrency(detailOrder.unitCost) }})</span>
+                <span class="font-weight-bold text-high-emphasis">{{ detailOrder.totalCost === null ? '—' : formatCurrency(detailOrder.totalCost) }}</span>
+                <span v-if="detailOrder.unitCost !== null" class="text-caption text-medium-emphasis ml-1">(@ {{ formatCurrency(detailOrder.unitCost) }})</span>
               </template>
             </v-list-item>
 

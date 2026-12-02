@@ -1,3 +1,4 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -18,6 +19,7 @@ const actorOf = (u: AuthenticatedRequestUser): CommercialActor => ({
 export class UtmController {
   constructor(private readonly service: UtmService) {}
 
+  @Authenticated()
   @Get('campaigns')
   listCampaigns(@CurrentUser() user: AuthenticatedRequestUser, @Query('includeInactive') inc?: string) {
     return this.service.listCampaigns(actorOf(user), inc === 'true' || inc === '1');
@@ -29,6 +31,7 @@ export class UtmController {
     return this.service.createCampaign(actorOf(user), dto);
   }
 
+  @Authenticated()
   @Get('mediums')
   listMediums(@CurrentUser() user: AuthenticatedRequestUser, @Query('includeInactive') inc?: string) {
     return this.service.listMediums(actorOf(user), inc === 'true' || inc === '1');
@@ -40,6 +43,7 @@ export class UtmController {
     return this.service.createMedium(actorOf(user), dto);
   }
 
+  @Authenticated()
   @Get('sources')
   listSources(@CurrentUser() user: AuthenticatedRequestUser, @Query('includeInactive') inc?: string) {
     return this.service.listSources(actorOf(user), inc === 'true' || inc === '1');

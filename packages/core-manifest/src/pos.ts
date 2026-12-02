@@ -113,6 +113,8 @@ export interface PosCatalogItemDto {
   sku: string | null;
   barcode: string | null;
   productType: 'GOODS' | 'SERVICE';
+  /** Lot or serial tracking: the cashier may choose the lot of a tracked product (else the earliest-expiring lots are sold) */
+  trackingMethod: 'NONE' | 'LOT' | 'SERIAL';
   categoryId: string | null;
   categoryName: string | null;
   uomId: string;
@@ -126,6 +128,14 @@ export interface PosCatalogItemDto {
   tax: { name: string; rule: TaxRule } | null;
 }
 
+/** A lot a register can sell now */
+export interface PosLotDto {
+  lotId: string;
+  lotNumber: string;
+  quantity: string;
+  expirationDate: string | null;
+}
+
 export interface PosCatalogDto {
   items: PosCatalogItemDto[];
   categories: Array<{ id: string; name: string }>;
@@ -135,6 +145,8 @@ export interface PosCheckoutLinePayload {
   productId: string;
   quantity: number;
   uomId?: string;
+  /** The lot or serial of a tracked product; without one the earliest-expiring free lots are sold */
+  lotId?: string;
   discountPercent?: number;
 }
 

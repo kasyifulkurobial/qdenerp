@@ -223,9 +223,54 @@ test('Nusa ERP — e-Faktur Coretax export E2E (Phase 17.3)', async (t) => {
     rejects(await patch(ctx.d.id, { taxInvoiceNumber: '03002500000000001' }), 409, /another invoice/, 'NSFP unique per company');
     rejects(await api('POST', '/invoicing/efaktur/export', { ...A(), body: { invoiceIds: [ctx.a.id] } }), 400, /NSFP/, 'numbered invoice is not exported again');
     const audit = await prisma.auditLog.findFirst({ where: { tenantId: ctx.tenantId, action: 'INVOICE_EFAKTUR_UPDATED', entityId: ctx.a.id }, orderBy: { timestamp: 'desc' } });
-    assert.equal(audit.payload.taxInvoiceNumber, '03002500000000001');
+    assert.equal(audit.payload.after.taxInvoiceNumber, '03002500000000001');
+    assert.equal(audit.payload.before.taxInvoiceNumber, null, 'the number it replaced (none yet)');
     ok(await patch(ctx.a.id, { taxInvoiceNumber: null }), 'clear NSFP');
+    const cleared = await prisma.auditLog.findFirst({ where: { tenantId: ctx.tenantId, action: 'INVOICE_EFAKTUR_UPDATED', entityId: ctx.a.id }, orderBy: { timestamp: 'desc' } });
+    assert.equal(cleared.payload.before.taxInvoiceNumber, '03002500000000001', 'clearing an NSFP keeps the number that was cleared');
+    assert.equal(cleared.payload.after.taxInvoiceNumber, null);
     assert.equal((await get(ctx.a.id)).data.taxInvoiceNumber, null);
+  });
+
+  await t.test('Y3. An NSFP is not recorded on an invoice that was cancelled while the request was waiting', async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // a cancel holds the invoice and commits while the NSFP request (which already saw the invoice as POSTED) waits for the row
+    const canceller = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM mod_invoicing_invoices WHERE id = ${ctx.d.id} FOR UPDATE`;
+      await sleep(1500);
+      await tx.invoice.update({ where: { id: ctx.d.id }, data: { status: 'CANCELLED' } });
+    }, { timeout: 20000 });
+    await sleep(300);
+    const res = await api('PATCH', `/invoicing/invoices/${ctx.d.id}/efaktur`, { ...A(), body: { taxInvoiceNumber: '04002500000000009' } });
+    await canceller;
+    try {
+      assert.equal(res.status, 409, `the NSFP is refused for the cancelled invoice (got ${res.status})`);
+      assert.equal((await prisma.invoice.findUniqueOrThrow({ where: { id: ctx.d.id } })).taxInvoiceNumber, null, 'and nothing was written');
+    } finally {
+      await prisma.invoice.update({ where: { id: ctx.d.id }, data: { status: 'POSTED' } });
+    }
+  });
+
+  await t.test('Z16. An export refused because an invoice changed leaves the others unstamped (they stay cancellable)', async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const e1 = await invoice(ctx.npwpBuyer, [{ description: 'Z16 satu', quantity: 1, unitPrice: 200000, uomId: ctx.pcs, taxCodeId: code('PPN12-K') }]);
+    const e2 = await invoice(ctx.npwpBuyer, [{ description: 'Z16 dua', quantity: 1, unitPrice: 300000, uomId: ctx.pcs, taxCodeId: code('PPN12-K') }]);
+    // the second invoice is cancelled (row held, then committed) while the export, which already read both as posted, waits to stamp
+    const canceller = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM mod_invoicing_invoices WHERE id = ${e2.id} FOR UPDATE`;
+      await sleep(1500);
+      await tx.invoice.update({ where: { id: e2.id }, data: { status: 'CANCELLED' } });
+    }, { timeout: 20000 });
+    await sleep(300);
+    const res = await api('POST', '/invoicing/efaktur/export', { ...A(), body: { invoiceIds: [e1.id, e2.id] } });
+    await canceller;
+    try {
+      assert.equal(res.status, 409, `the export is refused (got ${res.status})`);
+      assert.equal((await prisma.invoice.findUniqueOrThrow({ where: { id: e1.id } })).efakturExportedAt, null, 'the invoice that still matched was not stamped');
+      ok(await api('POST', `/invoicing/invoices/${e1.id}/cancel`, { ...A(), body: { version: (await get(e1.id)).data.version, reason: 'Z16 uji' } }), 'so it can still be cancelled');
+    } finally {
+      await prisma.invoice.update({ where: { id: e2.id }, data: { status: 'POSTED' } });
+    }
   });
 
   await t.test('scope: drafts, bills and other companies are out of reach', async () => {

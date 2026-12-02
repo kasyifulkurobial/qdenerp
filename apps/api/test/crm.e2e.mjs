@@ -297,6 +297,16 @@ test('Nusa ERP Core — CRM Module E2E Test Suite (Phase 7)', async (t) => {
   });
 
   await t.test('11. Mark Opportunity Lost with reason, then Reopen', async () => {
+    // A won opportunity cannot be marked lost (Odoo hides the button at 100%): reopen it first
+    const wonLost = await fetch(`${BASE_URL}/crm/opportunities/${convertedOpportunityId}/lost`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ lostReason: 'Tidak boleh' }),
+    });
+    assert.equal(wonLost.status, 400, 'a won opportunity is not lost directly');
+    const reopenWon = await fetch(`${BASE_URL}/crm/opportunities/${convertedOpportunityId}/reopen`, { method: 'POST', headers: adminHeaders });
+    assert.equal(reopenWon.status, 201);
+
     // Mark lost
     const lostRes = await fetch(`${BASE_URL}/crm/opportunities/${convertedOpportunityId}/lost`, {
       method: 'POST',

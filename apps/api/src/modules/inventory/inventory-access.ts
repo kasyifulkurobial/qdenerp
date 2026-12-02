@@ -47,3 +47,5 @@ export function assertOperationPermission(user: AuthenticatedRequestUser, type: 
     throw new ForbiddenException(`Access denied: you do not have the permission [${required}]`);
   }
 }
+
+export { CostVisibilityInterceptor, CostVisibility, canSeeInventoryCosts } from '../../common/cost-visibility.interceptor';

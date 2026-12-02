@@ -10,6 +10,7 @@ import {
   HttpCode,
   HttpStatus,
   BadRequestException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import { TenantContext } from '@nusa-erp/core-manifest';
 import { ProductCategoriesService } from './product-categories.service';
@@ -49,7 +50,7 @@ export class ProductCategoriesController {
   @RequirePermissions('products.read')
   async findById(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.categoriesService.findById(user.tenantId, companyId, id);
@@ -76,7 +77,7 @@ export class ProductCategoriesController {
   @RequirePermissions('products.categories.manage')
   async update(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateProductCategoryDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -90,7 +91,7 @@ export class ProductCategoriesController {
   @RequirePermissions('products.categories.manage')
   async delete(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.categoriesService.delete(user.tenantId, companyId, user.userId, id);

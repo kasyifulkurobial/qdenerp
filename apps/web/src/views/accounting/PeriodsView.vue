@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { AccountingPeriodDto } from '@nusa-erp/core-manifest';
+import type { AccountingPeriodDto, LockDatesDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
@@ -13,7 +13,42 @@ import { formatDate } from '@/features/accounting/accounting.meta';
 const auth = useAuthStore();
 const canManage = computed(() => auth.hasPermission('accounting.periods.manage'));
 const periods = useRequest(() => accountingApi.getPeriods());
-onMounted(() => periods.run());
+
+// Lock dates of the company (Odoo): nothing is posted on or before them
+const lockKeys = [
+  { key: 'fiscalLockDate', label: 'Fiscal year lock date', hint: 'No entry of any journal on or before this date' },
+  { key: 'taxLockDate', label: 'Tax lock date', hint: 'No entry that carries PPN on or before this date' },
+  { key: 'saleLockDate', label: 'Sales lock date', hint: 'No sales journal entry on or before this date' },
+  { key: 'purchaseLockDate', label: 'Purchase lock date', hint: 'No purchase journal entry on or before this date' },
+  { key: 'hardLockDate', label: 'Hard lock date', hint: 'Nothing at all, for everyone. It can only move forward, never back or away' },
+] as const;
+const locks = ref<LockDatesDto>({ fiscalLockDate: null, taxLockDate: null, saleLockDate: null, purchaseLockDate: null, hardLockDate: null });
+const lockSaving = ref(false);
+const lockNotice = ref<string | null>(null);
+async function loadLocks() {
+  try {
+    locks.value = await accountingApi.getLockDates();
+  } catch {
+    // the page works without the card
+  }
+}
+async function saveLocks() {
+  error.value = lockNotice.value = null;
+  lockSaving.value = true;
+  try {
+    locks.value = await accountingApi.setLockDates({ ...locks.value });
+    lockNotice.value = 'Lock dates saved.';
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'The lock dates could not be saved';
+    await loadLocks();
+  } finally {
+    lockSaving.value = false;
+  }
+}
+onMounted(() => {
+  periods.run();
+  loadLocks();
+});
 
 const STATUS = {
   OPEN: { label: 'Open', color: 'var(--erp-status-success)', bg: 'var(--erp-status-success-bg)' },
@@ -81,6 +116,32 @@ async function toggle() {
     <PageHeader title="Accounting Periods" subtitle="A locked period rejects postings, reversals, payments and cancellations dated inside it, from any module. Dates outside the defined periods stay open." />
 
     <v-alert v-if="error || periods.error.value" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error || periods.error.value }}</v-alert>
+
+    <section class="wp-card mb-4" aria-label="Lock dates">
+      <h2 class="wp-section-title">Lock dates</h2>
+      <p class="wp-hint mb-3">Postings, reversals, payments and cancellations dated on or before a lock date are refused, from any module. Clear a date to remove its lock; the hard lock date cannot be removed.</p>
+      <div class="wp-form-grid">
+        <v-text-field
+          v-for="l in lockKeys"
+          :key="l.key"
+          v-model="locks[l.key]"
+          type="date"
+          :label="l.label"
+          :hint="l.hint"
+          persistent-hint
+          clearable
+          density="comfortable"
+          variant="outlined"
+          :disabled="!canManage"
+          @update:model-value="(v: string | null) => (locks[l.key] = v || null)"
+        />
+      </div>
+      <v-alert v-if="lockNotice" type="success" variant="tonal" density="compact" class="mt-3" closable @click:close="lockNotice = null">{{ lockNotice }}</v-alert>
+      <div v-if="canManage" class="wp-toolbar mt-3">
+        <v-spacer />
+        <v-btn color="primary" elevation="0" class="text-none" prepend-icon="mdi-content-save-outline" :loading="lockSaving" @click="saveLocks">Save lock dates</v-btn>
+      </div>
+    </section>
 
     <section v-if="canManage" class="wp-card mb-4" aria-label="New period">
       <h2 class="wp-section-title">New period</h2>

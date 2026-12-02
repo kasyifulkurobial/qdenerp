@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import { resolveOrderBy } from '../../common/sorting';
 import { SALES_SORT } from './sales-sort';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { endOfLocalDay, startOfLocalDay } from '../../common/date-range';
 import {
   SalesOrderListItemDto,
   SalesOrderDetailDto,
@@ -145,10 +146,11 @@ export class SalesRepository {
       companyId,
     };
 
-    if (status) {
+    // The list the screen belongs to (quotations or orders) bounds the status: asking for another one finds nothing
+    if (statusesAllowed && statusesAllowed.length > 0) {
+      where.status = status ? (statusesAllowed.includes(status) ? status : { in: [] }) : { in: statusesAllowed };
+    } else if (status) {
       where.status = status;
-    } else if (statusesAllowed && statusesAllowed.length > 0) {
-      where.status = { in: statusesAllowed };
     }
 
     if (query.invoiceStatus) {
@@ -173,8 +175,8 @@ export class SalesRepository {
 
     if (startDate || endDate) {
       where.quotationDate = {};
-      if (startDate) where.quotationDate.gte = new Date(startDate);
-      if (endDate) where.quotationDate.lte = new Date(endDate);
+      if (startDate) where.quotationDate.gte = startOfLocalDay(startDate);
+      if (endDate) where.quotationDate.lte = endOfLocalDay(endDate);
     }
 
     if (search && search.trim()) {
@@ -606,8 +608,8 @@ export class SalesRepository {
     };
     if (query.startDate || query.endDate) {
       baseWhere.quotationDate = {};
-      if (query.startDate) baseWhere.quotationDate.gte = new Date(query.startDate);
-      if (query.endDate) baseWhere.quotationDate.lte = new Date(query.endDate);
+      if (query.startDate) baseWhere.quotationDate.gte = startOfLocalDay(query.startDate);
+      if (query.endDate) baseWhere.quotationDate.lte = endOfLocalDay(query.endDate);
     }
 
     if (groupBy === 'salesperson') {
@@ -647,6 +649,7 @@ export class SalesRepository {
             status: 'CONFIRMED',
           },
           lineType: 'PRODUCT',
+          isOptional: false,
         },
       });
 

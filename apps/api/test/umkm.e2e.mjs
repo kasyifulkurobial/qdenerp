@@ -214,6 +214,30 @@ test('Nusa ERP — UMKM applications E2E (Phase 14)', async (t) => {
     assert.equal(scan.data.productId, B1);
   });
 
+  await t.test('04b. A price-list minimum quantity is a condition of the price (below it the master price applies)', async () => {
+    const master = Number((await prisma.product.findUniqueOrThrow({ where: { id: ctx.simple } })).salePrice);
+    const created = await api('POST', '/retail/price-lists', { ...A(), body: { name: `Grosir ${TAG}`, priority: 55, isActive: true, items: [{ productId: ctx.simple, fixedPrice: 1, minQuantity: 10 }] } });
+    ok(created, 'bulk list');
+    try {
+      await receive([[ctx.simple, 30]]);
+      const sell = (quantity) => api('POST', '/pos/orders', { ...A(), body: { idempotencyKey: randomUUID(), sessionId: ctx.session, lines: [{ productId: ctx.simple, quantity }], payments: [{ paymentMethodId: ctx.cash, amount: 100000000 }] } });
+      const one = await sell(1);
+      ok(one, 'sale of one');
+      assert.equal(Number(one.data.lines[0].unitPrice), master, 'one piece is not sold at the bulk price');
+      assert.equal(one.data.lines[0].priceListName, null);
+      const ten = await sell(10);
+      ok(ten, 'sale of ten');
+      assert.equal(Number(ten.data.lines[0].unitPrice), 1, 'from the minimum quantity the list price applies');
+      // two lines of the same product add up to the minimum
+      const split = await api('POST', '/pos/orders', { ...A(), body: { idempotencyKey: randomUUID(), sessionId: ctx.session, lines: [{ productId: ctx.simple, quantity: 6 }, { productId: ctx.simple, quantity: 5 }], payments: [{ paymentMethodId: ctx.cash, amount: 100000000 }] } });
+      ok(split, 'two lines');
+      assert.equal(Number(split.data.lines[0].unitPrice), 1);
+    } finally {
+      await prisma.priceListItem.deleteMany({ where: { priceListId: created.data.id } }).catch(() => {});
+      await prisma.priceList.updateMany({ where: { id: created.data.id }, data: { isActive: false } }).catch(() => {});
+    }
+  });
+
   await t.test('05. Restaurant: tables, concurrent seating, kitchen tickets, payment via POS', async () => {
     const area = await api('POST', '/restaurant/areas', { ...A(), body: { name: `Indoor ${TAG}` } });
     ok(area, 'area');

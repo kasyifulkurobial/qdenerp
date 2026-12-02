@@ -21,6 +21,9 @@ export interface PurchaseQueryParams {
   status?: string;
   /** RFQ stage (DRAFT + RFQ_SENT); the API accepts one status value only */
   isRfq?: boolean;
+  /** Comma-separated statuses, e.g. PENDING,PARTIAL */
+  receiptStatus?: string;
+  invoiceStatus?: string;
   vendorId?: string;
   startDate?: string;
   endDate?: string;
@@ -55,6 +58,8 @@ export const purchaseApiService = {
       if (params.search) query.append('search', params.search);
       if (params.status) query.append('status', params.status);
       if (params.isRfq !== undefined) query.append('isRfq', String(params.isRfq));
+      if (params.receiptStatus) query.append('receiptStatus', params.receiptStatus);
+      if (params.invoiceStatus) query.append('invoiceStatus', params.invoiceStatus);
       if (params.vendorId) query.append('vendorId', params.vendorId);
       if (params.startDate) query.append('startDate', params.startDate);
       if (params.endDate) query.append('endDate', params.endDate);

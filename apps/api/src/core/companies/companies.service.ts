@@ -7,8 +7,9 @@ import {
 import { Company, Prisma } from '@prisma/client';
 import { COMPANY_LOGO_MAX_BYTES, CompanyProfileDto, validateTaxIdentity } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditService, providedFields } from '../audit/audit.service';
+import { AuditService, providedFields, changesOf } from '../audit/audit.service';
 import { EntitlementsService } from '../licensing/entitlements.service';
+import { LOGO_MAX_SIDE, isSafeLogoImage } from '../../common/pdf/safe-logo';
 import { CreateCompanyDto } from './dto/create-company.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
 
@@ -79,7 +80,7 @@ export class CompaniesService {
     return { ...toProfile(company, company.logo?.updatedAt ?? null), _count: company._count };
   }
 
-  /** Users read the profile of companies they belong to; holders of companies.read/manage read all of the tenant. */
+  /** Users read the profile of companies they belong to; system administrators and holders of companies.manage read all of the tenant. */
   async isMember(tenantId: string, companyId: string, userId: string): Promise<boolean> {
     const m = await this.prisma.membership.findFirst({ where: { tenantId, companyId, userId, isActive: true }, select: { id: true } });
     return Boolean(m);
@@ -205,17 +206,21 @@ export class CompaniesService {
     const reactivating = dto.isActive === true && !company.isActive;
     const updated = await this.prisma.$transaction(async (tx) => {
       if (reactivating) await this.entitlements.assertWithinUsageLimit(tx, 'maxCompanies');
-      return tx.company.update({ where: { id }, data: updateData });
-    });
-
-    await this.auditService.log({
-      tenantId,
-      companyId: id,
-      userId: actorId,
-      action: 'COMPANY_UPDATED',
-      entity: 'Company',
-      entityId: id,
-      payload: { updatedFields: providedFields(dto) },
+      const saved = await tx.company.update({ where: { id }, data: updateData });
+      // The tax identity (NPWP, NITKU, PKP) prints on every tax document: what it was and what it became is kept, in the same transaction
+      await this.auditService.logIn(tx, {
+        tenantId,
+        companyId: id,
+        userId: actorId,
+        action: 'COMPANY_UPDATED',
+        entity: 'Company',
+        entityId: id,
+        payload: {
+          updatedFields: providedFields(dto),
+          ...changesOf(company as unknown as Record<string, unknown>, saved as unknown as Record<string, unknown>, ['name', 'currency', 'country', 'isActive', 'npwp', 'nitku', 'isPkp', 'pkpSince', 'email', ...TEXT_FIELDS]),
+        },
+      });
+      return saved;
     });
 
     const logo = await this.prisma.companyLogo.findUnique({ where: { companyId: id }, select: { updatedAt: true } });
@@ -232,6 +237,7 @@ export class CompaniesService {
     if (body.length > COMPANY_LOGO_MAX_BYTES) throw new BadRequestException('The logo can be at most 256 KB');
     const mimeType = imageType(body);
     if (!mimeType) throw new BadRequestException('The logo must be a PNG or JPEG image');
+    if (!isSafeLogoImage(body)) throw new BadRequestException(`The logo is not a valid image or is larger than ${LOGO_MAX_SIDE} x ${LOGO_MAX_SIDE} pixels`);
 
     const logo = await this.prisma.companyLogo.upsert({
       where: { companyId: id },

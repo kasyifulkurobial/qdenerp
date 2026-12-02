@@ -66,6 +66,7 @@ const ROLE_LABELS: Record<string, string> = {
   STOCK_PURCHASE_CLEARING: 'Goods purchase clearing / Pembelian Belum Dinilai (1300)',
   COGS: 'Cost of goods sold / Harga Pokok Penjualan (5000)',
   INVENTORY_ADJUSTMENT: 'Inventory adjustment gain/loss / Selisih Persediaan (5300)',
+  INVENTORY_REVALUATION: 'Inventory revaluation (standard price or costing method change) / Selisih Revaluasi Persediaan (5310)',
   PAYABLE: 'Accounts payable',
   CUSTOMER_DOWN_PAYMENT: 'Customer down payment liability',
   SALES_REVENUE: 'Sales revenue',
@@ -168,7 +169,7 @@ async function createJournal() {
       </template>
       <template #cell:type="{ item }">{{ TYPE_LABELS[item.type as keyof typeof TYPE_LABELS] }}</template>
       <template #cell:role="{ item }"><span class="muted">{{ item.role ? ROLE_LABELS[item.role] ?? item.role : 'Additional cash or bank journal' }}</span></template>
-      <template #cell:balance="{ item }"><span class="num">{{ formatIdr(item.balance) }}</span></template>
+      <template #cell:balance="{ item }"><span class="num">{{ item.balance == null ? '-' : formatIdr(item.balance) }}</span></template>
     </DataTable>
     <p class="hint mb-6">{{ canManage ? 'Click a row to rename the account. Account codes and roles cannot be changed.' : 'Only users with the invoicing.manage permission can change the configuration.' }}</p>
 

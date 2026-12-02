@@ -14,6 +14,7 @@ import { InvoicingPdfService } from './invoicing-pdf.service';
 import { EfakturService } from './efaktur.service';
 import { WithholdingService } from './withholding.service';
 import { OrderCancelGuardService } from './order-cancel-guard.service';
+import { OrderStatusListener } from './order-status.listener';
 
 // PrismaModule and AuditModule are global
 @Module({
@@ -32,6 +33,7 @@ import { OrderCancelGuardService } from './order-cancel-guard.service';
     EfakturService,
     WithholdingService,
     OrderCancelGuardService,
+    OrderStatusListener,
     PdfService,
   ],
   // Shared ledger infrastructure for the Accounting module (no second ledger)

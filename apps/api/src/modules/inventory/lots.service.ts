@@ -14,9 +14,10 @@ import { AuditService } from '../../core/audit/audit.service';
 import type { InventoryActor } from './inventory-access';
 import { CreateLotSerialDto, QueryLotsDto, UpdateLotSerialDto } from './dto/inventory.dto';
 
-function computeExpirationStatus(expirationDate: Date | null, alertDate: Date | null, now: Date = new Date()): LotExpirationStatus {
+function computeExpirationStatus(expirationDate: Date | null, alertDate: Date | null, now: Date = new Date(), removalDate: Date | null = null): LotExpirationStatus {
   if (!expirationDate) return 'NO_EXPIRY';
-  if (expirationDate.getTime() < now.getTime()) return 'EXPIRED';
+  // Past its removal date a lot is not to be delivered any more: the same rule as FEFO (lot-fefo.service) and the expiry confirmation
+  if (expirationDate.getTime() < now.getTime() || (removalDate && removalDate.getTime() <= now.getTime())) return 'EXPIRED';
   if (alertDate && alertDate.getTime() <= now.getTime()) return 'EXPIRING_SOON';
   const thirtyDays = 30 * 24 * 60 * 60 * 1000;
   if (expirationDate.getTime() - now.getTime() <= thirtyDays) return 'EXPIRING_SOON';
@@ -53,15 +54,16 @@ export class LotsService {
     // The status filter belongs in the query: filtering a page afterwards leaves short pages and wrong totals
     const now = new Date();
     const inThirtyDays = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const notRemoved = { OR: [{ removalDate: null }, { removalDate: { gt: now } }] };
     if (q.expirationStatus === 'EXPIRED') {
-      where.expirationDate = { lt: now };
+      where.AND = [{ expirationDate: { not: null } }, { OR: [{ expirationDate: { lt: now } }, { removalDate: { lte: now } }] }];
     } else if (q.expirationStatus === 'NO_EXPIRY') {
       where.expirationDate = null;
     } else if (q.expirationStatus === 'EXPIRING_SOON') {
       // same rule as computeExpirationStatus: not expired, and within 30 days or past its alert date
-      where.AND = [{ expirationDate: { gte: now } }, { OR: [{ expirationDate: { lte: inThirtyDays } }, { alertDate: { lte: now } }] }];
+      where.AND = [{ expirationDate: { gte: now } }, notRemoved, { OR: [{ expirationDate: { lte: inThirtyDays } }, { alertDate: { lte: now } }] }];
     } else if (q.expirationStatus === 'GOOD') {
-      where.AND = [{ expirationDate: { gt: inThirtyDays } }, { OR: [{ alertDate: null }, { alertDate: { gt: now } }] }];
+      where.AND = [{ expirationDate: { gt: inThirtyDays } }, notRemoved, { OR: [{ alertDate: null }, { alertDate: { gt: now } }] }];
     }
 
     const [total, rows] = await Promise.all([
@@ -105,7 +107,7 @@ export class LotsService {
     }
 
     const items: LotSerialDto[] = rows.map((r) => {
-      const expStatus = computeExpirationStatus(r.expirationDate, r.alertDate, now);
+      const expStatus = computeExpirationStatus(r.expirationDate, r.alertDate, now, r.removalDate);
       return {
         id: r.id,
         companyId: r.companyId,
@@ -191,7 +193,7 @@ export class LotsService {
       alertDate: lot.alertDate?.toISOString() ?? null,
       notes: lot.notes,
       onHandQuantity: totalOnHand.toString(),
-      expirationStatus: computeExpirationStatus(lot.expirationDate, lot.alertDate),
+      expirationStatus: computeExpirationStatus(lot.expirationDate, lot.alertDate, new Date(), lot.removalDate),
       locations,
       createdAt: lot.createdAt.toISOString(),
       updatedAt: lot.updatedAt.toISOString(),

@@ -301,7 +301,7 @@ test('Nusa ERP — Accounting, Ledger, Reconciliation & Bill Matching E2E (Phase
     const overview = await api('GET', '/accounting/overview', A());
     ok(overview, 'overview');
     // Overview is as of today, so far-future test documents are excluded
-    assert.equal(cents(overview.data.receivable), await ledgerSum(ctx.ar.id, null, new Date().toISOString().slice(0, 10)));
+    assert.equal(cents(overview.data.receivable), await ledgerSum(ctx.ar.id, null, new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date())));
     assert.equal(overview.data.ledgerBalanced, true);
   });
 
@@ -314,7 +314,7 @@ test('Nusa ERP — Accounting, Ledger, Reconciliation & Bill Matching E2E (Phase
       return (await prisma.journalEntryLine.findFirst({ where: { entry: { paymentId: p.data.id }, accountId: ctx.bankAccount } })).id;
     };
     const stmt = (lines) => api('POST', '/accounting/bank/statement-lines', { ...A(), body: { journalId: ctx.bnk, lines } });
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
 
     // A run-unique amount: the shared test database holds many earlier same-day bank lines of round amounts
     const amt1 = 3000 + (Date.now() % 900) + 0.37;
@@ -377,6 +377,49 @@ test('Nusa ERP — Accounting, Ledger, Reconciliation & Bill Matching E2E (Phase
     const fresh = (await getEntry(fee.data.id)).data;
     assert.equal((await api('POST', `/accounting/entries/${fee.data.id}/reverse`, { ...A(), body: { version: fresh.version, reason: 'coba' } })).status, 400);
     ctx.statementLine = feeStmt.data.created[0];
+  });
+
+  await t.test('Y1. A match and the reversal of the same entry exclude each other (both take the lock of the entry)', async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+    const mkPaid = async (amount) => {
+      const inv = await api('POST', '/invoicing/invoices', { ...A(), body: { documentType: 'CUSTOMER_INVOICE', partnerId: ctx.partner, lines: [{ description: 'Jasa kunci', quantity: 1, unitPrice: amount }] } });
+      ok(await invoicePost(inv.data.id), 'post');
+      const pay = await api('POST', '/invoicing/payments', { ...A(), body: { idempotencyKey: randomUUID(), journalId: ctx.bnk, method: 'BANK_TRANSFER', allocations: [{ invoiceId: inv.data.id, amount }] } });
+      ok(pay, 'payment');
+      const line = await prisma.journalEntryLine.findFirstOrThrow({ where: { entry: { paymentId: pay.data.id }, accountId: ctx.bankAccount } });
+      return { payment: pay.data, entryId: line.entryId, lineId: line.id };
+    };
+    // another transaction holds the entry (as a reversal in progress does) for ~1.6 s
+    const holdEntry = (entryId) => prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM mod_acc_journal_entries WHERE id = ${entryId} FOR UPDATE`;
+      await sleep(1600);
+    }, { timeout: 20000 });
+
+    // the match waits for the entry
+    const amt = 7000 + (Date.now() % 900) + 0.41;
+    const a = await mkPaid(amt);
+    const s = await api('POST', '/accounting/bank/statement-lines', { ...A(), body: { journalId: ctx.bnk, lines: [{ transactionDate: today, description: 'Uji kunci entri', externalId: `EXT-${TAG}-Y1`, amount: amt }] } });
+    ok(s, 'statement line');
+    const held = holdEntry(a.entryId);
+    await sleep(300);
+    const t0 = Date.now();
+    const matched = await api('POST', '/accounting/bank/matches', { ...A(), body: { statementLineId: s.data.created[0].id, entryLineId: a.lineId, amount: amt } });
+    const matchWaited = Date.now() - t0;
+    await held;
+    ok(matched, 'the match goes through once the entry is free');
+    assert.ok(matchWaited >= 1000, `the match waited for the entry lock (waited ${matchWaited} ms)`);
+
+    // the cancel of a payment waits for the entry before it looks for matches
+    const b = await mkPaid(amt + 11);
+    const held2 = holdEntry(b.entryId);
+    await sleep(300);
+    const t1 = Date.now();
+    const cancelled = await api('POST', `/invoicing/payments/${b.payment.id}/cancel`, { ...A(), body: { version: b.payment.version, reason: 'Uji kunci entri' } });
+    const cancelWaited = Date.now() - t1;
+    await held2;
+    ok(cancelled, 'the cancel goes through once the entry is free');
+    assert.ok(cancelWaited >= 1000, `the cancel waited for the entry lock (waited ${cancelWaited} ms)`);
   });
 
   await t.test('13. Three-way matching: partial receipts and bills, mismatches, approvals, posting block', async () => {

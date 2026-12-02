@@ -1,3 +1,4 @@
+import { Authenticated } from './decorators/authenticated.decorator';
 import {
   Controller,
   Post,
@@ -36,7 +37,7 @@ export class AuthController {
     @Body() dto: LoginDto,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<{ message: string; session: AuthSessionResponse; token: string }> {
+  ): Promise<{ message: string; session: AuthSessionResponse; token?: string }> {
     const ipAddress = req.ip || req.socket.remoteAddress || '127.0.0.1';
     const userAgent = req.headers['user-agent'];
 
@@ -52,13 +53,16 @@ export class AuthController {
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
 
+    // The session lives in the HttpOnly cookie. The token is also returned outside production only, for API clients and the test suites
+    // that send it as a Bearer header: in production it would give any script that sees the response a credential HttpOnly hides.
     return {
       message: 'Signed in',
       session: result.session,
-      token: result.token,
+      ...(isProduction ? {} : { token: result.token }),
     };
   }
 
+  @Authenticated()
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(
@@ -79,6 +83,7 @@ export class AuthController {
     return { message: 'Signed out' };
   }
 
+  @Authenticated()
   @Get('me')
   async getMe(
     @CurrentUser() user: AuthenticatedRequestUser,
@@ -86,6 +91,7 @@ export class AuthController {
     return this.authService.getMe(user.id, user.activeCompanyId);
   }
 
+  @Authenticated()
   @Post('switch-company')
   @HttpCode(HttpStatus.OK)
   async switchCompany(

@@ -32,6 +32,9 @@ export class BootstrapService implements OnApplicationBootstrap {
     // (units of measure, roles, permissions and pipeline stages are still created); BOOTSTRAP_SEED_DEMO=true opts in.
     const seedDemo = process.env.NODE_ENV !== 'production' || process.env.BOOTSTRAP_SEED_DEMO === 'true';
     if (!seedDemo) this.logger.log('Production: sample data is not seeded (set BOOTSTRAP_SEED_DEMO=true to seed it).');
+    // In production the seed only CREATES what is missing: a restart or a deploy never overwrites what an administrator edited
+    // (company names on printed documents, unit rounding, pipeline stages) nor restores a role that was taken away.
+    const seedOnlyCreates = process.env.NODE_ENV === 'production';
 
     // 1. Ensure Default Tenant
     let tenant = await this.prisma.tenant.findUnique({
@@ -450,7 +453,6 @@ export class BootstrapService implements OnApplicationBootstrap {
         name: 'Employee',
         description: 'Standard staff with day-to-day operational access',
         permissions: [
-          CORE_PERMISSIONS.COMPANIES_READ,
           CORE_PERMISSIONS.MODULES_READ,
           CORE_PERMISSIONS.CONTACTS_READ,
           CORE_PERMISSIONS.CONTACTS_CREATE,
@@ -531,7 +533,7 @@ export class BootstrapService implements OnApplicationBootstrap {
     // 4. Ensure Default Companies
     const hqCompany = await this.prisma.company.upsert({
       where: { tenantId_code: { tenantId, code: 'HQ' } },
-      update: { name: 'PT Nusa Teknologi Mandiri (Pusat)', isDefault: true },
+      update: seedOnlyCreates ? {} : { name: 'PT Nusa Teknologi Mandiri (Pusat)', isDefault: true },
       create: {
         tenantId,
         code: 'HQ',
@@ -545,7 +547,7 @@ export class BootstrapService implements OnApplicationBootstrap {
 
     const branchCompany = await this.prisma.company.upsert({
       where: { tenantId_code: { tenantId, code: 'JKT01' } },
-      update: { name: 'Cabang Jakarta Barat' },
+      update: seedOnlyCreates ? {} : { name: 'Cabang Jakarta Barat' },
       create: {
         tenantId,
         code: 'JKT01',
@@ -570,6 +572,7 @@ export class BootstrapService implements OnApplicationBootstrap {
     let adminUser = await this.prisma.user.findUnique({
       where: { tenantId_email: { tenantId, email: adminEmail } },
     });
+    let adminCreatedNow = false;
     if (!adminUser && isProduction) {
       const existingAdmin = await this.prisma.membershipRole.findFirst({
         where: { roleId: adminRoleId },
@@ -595,6 +598,7 @@ export class BootstrapService implements OnApplicationBootstrap {
           isActive: true,
         },
       });
+      adminCreatedNow = true;
       this.logger.log(`Created bootstrap administrator: ${adminEmail}`);
     } else if (isProduction) {
       this.warnIfDefaultPassword(adminUser.email, adminUser.passwordHash, 'Admin123!');
@@ -617,6 +621,12 @@ export class BootstrapService implements OnApplicationBootstrap {
         },
       });
 
+      // Production: the administrator role is granted when the account is created, or to a company nobody administers yet; an
+      // administrator that was demoted on purpose does not get it back on the next restart.
+      if (isProduction && !adminCreatedNow) {
+        const administered = await this.prisma.membershipRole.count({ where: { roleId: adminRoleId, membership: { companyId: comp.id } } });
+        if (administered > 0) continue;
+      }
       await this.prisma.membershipRole.upsert({
         where: {
           membershipId_roleId: {
@@ -893,7 +903,7 @@ export class BootstrapService implements OnApplicationBootstrap {
     for (const catConfig of uomCategoriesConfig) {
       const uomCat = await this.prisma.uomCategory.upsert({
         where: { tenantId_name: { tenantId, name: catConfig.name } },
-        update: { isActive: true },
+        update: seedOnlyCreates ? {} : { isActive: true },
         create: {
           tenantId,
           name: catConfig.name,
@@ -910,13 +920,15 @@ export class BootstrapService implements OnApplicationBootstrap {
               symbol: u.symbol,
             },
           },
-          update: {
-            name: u.name,
-            conversionFactor: u.factor,
-            roundingPrecision: u.precision,
-            isBaseUnit: u.isBaseUnit,
-            isActive: true,
-          },
+          update: seedOnlyCreates
+            ? {}
+            : {
+                name: u.name,
+                conversionFactor: u.factor,
+                roundingPrecision: u.precision,
+                isBaseUnit: u.isBaseUnit,
+                isActive: true,
+              },
           create: {
             tenantId,
             categoryId: uomCat.id,
@@ -1055,7 +1067,7 @@ export class BootstrapService implements OnApplicationBootstrap {
           where: {
             companyId_name: { companyId: comp.id, name: st.name },
           },
-          update: { sequence: st.sequence, isDefault: st.isDefault },
+          update: seedOnlyCreates ? {} : { sequence: st.sequence, isDefault: st.isDefault },
           create: {
             tenantId,
             companyId: comp.id,

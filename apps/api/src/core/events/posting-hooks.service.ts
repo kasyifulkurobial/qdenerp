@@ -8,6 +8,30 @@ export interface DocumentPostingContext {
   userId?: string | null;
 }
 
+/** One line of a confirmed order whose quantity, price or presence is about to change */
+export interface OrderLineChange {
+  lineId: string;
+  /** Ordered quantity (in the line's unit) before and after; null as new quantity when the line is removed */
+  oldQuantity: string;
+  newQuantity: string | null;
+  removed: boolean;
+  /** The product or the unit of the line changes */
+  productChanged: boolean;
+  /** The unit price, discount or tax of the line changes */
+  priceChanged: boolean;
+  productName: string;
+}
+
+export interface OrderLinesUpdateContext {
+  tenantId: string;
+  companyId: string;
+  /** 'sales' or 'purchase' */
+  kind: 'sales' | 'purchase';
+  documentId: string;
+  userId?: string | null;
+  changes: OrderLineChange[];
+}
+
 /** A product whose unit, tracking or type is about to change: modules that hold documents of it may refuse. */
 export interface ProductStructureChangeContext {
   tenantId: string;
@@ -23,8 +47,42 @@ export interface UomFactorChangeContext {
   uomId: string;
 }
 
+/**
+ * A product whose standard price (the purchase price, when its category values at standard cost) or category changed, inside the
+ * transaction of the change: Inventory revalues the stock on hand (Odoo revalues the stock when the standard price changes).
+ */
+export interface ProductCostChangeContext {
+  tenantId: string;
+  companyId: string;
+  productId: string;
+  userId?: string | null;
+  previousPurchasePrice: string;
+  previousCategoryId: string | null;
+}
+
+/** A category whose costing method changed, inside the transaction of the change: Inventory re-bases the stock of its products. */
+export interface CategoryCostMethodChangeContext {
+  tenantId: string;
+  companyId: string;
+  categoryId: string;
+  userId?: string | null;
+  previousCostingMethod: 'AVCO' | 'FIFO' | 'STANDARD';
+}
+
+export interface CategoryValuationModeChangeContext {
+  tenantId: string;
+  companyId: string;
+  categoryId: string;
+  userId?: string | null;
+  previousValuationMode: 'AUTOMATED' | 'MANUAL';
+}
+
 /** Synchronous checks that run inside the owner's posting transaction. A thrown error aborts the posting. */
 export interface PostingHookMap {
+  'product.cost-changed': ProductCostChangeContext;
+  'product-category.cost-method-changed': CategoryCostMethodChangeContext;
+  /** Inside the transaction that switches the valuation mode of a category: Inventory refuses a user who may not revalue stock */
+  'product-category.valuation-mode-changed': CategoryValuationModeChangeContext;
   'product.before-structure-change': ProductStructureChangeContext;
   'uom.before-factor-change': UomFactorChangeContext;
   'vendor-bill.before-post': DocumentPostingContext;
@@ -40,6 +98,11 @@ export interface PostingHookMap {
    * Invoicing cancels the draft invoices of the order (Odoo sale `_action_cancel`).
    */
   'sales-order.before-cancel': DocumentPostingContext;
+  /**
+   * Inside the transaction that edits the lines of a CONFIRMED sales or purchase order. Invoicing refuses what would go below what
+   * was already delivered, received or invoiced (Odoo: the ordered quantity cannot be decreased below what is delivered/invoiced).
+   */
+  'order.before-lines-update': OrderLinesUpdateContext;
 }
 
 /** Where a returned receipt goes when it is not back to the vendor (Odoo: the return wizard of mrp_subcontracting). */

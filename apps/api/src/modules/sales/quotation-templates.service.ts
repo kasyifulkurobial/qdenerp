@@ -113,11 +113,22 @@ export class QuotationTemplatesService {
     };
   }
 
+  /** Units of measure are tenant-wide rows: a unit id of another tenant must not be attached to a template line */
+  private async assertUoms(actor: SalesActor, ids: Array<string | null | undefined>) {
+    const wanted = Array.from(new Set(ids.filter((v): v is string => typeof v === 'string' && v.length > 0)));
+    if (wanted.length === 0) return;
+    const found = await this.prisma.uom.count({ where: { id: { in: wanted }, tenantId: actor.tenantId } });
+    if (found !== wanted.length) throw new BadRequestException('The selected unit of measure was not found');
+  }
+
   async create(actor: SalesActor, dto: CreateQuotationTemplateInput): Promise<QuotationTemplateDto> {
     if (!dto.name || !dto.name.trim()) {
       throw new BadRequestException('Template name is required');
     }
 
+    // A template line can only point at a product of this company (its name and reference would show on the template)
+    await assertOwnedProducts(this.prisma, actor, (dto.lines || []).map((l) => l.productId));
+    await this.assertUoms(actor, (dto.lines || []).map((l) => l.uomId));
     const linesData = (dto.lines || []).map((l, index) => ({
       tenantId: actor.tenantId,
       companyId: actor.companyId,
@@ -153,6 +164,10 @@ export class QuotationTemplatesService {
 
   async update(actor: SalesActor, id: string, dto: UpdateQuotationTemplateInput): Promise<QuotationTemplateDto> {
     await this.getById(actor, id);
+    if (dto.lines !== undefined) {
+      await assertOwnedProducts(this.prisma, actor, dto.lines.map((l) => l.productId));
+      await this.assertUoms(actor, dto.lines.map((l) => l.uomId));
+    }
 
     const data: Prisma.QuotationTemplateUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name.trim();
@@ -209,4 +224,12 @@ export class QuotationTemplatesService {
 
     return { success: true, id };
   }
+}
+
+/** Product ids of a template that are not products of the company are refused (assertOwned has no product kind: products are checked here). */
+async function assertOwnedProducts(prisma: PrismaService, actor: SalesActor, ids: Array<string | null | undefined>): Promise<void> {
+  const wanted = Array.from(new Set(ids.filter((v): v is string => typeof v === 'string' && v.length > 0)));
+  if (wanted.length === 0) return;
+  const found = await prisma.product.count({ where: { id: { in: wanted }, tenantId: actor.tenantId, companyId: actor.companyId } });
+  if (found !== wanted.length) throw new BadRequestException('A product of the template was not found in the active company');
 }

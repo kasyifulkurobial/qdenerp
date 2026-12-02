@@ -11,6 +11,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Res,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import type { PurchaseBulkAction } from '@nusa-erp/core-manifest';
@@ -31,7 +32,7 @@ import { PermissionsGuard } from '../../core/auth/guards/permissions.guard.js';
 import { ModuleActiveGuard } from '../../core/modules/module-active.guard.js';
 import { CurrentUser } from '../../core/auth/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../../core/auth/decorators/require-permissions.decorator.js';
-import { PurchaseOrderStatus } from '@prisma/client';
+import { PurchaseOrderInvoiceStatus, PurchaseOrderReceiptStatus, PurchaseOrderStatus } from '@prisma/client';
 import { PURCHASE_SORT } from './purchase-sort.js';
 
 /** Disabling the Purchase app stops its API too, not only its menus. */
@@ -55,8 +56,9 @@ export class PurchaseController {
     return user.permissions.includes(code) || user.permissions.includes('purchase.manage') || user.permissions.includes('*');
   }
 
+  /** Approving (skipping double validation) is its own permission: purchase.manage does not imply it, as on the approve route itself */
   private canApprove(user: TenantContext): boolean {
-    return this.hasPermission(user, 'purchase.approve');
+    return user.permissions.includes('purchase.approve') || user.permissions.includes('*') || user.roles.includes('system-admin');
   }
 
   // -------------------------------------------------------------
@@ -84,10 +86,15 @@ export class PurchaseController {
     @Query('vendorId') vendorId?: string,
     @Query('search') search?: string,
     @Query('isRfq') isRfq?: string,
+    @Query('receiptStatus') receiptStatus?: string,
+    @Query('invoiceStatus') invoiceStatus?: string,
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
+    // One value or a comma-separated list, each a known status (an unknown one is a 400, not an empty list)
+    const receiptStatuses = parseStatusList(receiptStatus, Object.values(PurchaseOrderReceiptStatus), 'receiptStatus');
+    const invoiceStatuses = parseStatusList(invoiceStatus, Object.values(PurchaseOrderInvoiceStatus), 'invoiceStatus');
     // An unknown status or sort key is a 400 here, not a database error further down
     if (status && !PURCHASE_ORDER_STATUSES.includes(status as PurchaseOrderStatus)) {
       throw new BadRequestException(`Invalid status "${status}". Use one of: ${PURCHASE_ORDER_STATUSES.join(', ')}`);
@@ -105,6 +112,8 @@ export class PurchaseController {
       vendorId,
       search,
       isRfq: isRfq !== undefined ? isRfq === 'true' : undefined,
+      receiptStatuses,
+      invoiceStatuses,
       sortBy,
       sortOrder,
     });
@@ -129,7 +138,7 @@ export class PurchaseController {
   @RequirePermissions('purchase.read')
   async getOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.purchaseService.getOrderById(user.tenantId, companyId, id);
@@ -139,7 +148,7 @@ export class PurchaseController {
   @RequirePermissions('purchase.update')
   async updateOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: UpdatePurchaseOrderDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -149,6 +158,7 @@ export class PurchaseController {
       user.userId,
       id,
       body,
+      this.canApprove(user),
     );
   }
 
@@ -156,7 +166,7 @@ export class PurchaseController {
   @RequirePermissions('purchase.update')
   async markAsSent(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.purchaseService.markAsSent(user.tenantId, companyId, user.userId, id);
@@ -166,7 +176,7 @@ export class PurchaseController {
   @RequirePermissions('purchase.confirm')
   async confirmOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.purchaseService.confirmOrder(user.tenantId, companyId, user.userId, id, this.canApprove(user));
@@ -176,7 +186,7 @@ export class PurchaseController {
   @RequirePermissions('purchase.approve')
   async approveOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.purchaseService.approveOrder(user.tenantId, companyId, user.userId, id);
@@ -198,7 +208,7 @@ export class PurchaseController {
     };
     const permission = required[action];
     if (!permission) throw new BadRequestException('Unknown mass action');
-    if (!this.hasPermission(user, permission)) {
+    if (!(action === 'approve' ? this.canApprove(user) : this.hasPermission(user, permission))) {
       throw new ForbiddenException('You do not have permission to run this action');
     }
     if (action === 'cancel' && (!body.reason || body.reason.trim().length < 3)) {
@@ -239,7 +249,7 @@ export class PurchaseController {
   @RequirePermissions('purchase.cancel')
   async cancelOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: CancelPurchaseOrderDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -256,7 +266,7 @@ export class PurchaseController {
   @RequirePermissions('purchase.read')
   async getOrderPdf(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Query('type') type: 'rfq' | 'po',
     @Res() res: Response,
   ) {
@@ -297,28 +307,28 @@ export class PurchaseController {
     @Body() body: CreateVendorProductPriceDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.purchaseService.createVendorPrice(user.tenantId, companyId, body);
+    return this.purchaseService.createVendorPrice(user.tenantId, companyId, user.userId, body);
   }
 
   @Put('pricelists/:id')
   @RequirePermissions('purchase.pricelists.manage')
   async updateVendorPrice(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: UpdateVendorProductPriceDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.purchaseService.updateVendorPrice(user.tenantId, companyId, id, body);
+    return this.purchaseService.updateVendorPrice(user.tenantId, companyId, user.userId, id, body);
   }
 
   @Delete('pricelists/:id')
   @RequirePermissions('purchase.pricelists.manage')
   async deleteVendorPrice(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.purchaseService.deleteVendorPrice(user.tenantId, companyId, id);
+    return this.purchaseService.deleteVendorPrice(user.tenantId, companyId, user.userId, id);
   }
 
   @Get('pricelists/suggest')
@@ -330,21 +340,24 @@ export class PurchaseController {
     @Query('quantity') quantity?: string,
     @Query('uomId') uomId?: string,
     @Query('date') date?: string,
+    @Query('currencyCode') currencyCode?: string,
   ) {
     if (!vendorId || !productId) {
       throw new BadRequestException('The vendorId and productId parameters are required');
     }
     if (uomId && !/^[0-9a-f-]{36}$/i.test(uomId)) throw new BadRequestException('Invalid unit of measure ID');
     if (date && Number.isNaN(Date.parse(date))) throw new BadRequestException('Invalid date');
+    if (currencyCode && !/^[A-Za-z]{3,10}$/.test(currencyCode)) throw new BadRequestException('Invalid currency code');
     const companyId = this.getActiveCompanyId(user);
-    const qty = quantity ? parseFloat(quantity) : 1;
+    const qty = quantity ? Number(quantity) : 1;
+    if (!Number.isFinite(qty) || qty <= 0) throw new BadRequestException('The quantity must be a number greater than 0');
     return this.purchaseService.getSuggestedVendorPrice(
       user.tenantId,
       companyId,
       vendorId,
       productId,
       qty,
-      { uomId: uomId || null, date: date ? new Date(date) : undefined },
+      { uomId: uomId || null, date: date ? new Date(date) : undefined, currencyCode: currencyCode?.toUpperCase() },
     );
   }
 
@@ -371,7 +384,7 @@ export class PurchaseController {
   @RequirePermissions('purchase.read')
   async getPriceComparison(
     @CurrentUser() user: TenantContext,
-    @Param('alternativeGroupId') alternativeGroupId: string,
+    @Param('alternativeGroupId', new ParseUUIDPipe()) alternativeGroupId: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.purchaseService.getPriceComparison(
@@ -380,4 +393,12 @@ export class PurchaseController {
       alternativeGroupId,
     );
   }
+}
+
+function parseStatusList<T extends string>(value: string | undefined, allowed: T[], name: string): T[] | undefined {
+  if (!value) return undefined;
+  const list = value.split(',').map((v) => v.trim()).filter(Boolean);
+  const unknown = list.find((v) => !allowed.includes(v as T));
+  if (unknown) throw new BadRequestException(`Invalid ${name} "${unknown}". Use one of: ${allowed.join(', ')}`);
+  return list as T[];
 }

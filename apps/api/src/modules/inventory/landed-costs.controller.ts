@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards, UseInterceptors } from '@nestjs/common';
+import { CostVisibility, CostVisibilityInterceptor } from '../../common/cost-visibility.interceptor';
 import { AuthGuard } from '../../core/auth/guards/auth.guard';
 import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
 import { CurrentUser, type AuthenticatedRequestUser } from '../../core/auth/decorators/current-user.decorator';
@@ -12,6 +13,9 @@ const uuid = new ParseUUIDPipe();
 /** Inventory > Operations > Landed Costs (Odoo stock_landed_costs). */
 @Controller('inventory/landed-costs')
 @UseGuards(AuthGuard, PermissionsGuard, InventoryActiveGuard)
+// What a landed cost adds to the cost of received goods is cost data: for stock managers and those who manage landed costs
+@UseInterceptors(CostVisibilityInterceptor)
+@CostVisibility({ keys: ['amountTotal', 'amount', 'formerCost', 'additionalCost', 'finalCost', 'value'], visibleTo: ['inventory.landed-costs.manage'] })
 export class LandedCostsController {
   constructor(private readonly landedCosts: LandedCostsService) {}
 

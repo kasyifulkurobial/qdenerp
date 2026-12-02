@@ -1,15 +1,18 @@
+import { jakartaDay } from '../../common/date-range';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Invoice, InvoiceLine, Prisma, TaxIdType, WithholdingTaxType } from '@prisma/client';
-import type { InvoiceDetailDto, InvoiceListItemDto, InvoiceRef, PaginatedResult } from '@nusa-erp/core-manifest';
+import type { InvoiceDetailDto, InvoiceListItemDto, InvoiceRef, OutstandingCreditDto, PaginatedResult } from '@nusa-erp/core-manifest';
 import { computePaymentSchedule } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import { assertOwned } from '../../core/commercial/ownership';
+import { pickAddress } from '../../common/contact-address';
 import { AuditService } from '../../core/audit/audit.service';
 import { InvoicingRepository, invoiceRefSelect, toRef } from './invoicing.repository';
 import { LedgerService, PostingLine } from './ledger.service';
 import { AccountRole, DOCUMENT_TYPES, ZERO, creditNoteTypeFor, formatIdr, lineUntaxed, money, sum, taxedLineAmounts } from './invoicing.constants';
 import { TaxesService, taxRuleOfLine, taxSnapshotOf, withholdingRuleOfLine } from '../../core/taxes/taxes.service';
 import { documentTotals } from '../../core/taxes/tax-amounts';
-import { CancelDto, CreateInvoiceDto, InvoiceLineDto, QueryInvoicesDto, UpdateInvoiceDto } from './dto/invoicing.dto';
+import { ApplyCreditDto, CancelDto, CreateInvoiceDto, InvoiceLineDto, QueryInvoicesDto, UpdateInvoiceDto } from './dto/invoicing.dto';
 import { OrderQuantitiesService } from './order-quantities.service';
 import { validateDistribution, distributionJson, readDistribution } from '../../core/analytics/analytic-distribution';
 import { PostingHooksService } from '../../core/events/posting-hooks.service';
@@ -70,12 +73,13 @@ export class InvoicesService {
     const partner = await this.resolvePartner(actor, dto.partnerId, dto.documentType === 'CUSTOMER_INVOICE' ? 'CUSTOMER' : 'VENDOR');
     const vendorReference = dto.documentType === 'VENDOR_BILL' ? dto.vendorReference?.trim() || null : null;
     if (vendorReference) await this.assertUniqueVendorReference(this.prisma, actor, partner.id, vendorReference);
+    await assertOwned(this.prisma, actor, { paymentTerm: [dto.paymentTermId] });
     const lines = await this.buildManualLines(actor, dto.lines, DOCUMENT_TYPES[dto.documentType].side);
 
     let dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
     if (!dueDate && dto.paymentTermId) {
-      const term = await this.prisma.paymentTerm.findUnique({
-        where: { id: dto.paymentTermId },
+      const term = await this.prisma.paymentTerm.findFirst({
+        where: { id: dto.paymentTermId, tenantId: actor.tenantId, companyId: actor.companyId },
         include: { lines: { orderBy: { sequence: 'asc' } } },
       });
       if (term && term.lines.length > 0) {
@@ -83,7 +87,7 @@ export class InvoicesService {
         const schedule = computePaymentSchedule(
           term as any,
           Number(docTotals.totalAmount),
-          dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
+          dto.invoiceDate ? new Date(dto.invoiceDate) : jakartaDay(),
         );
         if (schedule.length > 0) {
           dueDate = new Date(schedule[schedule.length - 1].dueDate);
@@ -99,7 +103,7 @@ export class InvoicesService {
         ...partnerSnapshot(partner),
         vendorReference,
         paymentTermId: dto.paymentTermId || null,
-        invoiceDate: dto.invoiceDate ? new Date(dto.invoiceDate) : new Date(),
+        invoiceDate: dto.invoiceDate ? new Date(dto.invoiceDate) : jakartaDay(),
         dueDate,
         notes: dto.notes?.trim() || null,
         ...totalsOf(lines),
@@ -137,16 +141,29 @@ export class InvoicesService {
     }
 
     let dueDate = dto.dueDate !== undefined ? (dto.dueDate ? new Date(dto.dueDate) : null) : undefined;
-    if (dueDate === undefined && dto.paymentTermId && dto.paymentTermId !== existing.paymentTermId) {
-      const term = await this.prisma.paymentTerm.findUnique({
-        where: { id: dto.paymentTermId },
+    // The due date follows the payment term from the invoice date: a new term or a new invoice date works it out again
+    const invoiceDate = dto.invoiceDate ? new Date(dto.invoiceDate) : existing.invoiceDate;
+    const termId = dto.paymentTermId !== undefined ? dto.paymentTermId : existing.paymentTermId;
+    const termChanged = Boolean(dto.paymentTermId) && dto.paymentTermId !== existing.paymentTermId;
+    if (termChanged) await assertOwned(this.prisma, actor, { paymentTerm: [dto.paymentTermId] });
+    const dateChanged = Boolean(dto.invoiceDate) && jakartaDay(invoiceDate).getTime() !== jakartaDay(existing.invoiceDate).getTime();
+    if (dueDate === undefined && termId && (termChanged || dateChanged)) {
+      const term = await this.prisma.paymentTerm.findFirst({
+        where: { id: termId, tenantId: actor.tenantId, companyId: actor.companyId },
         include: { lines: { orderBy: { sequence: 'asc' } } },
       });
       if (term && term.lines.length > 0) {
-        const schedule = computePaymentSchedule(term as any, Number(existing.totalAmount), existing.invoiceDate);
+        const total = lines ? totalsOf(lines).totalAmount : existing.totalAmount;
+        const schedule = computePaymentSchedule(term as any, Number(total), invoiceDate);
         if (schedule.length > 0) {
           dueDate = new Date(schedule[schedule.length - 1].dueDate);
         }
+      }
+    }
+    if (dto.invoiceDate || dto.dueDate !== undefined) {
+      const finalDue = dueDate !== undefined ? dueDate : existing.dueDate;
+      if (finalDue && jakartaDay(finalDue).getTime() < jakartaDay(invoiceDate).getTime()) {
+        throw new BadRequestException('The due date cannot be before the invoice date');
       }
     }
 
@@ -182,7 +199,7 @@ export class InvoicesService {
 
   async post(actor: InvoicingActor, id: string, version: number): Promise<InvoiceDetailDto> {
     await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
-    const result = await this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx) => {
       const head = await tx.invoice.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, select: { reversedInvoiceId: true } });
       if (!head) throw new NotFoundException('Document not found');
       await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, [id, ...(head.reversedInvoiceId ? [head.reversedInvoiceId] : [])]);
@@ -190,8 +207,11 @@ export class InvoicesService {
       const inv = await tx.invoice.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { sequence: 'asc' } } } });
       if (inv.status !== 'DRAFT') throw new ConflictException(`The document is already ${inv.status} and cannot be posted again`);
       if (inv.version !== version) throw new ConflictException(CONCURRENCY_MESSAGE);
-      if (!inv.totalAmount.gt(0)) throw new BadRequestException('The document total must be greater than 0 to post it');
       const meta = DOCUMENT_TYPES[inv.documentType];
+      // A final invoice that a down payment covers in full totals 0: its goods are billed and the whole amount is settled by the deposit
+      // (the deposit liability is released against revenue). Any other document has to be worth something.
+      const settledByDownPayment = inv.totalAmount.isZero() && !meta.isCreditNote && !inv.isDownPayment && inv.lines.some((l) => l.lineKind === 'DOWN_PAYMENT_DEDUCTION') && inv.lines.some((l) => l.lineKind === 'PRODUCT');
+      if (!inv.totalAmount.gt(0) && !settledByDownPayment) throw new BadRequestException('The document total must be greater than 0 to post it');
 
       const partner = await tx.contact.findFirst({
         where: { id: inv.partnerId, companyId: actor.companyId, isActive: true },
@@ -206,7 +226,10 @@ export class InvoicesService {
 
       // Re-validate every cross-document rule under lock
       if (inv.salesOrderId || inv.purchaseOrderId) await this.quantities.assertPostable(tx, actor, inv);
-      if (meta.isCreditNote) await this.assertCreditNoteWithinOriginal(tx, inv);
+      if (meta.isCreditNote) {
+        await this.assertCreditNoteWithinOriginal(tx, inv);
+        await this.assertCreditNoteLinesWithinOriginal(tx, inv);
+      }
       // Optional modules (Accounting three-way matching) may veto a vendor bill inside this transaction
       if (inv.documentType === 'VENDOR_BILL') {
         await this.hooks.run('vendor-bill.before-post', tx, { tenantId: actor.tenantId, companyId: actor.companyId, documentId: inv.id });
@@ -214,7 +237,7 @@ export class InvoicesService {
 
       const { entryLines, lineAccounts } = await this.buildEntryLines(tx, actor.companyId, inv);
       const journal = await this.ledger.journalByCode(tx, actor.companyId, meta.journalCode);
-      const documentNumber = await this.repo.generateNumber(tx, actor.tenantId, actor.companyId, meta.sequenceType, inv.isDownPayment ? 'DP' : meta.prefix, inv.invoiceDate);
+      const documentNumber = await this.repo.generateNumber(tx, actor.tenantId, actor.companyId, meta.sequenceType, inv.isDownPayment ? (meta.isCreditNote ? 'RDP' : 'DP') : meta.prefix, inv.invoiceDate);
 
       await this.ledger.post(tx, {
         tenantId: actor.tenantId,
@@ -237,6 +260,7 @@ export class InvoicesService {
           status: 'POSTED',
           documentNumber,
           postedAt: new Date(),
+          ...(settledByDownPayment ? { paymentState: 'PAID' as const } : {}),
           // Tax identity as of posting (the legal moment), frozen afterwards; credit notes keep the original's
           ...(meta.isCreditNote ? {} : taxSnapshot(partner)),
           updatedById: actor.userId,
@@ -251,16 +275,19 @@ export class InvoicesService {
 
       let applied = ZERO;
       if (meta.isCreditNote && inv.reversedInvoiceId) applied = await this.applyCreditNote(tx, actor, inv.id, inv.reversedInvoiceId, inv.totalAmount);
+      // What is invoiced of the order changed: its invoicing status follows
+      if (!inv.isDownPayment) await this.refreshOrderStatus(tx, inv);
+      // Posting books the ledger entry: the trace is written in the same transaction
+      await this.logIn(tx, actor, 'invoicing.document.posted', id, { documentNumber, totalAmount: inv.totalAmount.toFixed(2), appliedCredit: applied.toFixed(2) });
       return { documentNumber, applied };
     }, TX_OPTIONS);
 
-    await this.log(actor, 'invoicing.document.posted', id, { documentNumber: result.documentNumber, appliedCredit: result.applied.toFixed(2) });
     return this.get(actor, id);
   }
 
   async cancel(actor: InvoicingActor, id: string, dto: CancelDto): Promise<InvoiceDetailDto> {
     const reason = dto.reason.trim();
-    const documentNumber = await this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx) => {
       const head = await tx.invoice.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, select: { reversedInvoiceId: true } });
       if (!head) throw new NotFoundException('Document not found');
       await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, [id, ...(head.reversedInvoiceId ? [head.reversedInvoiceId] : [])]);
@@ -269,6 +296,10 @@ export class InvoicesService {
       if (inv.version !== dto.version) throw new ConflictException(CONCURRENCY_MESSAGE);
 
       if (inv.status === 'POSTED') {
+        // The tax office already has it: a correction goes through a credit note (retur), not through erasing the invoice
+        if (inv.documentType === 'CUSTOMER_INVOICE' && (inv.efakturExportedAt || inv.taxInvoiceNumber)) {
+          throw new BadRequestException('This invoice already has an e-Faktur tax invoice number or was exported (Coretax). Issue a credit note to correct it instead of cancelling it.');
+        }
         const payments = await tx.documentAllocation.count({ where: { invoiceId: id, status: 'ACTIVE', paymentId: { not: null } } });
         if (payments > 0) throw new BadRequestException('The document has active payments. Cancel the payments first.');
         const creditsApplied = await tx.documentAllocation.count({ where: { invoiceId: id, status: 'ACTIVE', creditNoteId: { not: null } } });
@@ -294,6 +325,14 @@ export class InvoicesService {
           date: new Date(),
         });
 
+        // A certificate that was already settled or reported to the tax office stays: cancel it there first
+        const issued = await tx.withholdingCertificate.findFirst({
+          where: { invoiceId: id, status: { in: ['SETTLED', 'REPORTED'] } },
+          select: { certificateNumber: true, status: true },
+        });
+        if (issued) {
+          throw new BadRequestException(`The withholding certificate ${issued.certificateNumber} is already ${issued.status.toLowerCase()}: it must be cancelled before this document can be`);
+        }
         // Cancel any Bukti Potong certificates generated for this invoice/bill
         await tx.withholdingCertificate.updateMany({
           where: { invoiceId: id, status: { not: 'CANCELLED' } },
@@ -306,10 +345,12 @@ export class InvoicesService {
         data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason, updatedById: actor.userId, version: { increment: 1 } },
       });
       if (res.count === 0) throw new ConflictException(CONCURRENCY_MESSAGE);
+      if (!inv.isDownPayment) await this.refreshOrderStatus(tx, inv);
+      // Cancelling a posted document reverses ledger entries: its trace is written in the same transaction
+      await this.logIn(tx, actor, 'invoicing.document.cancelled', id, { documentNumber: inv.documentNumber, totalAmount: inv.totalAmount.toFixed(2), wasPosted: inv.status === 'POSTED', reason });
       return inv.documentNumber;
     }, TX_OPTIONS);
 
-    await this.log(actor, 'invoicing.document.cancelled', id, { documentNumber, reason });
     return this.get(actor, id);
   }
 
@@ -333,6 +374,10 @@ export class InvoicesService {
     const credited = await this.prisma.invoice.aggregate({ where: { reversedInvoiceId: originalId, status: 'POSTED' }, _sum: { totalAmount: true } });
     if ((credited._sum.totalAmount ?? ZERO).gte(original.totalAmount)) {
       throw new BadRequestException('The full amount of this document is already credited');
+    }
+    if (original.isDownPayment && original.documentType === 'CUSTOMER_INVOICE') {
+      const left = original.totalAmount.sub(credited._sum.totalAmount ?? ZERO).sub(await this.quantities.deductedAmount(this.prisma, originalId));
+      if (!left.gt(0)) throw new BadRequestException('This down payment was already deducted on a final invoice: credit that invoice instead');
     }
 
     const lines: LineCreate[] = original.lines.map((l, i) => ({
@@ -407,12 +452,13 @@ export class InvoicesService {
   async resolvePartner(actor: InvoicingActor, partnerId: string, side: 'CUSTOMER' | 'VENDOR'): Promise<InvoicePartner> {
     const contact = await this.prisma.contact.findFirst({
       where: { id: partnerId, tenantId: actor.tenantId, companyId: actor.companyId, isActive: true },
-      include: { addresses: { where: { isPrimary: true }, take: 1 } },
+      include: { addresses: { orderBy: { isPrimary: 'desc' } } },
     });
     if (!contact) throw new BadRequestException('Partner not found, inactive, or belongs to another company');
     if (side === 'CUSTOMER' && !contact.isCustomer) throw new BadRequestException(`Contact "${contact.name}" is not marked as a customer`);
     if (side === 'VENDOR' && !contact.isVendor) throw new BadRequestException(`Contact "${contact.name}" is not marked as a vendor`);
-    const a = contact.addresses[0];
+    // A customer invoice is addressed to the invoice address of the customer (the main one when none is typed as such)
+    const a = pickAddress(contact.addresses, side === 'CUSTOMER' ? 'INVOICE' : 'CONTACT');
     return {
       id: contact.id,
       name: contact.name,
@@ -773,7 +819,7 @@ export class InvoicesService {
     if (groups.size === 0) return;
     const isCredit = inv.documentType === 'VENDOR_CREDIT_NOTE' || inv.documentType === 'CUSTOMER_CREDIT_NOTE';
     const direction = inv.documentType === 'VENDOR_BILL' || inv.documentType === 'VENDOR_CREDIT_NOTE' ? 'OUTBOUND_VENDOR' : 'INBOUND_CUSTOMER';
-    const reportedPeriod = inv.invoiceDate.toISOString().slice(0, 7); // YYYY-MM
+    const reportedPeriod = jakartaDay(inv.invoiceDate).toISOString().slice(0, 7); // YYYY-MM
     const sign = isCredit ? new Prisma.Decimal(-1) : new Prisma.Decimal(1);
     // The certificates of the credited document, by tax code: the correction points at one and keeps its partner identity
     const originals = isCredit && inv.reversedInvoiceId
@@ -823,15 +869,81 @@ export class InvoicesService {
     }
   }
 
+  /**
+   * The order whose billing status a document affects (its own, or the one of the invoice a credit note credits) follows it:
+   * the invoicing status of a sales order, the billing and receipt status of a purchase order.
+   */
+  private async refreshOrderStatus(
+    tx: Prisma.TransactionClient,
+    inv: { salesOrderId: string | null; purchaseOrderId: string | null; reversedInvoiceId: string | null },
+  ): Promise<void> {
+    let { salesOrderId, purchaseOrderId } = inv;
+    if (!salesOrderId && !purchaseOrderId && inv.reversedInvoiceId) {
+      const credited = await tx.invoice.findUnique({ where: { id: inv.reversedInvoiceId }, select: { salesOrderId: true, purchaseOrderId: true } });
+      salesOrderId = credited?.salesOrderId ?? null;
+      purchaseOrderId = credited?.purchaseOrderId ?? null;
+    }
+    if (salesOrderId) await this.quantities.refreshSalesInvoiceStatus(tx, salesOrderId);
+    if (purchaseOrderId) await this.quantities.refreshPurchaseStatus(tx, purchaseOrderId);
+  }
+
   private async assertCreditNoteWithinOriginal(tx: Prisma.TransactionClient, cn: Invoice) {
     if (!cn.reversedInvoiceId) return;
     const original = await tx.invoice.findUniqueOrThrow({ where: { id: cn.reversedInvoiceId } });
     if (original.status !== 'POSTED') throw new BadRequestException('The origin document of the credit note is no longer POSTED');
     const credited = await tx.invoice.aggregate({ where: { reversedInvoiceId: original.id, status: 'POSTED' }, _sum: { totalAmount: true } });
-    const remaining = original.totalAmount.sub(credited._sum.totalAmount ?? ZERO);
+    let remaining = original.totalAmount.sub(credited._sum.totalAmount ?? ZERO);
+    // What a final invoice already deducted of a down payment was given back through that invoice: crediting it as well would return
+    // the same money twice (the deposit liability would end as a debit). Credit-first-then-deduct is capped in order-quantities.
+    if (original.isDownPayment && original.documentType === 'CUSTOMER_INVOICE') {
+      remaining = remaining.sub(await this.quantities.deductedAmount(tx, original.id));
+      if (cn.totalAmount.gt(remaining)) {
+        throw new BadRequestException(`The credit note amount ${formatIdr(cn.totalAmount)} exceeds what is left of this down payment (${formatIdr(Prisma.Decimal.max(ZERO, remaining))}): the rest was already deducted on a final invoice`);
+      }
+    }
     if (cn.totalAmount.gt(remaining)) {
       throw new BadRequestException(`The credit note amount ${formatIdr(cn.totalAmount)} exceeds the remaining creditable amount ${formatIdr(remaining)}`);
     }
+  }
+
+  /**
+   * A credit note gives back what the original charged: each product line may credit at most the quantity of the original line that
+   * earlier posted credit notes did not already credit, and keeps the tax the original charged. Only the total was capped before, so
+   * a line of 100000 at a price of 0.01 passed and, counted per order line, made more invoiceable than was ever ordered.
+   */
+  private async assertCreditNoteLinesWithinOriginal(tx: Prisma.TransactionClient, cn: Invoice & { lines: InvoiceLine[] }) {
+    if (!cn.reversedInvoiceId) return;
+    const original = await tx.invoice.findUniqueOrThrow({ where: { id: cn.reversedInvoiceId }, include: { lines: { orderBy: { sequence: 'asc' } } } });
+    const earlier = await tx.invoice.findMany({ where: { reversedInvoiceId: original.id, status: 'POSTED', id: { not: cn.id } }, include: { lines: { orderBy: { sequence: 'asc' } } } });
+    const mine = [...cn.lines].sort((a, b) => a.sequence - b.sequence);
+    if (mine.length !== original.lines.length) throw new BadRequestException('The lines of a credit note have to match the lines of its origin document');
+    // The deduction of a down payment is a fixed amount on the invoice and is copied whole onto the credit note: a partial credit note
+    // would hand the whole deduction back for part of the goods (and a second one would hand it back again). So an invoice that
+    // deducted a down payment is credited in full, once.
+    if (original.lines.some((l) => l.lineKind === 'DOWN_PAYMENT_DEDUCTION')) {
+      const partial = mine.some((line, i) => line.lineKind === 'PRODUCT' && !line.quantity.eq(original.lines[i]!.quantity));
+      if (partial || earlier.length > 0) {
+        throw new BadRequestException('An invoice that deducted a down payment can only be credited in full: all quantities as invoiced, in one credit note');
+      }
+    }
+    mine.forEach((line, i) => {
+      const origin = original.lines[i]!;
+      if (line.lineKind !== 'PRODUCT') return;
+      const credited = earlier.reduce((sum, other) => sum.add(other.lines.find((l) => l.sequence === origin.sequence)?.quantity ?? ZERO), ZERO);
+      const room = origin.quantity.sub(credited);
+      if (line.quantity.gt(room)) {
+        throw new BadRequestException(`Line ${i + 1} of the credit note credits ${line.quantity.toString()} but only ${room.toString()} of the ${origin.quantity.toString()} charged on the origin document is left to credit`);
+      }
+      // The price after discount may only come down: a higher net unit price would credit more tax and revenue on this line than the
+      // origin charged on it, which the quantity and the total cap alone do not catch (value moved from an untaxed to a taxed line)
+      const net = (l: InvoiceLine) => l.unitPrice.mul(new Prisma.Decimal(100).sub(l.discountPercent)).div(100);
+      if (net(line).gt(net(origin))) {
+        throw new BadRequestException(`Line ${i + 1} of the credit note cannot credit a higher price after discount than the origin document line charged`);
+      }
+      if ((line.taxCodeId ?? null) !== (origin.taxCodeId ?? null) || (line.withholdingTaxCodeId ?? null) !== (origin.withholdingTaxCodeId ?? null)) {
+        throw new BadRequestException(`Line ${i + 1} of the credit note has to keep the tax and withholding of the origin document line`);
+      }
+    });
   }
 
   /** Settle as much of the original document as the credit note covers. Both rows are already locked. */
@@ -868,6 +980,132 @@ export class InvoicesService {
     }
   }
 
+  // -------------------------------------------------------------
+  // OUTSTANDING CREDITS (Odoo: the "Outstanding credits/debits" widget of an invoice)
+  // -------------------------------------------------------------
+
+  /**
+   * What can still be applied to a posted invoice or bill that is not fully paid: the payments of the same partner that hold an
+   * amount no document uses (advances, overpayments) and the posted credit notes with a balance left. Any of them can be applied
+   * to any open document of the partner, not only to the one it came from.
+   */
+  async outstandingCredits(actor: InvoicingActor, invoiceId: string): Promise<OutstandingCreditDto[]> {
+    const inv = await this.prisma.invoice.findFirst({
+      where: { id: invoiceId, tenantId: actor.tenantId, companyId: actor.companyId },
+      select: { documentType: true, status: true, partnerId: true, totalAmount: true, amountPaid: true, isDownPayment: true },
+    });
+    if (!inv) throw new NotFoundException('Document not found');
+    const meta = DOCUMENT_TYPES[inv.documentType];
+    if (meta.isCreditNote || inv.status !== 'POSTED' || !inv.totalAmount.sub(inv.amountPaid).gt(0)) return [];
+
+    const payments = await this.repo.unallocatedPayments(this.prisma, actor.tenantId, actor.companyId, {
+      partnerId: inv.partnerId,
+      partnerType: meta.side,
+      direction: meta.settlementDirection,
+    });
+    const creditNotes = await this.prisma.invoice.findMany({
+      where: { tenantId: actor.tenantId, companyId: actor.companyId, partnerId: inv.partnerId, documentType: creditNoteTypeFor(inv.documentType), status: 'POSTED', isDownPayment: false },
+      orderBy: { postedAt: 'asc' },
+      select: { id: true, documentNumber: true, invoiceDate: true, totalAmount: true, amountPaid: true },
+    });
+    return [
+      ...payments.map((p) => ({ kind: 'PAYMENT' as const, id: p.id, number: p.paymentNumber, date: p.paymentDate.toISOString(), amount: p.amount.toFixed(2), available: p.unallocated.toFixed(2) })),
+      ...creditNotes
+        .filter((c) => c.totalAmount.sub(c.amountPaid).gt(0))
+        .map((c) => ({ kind: 'CREDIT_NOTE' as const, id: c.id, number: c.documentNumber, date: c.invoiceDate.toISOString(), amount: c.totalAmount.toFixed(2), available: c.totalAmount.sub(c.amountPaid).toFixed(2) })),
+    ];
+  }
+
+  /**
+   * Apply an outstanding credit to a document (Odoo: "Add" on the outstanding credits widget). It is an allocation only: the
+   * credit already sits on the receivable (or payable) account with the same partner, so no journal entry is made.
+   */
+  async applyCredit(actor: InvoicingActor, invoiceId: string, dto: ApplyCreditDto): Promise<InvoiceDetailDto> {
+    if (Boolean(dto.paymentId) === Boolean(dto.creditNoteId)) throw new BadRequestException('Choose a payment or a credit note to apply');
+    const applied = await this.prisma.$transaction(async (tx) => {
+      // Same lock order as cancelling a payment: the payment first, then the documents
+      if (dto.paymentId) {
+        const rows = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM mod_invoicing_payments WHERE id = ${dto.paymentId} AND "tenantId" = ${actor.tenantId} AND "companyId" = ${actor.companyId} FOR UPDATE`;
+        if (rows.length === 0) throw new NotFoundException('Payment not found');
+      }
+      const lockIds = [invoiceId, ...(dto.creditNoteId ? [dto.creditNoteId] : [])];
+      if ((await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, lockIds)) !== lockIds.length) throw new NotFoundException('Document not found');
+
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+      const meta = DOCUMENT_TYPES[inv.documentType];
+      if (meta.isCreditNote) throw new BadRequestException('Credits are applied to invoices and bills');
+      if (inv.status !== 'POSTED') throw new BadRequestException('Only a posted document can be settled');
+      const due = inv.totalAmount.sub(inv.amountPaid);
+      if (!due.gt(0)) throw new BadRequestException('This document has nothing left to pay');
+
+      let available: Prisma.Decimal;
+      let creditLabel: string;
+      if (dto.paymentId) {
+        const [row] = await this.repo.unallocatedPayments(tx, actor.tenantId, actor.companyId, {
+          paymentId: dto.paymentId,
+          partnerId: inv.partnerId,
+          partnerType: meta.side,
+          direction: meta.settlementDirection,
+        });
+        if (!row) throw new BadRequestException('This payment has nothing left to apply to this document (another partner, another direction, cancelled or fully applied)');
+        available = row.unallocated;
+        creditLabel = row.paymentNumber;
+      } else {
+        const cn = await tx.invoice.findFirst({ where: { id: dto.creditNoteId!, tenantId: actor.tenantId, companyId: actor.companyId } });
+        if (!cn || cn.status !== 'POSTED' || cn.documentType !== creditNoteTypeFor(inv.documentType) || cn.partnerId !== inv.partnerId || cn.isDownPayment) {
+          throw new BadRequestException('This credit note cannot be applied to this document');
+        }
+        available = cn.totalAmount.sub(cn.amountPaid);
+        if (!available.gt(0)) throw new BadRequestException('This credit note is already fully applied');
+        creditLabel = cn.documentNumber ?? 'credit note';
+      }
+      const amount = dto.amount !== undefined ? money(dto.amount) : money(Prisma.Decimal.min(available, due));
+      if (!amount.gt(0)) throw new BadRequestException('Nothing to apply');
+      if (amount.gt(available)) throw new BadRequestException(`The amount ${formatIdr(amount)} exceeds what ${creditLabel} still holds (${formatIdr(available)})`);
+      if (amount.gt(due)) throw new BadRequestException(`The amount ${formatIdr(amount)} exceeds what is due on this document (${formatIdr(due)})`);
+
+      await tx.documentAllocation.create({
+        data: { tenantId: actor.tenantId, companyId: actor.companyId, invoiceId, amount, ...(dto.paymentId ? { paymentId: dto.paymentId } : { creditNoteId: dto.creditNoteId }) },
+      });
+      await this.adjustPaid(tx, invoiceId, amount);
+      if (dto.creditNoteId) await this.adjustPaid(tx, dto.creditNoteId, amount);
+      return { amount, creditLabel, documentNumber: inv.documentNumber };
+    }, TX_OPTIONS);
+    await this.log(actor, 'invoicing.credit.applied', invoiceId, { credit: applied.creditLabel, amount: applied.amount.toFixed(2), documentNumber: applied.documentNumber });
+    return this.get(actor, invoiceId);
+  }
+
+  /** Take an applied payment or credit note off a document again (Odoo: "Remove" on the payments widget): the credit becomes open again. */
+  async removeCredit(actor: InvoicingActor, invoiceId: string, allocationId: string): Promise<InvoiceDetailDto> {
+    const info = await this.prisma.$transaction(async (tx) => {
+      const alloc = await tx.documentAllocation.findFirst({ where: { id: allocationId, invoiceId, tenantId: actor.tenantId, companyId: actor.companyId, status: 'ACTIVE' } });
+      if (!alloc) throw new NotFoundException('Allocation not found or already removed');
+      if (alloc.paymentId) {
+        await tx.$queryRaw`SELECT id FROM mod_invoicing_payments WHERE id = ${alloc.paymentId} FOR UPDATE`;
+      }
+      const lockIds = [invoiceId, ...(alloc.creditNoteId ? [alloc.creditNoteId] : [])];
+      await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, lockIds);
+      const fresh = await tx.documentAllocation.findUniqueOrThrow({ where: { id: allocationId } });
+      if (fresh.status !== 'ACTIVE') throw new ConflictException('This allocation was already removed');
+      if (alloc.paymentId) {
+        // A payment that settled more than it received (a short pay written off to the difference account) booked the shortfall in
+        // the ledger: removing one of its allocations would reopen the invoice while the ledger stays settled. Cancel the payment instead.
+        const [payment, active] = await Promise.all([
+          tx.payment.findUniqueOrThrow({ where: { id: alloc.paymentId }, select: { amount: true } }),
+          tx.documentAllocation.aggregate({ where: { paymentId: alloc.paymentId, status: 'ACTIVE' }, _sum: { amount: true } }),
+        ]);
+        if ((active._sum.amount ?? ZERO).gt(payment.amount)) {
+          throw new BadRequestException('This payment settled more than it received (a short pay written off to the difference account). Cancel the payment instead of removing one allocation');
+        }
+      }
+      await this.reverseAllocation(tx, allocationId, invoiceId, alloc.creditNoteId, alloc.amount);
+      return { amount: alloc.amount };
+    }, TX_OPTIONS);
+    await this.log(actor, 'invoicing.credit.removed', invoiceId, { allocationId, amount: info.amount.toFixed(2) });
+    return this.get(actor, invoiceId);
+  }
+
   async reverseAllocation(tx: Prisma.TransactionClient, allocationId: string, invoiceId: string, creditNoteId: string | null, amount: Prisma.Decimal) {
     await tx.documentAllocation.update({ where: { id: allocationId }, data: { status: 'REVERSED' } });
     await this.adjustPaid(tx, invoiceId, amount.neg());
@@ -884,6 +1122,11 @@ export class InvoicesService {
 
   async log(actor: InvoicingActor, action: string, entityId: string, payload: Record<string, unknown>) {
     await this.audit.log({ tenantId: actor.tenantId, companyId: actor.companyId, userId: actor.userId, action, entity: 'Invoice', entityId, payload });
+  }
+
+  /** The same event written inside the transaction of the change. */
+  private async logIn(tx: Prisma.TransactionClient, actor: InvoicingActor, action: string, entityId: string, payload: Record<string, unknown>) {
+    await this.audit.logIn(tx, { tenantId: actor.tenantId, companyId: actor.companyId, userId: actor.userId, action, entity: 'Invoice', entityId, payload });
   }
 }
 

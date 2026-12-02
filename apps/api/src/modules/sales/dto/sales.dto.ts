@@ -14,12 +14,18 @@ import {
   IsIn,
   IsUUID,
   IsBoolean,
+  ArrayMaxSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { SalesOrderStatus } from '@prisma/client';
 import { SALES_SORT } from '../sales-sort';
 
 export class CreateSalesOrderLineDto {
+  /** The line of the order this one edits (a confirmed order is edited line by line, so its documents keep pointing at the lines) */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid order line ID' })
+  id?: string;
+
   @IsOptional()
   @IsInt()
   sequence?: number;
@@ -151,6 +157,7 @@ export class CreateSalesOrderDto {
   @IsOptional()
   @IsArray()
   @IsUUID('all', { each: true })
+  @ArrayMaxSize(50)
   tagIds?: string[];
 
   @IsOptional()
@@ -184,6 +191,7 @@ export class CreateSalesOrderDto {
   @IsArray({ message: 'Order lines must be an array' })
   @ValidateNested({ each: true })
   @Type(() => CreateSalesOrderLineDto)
+  @ArrayMaxSize(500)
   lines: CreateSalesOrderLineDto[];
 }
 
@@ -262,6 +270,7 @@ export class UpdateSalesOrderDto {
   @IsOptional()
   @IsArray()
   @IsUUID('all', { each: true })
+  @ArrayMaxSize(50)
   tagIds?: string[];
 
   @IsOptional()
@@ -296,6 +305,7 @@ export class UpdateSalesOrderDto {
   @IsArray({ message: 'Order lines must be an array' })
   @ValidateNested({ each: true })
   @Type(() => CreateSalesOrderLineDto)
+  @ArrayMaxSize(500)
   lines?: CreateSalesOrderLineDto[];
 }
 
@@ -435,6 +445,7 @@ export class CreateQuotationTemplateDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreateQuotationTemplateLineDto)
+  @ArrayMaxSize(500)
   lines?: CreateQuotationTemplateLineDto[];
 }
 
@@ -468,6 +479,7 @@ export class UpdateQuotationTemplateDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreateQuotationTemplateLineDto)
+  @ArrayMaxSize(500)
   lines?: CreateQuotationTemplateLineDto[];
 }
 

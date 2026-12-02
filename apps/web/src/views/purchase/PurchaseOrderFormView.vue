@@ -27,6 +27,9 @@ const contactsStore = useContactsStore();
 const workspaceStore = useWorkspaceStore();
 
 const isEditMode = computed(() => !!route.params.id);
+// A confirmed order can still be edited (lines, notes, reference, expected arrival); the vendor, date and warehouse are fixed
+const loadedStatus = ref<string | null>(null);
+const isConfirmedOrder = computed(() => loadedStatus.value === 'CONFIRMED');
 const orderId = computed(() => route.params.id as string);
 
 // Form State
@@ -94,6 +97,7 @@ onMounted(async () => {
         notes.value = existing.notes || '';
         termsAndConditions.value = existing.termsAndConditions || '';
         version.value = existing.version;
+        loadedStatus.value = existing.status;
 
         lines.value = existing.lines.map((l) => ({
           id: l.id,
@@ -231,6 +235,7 @@ async function handleSave() {
   try {
     if (isEditMode.value) {
       const payload: UpdatePurchaseOrderPayload = {
+        version: version.value,
         vendorId: vendorId.value,
         vendorReference: vendorReference.value.trim() || undefined,
         orderDate: orderDate.value,
@@ -239,13 +244,15 @@ async function handleSave() {
         notes: notes.value.trim() || undefined,
         termsAndConditions: termsAndConditions.value.trim() || undefined,
         lines: lines.value.map((l) => ({
+          // The id of an existing line: a confirmed order is edited line by line
+          ...(isConfirmedOrder.value && l.id ? { id: l.id } : {}),
           productId: l.productId,
           description: l.description.trim() || undefined,
           quantity: Number(l.quantity),
           uomId: l.uomId,
           unitPrice: Number(l.unitPrice),
           discountPercent: Number(l.discountPercent) || 0,
-          leadTimeDays: l.leadTimeDays || 1,
+          leadTimeDays: l.leadTimeDays ?? 1,
           taxCodeId: l.taxCodeId ?? null,
           withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
           analyticDistribution: l.analyticDistribution ?? null,
@@ -282,7 +289,7 @@ async function handleSave() {
           uomId: l.uomId,
           unitPrice: Number(l.unitPrice),
           discountPercent: Number(l.discountPercent) || 0,
-          leadTimeDays: l.leadTimeDays || 1,
+          leadTimeDays: l.leadTimeDays ?? 1,
           taxCodeId: l.taxCodeId ?? null,
           withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
           analyticDistribution: l.analyticDistribution ?? null,
@@ -315,7 +322,7 @@ async function handleSave() {
   <div class="wp-page pa-4 pa-md-6">
     <PageHeader
       :title="isEditMode ? `Edit ${documentNumber || 'purchase document'}` : 'New RFQ'"
-      subtitle="A request for quotation to a vendor. Once confirmed, it becomes a purchase order."
+      :subtitle="isConfirmedOrder ? 'A confirmed order can still change: quantities, lines and notes.' : 'A request for quotation to a vendor. Once confirmed, it becomes a purchase order.'"
     >
       <template #actions>
         <v-btn variant="outlined" class="text-none" :disabled="isSubmitting" @click="handleDiscard">Discard</v-btn>
@@ -328,10 +335,15 @@ async function handleSave() {
           :disabled="isLoadingOrder"
           @click="handleSave"
         >
-          Save
+          {{ isConfirmedOrder ? 'Save changes' : 'Save' }}
         </v-btn>
       </template>
     </PageHeader>
+
+    <v-alert v-if="isConfirmedOrder" type="info" variant="tonal" density="compact" class="mb-4">
+      This order is confirmed. Changing a quantity or adding a line updates the open receipt and what is left to bill; a quantity cannot go below what is
+      already received or billed, and such a line cannot be removed.
+    </v-alert>
 
     <v-alert v-if="formError" type="error" variant="tonal" density="compact" closable class="mb-4" @click:close="formError = null">
       {{ formError }}
@@ -345,6 +357,7 @@ async function handleSave() {
         <div class="wp-form-grid">
           <v-autocomplete
             v-model="vendorId"
+            :disabled="isConfirmedOrder"
             :items="vendorOptions"
             item-title="displayName"
             item-value="id"
@@ -366,6 +379,7 @@ async function handleSave() {
           <AppDatePicker
             v-model="orderDate"
             label="Document date *"
+            :disabled="isConfirmedOrder"
             required
             @update:model-value="onFormChanged"
           />
@@ -376,6 +390,7 @@ async function handleSave() {
           />
           <v-autocomplete
             v-model="warehouseId"
+            :disabled="isConfirmedOrder"
             :items="warehouses"
             item-title="name"
             item-value="id"

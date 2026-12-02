@@ -11,6 +11,7 @@ import {
   UseGuards,
   BadRequestException,
   Res,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { TenantContext } from '@nusa-erp/core-manifest';
@@ -93,8 +94,8 @@ export class SalesController {
     return this.salesService.findSalesCustomers(user.tenantId, companyId, {
       search,
       hasOrdersOnly: hasOrdersOnly === 'false' ? false : true,
-      page: page ? parseInt(page, 10) : 1,
-      limit: limit ? parseInt(limit, 10) : 20,
+      page: Math.max(1, parseInt(page ?? '1', 10) || 1),
+      limit: Math.min(100, Math.max(1, parseInt(limit ?? '20', 10) || 20)),
     });
   }
 
@@ -123,23 +124,24 @@ export class SalesController {
   }
 
   @Post('loyalty-programs')
-  @RequirePermissions('sales.manage')
+  // These rows are what the Point of Sale applies to every sale: its configuration permission is needed too
+  @RequirePermissions('sales.manage', 'pos.config.manage')
   async createLoyaltyProgram(
     @CurrentUser() user: TenantContext,
     @Body() dto: CreateLoyaltyProgramDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.salesService.createLoyaltyProgram(user.tenantId, companyId, dto);
+    return this.salesService.createLoyaltyProgram(user.tenantId, companyId, user.userId, dto);
   }
 
   @Delete('loyalty-programs/:id')
-  @RequirePermissions('sales.manage')
+  @RequirePermissions('sales.manage', 'pos.config.manage')
   async deleteLoyaltyProgram(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.salesService.deleteLoyaltyProgram(user.tenantId, companyId, id);
+    return this.salesService.deleteLoyaltyProgram(user.tenantId, companyId, user.userId, id);
   }
 
   @Get('reports/breakdown')
@@ -175,7 +177,7 @@ export class SalesController {
   @RequirePermissions('sales.read')
   async findById(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.salesService.findById(user.tenantId, companyId, id);
@@ -200,7 +202,7 @@ export class SalesController {
   @RequirePermissions('sales.update')
   async updateSalesOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateSalesOrderDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -217,7 +219,7 @@ export class SalesController {
   @RequirePermissions('sales.update')
   async markAsSent(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.salesService.markAsSent(
@@ -232,7 +234,7 @@ export class SalesController {
   @RequirePermissions('sales.confirm')
   async confirmOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.salesService.confirmOrder(
@@ -247,7 +249,7 @@ export class SalesController {
   @RequirePermissions('sales.cancel')
   async cancelOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: CancelSalesOrderDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -264,7 +266,7 @@ export class SalesController {
   @RequirePermissions('sales.read')
   async getOrderPdf(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Query('type') type: 'quotation' | 'order',
     @Res() res: Response,
   ) {
@@ -284,17 +286,18 @@ export class SalesController {
   @RequirePermissions('sales.update')
   async lockOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.salesService.lockOrder(user.tenantId, companyId, user.userId, id);
   }
 
   @Post('orders/:id/unlock')
-  @RequirePermissions('sales.update')
+  // Unlocking reopens a locked, confirmed order for edits: a sales manager's action (Odoo: Unlock is for the sales manager)
+  @RequirePermissions('sales.manage')
   async unlockOrder(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.salesService.unlockOrder(user.tenantId, companyId, user.userId, id);
@@ -304,17 +307,18 @@ export class SalesController {
   @RequirePermissions('sales.update')
   async setToQuotation(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.salesService.setToQuotation(user.tenantId, companyId, user.userId, id);
+    const canCancel = user.permissions.includes('sales.cancel') || user.permissions.includes('sales.manage') || user.permissions.includes('*');
+    return this.salesService.setToQuotation(user.tenantId, companyId, user.userId, id, canCancel);
   }
 
   @Post('orders/:id/send-email')
   @RequirePermissions('sales.update')
   async sendOrderEmail(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: SendOrderEmailDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
@@ -325,7 +329,7 @@ export class SalesController {
   @RequirePermissions('sales.read')
   async getWhatsAppShare(
     @CurrentUser() user: TenantContext,
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.salesService.getWhatsAppShare(user.tenantId, companyId, id);

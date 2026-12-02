@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import type { TaxIdentity } from '@nusa-erp/core-manifest';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -26,6 +26,13 @@ function normalizeBankAccounts(items: CreateContactBankAccountDto[]) {
     .filter((b) => b.bankName && b.accountNumber && b.accountHolder);
 
   if (valid.length === 0) return [];
+  // The same account twice on one contact is refused (Odoo: unique sanitized account number per partner)
+  const seen = new Set<string>();
+  for (const b of valid) {
+    const key = b.accountNumber.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+    if (seen.has(key)) throw new BadRequestException(`The bank account ${b.accountNumber} is listed twice for this contact`);
+    seen.add(key);
+  }
   const primaryIdx = valid.findIndex((b) => b.isPrimary);
   const effectivePrimaryIdx = primaryIdx >= 0 ? primaryIdx : 0;
   return valid.map((b, i) => ({
@@ -60,6 +67,7 @@ export class ContactsRepository {
         bankAccounts: {
           orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
         },
+        tags: { select: { tag: { select: { id: true, name: true, colorHex: true } } } },
       },
     });
   }
@@ -81,6 +89,7 @@ export class ContactsRepository {
         parentContact: {
           select: { id: true, name: true, type: true, email: true, phone: true },
         },
+        tags: { select: { tag: { select: { id: true, name: true, colorHex: true } } } },
         subContacts: {
           where: { isActive: true },
           select: {
@@ -140,7 +149,8 @@ export class ContactsRepository {
           isCustomer: dto.isCustomer ?? false,
           isVendor: dto.isVendor ?? false,
           notes: dto.notes?.trim() || null,
-          creditLimit: new Prisma.Decimal(dto.creditLimit ?? 0),
+          // A credit limit belongs to a customer
+          creditLimit: new Prisma.Decimal(dto.isCustomer ? (dto.creditLimit ?? 0) : 0),
           ...tax,
           isActive: true,
           createdById: userId,
@@ -156,12 +166,31 @@ export class ContactsRepository {
             street: dto.address.street.trim(),
             street2: dto.address.street2?.trim() || null,
             city: dto.address.city.trim(),
-            province: dto.address.province.trim(),
-            postalCode: dto.address.postalCode.trim(),
+            province: (dto.address.province ?? '').trim(),
+            postalCode: (dto.address.postalCode ?? '').trim(),
             countryCode: dto.address.countryCode || 'ID',
             isPrimary: dto.address.isPrimary ?? true,
           },
         });
+      }
+
+      if (dto.extraAddresses?.length) {
+        await tx.contactAddress.createMany({ data: dto.extraAddresses.map((a) => ({
+                tenantId,
+                contactId: created.id,
+                type: a.type ?? 'CONTACT',
+                label: a.label || 'Alamat',
+                street: a.street.trim(),
+                street2: a.street2?.trim() || null,
+                city: a.city.trim(),
+                province: (a.province ?? '').trim(),
+                postalCode: (a.postalCode ?? '').trim(),
+                countryCode: a.countryCode || 'ID',
+                isPrimary: false,
+              })) });
+      }
+      if (dto.tagIds?.length) {
+        await tx.contactTag.createMany({ data: Array.from(new Set(dto.tagIds)).map((tagId) => ({ contactId: created.id, tagId })) });
       }
 
       if (dto.bankAccounts && dto.bankAccounts.length > 0) {
@@ -230,8 +259,8 @@ export class ContactsRepository {
               street: dto.address.street.trim(),
               street2: dto.address.street2?.trim() || null,
               city: dto.address.city.trim(),
-              province: dto.address.province.trim(),
-              postalCode: dto.address.postalCode.trim(),
+              province: (dto.address.province ?? '').trim(),
+              postalCode: (dto.address.postalCode ?? '').trim(),
               countryCode: dto.address.countryCode || 'ID',
             },
           });
@@ -244,8 +273,8 @@ export class ContactsRepository {
               street: dto.address.street.trim(),
               street2: dto.address.street2?.trim() || null,
               city: dto.address.city.trim(),
-              province: dto.address.province.trim(),
-              postalCode: dto.address.postalCode.trim(),
+              province: (dto.address.province ?? '').trim(),
+              postalCode: (dto.address.postalCode ?? '').trim(),
               countryCode: dto.address.countryCode || 'ID',
               isPrimary: true,
             },
@@ -253,25 +282,53 @@ export class ContactsRepository {
         }
       }
 
-      if (dto.bankAccounts !== undefined) {
-        await tx.contactBankAccount.deleteMany({
-          where: { tenantId, companyId, contactId: id },
-        });
-        const normalized = normalizeBankAccounts(dto.bankAccounts);
-        if (normalized.length > 0) {
-          await tx.contactBankAccount.createMany({
-            data: normalized.map((b) => ({
-              tenantId,
-              companyId,
-              contactId: id,
-              bankName: b.bankName,
-              accountNumber: b.accountNumber,
-              accountHolder: b.accountHolder,
-              branch: b.branch,
-              isPrimary: b.isPrimary,
-            })),
-          });
+      if (dto.extraAddresses !== undefined) {
+        await tx.contactAddress.deleteMany({ where: { contactId: id, isPrimary: false } });
+        if (dto.extraAddresses.length > 0) {
+          await tx.contactAddress.createMany({ data: dto.extraAddresses.map((a) => ({
+                tenantId,
+                contactId: id,
+                type: a.type ?? 'CONTACT',
+                label: a.label || 'Alamat',
+                street: a.street.trim(),
+                street2: a.street2?.trim() || null,
+                city: a.city.trim(),
+                province: (a.province ?? '').trim(),
+                postalCode: (a.postalCode ?? '').trim(),
+                countryCode: a.countryCode || 'ID',
+                isPrimary: false,
+              })) });
         }
+      }
+      if (dto.tagIds !== undefined) {
+        await tx.contactTag.deleteMany({ where: { contactId: id } });
+        if (dto.tagIds.length > 0) {
+          await tx.contactTag.createMany({ data: Array.from(new Set(dto.tagIds)).map((tagId) => ({ contactId: id, tagId })) });
+        }
+      }
+
+      if (dto.bankAccounts !== undefined) {
+        // An account that is still listed keeps its row (id and creation date); removed ones go, new ones are added
+        const normalized = normalizeBankAccounts(dto.bankAccounts);
+        const current = await tx.contactBankAccount.findMany({ where: { tenantId, companyId, contactId: id } });
+        const keyOf = (n: string) => n.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+        const byKey = new Map(current.map((c) => [keyOf(c.accountNumber), c]));
+        const keep = new Set<string>();
+        for (const b of normalized) {
+          const found = byKey.get(keyOf(b.accountNumber));
+          if (found) {
+            keep.add(found.id);
+            await tx.contactBankAccount.update({
+              where: { id: found.id },
+              data: { bankName: b.bankName, accountNumber: b.accountNumber, accountHolder: b.accountHolder, branch: b.branch, isPrimary: b.isPrimary },
+            });
+          } else {
+            await tx.contactBankAccount.create({
+              data: { tenantId, companyId, contactId: id, bankName: b.bankName, accountNumber: b.accountNumber, accountHolder: b.accountHolder, branch: b.branch, isPrimary: b.isPrimary },
+            });
+          }
+        }
+        await tx.contactBankAccount.deleteMany({ where: { tenantId, companyId, contactId: id, id: { in: current.filter((c) => !keep.has(c.id)).map((c) => c.id) } } });
       }
 
       return updated;

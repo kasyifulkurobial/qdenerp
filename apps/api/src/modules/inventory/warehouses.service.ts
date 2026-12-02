@@ -242,6 +242,7 @@ export class WarehousesService {
           name: dto.name.trim(),
           code,
           type: dto.type,
+          storageCategoryId: dto.type === 'INTERNAL' ? await this.checkedStorageCategory(tenantId, companyId, dto.storageCategoryId ?? null) : null,
         },
       });
       await this.audit.log({
@@ -281,7 +282,12 @@ export class WarehousesService {
 
     await this.prisma.stockLocation.update({
       where: { id },
-      data: { name: dto.name?.trim(), parentId: dto.parentId, isActive: dto.isActive },
+      data: {
+        name: dto.name?.trim(),
+        parentId: dto.parentId,
+        isActive: dto.isActive,
+        ...(dto.storageCategoryId !== undefined ? { storageCategoryId: existing.type === 'INTERNAL' ? await this.checkedStorageCategory(tenantId, companyId, dto.storageCategoryId) : null } : {}),
+      },
     });
     await this.audit.log({
       tenantId, companyId, userId, action: 'inventory.location.updated', entity: 'StockLocation', entityId: id,
@@ -593,6 +599,13 @@ export class WarehousesService {
     };
   }
 
+  private async checkedStorageCategory(tenantId: string, companyId: string, id: string | null): Promise<string | null> {
+    if (!id) return null;
+    const found = await this.prisma.storageCategory.findFirst({ where: { id, tenantId, companyId, isActive: true }, select: { id: true } });
+    if (!found) throw new BadRequestException('Storage category not found or archived');
+    return found.id;
+  }
+
   private toLocationDto(l: Prisma.StockLocationGetPayload<{ include: typeof locationInclude }>): StockLocationDto {
     return {
       id: l.id,
@@ -600,6 +613,7 @@ export class WarehousesService {
       warehouseCode: l.warehouse?.code ?? null,
       parentId: l.parentId,
       parentCode: l.parent?.code ?? null,
+      storageCategoryId: l.storageCategoryId ?? null,
       name: l.name,
       code: l.code,
       type: l.type,

@@ -48,7 +48,7 @@ const isLocked = (item: ModuleCatalogItem) => item.isEntitled === false;
 
 // Can manage modules check
 const canManage = computed(() => {
-  return authStore.hasPermission('modules.manage') || authStore.isSystemAdmin;
+  return authStore.isSystemAdmin;
 });
 
 // Filtered module list

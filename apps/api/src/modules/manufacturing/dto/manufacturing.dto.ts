@@ -284,6 +284,8 @@ export class WorkOrderActionDto extends VersionDto {
   @Type(() => Number)
   @IsNumber(MONEY)
   @Min(0)
+  // A work order that ran longer than 31 days is not a typed-in number: the minutes feed the labor cost of the finished goods
+  @Max(44_640)
   actualMinutes?: number;
 }
 

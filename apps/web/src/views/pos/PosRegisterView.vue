@@ -8,6 +8,7 @@ import type {
   PosCatalogItemDto,
   PosCheckoutPayload,
   PosCheckoutPaymentPayload,
+  PosLotDto,
   PosOrderDetailDto,
   PosOrderListItemDto,
   PosPaymentMethodDto,
@@ -40,6 +41,9 @@ interface CartLine {
   discountPercent: number;
   /** PPN the checkout applies (from the catalog); older saved carts have none */
   tax?: PosCatalogItemDto['tax'];
+  /** A tracked product: the cashier may choose the lot (else the earliest-expiring lots are sold) */
+  tracking?: PosCatalogItemDto['trackingMethod'];
+  lotId?: string | null;
 }
 
 const route = useRoute();
@@ -173,6 +177,7 @@ function restoreCart() {
       const saved = JSON.parse(raw) as { lines: CartLine[]; customerId: string | null };
       cart.value = saved.lines ?? [];
       customerId.value = saved.customerId ?? null;
+      for (const l of cart.value) if (l.tracking && l.tracking !== 'NONE') void loadLots(l.productId);
     }
   } catch {
     cart.value = [];
@@ -198,8 +203,25 @@ function add(item: PosCatalogItemDto) {
   }
   const line = cart.value.find((l) => l.productId === item.id);
   if (line) line.quantity += 1;
-  else cart.value.push({ productId: item.id, name: item.name, sku: item.sku, productType: item.productType, uomName: item.uomName, unitPrice: item.salePrice, available: item.available, quantity: 1, discountPercent: 0, tax: item.tax });
+  else {
+    cart.value.push({ productId: item.id, name: item.name, sku: item.sku, productType: item.productType, uomName: item.uomName, unitPrice: item.salePrice, available: item.available, quantity: 1, discountPercent: 0, tax: item.tax, tracking: item.trackingMethod, lotId: null });
+    if (item.trackingMethod && item.trackingMethod !== 'NONE') void loadLots(item.id);
+  }
   notice.value = null;
+}
+
+/** Lots a cashier can choose per tracked product, loaded when the product enters the cart */
+const lotsOf = ref<Record<string, PosLotDto[]>>({});
+async function loadLots(productId: string) {
+  try {
+    lotsOf.value = { ...lotsOf.value, [productId]: await posApi.getLots(registerId.value, productId) };
+  } catch {
+    // Without the list the cashier simply sells the earliest-expiring lots
+  }
+}
+function lotLabel(lot: PosLotDto) {
+  const exp = lot.expirationDate ? ` · exp. ${lot.expirationDate.slice(0, 10)}` : '';
+  return `${lot.lotNumber} · ${formatQty(lot.quantity)}${exp}`;
 }
 
 function setQty(line: CartLine, value: number) {
@@ -343,7 +365,7 @@ async function submitPayment(payments: PosCheckoutPaymentPayload[]) {
     customerId: customerId.value,
     ...(rewards.value?.appliedCoupon ? { couponCode: rewards.value.appliedCoupon.code } : {}),
     ...(pointsSpent.value > 0 ? { loyaltyPointsSpent: pointsSpent.value } : {}),
-    lines: cart.value.map((l) => ({ productId: l.productId, quantity: l.quantity, ...(l.discountPercent ? { discountPercent: l.discountPercent } : {}) })),
+    lines: cart.value.map((l) => ({ productId: l.productId, quantity: l.quantity, ...(l.discountPercent ? { discountPercent: l.discountPercent } : {}), ...(l.lotId ? { lotId: l.lotId } : {}) })),
     payments,
   };
   await send(body);
@@ -629,6 +651,13 @@ const backToErp = () => router.push('/pos/overview');
                 <span class="line-price">× {{ formatIdr(l.unitPrice) }}</span>
                 <span class="line-total">{{ formatIdr(lineAmounts(l).totalAmount) }}</span>
               </div>
+              <label v-if="l.tracking && l.tracking !== 'NONE'" class="disc lot-pick">
+                Lot
+                <select class="lot-select" :value="l.lotId ?? ''" :disabled="locked" :aria-label="`Lot ${l.name}`" @change="l.lotId = ($event.target as HTMLSelectElement).value || null">
+                  <option value="">Earliest expiry (automatic)</option>
+                  <option v-for="lot in lotsOf[l.productId] ?? []" :key="lot.lotId" :value="lot.lotId">{{ lotLabel(lot) }}</option>
+                </select>
+              </label>
               <label v-if="maxDiscount > 0" class="disc">
                 Discount
                 <input
@@ -1006,6 +1035,21 @@ const backToErp = () => router.push('/pos/overview');
   font-variant-numeric: tabular-nums;
 }
 
+.lot-select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--erp-border, #d9ded9);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0 6px;
+}
+.lot-select:focus-visible {
+  outline: 2px solid var(--erp-link, #2f5d50);
+  outline-offset: 1px;
+}
 .disc {
   display: flex;
   align-items: center;

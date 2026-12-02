@@ -313,6 +313,8 @@ export interface ImportBankCsvResult {
   parsedLines: ParsedBankCsvLineDto[];
   created: StatementLineDto[];
   possibleDuplicates: string[];
+  /** Lines of the file that were already recorded and were not imported again */
+  skippedDuplicates: number;
 }
 
 export interface ReconciliationCandidateDto {
@@ -447,4 +449,72 @@ export interface CashFlowReportDto {
   months: CashFlowMonthDto[];
   /** Cash and equivalents divided by current liabilities at the end date; null without liabilities */
   cashRatio: { cash: string; currentLiabilities: string; ratio: string | null };
+}
+
+export interface ReconcileModelLineDto {
+  id: string;
+  sequence: number;
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+  label: string | null;
+  amountType: 'PERCENTAGE' | 'FIXED';
+  /** A percentage of what is left on the statement line, or a fixed amount */
+  amount: string;
+}
+
+/** A recipe for the entry that settles a bank statement line nothing else explains (bank charges, interest, rounding) */
+export interface ReconcileModelDto {
+  id: string;
+  name: string;
+  isActive: boolean;
+  journalId: string | null;
+  journalCode: string | null;
+  lines: ReconcileModelLineDto[];
+}
+
+export interface ReconcileModelLinePayload {
+  accountId: string;
+  label?: string | null;
+  amountType: 'PERCENTAGE' | 'FIXED';
+  amount: number;
+}
+
+export interface CreateReconcileModelPayload {
+  name: string;
+  journalId?: string | null;
+  lines: ReconcileModelLinePayload[];
+}
+
+export interface UpdateReconcileModelPayload {
+  name?: string;
+  isActive?: boolean;
+  journalId?: string | null;
+  lines?: ReconcileModelLinePayload[];
+}
+
+/** Lock dates of the company (Odoo 19): nothing is posted on or before them. Dates are YYYY-MM-DD, null = not set. */
+export interface LockDatesDto {
+  /** No entry of any journal */
+  fiscalLockDate: string | null;
+  /** No entry that carries tax */
+  taxLockDate: string | null;
+  /** No entry of a sales journal */
+  saleLockDate: string | null;
+  /** No entry of a purchase journal */
+  purchaseLockDate: string | null;
+  /** Nothing, for everyone; it can only move forward */
+  hardLockDate: string | null;
+}
+
+export type UpdateLockDatesPayload = Partial<LockDatesDto>;
+
+/** What the automatic matching of a bank journal did: lines it matched, and the ones it left to a person */
+export interface AutoMatchResult {
+  checked: number;
+  matched: number;
+  /** More than one journal item fits the line */
+  ambiguous: number;
+  /** No journal item fits the line */
+  notFound: number;
 }

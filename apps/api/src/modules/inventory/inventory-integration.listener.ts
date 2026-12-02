@@ -1,6 +1,7 @@
 import { HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../../core/prisma/prisma.service';
-import { DomainEventsService, OrderLifecycleEvent } from '../../core/events/domain-events.service';
+import { DomainEventsService, OrderLifecycleEvent, OrderOperationEvent } from '../../core/events/domain-events.service';
+import { PostingHooksService } from '../../core/events/posting-hooks.service';
 import { INVENTORY_MODULE_ID } from './inventory.constants';
 import { OrderKind, StockOperationsService } from './stock-operations.service';
 
@@ -16,6 +17,7 @@ export class InventoryIntegrationListener implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly events: DomainEventsService,
     private readonly operations: StockOperationsService,
+    private readonly hooks: PostingHooksService,
   ) {}
 
   onModuleInit(): void {
@@ -23,6 +25,25 @@ export class InventoryIntegrationListener implements OnModuleInit {
     this.events.on('purchase.order.confirmed', (e) => this.onConfirmed('purchase', e));
     this.events.on('sales.order.cancelled', (e) => this.onCancelled('sales', e));
     this.events.on('purchase.order.cancelled', (e) => this.onCancelled('purchase', e));
+    this.events.on('order.lines-updated', (e) => this.onLinesUpdated(e));
+
+    // A line removed from a confirmed order leaves the open stock documents with it, and the cancelled ones forget it: the lines
+    // of the order are deleted right after this hook and stock lines point at them (the foreign key restricts). A line that
+    // already moved stock cannot be removed: Invoicing refuses it first.
+    this.hooks.register('order.before-lines-update', async (tx, ctx) => {
+      const removed = ctx.changes.filter((c) => c.removed).map((c) => c.lineId);
+      if (removed.length === 0) return;
+      const col = ctx.kind === 'sales' ? 'salesOrderLineId' : 'purchaseOrderLineId';
+      const link = ctx.kind === 'sales' ? { salesOrderId: ctx.documentId } : { purchaseOrderId: ctx.documentId };
+      const open = await tx.stockOperation.findMany({ where: { companyId: ctx.companyId, ...link, status: { in: ['DRAFT', 'READY'] } }, select: { id: true } });
+      await tx.stockOperationLine.deleteMany({ where: { [col]: { in: removed }, operationId: { in: open.map((o) => o.id) } } });
+      await tx.stockOperationLine.updateMany({ where: { [col]: { in: removed } }, data: { [col]: null } });
+    });
+  }
+
+  private async onLinesUpdated(e: OrderOperationEvent): Promise<void> {
+    if (!(await this.isInstalled(e.tenantId))) return;
+    await this.operations.syncOpenOperationsWithOrder({ tenantId: e.tenantId, companyId: e.companyId, userId: e.userId }, e.kind, e.orderId, e.lineIds ?? []);
   }
 
   private async onConfirmed(kind: OrderKind, e: OrderLifecycleEvent): Promise<void> {

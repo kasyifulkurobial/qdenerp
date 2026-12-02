@@ -46,6 +46,7 @@ const BUCKET_LABELS: Record<OperationScheduleBucket, string> = {
 const linkFilter = computed(() => ({
   salesOrderId: (route.query.salesOrderId as string) || undefined,
   purchaseOrderId: (route.query.purchaseOrderId as string) || undefined,
+  returnOfId: (route.query.returnOfId as string) || undefined,
   productId: (route.query.productId as string) || undefined,
   warehouseId: (route.query.warehouseId as string) || undefined,
   late: route.query.late === 'true' ? true : undefined,
@@ -53,7 +54,7 @@ const linkFilter = computed(() => ({
   scheduleBucket: (route.query.scheduleBucket as OperationScheduleBucket) || undefined,
 }));
 const hasLinkFilter = computed(() => Object.values(linkFilter.value).some(Boolean));
-const isDocumentLink = computed(() => Boolean(linkFilter.value.salesOrderId || linkFilter.value.purchaseOrderId || linkFilter.value.productId));
+const isDocumentLink = computed(() => Boolean(linkFilter.value.salesOrderId || linkFilter.value.purchaseOrderId || linkFilter.value.returnOfId || linkFilter.value.productId));
 const linkFilterLabel = computed(() => {
   if (isDocumentLink.value) return 'Showing the operations linked to the selected document';
   const parts: string[] = [];

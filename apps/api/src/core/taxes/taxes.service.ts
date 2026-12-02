@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma, TaxCode, TaxScope, WithholdingTaxCode } from '@prisma/client';
 import type { TaxCodeDto, WithholdingTaxCodeDto } from '@nusa-erp/core-manifest';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditService, providedFields } from '../audit/audit.service';
+import { AuditService, changesOf, providedFields } from '../audit/audit.service';
 import {
   CreateTaxCodeDto,
   CreateWithholdingTaxCodeDto,
@@ -118,7 +118,10 @@ export class TaxesService {
         priceIncluded: dto.priceIncluded,
       },
     });
-    await this.log(actor, 'TAX_CODE_UPDATED', id, { updatedFields: providedFields(dto) });
+    await this.log(actor, 'TAX_CODE_UPDATED', id, {
+      updatedFields: providedFields(dto),
+      ...changesOf(existing as unknown as Record<string, unknown>, updated as unknown as Record<string, unknown>, ['name', 'isActive', 'scope', 'rate', 'dppNumerator', 'dppDenominator', 'priceIncluded']),
+    });
     return toDto(updated, inUse);
   }
 
@@ -200,7 +203,10 @@ export class TaxesService {
       action: 'WITHHOLDING_TAX_CODE_UPDATED',
       entity: 'WithholdingTaxCode',
       entityId: id,
-      payload: { updatedFields: providedFields(dto) },
+      payload: {
+        updatedFields: providedFields(dto),
+        ...changesOf(existing as unknown as Record<string, unknown>, updated as unknown as Record<string, unknown>, ['name', 'isActive', 'taxType', 'taxObjectCode', 'scope', 'rate']),
+      },
     });
     return toWithholdingDto(updated, inUse);
   }

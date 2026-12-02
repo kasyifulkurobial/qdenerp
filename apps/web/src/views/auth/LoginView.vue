@@ -7,8 +7,10 @@ const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
 
-const email = ref('admin@nusa.erp');
-const password = ref('Admin123!');
+// The seeded demo accounts exist in development only: a production build neither pre-fills them nor lists them
+const isDev = import.meta.env.DEV;
+const email = ref(isDev ? 'admin@nusa.erp' : '');
+const password = ref(isDev ? 'Admin123!' : '');
 const showPassword = ref(false);
 const isLoading = ref(false);
 const errorMessage = ref<string | null>(null);
@@ -139,7 +141,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
         </form>
 
         <!-- Demo Accounts Helper -->
-        <div class="demo-helpers mt-6 pt-5 border-t">
+        <div v-if="isDev" class="demo-helpers mt-6 pt-5 border-t">
           <p class="text-caption text-muted mb-2 font-weight-medium">Demo accounts (development only):</p>
           <div class="d-flex flex-column ga-2">
             <button

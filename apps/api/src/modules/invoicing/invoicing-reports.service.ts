@@ -1,3 +1,4 @@
+import { jakartaDay } from '../../common/date-range';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type {
@@ -29,8 +30,7 @@ export class InvoicingReportsService {
 
   async overview(actor: InvoicingActor): Promise<InvoicingOverviewDto> {
     const base = { tenantId: actor.tenantId, companyId: actor.companyId };
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = jakartaDay();
     const due = async (documentType: 'CUSTOMER_INVOICE' | 'VENDOR_BILL', overdue: boolean) => {
       const agg = await this.prisma.invoice.aggregate({
         where: { ...base, documentType, status: 'POSTED', paymentState: { not: 'PAID' }, ...(overdue ? { dueDate: { lt: today } } : {}) },
@@ -53,18 +53,24 @@ export class InvoicingReportsService {
         count('VENDOR_BILL', { status: 'POSTED', paymentState: { not: 'PAID' } }),
         this.repo.recentPayments(actor.tenantId, actor.companyId, 8),
       ]);
-    return { receivableDue, receivableOverdue, payableDue, payableOverdue, draftCustomerInvoices, draftVendorBills, unpaidCustomerInvoices, unpaidVendorBills, recentPayments };
+    const openCredit = async (partnerType: 'CUSTOMER' | 'VENDOR') =>
+      (await this.repo.unallocatedPayments(this.prisma, actor.tenantId, actor.companyId, { partnerType, direction: partnerType === 'CUSTOMER' ? 'INBOUND' : 'OUTBOUND' })).reduce((s, r) => s.add(r.unallocated), ZERO);
+    const [receivableCredit, payableCredit] = await Promise.all([openCredit('CUSTOMER'), openCredit('VENDOR')]);
+    return {
+      receivableDue: new Prisma.Decimal(receivableDue).sub(receivableCredit).toFixed(2),
+      payableDue: new Prisma.Decimal(payableDue).sub(payableCredit).toFixed(2),
+      receivableOverdue, payableOverdue, draftCustomerInvoices, draftVendorBills, unpaidCustomerInvoices, unpaidVendorBills, recentPayments };
   }
 
   /** Outstanding per partner from posted documents (credit notes net against invoices of the same side), bucketed by days overdue relative to `asOf`. */
   async partnerBalances(actor: InvoicingActor, side: 'CUSTOMER' | 'VENDOR', asOf?: string): Promise<PartnerBalanceRowDto[]> {
     const [debitType, creditType] = side === 'CUSTOMER' ? ['CUSTOMER_INVOICE', 'CUSTOMER_CREDIT_NOTE'] : ['VENDOR_BILL', 'VENDOR_CREDIT_NOTE'];
-    const asOfStr = asOf ? asOf.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const asOfStr = asOf ? asOf.slice(0, 10) : jakartaDay().toISOString().slice(0, 10);
     const asOfDate = new Date(`${asOfStr}T00:00:00Z`);
 
     // For a date in the past the report is rebuilt as of that date: only documents dated up to it (a document cancelled later
     // was still open then), and only what had been paid or credited by then. Today or later: the current state.
-    const historical = asOfStr < new Date().toISOString().slice(0, 10);
+    const historical = asOfStr < jakartaDay().toISOString().slice(0, 10);
     const asOfEnd = new Date(asOfDate.getTime() + 86400000);
     const docs = await this.prisma.invoice.findMany({
       where: {
@@ -107,6 +113,20 @@ export class InvoicingReportsService {
       }
     >();
 
+    const place = (partnerId: string, partnerName: string, signed: Prisma.Decimal, daysOverdue: number) => {
+      let entry = map.get(partnerId);
+      if (!entry) {
+        entry = { partnerName, documentCount: 0, current: ZERO, days1To30: ZERO, days31To60: ZERO, days61To90: ZERO, daysOver90: ZERO };
+        map.set(partnerId, entry);
+      }
+      entry.documentCount += 1;
+      if (daysOverdue <= 0) entry.current = entry.current.add(signed);
+      else if (daysOverdue <= 30) entry.days1To30 = entry.days1To30.add(signed);
+      else if (daysOverdue <= 60) entry.days31To60 = entry.days31To60.add(signed);
+      else if (daysOverdue <= 90) entry.days61To90 = entry.days61To90.add(signed);
+      else entry.daysOver90 = entry.daysOver90.add(signed);
+    };
+
     for (const d of docs) {
       const open = d.totalAmount.sub(historical ? (paidAsOf.get(d.id) ?? ZERO) : d.amountPaid);
       if (open.isZero()) continue;
@@ -115,31 +135,20 @@ export class InvoicingReportsService {
       const dueDate = new Date(`${dueStr}T00:00:00Z`);
       const daysOverdue = Math.floor((asOfDate.getTime() - dueDate.getTime()) / 86400000);
 
-      let entry = map.get(d.partnerId);
-      if (!entry) {
-        entry = {
-          partnerName: d.partner.name,
-          documentCount: 0,
-          current: ZERO,
-          days1To30: ZERO,
-          days31To60: ZERO,
-          days61To90: ZERO,
-          daysOver90: ZERO,
-        };
-        map.set(d.partnerId, entry);
-      }
-      entry.documentCount += 1;
+      place(d.partnerId, d.partner.name, signed, daysOverdue);
+    }
 
-      if (d.documentType !== debitType || daysOverdue <= 0) {
-        entry.current = entry.current.add(signed);
-      } else if (daysOverdue <= 30) {
-        entry.days1To30 = entry.days1To30.add(signed);
-      } else if (daysOverdue <= 60) {
-        entry.days31To60 = entry.days31To60.add(signed);
-      } else if (daysOverdue <= 90) {
-        entry.days61To90 = entry.days61To90.add(signed);
-      } else {
-        entry.daysOver90 = entry.daysOver90.add(signed);
+    // A payment that is not applied to any document (an advance, an overpayment) is an open credit of the partner, aged by its date
+    const credits = await this.repo.unallocatedPayments(this.prisma, actor.tenantId, actor.companyId, {
+      partnerType: side,
+      direction: side === 'CUSTOMER' ? 'INBOUND' : 'OUTBOUND',
+      ...(historical ? { asOf: asOfDate } : {}),
+    });
+    if (credits.length > 0) {
+      const names = new Map((await this.prisma.contact.findMany({ where: { id: { in: credits.map((c) => c.partnerId) } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
+      for (const c of credits) {
+        const daysOverdue = Math.floor((asOfDate.getTime() - jakartaDay(c.paymentDate).getTime()) / 86400000);
+        place(c.partnerId, names.get(c.partnerId) ?? '-', c.unallocated.neg(), daysOverdue);
       }
     }
 
@@ -168,7 +177,7 @@ export class InvoicingReportsService {
 
   /** Aged Receivable / Payable summary with grand totals across all aging buckets. */
   async agedBalances(actor: InvoicingActor, side: 'CUSTOMER' | 'VENDOR', asOf?: string): Promise<AgedPartnerBalanceDto> {
-    const asOfStr = asOf ? asOf.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const asOfStr = asOf ? asOf.slice(0, 10) : jakartaDay().toISOString().slice(0, 10);
     const rows = await this.partnerBalances(actor, side, asOfStr);
     const sum = (key: 'current' | 'days1To30' | 'days31To60' | 'days61To90' | 'daysOver90' | 'overdueAmount' | 'amountDue') =>
       rows.reduce((acc, r) => acc.add(new Prisma.Decimal(r[key] ?? '0')), ZERO).toFixed(2);
@@ -203,7 +212,7 @@ export class InvoicingReportsService {
           : ['RECEIVABLE', 'CUSTOMER_DOWN_PAYMENT', 'PAYABLE'];
 
     const dateFromStr = q.dateFrom ? q.dateFrom.slice(0, 10) : null;
-    const dateToStr = q.dateTo ? q.dateTo.slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const dateToStr = q.dateTo ? q.dateTo.slice(0, 10) : jakartaDay().toISOString().slice(0, 10);
     const fromDate = dateFromStr ? new Date(`${dateFromStr}T00:00:00Z`) : new Date('1900-01-01T00:00:00Z');
     const toDateExclusive = new Date(`${dateToStr}T00:00:00Z`);
     toDateExclusive.setUTCDate(toDateExclusive.getUTCDate() + 1);
@@ -214,10 +223,9 @@ export class InvoicingReportsService {
         companyId: actor.companyId,
         partnerId: q.partnerId ? q.partnerId : { not: null },
         account: { role: { in: roles } },
+        // Reversed entries and their reversals stay: a document that was open at the date was open then, and the totals tie to the General Ledger
         entry: {
           date: { lt: toDateExclusive },
-          reversalOfId: null,
-          reversedBy: null,
         },
       },
       include: {
@@ -335,7 +343,7 @@ export class InvoicingReportsService {
   // CONFIGURATION
   // -------------------------------------------------------------
 
-  async accounts(actor: InvoicingActor): Promise<FinancialAccountDto[]> {
+  async accounts(actor: InvoicingActor, withBalance = true): Promise<FinancialAccountDto[]> {
     await this.ledger.ensureDefaults(actor.tenantId, actor.companyId);
     const [accounts, sums] = await Promise.all([
       this.prisma.financialAccount.findMany({ where: { tenantId: actor.tenantId, companyId: actor.companyId }, orderBy: { code: 'asc' } }),
@@ -350,7 +358,8 @@ export class InvoicingReportsService {
         type: a.type,
         role: a.role,
         isActive: a.isActive,
-        balance: (s?._sum.debit ?? ZERO).sub(s?._sum.credit ?? ZERO).toFixed(2),
+        // The balance is a ledger figure: it needs accounting.read, not just the invoicing screens
+        balance: withBalance ? (s?._sum.debit ?? ZERO).sub(s?._sum.credit ?? ZERO).toFixed(2) : null,
       };
     });
   }

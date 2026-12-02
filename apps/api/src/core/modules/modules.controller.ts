@@ -1,5 +1,7 @@
+import { Authenticated } from '../auth/decorators/authenticated.decorator';
 import {
   Controller,
+  ForbiddenException,
   Get,
   Post,
   Param,
@@ -20,6 +22,16 @@ export class ModulesController {
   constructor(private readonly modulesService: ModulesService) {}
 
   /**
+   * What is installed is a state of the whole tenant (every company's routes and hooks read it), while the role that carries
+   * modules.manage is granted per company: so changing it is for a system administrator, not for the administrator of one company.
+   */
+  private assertTenantAdmin(user: TenantContext): void {
+    if (!user.roles?.includes('system-admin')) {
+      throw new ForbiddenException('Installing, disabling or enabling a module changes it for every company of the tenant: only a system administrator can do that');
+    }
+  }
+
+  /**
    * Get full catalog of available modules with tenant-specific installation state
    */
   @Get()
@@ -31,6 +43,7 @@ export class ModulesController {
   /**
    * Get active installed modules available to user
    */
+  @Authenticated()
   @Get('installed')
   async getInstalledModules(@CurrentUser() user: TenantContext) {
     return this.modulesService.getInstalledModules(user.tenantId);
@@ -39,6 +52,7 @@ export class ModulesController {
   /**
    * Get dynamic contextual navigation items aggregated from active modules
    */
+  @Authenticated()
   @Get('navigation')
   async getNavigation(@CurrentUser() user: TenantContext) {
     const isSystemAdmin = user.roles.includes('system-admin');
@@ -71,6 +85,7 @@ export class ModulesController {
     @CurrentUser() user: TenantContext,
     @Param('id') id: string,
   ) {
+    this.assertTenantAdmin(user);
     return this.modulesService.getInstallationPlan(user.tenantId, id);
   }
 
@@ -84,6 +99,7 @@ export class ModulesController {
     @CurrentUser() user: TenantContext,
     @Param('id') id: string,
   ) {
+    this.assertTenantAdmin(user);
     return this.modulesService.installModule(user.tenantId, id, user.userId);
   }
 
@@ -97,6 +113,7 @@ export class ModulesController {
     @CurrentUser() user: TenantContext,
     @Param('id') id: string,
   ) {
+    this.assertTenantAdmin(user);
     return this.modulesService.disableModule(user.tenantId, id, user.userId);
   }
 
@@ -110,6 +127,7 @@ export class ModulesController {
     @CurrentUser() user: TenantContext,
     @Param('id') id: string,
   ) {
+    this.assertTenantAdmin(user);
     return this.modulesService.enableModule(user.tenantId, id, user.userId);
   }
 }

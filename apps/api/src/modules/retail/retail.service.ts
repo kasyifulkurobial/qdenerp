@@ -59,6 +59,8 @@ export class RetailService implements OnModuleInit {
       for (const list of lists) {
         const item = list.items.find((i) => i.productId === p.id) ?? (p.templateId ? list.items.find((i) => i.templateId === p.templateId) : undefined);
         if (!item) continue;
+        // A minimum quantity is a condition of the price: below it the next list, or the master price, applies
+        if (item.minQuantity.gt(q.quantities?.get(p.id) ?? 1)) continue;
         const level = item.productId ? 'PRODUCT' : 'TEMPLATE';
         const price = item.fixedPrice ?? money(p.salePrice.mul(new Prisma.Decimal(100).sub(item.discountPercent!)).div(100));
         result.set(p.id, { price, priceListId: list.id, priceListName: list.name, rule: `${level}_${item.fixedPrice ? 'FIXED' : 'DISCOUNT'}` as ResolvedPrice['rule'] });

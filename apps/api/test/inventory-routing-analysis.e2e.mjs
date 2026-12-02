@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 
 const BASE_URL = process.env.API_URL || 'http://127.0.0.1:4000/api/v1';
@@ -325,6 +326,40 @@ test('Phase 18 — Inventory Multi-Step Routing & Moves Analysis E2E Suite', asy
 
     const finishedOut = await prisma.stockOperation.findUniqueOrThrow({ where: { id: outOpId } });
     assert.strictEqual(finishedOut.status, 'DONE', 'Step 2 OUT must be DONE');
+  });
+
+  await t.test('9. A delivered-basis invoice counts the goods once, not once per step of the route (pick, then ship)', async () => {
+    for (const moduleId of ['invoicing', 'accounting']) {
+      await prisma.moduleInstallation.upsert({ where: { tenantId_moduleId: { tenantId, moduleId } }, create: { tenantId, moduleId, status: 'INSTALLED', installedVersion: '1.0.0' }, update: { status: 'INSTALLED' } });
+    }
+    const ops = await prisma.stockOperation.findMany({ where: { salesOrderId: testSalesOrderId } });
+    assert.ok(ops.length === 2 && ops.every((o) => o.status === 'DONE'), 'both steps (pick and delivery) are done');
+    const res = await fetch(`${BASE_URL}/invoicing/integrations/sales-orders/${testSalesOrderId}/invoice`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ kind: 'REGULAR', basis: 'DELIVERED', requestKey: randomUUID() }),
+    });
+    const body = await res.json();
+    assert.ok(res.status === 200 || res.status === 201, `invoice delivered: ${res.status} ${JSON.stringify(body)}`);
+    const draft = await prisma.invoice.findFirstOrThrow({ where: { salesOrderId: testSalesOrderId }, include: { lines: true } });
+    // the order sold 5 and delivered 5: the pick step moved the same 5 inside the warehouse and is not a delivery
+    assert.equal(draft.lines.reduce((sum, l) => sum + Number(l.quantity), 0), 5, 'the draft bills 5, not 10');
+    await prisma.invoiceLine.deleteMany({ where: { invoiceId: draft.id } });
+    await prisma.invoice.delete({ where: { id: draft.id } });
+  });
+
+  await t.test('Z7. A step of the route (pick) cannot be returned: it would count as goods coming back from the customer', async () => {
+    const pick = await (await fetch(`${BASE_URL}/inventory/operations/${pickOpId}`, { headers: headers() })).json();
+    assert.equal(pick.status, 'DONE');
+    const res = await fetch(`${BASE_URL}/inventory/operations/${pickOpId}/return`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ lines: [{ lineId: pick.lines[0].id, quantity: 1 }] }),
+    });
+    const body = await res.json().catch(() => ({}));
+    assert.equal(res.status, 400, `return of a pick: ${res.status} ${JSON.stringify(body)}`);
+    assert.match(JSON.stringify(body), /pick, pack or storage step/);
+    assert.equal(await prisma.stockOperation.count({ where: { returnOfId: pickOpId } }), 0, 'no return document was made');
   });
 
   await t.test('8. Query Stock Moves Analysis reporting API', async () => {

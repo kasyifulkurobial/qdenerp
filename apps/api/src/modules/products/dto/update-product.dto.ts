@@ -128,10 +128,6 @@ export class UpdateProductDto {
   @IsBoolean()
   canBePurchased?: boolean;
 
-  @IsOptional()
-  @IsBoolean()
-  isActive?: boolean;
-
   /** Default PPN codes for new document lines (Phase 17.2); null clears */
   @IsOptional()
   @ValidateIf((_, v) => v !== null)

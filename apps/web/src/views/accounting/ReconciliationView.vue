@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { JournalConfigDto, ReconciliationCandidateDto, StatementLineDto, StatementLineStatus } from '@nusa-erp/core-manifest';
+import type { JournalConfigDto, ReconcileModelDto, ReconciliationCandidateDto, StatementLineDto, StatementLineStatus } from '@nusa-erp/core-manifest';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
@@ -25,8 +25,42 @@ const busy = ref(false);
 const bankJournals = computed(() => journals.value.filter((j) => (j.type === 'BANK' || j.type === 'CASH') && j.isActive && j.defaultAccountId));
 const journalOptions = computed(() => bankJournals.value.map((j) => ({ value: j.id, title: `${j.code}, ${j.name} (${j.defaultAccountCode})` })));
 
+const autoNotice = ref<string | null>(null);
+async function autoMatch() {
+  if (!journalId.value) return;
+  busy.value = true;
+  actionError.value = null;
+  autoNotice.value = null;
+  try {
+    const r = await accountingApi.autoMatch(journalId.value);
+    autoNotice.value = `${r.matched} of ${r.checked} statement lines matched by themselves${r.ambiguous ? `, ${r.ambiguous} have several candidates` : ''}${r.notFound ? `, ${r.notFound} have none` : ''}.`;
+    await loadLines();
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'The automatic matching failed';
+  } finally {
+    busy.value = false;
+  }
+}
+
+const models = ref<ReconcileModelDto[]>([]);
+// The models of the journal of the selected line (a model can be tied to one journal)
+const lineModels = computed(() => models.value.filter((m) => m.isActive && (!m.journalId || m.journalId === selected.value?.journalId)));
+async function applyModel(m: ReconcileModelDto) {
+  if (!selected.value) return;
+  busy.value = true;
+  actionError.value = null;
+  try {
+    await afterChange(await accountingApi.applyReconcileModel(selected.value.id, m.id));
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'The model could not be applied';
+  } finally {
+    busy.value = false;
+  }
+}
+
 onMounted(async () => {
   journals.value = await accountingApi.getJournals();
+  accountingApi.getReconcileModels().then((list) => (models.value = list)).catch(() => (models.value = []));
   const lineId = route.query.line as string | undefined;
   if (lineId) {
     try {
@@ -146,8 +180,10 @@ async function unmatch(matchId: string) {
 
     <div class="wp-toolbar mb-4">
       <v-select v-model="journalId" :items="journalOptions" label="Bank or cash journal" density="compact" variant="outlined" hide-details class="wp-grow" />
+      <v-btn variant="tonal" color="primary" class="text-none" prepend-icon="mdi-auto-fix" :loading="busy" :disabled="!journalId" @click="autoMatch">Auto-match</v-btn>
       <FilterToolbar v-model="filter" :options="filters" />
     </div>
+    <v-alert v-if="autoNotice" type="info" variant="tonal" density="compact" class="mb-4" closable @click:close="autoNotice = null">{{ autoNotice }}</v-alert>
     <v-alert v-if="listError" type="error" variant="tonal" density="compact" class="mb-4">{{ listError }}</v-alert>
 
     <div class="workspace">
@@ -207,6 +243,15 @@ async function unmatch(matchId: string) {
           </template>
 
           <template v-if="Number(selected.remaining) > 0">
+            <template v-if="lineModels.length">
+              <h3 class="sub-title">Settle with a model</h3>
+              <p class="wp-hint mb-2">For what no document explains: the entry is posted and the line reconciled in one step.</p>
+              <div class="model-buttons">
+                <v-btn v-for="m in lineModels" :key="m.id" size="small" variant="tonal" color="primary" class="text-none" prepend-icon="mdi-bank-transfer" :disabled="busy" @click="applyModel(m)">
+                  {{ m.name }}
+                </v-btn>
+              </div>
+            </template>
             <h3 class="sub-title">Candidate journal items</h3>
             <DataTable
               :columns="candidateColumns"
@@ -241,6 +286,13 @@ async function unmatch(matchId: string) {
 </template>
 
 <style scoped>
+.model-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
 .workspace {
   display: grid;
   grid-template-columns: minmax(320px, 2fr) minmax(360px, 3fr);

@@ -38,6 +38,29 @@ export const OPERATION_PERMISSIONS: Record<StockOperationType, Record<OperationA
 const ZERO = new Prisma.Decimal(0);
 export { ZERO };
 
+/**
+ * Use, removal and alert dates of a lot (Odoo product_expiry `_compute_dates`): each is that many days BEFORE the expiration date
+ * of the lot, not that many days from today. Without an expiration date there is nothing to count back from.
+ */
+export function lotDatesFor(
+  product: { useExpirationDate?: boolean | null; useTimeDays?: number | null; removalTimeDays?: number | null; alertTimeDays?: number | null },
+  expirationDate: Date | null,
+): { useDate: Date | null; removalDate: Date | null; alertDate: Date | null } {
+  if (!product.useExpirationDate || !expirationDate) return { useDate: null, removalDate: null, alertDate: null };
+  const before = (days?: number | null) => (days ? new Date(expirationDate.getTime() - days * 86_400_000) : null);
+  return { useDate: before(product.useTimeDays), removalDate: before(product.removalTimeDays), alertDate: before(product.alertTimeDays) };
+}
+
+/**
+ * Round a quantity half-up to the precision of a unit of measure (Odoo float_round with the unit's rounding, e.g. 1 for whole
+ * pieces or 0.01): a quantity finer than the unit can be counted is not stock.
+ */
+export function roundToPrecision(quantity: Prisma.Decimal, precision: Prisma.Decimal | null | undefined): Prisma.Decimal {
+  if (!precision || !new Prisma.Decimal(precision).gt(0)) return quantity;
+  const step = new Prisma.Decimal(precision);
+  return quantity.div(step).toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP).mul(step);
+}
+
 /** Convert a quantity in `lineFactor` units to the product base unit (6 dp, half-up). */
 export function toBaseQuantity(
   quantity: Prisma.Decimal,

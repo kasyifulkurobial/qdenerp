@@ -90,7 +90,7 @@ async function runSend() {
 }
 
 function printLetter(row: FollowUpPartnerDto) {
-  window.open(analyticApiService.letterUrl(row.partnerId, row.suggestedLevel?.id), '_blank');
+  window.open(analyticApiService.letterUrl(row.partnerId, row.suggestedLevel?.id), '_blank', 'noopener');
 }
 
 // Levels: edited in place, saved per level

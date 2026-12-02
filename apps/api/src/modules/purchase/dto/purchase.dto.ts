@@ -18,6 +18,11 @@ import {
 import { Type } from 'class-transformer';
 
 export class CreatePurchaseOrderLineDto {
+  /** The line of the order this one edits (a confirmed order is edited line by line, so its documents keep pointing at the lines) */
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid order line ID' })
+  id?: string;
+
   @IsOptional()
   @IsInt()
   sequence?: number;
@@ -115,10 +120,18 @@ export class CreatePurchaseOrderDto {
   @IsArray({ message: 'Order lines must be an array' })
   @ValidateNested({ each: true })
   @Type(() => CreatePurchaseOrderLineDto)
+  @ArrayMaxSize(500)
   lines: CreatePurchaseOrderLineDto[];
 }
 
 export class UpdatePurchaseOrderDto {
+  /** The version the editor loaded; when given, an edit made on an older copy is refused (409) */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Version must be a whole number' })
+  @Min(1)
+  version?: number;
+
   @IsOptional()
   @IsUUID('all', { message: 'Invalid vendor ID' })
   vendorId?: string;
@@ -151,6 +164,7 @@ export class UpdatePurchaseOrderDto {
   @IsArray({ message: 'Order lines must be an array' })
   @ValidateNested({ each: true })
   @Type(() => CreatePurchaseOrderLineDto)
+  @ArrayMaxSize(500)
   lines?: CreatePurchaseOrderLineDto[];
 }
 

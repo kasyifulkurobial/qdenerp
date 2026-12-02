@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertOwned } from '../commercial/ownership';
 import { accessibleDocumentTypes, assertDocumentAccess } from './collaboration-access';
 import type {
   ActivityTypeDto,
@@ -116,6 +117,7 @@ export class ActivitiesService {
     const name = dto.name?.trim();
     if (!name) throw new BadRequestException('Name is required');
 
+    await assertOwned(this.prisma, actor, { activityType: [dto.nextActivityTypeId] });
     const created = await this.prisma.activityType.create({
       data: {
         tenantId: actor.tenantId,
@@ -149,6 +151,7 @@ export class ActivitiesService {
 
   async updateActivityType(actor: CollaborationActor, id: string, dto: UpdateActivityTypeDto): Promise<ActivityTypeDto> {
     await this.getActivityType(actor, id);
+    await assertOwned(this.prisma, actor, { activityType: [dto.nextActivityTypeId] });
     const updated = await this.prisma.activityType.update({
       where: { id },
       data: {
@@ -181,6 +184,14 @@ export class ActivitiesService {
 
   async deleteActivityType(actor: CollaborationActor, id: string): Promise<{ success: boolean }> {
     await this.getActivityType(actor, id);
+    // The database would delete every activity of the type on every document with it (Odoo restricts that): archive it instead
+    const inUse = await this.prisma.recordActivity.count({ where: { tenantId: actor.tenantId, companyId: actor.companyId, activityTypeId: id } });
+    if (inUse > 0) {
+      throw new ConflictException(`${inUse} activities use this type. Archive the type instead of deleting it.`);
+    }
+    // A type that another type follows (next activity) is not removed from under it either
+    const followed = await this.prisma.activityType.count({ where: { tenantId: actor.tenantId, companyId: actor.companyId, nextActivityTypeId: id } });
+    if (followed > 0) throw new ConflictException('Another activity type follows this one. Change it first.');
     await this.prisma.activityType.delete({ where: { id } });
     return { success: true };
   }
@@ -358,6 +369,8 @@ export class ActivitiesService {
     if (!dto.dueDate) throw new BadRequestException('dueDate is required');
 
     const assignedToId = dto.assignedToId || actor.userId;
+    // Both ids come from the client: the type must be this company's and the assignee an active member of it
+    await assertOwned(this.prisma, actor, { activityType: [dto.activityTypeId], user: [assignedToId] });
     const dueDate = new Date(`${dto.dueDate.slice(0, 10)}T12:00:00Z`);
 
     const created = await this.prisma.recordActivity.create({
@@ -426,6 +439,7 @@ export class ActivitiesService {
     });
     if (!existing) throw new NotFoundException(`Activity ${id} not found`);
     assertDocumentAccess(actor, existing.documentType);
+    await assertOwned(this.prisma, actor, { activityType: [dto.activityTypeId], user: [dto.assignedToId] });
 
     const updated = await this.prisma.recordActivity.update({
       where: { id },

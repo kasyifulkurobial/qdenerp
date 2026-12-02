@@ -268,11 +268,12 @@ export const useCrmStore = defineStore('crm', () => {
   async function markOpportunityLost(
     id: string,
     payload: string | { lostReason?: string; lostReasonId?: string; lostReasonDetail?: string },
+    kind: 'opportunities' | 'leads' = 'opportunities',
   ) {
     isLoading.value = true;
     error.value = null;
     try {
-      const res = await crmApiService.markOpportunityLost(id, payload);
+      const res = await crmApiService.markOpportunityLost(id, payload, kind);
       if (currentRecord.value?.id === id) {
         currentRecord.value = res;
       }
@@ -285,11 +286,11 @@ export const useCrmStore = defineStore('crm', () => {
     }
   }
 
-  async function reopenOpportunity(id: string) {
+  async function reopenOpportunity(id: string, kind: 'opportunities' | 'leads' = 'opportunities') {
     isLoading.value = true;
     error.value = null;
     try {
-      const res = await crmApiService.reopenOpportunity(id);
+      const res = await crmApiService.reopenOpportunity(id, kind);
       if (currentRecord.value?.id === id) {
         currentRecord.value = res;
       }

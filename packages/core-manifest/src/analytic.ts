@@ -97,6 +97,8 @@ export interface FollowUpPartnerDto {
 }
 
 export interface SendFollowUpPayload {
+  /** Send a level again although it was already sent to this customer in the last 7 days */
+  sendAgain?: boolean;
   /** Defaults to the suggested level */
   levelId?: string;
   /** Record the reminder without sending an email */

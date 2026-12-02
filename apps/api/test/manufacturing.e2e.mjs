@@ -982,4 +982,96 @@ test('Nusa ERP — Manufacturing E2E (18.13)', async (t) => {
     assert.equal(await reserved(d.data.id), before + 2, 'the 2 breads that were made are reserved by the waiting delivery');
     await api('POST', `/inventory/operations/${d.data.id}/cancel`, { ...A(), body: { version: (await api('GET', `/inventory/operations/${d.data.id}`, A())).data.version, reason: 'test' } });
   });
+
+  // Security audit run-3: K1 (the expansion of nested kits is bounded) and K2 (the scrap cap of an order is one unit with the write-off)
+  await t.test('K1. A kit tree that expands into too many lines is refused, and the BOM list stays readable', async () => {
+    // 101 kits of 200 lines each, all under one finished product: 101 x 200 = 20,200 kit lines, above the allowance of 20,000
+    const plain = [];
+    for (let i = 0; i < 200; i++) plain.push((await goods(`KP${i}`, { internalReference: `MR-${TAG}-KP${i}` })).id);
+    const kits = [];
+    for (let i = 0; i < 101; i++) {
+      const kit = await goods(`KT${i}`, { internalReference: `MR-${TAG}-KT${i}` });
+      kits.push(kit.id);
+      const res = await api('POST', '/manufacturing/boms', { ...A(), body: { code: `KIT-${i}-${TAG}`, productId: kit.id, quantity: 1, uomId: ctx.pcs, type: 'PHANTOM', lines: plain.map((componentId) => ({ componentId, quantity: 1, uomId: ctx.pcs })) } });
+      ok(res, `kit ${i}`);
+    }
+    const top = await goods('KTOP', { internalReference: `MR-${TAG}-KTOP` });
+    ok(await api('POST', '/manufacturing/boms', { ...A(), body: { code: `KTOP-${TAG}`, productId: top.id, quantity: 1, uomId: ctx.pcs, lines: kits.map((componentId) => ({ componentId, quantity: 1, uomId: ctx.pcs })) } }), 'finished bom');
+    const started = Date.now();
+    const refused = await api('POST', '/manufacturing/productions', { ...A(), body: { productId: top.id, quantity: 1, componentLocationId: ctx.rawLoc, finishedLocationId: ctx.finLoc } });
+    assert.equal(refused.status, 400, 'an order whose kits expand beyond the allowance is refused');
+    assert.match(JSON.stringify(refused.data), /too many lines/i);
+    const list = await api('GET', '/manufacturing/boms', A());
+    ok(list, 'the BOM list is still readable');
+    assert.ok(Date.now() - started < 60_000, 'and it does not stall');
+  });
+
+  await t.test('K2. Parallel scrap requests cannot exceed what the order plans to use', async () => {
+    const comp = await goods('SCRAPC', { internalReference: `MR-${TAG}-SCRC` });
+    const fin = await goods('SCRAPF', { internalReference: `MR-${TAG}-SCRF` });
+    await receive(comp.id, 100);
+    ok(await bomFor('SCRAP', fin.id, comp.id, 10, 1), 'bom: 10 of the component per finished unit');
+    const o = await confirm(await order(fin.id, 1));
+    assert.equal(Number(o.components.find((c) => c.productId === comp.id).plannedQuantity), 10, 'the order plans 10');
+    // eight requests for the whole planned quantity at once: only one may write it off
+    const results = await Promise.all(Array.from({ length: 8 }, () => api('POST', `/manufacturing/productions/${o.id}/scrap`, { ...A(), body: { productId: comp.id, quantity: 10, reason: 'Tumpah' } })));
+    const okCount = results.filter((r) => r.status >= 200 && r.status < 300).length;
+    assert.equal(okCount, 1, `exactly one scrap request passes (got ${results.map((r) => r.status).join(',')})`);
+    assert.ok(results.filter((r) => r.status < 200 || r.status >= 300).every((r) => r.status === 400), `the others are refused by the cap, not by an error (got ${results.map((r) => r.status).join(',')})`);
+    const scrapped = await prisma.mrpProductionScrap.aggregate({ where: { productionId: o.id, productId: comp.id }, _sum: { quantity: true } });
+    assert.equal(Number(scrapped._sum.quantity), 10, 'the recorded scrap is the cap, not 80');
+    const stock = await onHand(comp.id, ctx.rawLoc);
+    assert.equal(stock, 90, 'and only 10 units left the stock');
+  });
+  await t.test('X4. A scrap that finishes after the order was cancelled does not hold the components again', async () => {
+    const comp = await goods('HOLDC', { internalReference: `MR-${TAG}-HLC` });
+    const fin = await goods('HOLDF', { internalReference: `MR-${TAG}-HLF` });
+    await receive(comp.id, 100);
+    ok(await bomFor('HOLD', fin.id, comp.id, 10, 1), 'bom');
+    const o = await confirm(await order(fin.id, 1));
+    assert.equal(await prisma.stockHold.count({ where: { sourceType: 'MRP_PRODUCTION', sourceId: o.id } }) > 0, true, 'the confirmed order holds its components');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // a cancel holds the order and commits while the scrap is still running (its write-off takes about a second)
+    const canceller = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM mod_mrp_productions WHERE id = ${o.id} FOR UPDATE`;
+      await tx.mrpProduction.update({ where: { id: o.id }, data: { status: 'CANCELLED' } });
+      await sleep(3500);
+    }, { timeout: 30000 });
+    await sleep(300);
+    const res = await api('POST', `/manufacturing/productions/${o.id}/scrap`, { ...A(), body: { productId: comp.id, quantity: 1, reason: 'Tumpah' } });
+    await canceller;
+    ok(res, 'the scrap itself went through');
+    assert.equal(await prisma.stockHold.count({ where: { sourceType: 'MRP_PRODUCTION', sourceId: o.id } }), 0, 'a cancelled order holds nothing');
+  });
+
+  await t.test('Z28. A scrap claim left by a request that stopped does not hold scrap room for good, and a claim of a real write-off is linked to it', async () => {
+    const comp = await goods('GHOSTC', { internalReference: `MR-${TAG}-GHC` });
+    const fin = await goods('GHOSTF', { internalReference: `MR-${TAG}-GHF` });
+    await receive(comp.id, 100);
+    ok(await bomFor('GHOST', fin.id, comp.id, 10, 1), 'bom');
+    const o = await confirm(await order(fin.id, 1));
+    const uomId = (await prisma.mrpProductionComponent.findFirstOrThrow({ where: { productionId: o.id, productId: comp.id } })).uomId;
+    const old = new Date(Date.now() - 20 * 60_000);
+    const claim = (quantity, createdAt, tag) => prisma.mrpProductionScrap.create({ data: { productionId: o.id, productId: comp.id, quantity, uomId, scrapOrderId: `pending:${tag}-${TAG}`, totalCost: 0, createdAt } });
+
+    // a claim that was left behind for the whole planned quantity (nothing was written off for it)
+    const ghost = await claim(10, old, 'ghost');
+    const scrap = (quantity) => api('POST', `/manufacturing/productions/${o.id}/scrap`, { ...A(), body: { productId: comp.id, quantity, reason: 'Tumpah' } });
+    ok(await scrap(3), 'the room of the ghost claim is free again');
+    assert.equal(await prisma.mrpProductionScrap.count({ where: { id: ghost.id } }), 0, 'the stale claim was dropped');
+
+    // a claim in flight (fresh) is not shown as a scrap line
+    const fresh = await claim(1, new Date(), 'fresh');
+    const detail = (await api('GET', `/manufacturing/productions/${o.id}`, A())).data;
+    assert.ok(detail.scraps.every((x) => x.scrapNumber !== ''), 'a pending claim is not listed as a scrap line');
+    await prisma.mrpProductionScrap.delete({ where: { id: fresh.id } });
+
+    // a stale claim whose write-off was posted (the link was lost): it is linked to that write-off, not dropped
+    const real = await prisma.mrpProductionScrap.findFirstOrThrow({ where: { productionId: o.id, productId: comp.id, NOT: { scrapOrderId: { startsWith: 'pending:' } } } });
+    await prisma.mrpProductionScrap.delete({ where: { id: real.id } });
+    const lost = await claim(3, old, 'lost');
+    ok(await scrap(1), 'the next scrap settles the claim');
+    const settled = await prisma.mrpProductionScrap.findUniqueOrThrow({ where: { id: lost.id } });
+    assert.equal(settled.scrapOrderId, real.scrapOrderId, 'the claim now points at the write-off that was posted for it');
+  });
 });

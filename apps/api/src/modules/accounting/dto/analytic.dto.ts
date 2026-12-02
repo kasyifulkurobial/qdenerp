@@ -130,6 +130,11 @@ export class SendFollowUpDto {
   @IsOptional()
   @IsBoolean()
   recordOnly?: boolean;
+
+  /** Send a level again although it was already sent to this customer in the last 7 days */
+  @IsOptional()
+  @IsBoolean()
+  sendAgain?: boolean;
 }
 
 export class QueryCashFlowDto {

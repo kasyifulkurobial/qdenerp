@@ -299,12 +299,41 @@ test('Nusa ERP — PPh Withholding & Register Bukti Potong E2E (Phase 18.4a)', a
     ok(patchRes, 'record NTPN on Bukti Potong');
     assert.equal(patchRes.data.ntpn, ntpn);
     assert.equal(patchRes.data.status, 'SETTLED');
+    // Y: a settled certificate cannot go back to POSTED or lose its NTPN
+    const down = await api('PATCH', `/invoicing/withholding-certificates/${ctx.cert23Id}`, { ...A(), body: { status: 'POSTED' } });
+    assert.equal(down.status, 400, 'status cannot be lowered');
+    const clear = await api('PATCH', `/invoicing/withholding-certificates/${ctx.cert23Id}`, { ...A(), body: { ntpn: '' } });
+    assert.equal(clear.status, 400, 'NTPN cannot be cleared once settled');
 
     const summaryRes = await api('GET', `/invoicing/withholding-certificates/summary?from=${TODAY}&to=${TODAY}`, A());
     ok(summaryRes, 'get tax period summary');
     const sum = summaryRes.data;
     assert.ok(Number(sum.outboundWithholdingTotal) >= 5200000, 'outboundWithholdingTotal includes PPh 23 (200k) + PPh 4(2) (5M)');
     assert.ok(Number(sum.inboundWithholdingTotal) >= 400000, 'inboundWithholdingTotal includes customer PPh 23 (400k)');
+  });
+
+  await t.test('Y4. A certificate that was cancelled while an update waited is not settled afterwards', async () => {
+    const all = (await api('GET', '/invoicing/withholding-certificates', A())).data;
+    const open = all.find((c) => c.status === 'POSTED' && Number(c.taxAmount) > 0 && c.id !== ctx.cert23Id);
+    assert.ok(open, 'a posted certificate of another invoice exists');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    // the cancel of its invoice holds the certificate and commits while the update (which saw it as POSTED) waits for the row
+    const canceller = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM mod_invoicing_withholding_certificates WHERE id = ${open.id} FOR UPDATE`;
+      await sleep(1500);
+      await tx.withholdingCertificate.update({ where: { id: open.id }, data: { status: 'CANCELLED' } });
+    }, { timeout: 20000 });
+    await sleep(300);
+    const res = await api('PATCH', `/invoicing/withholding-certificates/${open.id}`, { ...A(), body: { ntpn: `7Z1B2C3D4E5${TAG.padEnd(5, '0').slice(0, 5)}` } });
+    await canceller;
+    try {
+      assert.equal(res.status, 409, `the update is refused (got ${res.status})`);
+      const after = await prisma.withholdingCertificate.findUniqueOrThrow({ where: { id: open.id } });
+      assert.equal(after.status, 'CANCELLED', 'the cancelled certificate stays cancelled');
+      assert.equal(after.ntpn, null, 'no NTPN was written');
+    } finally {
+      await prisma.withholdingCertificate.update({ where: { id: open.id }, data: { status: 'POSTED' } });
+    }
   });
 
   await t.test('6. Cancelling an invoice cancels its Bukti Potong certificate', async () => {

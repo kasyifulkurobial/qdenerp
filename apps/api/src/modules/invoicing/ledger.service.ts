@@ -1,3 +1,4 @@
+import { jakartaDay } from '../../common/date-range';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { FinancialAccount, FinancialJournal, Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -26,6 +27,8 @@ export interface PostingRequest {
   invoiceId?: string;
   paymentId?: string;
   reversalOfId?: string;
+  /** The mirror of an existing entry: its journal and accounts may have been archived since, which must not stop the correction */
+  isReversal?: boolean;
   createdById: string | null;
   lines: PostingLine[];
 }
@@ -42,10 +45,13 @@ export class LedgerService {
    * Idempotently create whatever operational accounts and journals are missing (by role / code).
    * Never overwrites existing records; only fills classification fields that are still empty.
    */
-  async ensureDefaults(tenantId: string, companyId: string): Promise<void> {
+  async ensureDefaults(tenantId: string, companyId: string, db?: Db): Promise<void> {
+    // Called inside a transaction, the completeness check runs on that transaction's own connection (a second pooled connection per
+    // posting could starve the pool); only filling what is missing, which is rare, goes through the pool.
+    const reader = db ?? this.prisma;
     const [accounts, journals] = await Promise.all([
-      this.prisma.financialAccount.findMany({ where: { companyId, role: { not: null } }, select: { role: true, reportGroup: true } }),
-      this.prisma.financialJournal.findMany({ where: { companyId }, select: { code: true } }),
+      reader.financialAccount.findMany({ where: { companyId, role: { not: null } }, select: { role: true, reportGroup: true } }),
+      reader.financialJournal.findMany({ where: { companyId }, select: { code: true } }),
     ]);
     const roles = new Map(accounts.map((a) => [a.role, a]));
     const codes = new Set(journals.map((j) => j.code));
@@ -83,9 +89,12 @@ export class LedgerService {
     }
   }
 
-  /** Reject postings dated inside a locked accounting period (all posting paths go through `post`). */
-  async assertPeriodOpen(db: Db, companyId: string, date: Date): Promise<void> {
-    const day = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  /**
+   * Reject postings dated inside a locked accounting period or on or before a lock date of the company (all posting paths go
+   * through `post`). `scope`: the type of journal and whether the entry carries tax, which the sales, purchase and tax lock dates ask for.
+   */
+  async assertPeriodOpen(db: Db, companyId: string, date: Date, scope: { journalType?: string; taxed?: boolean } = {}): Promise<void> {
+    const day = jakartaDay(date);
     const locked = await db.accountingPeriod.findFirst({
       where: { companyId, status: 'LOCKED', startDate: { lte: day }, endDate: { gte: day } },
       select: { name: true },
@@ -93,6 +102,21 @@ export class LedgerService {
     if (locked) {
       throw new BadRequestException(`Accounting period "${locked.name}" is locked. Transactions dated ${day.toISOString().slice(0, 10)} cannot be posted.`);
     }
+    await this.assertLockDates(db, companyId, day, scope);
+  }
+
+  /** The lock dates of the company (Odoo 19): hard, fiscal year, tax, sales and purchase. */
+  async assertLockDates(db: Db, companyId: string, day: Date, scope: { journalType?: string; taxed?: boolean }): Promise<void> {
+    const locks = await db.accountingLockDates.findUnique({ where: { companyId } });
+    if (!locks) return;
+    const on = (d: Date | null) => d !== null && day.getTime() <= d.getTime();
+    const date = day.toISOString().slice(0, 10);
+    const lockedBy = (label: string, d: Date | null) => new BadRequestException(`Transactions dated ${date} cannot be posted: the ${label} lock date is ${d!.toISOString().slice(0, 10)}.`);
+    if (on(locks.hardLockDate)) throw lockedBy('hard', locks.hardLockDate);
+    if (on(locks.fiscalLockDate)) throw lockedBy('fiscal year', locks.fiscalLockDate);
+    if (scope.journalType === 'SALES' && on(locks.saleLockDate)) throw lockedBy('sales', locks.saleLockDate);
+    if (scope.journalType === 'PURCHASE' && on(locks.purchaseLockDate)) throw lockedBy('purchase', locks.purchaseLockDate);
+    if (scope.taxed && on(locks.taxLockDate)) throw lockedBy('tax', locks.taxLockDate);
   }
 
   /**
@@ -103,10 +127,10 @@ export class LedgerService {
   async assertOriginalsInOpenPeriod(db: Db, params: { tenantId: string; companyId: string; where: Prisma.JournalEntryWhereInput; what: string }): Promise<void> {
     const entries = await db.journalEntry.findMany({
       where: { ...params.where, tenantId: params.tenantId, companyId: params.companyId, reversalOfId: null, reversedBy: { is: null } },
-      select: { date: true, entryNumber: true },
+      select: { date: true, entryNumber: true, journal: { select: { type: true } }, lines: { select: { account: { select: { role: true } } } } },
     });
     for (const e of entries) {
-      const day = new Date(Date.UTC(e.date.getUTCFullYear(), e.date.getUTCMonth(), e.date.getUTCDate()));
+      const day = jakartaDay(e.date);
       const locked = await db.accountingPeriod.findFirst({
         where: { companyId: params.companyId, status: 'LOCKED', startDate: { lte: day }, endDate: { gte: day } },
         select: { name: true },
@@ -115,6 +139,14 @@ export class LedgerService {
         throw new BadRequestException(
           `${params.what} was posted in the locked accounting period "${locked.name}" (entry ${e.entryNumber}, ${day.toISOString().slice(0, 10)}) and cannot be cancelled. Issue a credit note or a refund instead.`,
         );
+      }
+      try {
+        await this.assertLockDates(db, params.companyId, day, { journalType: e.journal.type, taxed: e.lines.some((l) => l.account.role === 'VAT_OUTPUT' || l.account.role === 'VAT_INPUT') });
+      } catch (err) {
+        if (err instanceof BadRequestException) {
+          throw new BadRequestException(`${params.what} was posted on a date that is locked (entry ${e.entryNumber}, ${day.toISOString().slice(0, 10)}) and cannot be cancelled. Issue a credit note or a refund instead.`);
+        }
+        throw err;
       }
     }
   }
@@ -134,7 +166,9 @@ export class LedgerService {
   }
 
   /** Validate and insert a balanced entry inside the caller's transaction. */
-  async post(tx: Prisma.TransactionClient, req: PostingRequest): Promise<string> {
+  async post(tx: Prisma.TransactionClient, request: PostingRequest): Promise<string> {
+    // The entry belongs to the Jakarta day of its date (a posting at 03:00 on the 1st is dated the 1st)
+    const req: PostingRequest = { ...request, date: jakartaDay(request.date) };
     const lines = req.lines
       .map((l) => ({ ...l, debit: money(l.debit ?? ZERO), credit: money(l.credit ?? ZERO) }))
       .filter((l) => !(l.debit.isZero() && l.credit.isZero()));
@@ -152,10 +186,10 @@ export class LedgerService {
     }
 
     const [journal, accounts] = await Promise.all([
-      tx.financialJournal.findFirst({ where: { id: req.journalId, tenantId: req.tenantId, companyId: req.companyId, isActive: true } }),
+      tx.financialJournal.findFirst({ where: { id: req.journalId, tenantId: req.tenantId, companyId: req.companyId, ...(req.isReversal ? {} : { isActive: true }) } }),
       tx.financialAccount.findMany({
-        where: { id: { in: Array.from(new Set(lines.map((l) => l.accountId))) }, tenantId: req.tenantId, companyId: req.companyId, isActive: true },
-        select: { id: true },
+        where: { id: { in: Array.from(new Set(lines.map((l) => l.accountId))) }, tenantId: req.tenantId, companyId: req.companyId, ...(req.isReversal ? {} : { isActive: true }) },
+        select: { id: true, role: true },
       }),
     ]);
     if (!journal) throw new BadRequestException('Journal not found, inactive, or belongs to another company');
@@ -163,7 +197,10 @@ export class LedgerService {
       throw new BadRequestException('Journal account not found, inactive, or belongs to another company');
     }
 
-    await this.assertPeriodOpen(tx, req.companyId, req.date);
+    await this.assertPeriodOpen(tx, req.companyId, req.date, {
+      journalType: journal.type,
+      taxed: accounts.some((a) => a.role === 'VAT_OUTPUT' || a.role === 'VAT_INPUT'),
+    });
     const entryNumber = await this.nextEntryNumber(tx, req.tenantId, req.companyId, journal.code, req.date);
     try {
       const entry = await tx.journalEntry.create({
@@ -251,11 +288,24 @@ export class LedgerService {
     if (rows.length) await tx.analyticLine.createMany({ data: rows });
   }
 
+  /**
+   * Lock the journal entries that match `where` (FOR UPDATE, in id order). Whoever reverses an entry and whoever matches one of its
+   * lines with a bank statement take this lock before they look at the other's work, so "reversed" and "matched" cannot both pass.
+   */
+  async lockEntries(tx: Prisma.TransactionClient, params: { tenantId: string; companyId: string; where: Prisma.JournalEntryWhereInput }): Promise<void> {
+    const rows = await tx.journalEntry.findMany({ where: { ...params.where, tenantId: params.tenantId, companyId: params.companyId }, select: { id: true }, orderBy: { id: 'asc' } });
+    for (const row of rows) await tx.$queryRaw`SELECT id FROM mod_acc_journal_entries WHERE id = ${row.id} FOR UPDATE`;
+  }
+
   /** Post the exact mirror of every non-reversed entry with the given source prefix. */
   async reverseEntries(
     tx: Prisma.TransactionClient,
     params: { tenantId: string; companyId: string; where: Prisma.JournalEntryWhereInput; reason: string; createdById: string | null; date: Date },
   ): Promise<number> {
+    // Take the entry locks here, whatever the caller did: a bank match checks that the entry is not reversed under the same lock, so a
+    // caller that reverses without it (the unmatch of a reconcile model) could leave a match on a reversed entry. A second lock of the
+    // same row in the same transaction is free.
+    await this.lockEntries(tx, { tenantId: params.tenantId, companyId: params.companyId, where: params.where });
     const entries = await tx.journalEntry.findMany({
       where: { ...params.where, tenantId: params.tenantId, companyId: params.companyId, reversalOfId: null, reversedBy: { is: null } },
       include: { lines: true },
@@ -272,6 +322,7 @@ export class LedgerService {
         invoiceId: e.invoiceId ?? undefined,
         paymentId: e.paymentId ?? undefined,
         reversalOfId: e.id,
+        isReversal: true,
         createdById: params.createdById,
         lines: e.lines.map((l) => ({ accountId: l.accountId, partnerId: l.partnerId, label: `Pembalikan: ${l.label}`, debit: l.credit, credit: l.debit })),
       });
@@ -290,7 +341,7 @@ export class LedgerService {
             entryLineId: (a.entryLineId && idBySeq.get(bySeq.get(a.entryLineId) ?? -1)) || null,
             invoiceId: a.invoiceId,
             partnerId: a.partnerId,
-            date: params.date,
+            date: jakartaDay(params.date),
             label: `Pembalikan: ${a.label}`.slice(0, 255),
             kind: a.kind,
             percent: a.percent,
@@ -303,7 +354,7 @@ export class LedgerService {
   }
 
   private async nextEntryNumber(tx: Prisma.TransactionClient, tenantId: string, companyId: string, journalCode: string, date: Date): Promise<string> {
-    const year = date.getFullYear();
+    const year = jakartaDay(date).getUTCFullYear();
     const seq = await tx.companyDocumentSequence.upsert({
       where: { companyId_type_year: { companyId, type: `JOURNAL_${journalCode}`, year } },
       create: { tenantId, companyId, type: `JOURNAL_${journalCode}`, year, lastNumber: 1 },

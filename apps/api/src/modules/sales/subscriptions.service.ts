@@ -394,6 +394,9 @@ export class SubscriptionsService {
     });
     if (!order) throw new NotFoundException('Subscription order not found');
 
+    if (order.status !== 'CONFIRMED') {
+      throw new BadRequestException('Only the subscription of a confirmed order can be paused');
+    }
     if (order.subscriptionState !== 'IN_PROGRESS') {
       throw new BadRequestException('Only active in-progress subscriptions can be paused');
     }
@@ -431,6 +434,9 @@ export class SubscriptionsService {
     });
     if (!order) throw new NotFoundException('Subscription order not found');
 
+    if (order.status !== 'CONFIRMED') {
+      throw new BadRequestException('Only the subscription of a confirmed order can be resumed');
+    }
     if (order.subscriptionState !== 'PAUSED') {
       throw new BadRequestException('Only paused subscriptions can be resumed');
     }
@@ -467,6 +473,13 @@ export class SubscriptionsService {
       where: { id: orderId, tenantId, companyId, isSubscription: true },
     });
     if (!order) throw new NotFoundException('Subscription order not found');
+    // A draft or cancelled order has no running subscription, and a closed one keeps its end date
+    if (order.status !== 'CONFIRMED') {
+      throw new BadRequestException('Only the subscription of a confirmed order can be closed');
+    }
+    if (order.subscriptionState === 'CLOSED') {
+      throw new BadRequestException('This subscription is already closed');
+    }
 
     const closeReason = await this.prisma.subscriptionCloseReason.findFirst({
       where: { id: dto.closeReasonId, tenantId, companyId },

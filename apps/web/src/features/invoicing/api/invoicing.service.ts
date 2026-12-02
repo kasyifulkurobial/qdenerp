@@ -1,6 +1,8 @@
 import { apiClient } from '@/lib/api-client';
 import type {
   AgedPartnerBalanceDto,
+  ApplyCreditPayload,
+  RefundPaymentPayload,
   CancelInvoicePayload,
   CancelPaymentPayload,
   ContactInvoicingSummaryDto,
@@ -14,6 +16,7 @@ import type {
   FinancialAccountDto,
   FinancialJournalDto,
   GeneratedInvoiceResult,
+  OutstandingCreditDto,
   InvoiceDetailDto,
   InvoiceDocumentType,
   InvoiceListItemDto,
@@ -64,6 +67,8 @@ export interface InvoiceQuery {
 }
 
 export interface PaymentQuery {
+  /** 'true': only the payments that still hold an amount not applied to a document (credits of a partner) */
+  unallocated?: 'true';
   direction?: PaymentDirection;
   status?: PaymentStatus;
   partnerId?: string;
@@ -112,6 +117,9 @@ export const invoicingApi = {
   updateInvoice: (id: string, payload: UpdateInvoicePayload) => apiClient.put<InvoiceDetailDto>(`/invoicing/invoices/${id}`, payload),
   postInvoice: (id: string, version: number) => apiClient.post<InvoiceDetailDto>(`/invoicing/invoices/${id}/post`, { version }),
   cancelInvoice: (id: string, payload: CancelInvoicePayload) => apiClient.post<InvoiceDetailDto>(`/invoicing/invoices/${id}/cancel`, payload),
+  getInvoiceCredits: (id: string) => apiClient.get<OutstandingCreditDto[]>(`/invoicing/invoices/${id}/credits`),
+  applyCredit: (id: string, payload: ApplyCreditPayload) => apiClient.post<InvoiceDetailDto>(`/invoicing/invoices/${id}/credits`, payload),
+  removeCredit: (id: string, allocationId: string) => apiClient.post<InvoiceDetailDto>(`/invoicing/invoices/${id}/credits/${allocationId}/remove`),
   createCreditNote: (id: string) => apiClient.post<GeneratedInvoiceResult>(`/invoicing/invoices/${id}/credit-note`),
   /** PDFs are served by the authenticated API (session cookie); never from a public URL. */
   invoicePdfUrl: (id: string) => `${apiBase}/invoicing/invoices/${id}/pdf`,
@@ -119,6 +127,7 @@ export const invoicingApi = {
   getPayments: (params: PaymentQuery = {}) => apiClient.get<PaginatedResult<PaymentListItemDto>>(`/invoicing/payments${qs({ ...params })}`),
   getPayment: (id: string) => apiClient.get<PaymentDetailDto>(`/invoicing/payments/${id}`),
   registerPayment: (payload: RegisterPaymentPayload) => apiClient.post<PaymentDetailDto>('/invoicing/payments', payload),
+  refundPayment: (id: string, payload: RefundPaymentPayload) => apiClient.post<PaymentDetailDto>(`/invoicing/payments/${id}/refund`, payload),
   cancelPayment: (id: string, payload: CancelPaymentPayload) => apiClient.post<PaymentDetailDto>(`/invoicing/payments/${id}/cancel`, payload),
   paymentPdfUrl: (id: string) => `${apiBase}/invoicing/payments/${id}/pdf`,
 

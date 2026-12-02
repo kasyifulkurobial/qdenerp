@@ -131,13 +131,14 @@ export const crmApiService = {
   async markOpportunityLost(
     id: string,
     payload: string | { lostReason?: string; lostReasonId?: string; lostReasonDetail?: string },
+    kind: 'opportunities' | 'leads' = 'opportunities',
   ): Promise<CrmRecordDetailDto> {
     const body = typeof payload === 'string' ? { lostReason: payload } : payload;
-    return apiClient.post<CrmRecordDetailDto>(`/crm/opportunities/${id}/lost`, body);
+    return apiClient.post<CrmRecordDetailDto>(`/crm/${kind}/${id}/lost`, body);
   },
 
-  async reopenOpportunity(id: string): Promise<CrmRecordDetailDto> {
-    return apiClient.post<CrmRecordDetailDto>(`/crm/opportunities/${id}/reopen`);
+  async reopenOpportunity(id: string, kind: 'opportunities' | 'leads' = 'opportunities'): Promise<CrmRecordDetailDto> {
+    return apiClient.post<CrmRecordDetailDto>(`/crm/${kind}/${id}/reopen`);
   },
 
   async archiveOpportunity(id: string): Promise<{ success: boolean; message: string }> {

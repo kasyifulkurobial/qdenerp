@@ -7,6 +7,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { ANY_PERMISSIONS_KEY, PERMISSIONS_KEY } from '../decorators/require-permissions.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { AUTHENTICATED_KEY } from '../decorators/authenticated.decorator';
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -32,8 +33,13 @@ export class PermissionsGuard implements CanActivate {
       context.getClass(),
     ]);
 
-    // If no specific permissions are decorated, allow authenticated access
+    // No permission declared: only a handler that says so (@Authenticated) is open to every signed-in user. A handler nobody
+    // decorated is refused, so a forgotten decorator closes a route instead of opening it.
     if ((!requiredPermissions || requiredPermissions.length === 0) && (!anyOf || anyOf.length === 0)) {
+      const authenticatedOnly = this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_KEY, [context.getHandler(), context.getClass()]);
+      if (!authenticatedOnly) {
+        throw new ForbiddenException('Access denied: this route declares no permission');
+      }
       return true;
     }
 

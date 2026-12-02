@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { FinancialJournalDto, InvoiceDetailDto, PaymentDetailDto, PaymentMethod } from '@nusa-erp/core-manifest';
+import type { FinancialAccountDto, FinancialJournalDto, InvoiceDetailDto, PaymentDetailDto, PaymentMethod } from '@nusa-erp/core-manifest';
 import { invoicingApi } from '../api/invoicing.service';
 import { METHOD_LABELS, formatIdr, newKey } from '../invoicing.meta';
 
@@ -14,15 +14,21 @@ const emit = defineEmits<{
 const journals = ref<FinancialJournalDto[]>([]);
 const journalId = ref<string | null>(null);
 const method = ref<PaymentMethod>('BANK_TRANSFER');
-const paymentDate = ref(new Date().toISOString().slice(0, 10));
+const paymentDate = ref(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date()));
 const amount = ref<number | null>(null);
 const reference = ref('');
 const saving = ref(false);
 const error = ref<string | null>(null);
+// Payment difference handling (Odoo): keep the difference open, or mark the document as fully paid and write it off
+const handling = ref<'OPEN' | 'WRITE_OFF'>('OPEN');
+const writeoffAccountId = ref<string | null>(null);
+const accounts = ref<FinancialAccountDto[]>([]);
 // One key per dialog session: a double click or network retry cannot register twice
 let idempotencyKey = newKey();
 
 const due = computed(() => Number(props.document.amountDue));
+// More than what is due is allowed: the rest stays open as a credit of the partner ("Keep open"), to apply to another document
+const difference = computed(() => Math.round(((amount.value ?? 0) - due.value) * 100) / 100);
 const outbound = computed(() => ['CUSTOMER_CREDIT_NOTE', 'VENDOR_BILL'].includes(props.document.documentType));
 
 watch(
@@ -33,7 +39,10 @@ watch(
     error.value = null;
     amount.value = due.value;
     reference.value = '';
+    handling.value = 'OPEN';
+    writeoffAccountId.value = null;
     try {
+      accounts.value = (await invoicingApi.getAccounts()).filter((a) => a.isActive && !a.role);
       journals.value = (await invoicingApi.getJournals()).filter((j) => j.isActive && (j.type === 'CASH' || j.type === 'BANK'));
       journalId.value = journals.value.find((j) => j.type === 'BANK')?.id ?? journals.value[0]?.id ?? null;
     } catch (err) {
@@ -52,7 +61,8 @@ async function submit() {
   error.value = null;
   if (!journalId.value) return void (error.value = 'Select a cash or bank journal');
   if (!amount.value || amount.value <= 0) return void (error.value = 'The amount must be greater than 0');
-  if (amount.value > due.value) return void (error.value = `The amount exceeds the amount due of ${formatIdr(due.value)}`);
+  const writeOff = handling.value === 'WRITE_OFF' && difference.value !== 0;
+  if (writeOff && !writeoffAccountId.value) return void (error.value = 'Choose the difference account');
   saving.value = true;
   try {
     const payment = await invoicingApi.registerPayment({
@@ -61,7 +71,10 @@ async function submit() {
       method: method.value,
       paymentDate: new Date(paymentDate.value).toISOString(),
       reference: reference.value.trim() || null,
-      allocations: [{ invoiceId: props.document.id, amount: Math.round(amount.value * 100) / 100 }],
+      // Marked as fully paid, the document is settled in full whatever came in; otherwise at most what is due
+      allocations: [{ invoiceId: props.document.id, amount: writeOff ? due.value : Math.min(Math.round(amount.value * 100) / 100, due.value) }],
+      ...(difference.value > 0 || writeOff ? { amount: Math.round(amount.value * 100) / 100 } : {}),
+      ...(writeOff ? { differenceHandling: 'WRITE_OFF' as const, writeoffAccountId: writeoffAccountId.value! } : {}),
     });
     emit('registered', payment);
     emit('update:modelValue', false);
@@ -90,6 +103,22 @@ async function submit() {
           <v-text-field v-model="paymentDate" type="date" label="Date" density="comfortable" variant="outlined" />
         </div>
         <v-text-field v-model="reference" label="Reference (transfer or receipt number)" density="comfortable" variant="outlined" maxlength="255" hide-details />
+        <template v-if="difference !== 0">
+          <v-radio-group v-model="handling" density="compact" hide-details class="mt-3" label="Payment difference">
+            <v-radio value="OPEN" :label="difference > 0 ? `Keep open: ${formatIdr(difference)} stays as a credit of the ${outbound ? 'vendor' : 'customer'}` : `Keep open: ${formatIdr(-difference)} stays due on this document`" />
+            <v-radio value="WRITE_OFF" :label="`Mark as fully paid: write ${formatIdr(Math.abs(difference))} off`" />
+          </v-radio-group>
+          <v-select
+            v-if="handling === 'WRITE_OFF'"
+            v-model="writeoffAccountId"
+            :items="accounts.map((a) => ({ value: a.id, title: `${a.code} — ${a.name}` }))"
+            label="Difference account *"
+            density="comfortable"
+            variant="outlined"
+            class="mt-3"
+            hide-details
+          />
+        </template>
       </v-card-text>
       <v-card-actions class="dialog-actions">
         <v-spacer />

@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsEnum, IsNumber, IsOptional, IsBoolean, Min, IsUUID } from 'class-validator';
+import { IsString, IsNotEmpty, IsEnum, IsInt, IsNumber, IsOptional, IsBoolean, Max, Min, IsUUID } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export enum BillingPeriodUnitDto {
@@ -110,10 +110,15 @@ export class UpdateSubscriptionCloseReasonDto {
 export class QuerySubscriptionsDto {
   @IsOptional()
   @Type(() => Number)
+  @IsInt()
+  @Min(1)
   page?: number;
 
   @IsOptional()
   @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
   limit?: number;
 
   @IsOptional()

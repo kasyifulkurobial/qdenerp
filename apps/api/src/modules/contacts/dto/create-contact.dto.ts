@@ -13,6 +13,7 @@ import {
   IsNumber,
   Min,
   IsArray,
+  ArrayMaxSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { TAX_ID_TYPES, type TaxIdType } from '@nusa-erp/core-manifest';
@@ -43,15 +44,16 @@ export class CreateContactAddressDto {
   @MaxLength(100)
   city: string;
 
+  // The form only asks for a street and a city: province and postal code are optional
   @IsString()
-  @IsNotEmpty()
+  @IsOptional()
   @MaxLength(100)
-  province: string;
+  province?: string;
 
   @IsString()
-  @IsNotEmpty()
+  @IsOptional()
   @MaxLength(20)
-  postalCode: string;
+  postalCode?: string;
 
   @IsString()
   @IsOptional()
@@ -61,6 +63,10 @@ export class CreateContactAddressDto {
   @IsBoolean()
   @IsOptional()
   isPrimary?: boolean = true;
+
+  @IsIn(['CONTACT', 'INVOICE', 'DELIVERY', 'OTHER'])
+  @IsOptional()
+  type?: 'CONTACT' | 'INVOICE' | 'DELIVERY' | 'OTHER';
 }
 
 export class CreateContactBankAccountDto {
@@ -142,6 +148,19 @@ export class CreateContactDto {
   @Type(() => CreateContactAddressDto)
   address?: CreateContactAddressDto;
 
+  /** Further addresses (invoice, delivery, other); on an update they replace the ones the contact had besides its main address */
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateContactAddressDto)
+  extraAddresses?: CreateContactAddressDto[];
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID('all', { each: true })
+  @ArrayMaxSize(50)
+  tagIds?: string[];
+
   // Tax identity (Phase 17.1); validated and normalised as a whole in ContactsService
   @IsOptional()
   @ValidateIf((_, v) => v !== null)
@@ -175,5 +194,6 @@ export class CreateContactDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreateContactBankAccountDto)
+  @ArrayMaxSize(20)
   bankAccounts?: CreateContactBankAccountDto[];
 }

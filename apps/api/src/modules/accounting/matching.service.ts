@@ -200,7 +200,7 @@ export class MatchingService implements OnModuleInit {
       FROM mod_inventory_movements m
       JOIN mod_inventory_operation_lines l ON l.id = m."operationLineId"
       JOIN mod_inventory_operations o ON o.id = m."operationId"
-      WHERE l."purchaseOrderLineId" IN (${Prisma.join(goods.map((g) => g.id))}) AND m."effectiveAt" < ${utcTimestamp(cutoff)}
+      WHERE l."purchaseOrderLineId" IN (${Prisma.join(goods.map((g) => g.id))}) AND m."effectiveAt" < ${utcTimestamp(cutoff)} AND (o.type IN ('DELIVERY', 'RECEIPT') OR (o."returnOfId" IS NOT NULL AND EXISTS (SELECT 1 FROM mod_inventory_operations src WHERE src.id = o."returnOfId" AND src.type IN ('DELIVERY', 'RECEIPT'))))
       GROUP BY l."purchaseOrderLineId"`;
     for (const r of rows) {
       const line = goods.find((g) => g.id === r.lineId)!;

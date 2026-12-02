@@ -98,6 +98,16 @@ export class FollowUpsService {
       this.prisma.dunningLog.findMany({ where: { companyId: actor.companyId, partnerId: { in: partnerIds } }, orderBy: { sentAt: 'desc' } }),
     ]);
     const partnerOf = new Map(partners.map((p) => [p.id, p]));
+    // A customer whose open credit (a payment ahead or over) covers what is overdue is not chased
+    const payments = await this.prisma.payment.findMany({
+      where: { tenantId: actor.tenantId, companyId: actor.companyId, status: 'POSTED', partnerType: 'CUSTOMER', direction: 'INBOUND', partnerId: { in: partnerIds } },
+      select: { partnerId: true, amount: true, allocations: { where: { status: 'ACTIVE' }, select: { amount: true } } },
+    });
+    const creditOf = new Map<string, number>();
+    for (const p of payments) {
+      const open = Number(p.amount) - p.allocations.reduce((s, a) => s + Number(a.amount), 0);
+      if (open > 0) creditOf.set(p.partnerId, (creditOf.get(p.partnerId) ?? 0) + open);
+    }
     const lastOf = new Map<string, (typeof logs)[number]>();
     for (const l of logs) if (!lastOf.has(l.partnerId)) lastOf.set(l.partnerId, l);
 
@@ -106,6 +116,7 @@ export class FollowUpsService {
       const partner = partnerOf.get(partnerId);
       const name = partner?.name ?? list[0]!.partnerNameSnapshot;
       if (search && !name.toLowerCase().includes(search.toLowerCase())) continue;
+      if ((creditOf.get(partnerId) ?? 0) >= list.reduce((s, i) => s + i.amountDue, 0)) continue;
       const oldest = Math.max(...list.map((i) => i.daysOverdue));
       const suggested = [...active].reverse().find((l) => l.delayDays <= oldest) ?? null;
       const last = lastOf.get(partnerId);
@@ -136,6 +147,16 @@ export class FollowUpsService {
     const level = dto.levelId ? levels.find((l) => l.id === dto.levelId) : levels.find((l) => l.id === row.suggestedLevel?.id);
     if (!level) throw new BadRequestException(dto.levelId ? 'Follow-up level not found' : 'No follow-up level applies yet: the oldest invoice is not overdue long enough');
     if (!level.isActive) throw new BadRequestException('This follow-up level is inactive');
+    if (!dto.sendAgain) {
+      const recent = await this.prisma.dunningLog.findFirst({
+        where: { tenantId: actor.tenantId, companyId: actor.companyId, partnerId, levelId: level.id, sentAt: { gte: new Date(Date.now() - 7 * 86_400_000) } },
+        orderBy: { sentAt: 'desc' },
+        select: { sentAt: true },
+      });
+      if (recent) {
+        throw new BadRequestException(`The "${level.name}" reminder was already sent to this customer on ${recent.sentAt.toISOString().slice(0, 10)}. Wait, choose the next level, or send it again on purpose.`);
+      }
+    }
 
     const { fill, letter } = await this.compose(actor, row, level);
 

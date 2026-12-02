@@ -71,7 +71,7 @@ onMounted(async () => {
 });
 
 const productOptions = computed(() => {
-  return productSearch.merged(productsStore.products)
+  const options = productSearch.merged(productsStore.products)
     .filter((p) => p.canBePurchased)
     .map((p) => ({
       id: p.id,
@@ -83,6 +83,22 @@ const productOptions = computed(() => {
       displayName: p.internalReference ? `[${p.internalReference}] ${p.name}` : p.name,
       taxCodeId: p.purchaseTaxCodeId as string | null,
     }));
+  // A product of an opened order that is not among the loaded ones keeps its name (the select would show its id)
+  for (const line of props.modelValue) {
+    if (!line.productId || !line.productNameSnapshot || options.some((o) => o.id === line.productId)) continue;
+    const sku = line.productSkuSnapshot || '';
+    options.push({
+      id: line.productId,
+      name: line.productNameSnapshot,
+      sku,
+      costPrice: Number(line.unitPrice) || 0,
+      uomId: line.uomId,
+      uomName: line.uomNameSnapshot || '',
+      displayName: sku ? `[${sku}] ${line.productNameSnapshot}` : line.productNameSnapshot,
+      taxCodeId: line.taxCodeId ?? null,
+    });
+  }
+  return options;
 });
 
 const uomOptions = computed(() => {

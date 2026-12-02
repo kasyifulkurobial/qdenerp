@@ -2,6 +2,7 @@ import type { TaxIdType } from '@nusa-erp/core-manifest';
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import type {
+  ContactAddressType,
   ContactType,
   ContactListItemDto,
   ContactDetailDto,
@@ -12,6 +13,7 @@ import { contactsApiService } from '@/features/contacts/contacts.service';
 
 export interface ContactsQueryParams {
   search?: string;
+  tagId?: string;
   type?: ContactType;
   isCustomer?: boolean;
   isVendor?: boolean;
@@ -22,7 +24,21 @@ export interface ContactsQueryParams {
   limit?: number;
 }
 
+export interface ExtraAddressPayload {
+  type: ContactAddressType;
+  label: string;
+  street: string;
+  street2?: string;
+  city: string;
+  province?: string;
+  postalCode?: string;
+  countryCode?: string;
+}
+
 export interface CreateContactPayload {
+  tagIds?: string[];
+  /** Further addresses (invoice, delivery, other) besides the main one */
+  extraAddresses?: ExtraAddressPayload[];
   type: ContactType;
   name: string;
   email?: string;
@@ -53,16 +69,19 @@ export interface CreateContactPayload {
 }
 
 export interface UpdateContactPayload {
+  tagIds?: string[];
+  extraAddresses?: ExtraAddressPayload[];
   type?: ContactType;
   name?: string;
-  email?: string;
-  phone?: string;
-  mobile?: string;
-  website?: string;
+  /** null clears the value (leaving a field out keeps it) */
+  email?: string | null;
+  phone?: string | null;
+  mobile?: string | null;
+  website?: string | null;
   parentContactId?: string | null;
   isCustomer?: boolean;
   isVendor?: boolean;
-  notes?: string;
+  notes?: string | null;
   /** Tax identity (Phase 17.1); null clears it */
   taxIdType?: TaxIdType | null;
   taxIdNumber?: string | null;
