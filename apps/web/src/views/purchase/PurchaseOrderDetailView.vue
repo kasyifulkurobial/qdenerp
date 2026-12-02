@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { useAnalyticAccounts } from '@/composables/useAnalyticAccounts';
 import { ref, computed, onMounted, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { usePurchaseStore } from '@/stores/purchase';
 import { useContactsStore } from '@/stores/contacts';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useAuthStore } from '@/stores/auth';
+import type { PurchaseSettingsDto } from '@nusa-erp/core-manifest';
 import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
 import PurchaseOrderLines, { type EditablePurchaseOrderLine } from './PurchaseOrderLines.vue';
@@ -24,6 +25,7 @@ import { usePurchaseOrderMatchButtons } from '@/features/accounting/composables/
 import CreateOrderInvoiceDialog from '@/features/invoicing/components/CreateOrderInvoiceDialog.vue';
 
 const route = useRoute();
+const router = useRouter();
 const purchaseStore = usePurchaseStore();
 const contactsStore = useContactsStore();
 const workspaceStore = useWorkspaceStore();
@@ -31,6 +33,7 @@ const authStore = useAuthStore();
 
 const orderId = computed(() => route.params.id as string);
 const order = computed(() => purchaseStore.currentOrder);
+const purchaseSettings = ref<PurchaseSettingsDto | null>(null);
 
 // Receipt Smart Button (inert when Inventory is not installed)
 const stock = useOrderStockButtons(
@@ -53,7 +56,7 @@ const matching = usePurchaseOrderMatchButtons(
   computed(() => billing.summary.value),
 );
 
-// Number of RFQs in this document's alternative group (null while unknown)
+// Number of non-cancelled RFQs in this document's alternative group (null while unknown)
 const groupRfqCount = ref<number | null>(null);
 watch(
   () => order.value?.alternativeGroupId,
@@ -71,7 +74,9 @@ watch(
 
 // Dialogs
 const isConfirmDialogOpen = ref(false);
+const cancelAlternativesOnConfirm = ref(false);
 const isCancelModalOpen = ref(false);
+const isDeleteDialogOpen = ref(false);
 const isAlternativeDialogOpen = ref(false);
 const targetVendorId = ref('');
 const alternativeNotes = ref('');
@@ -82,6 +87,7 @@ const canConfirm = computed(() => authStore.hasPermission('purchase.confirm'));
 const canCancel = computed(() => authStore.hasPermission('purchase.cancel'));
 const canApprove = computed(() => authStore.hasPermission('purchase.approve'));
 const canCreate = computed(() => authStore.hasPermission('purchase.create'));
+const canManage = computed(() => authStore.hasPermission('purchase.manage'));
 
 const RECEIPT_LABEL: Record<string, string> = { PENDING: 'Waiting for the goods', PARTIAL: 'Partially received', FULL: 'Received in full' };
 const BILLING_LABEL: Record<string, string> = { TO_INVOICE: 'To bill', INVOICED: 'Billed' };
@@ -99,18 +105,26 @@ const analytic = useAnalyticAccounts();
 
 onMounted(async () => {
   analytic.load();
+  purchaseApiService.getSettings().then((s) => (purchaseSettings.value = s)).catch(() => undefined);
   await loadOrder();
   if (contactsStore.contacts.length === 0) {
     await contactsStore.fetchContacts({ isVendor: true, isActive: true, limit: 100 });
   }
 });
 
+watch(orderId, async (next, prev) => {
+  if (next && next !== prev) await loadOrder();
+});
+
 async function loadOrder() {
   if (orderId.value) {
-    const res = await purchaseStore.fetchOrderById(orderId.value);
-    if (res) {
-      // The loaded record names its tab (also when this page was reached inside another tab)
-      workspaceStore.updateTabTitle(`purchase:order-detail:${res.id}`, res.documentNumber);
+    try {
+      const res = await purchaseStore.fetchOrderById(orderId.value);
+      if (res) {
+        workspaceStore.updateTabTitle(`purchase:order-detail:${res.id}`, res.documentNumber);
+      }
+    } catch {
+      // Error surfaced via purchaseStore.error
     }
   }
 }
@@ -118,6 +132,15 @@ async function loadOrder() {
 const isRfq = computed(() => {
   return order.value?.status === 'DRAFT' || order.value?.status === 'RFQ_SENT' || order.value?.status === 'TO_APPROVE';
 });
+
+const willRequireApproval = computed(() => {
+  const o = order.value;
+  const s = purchaseSettings.value;
+  if (!o || !s || !s.doubleValidation || canApprove.value) return false;
+  return Number(o.totalAmount) >= Number(s.doubleValidationAmount);
+});
+
+const hasOpenAlternatives = computed(() => Boolean(order.value?.alternativeGroupId) && (groupRfqCount.value ?? 0) > 1);
 
 const headerSubtitle = computed(() =>
   order.value
@@ -141,6 +164,9 @@ const readonlyLines = computed<EditablePurchaseOrderLine[]>(() => {
     taxCodeId: l.taxCodeId,
     taxName: l.taxName,
     taxAmount: l.taxAmount,
+    withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
+    withholdingTaxName: l.withholdingTaxName ?? null,
+    withholdingTaxAmount: l.withholdingTaxAmount,
     analyticDistribution: l.analyticDistribution ?? null,
     leadTimeDays: l.leadTimeDays ? Number(l.leadTimeDays) : undefined,
     receivedQuantity: !isRfq.value && l.receivedQuantity !== undefined ? Number(l.receivedQuantity) : undefined,
@@ -162,7 +188,6 @@ const smartButtons = computed<SmartButtonItem[]>(() => {
     { id: `po-vendor-${o.vendorId}`, label: 'Vendor', icon: 'mdi-domain', module: 'contacts', permission: 'contacts.read', onClick: openVendorContact },
   ];
   if (o.alternativeGroupId) {
-    // Other RFQs of the group (this document excluded)
     items.push({
       id: `po-alternatives-${o.alternativeGroupId}`,
       label: 'Alternatives',
@@ -185,13 +210,18 @@ const vendorOptions = computed(() => {
     }));
 });
 
-function formatIdr(amount: string | number | undefined | null): string {
+function formatMoney(amount: string | number | undefined | null): string {
   const num = typeof amount === 'string' ? parseFloat(amount) : Number(amount || 0);
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(num);
+  const curr = (order.value?.currencyCode || 'IDR').toUpperCase();
+  try {
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: curr,
+      maximumFractionDigits: curr === 'IDR' ? 0 : 2,
+    }).format(num);
+  } catch {
+    return `${curr} ${num.toLocaleString('id-ID')}`;
+  }
 }
 
 function formatDate(dateStr: string | undefined | null): string {
@@ -218,18 +248,91 @@ function openVendorContact() {
 
 async function handleMarkAsSent() {
   if (!order.value) return;
-  await purchaseStore.markAsSent(order.value.id);
+  try {
+    await purchaseStore.markAsSent(order.value.id);
+  } catch {
+    // Error displayed in purchaseStore.error
+  }
 }
 
 async function handleApproveOrder() {
   if (!order.value) return;
-  await purchaseStore.approveOrder(order.value.id);
+  try {
+    await purchaseStore.approveOrder(order.value.id);
+  } catch {
+    // Error displayed in purchaseStore.error
+  }
+}
+
+function openConfirmDialog() {
+  cancelAlternativesOnConfirm.value = false;
+  isConfirmDialogOpen.value = true;
 }
 
 async function handleConfirmOrder() {
   if (!order.value) return;
-  await purchaseStore.confirmOrder(order.value.id);
-  isConfirmDialogOpen.value = false;
+  try {
+    await purchaseStore.confirmOrder(order.value.id, {
+      cancelAlternatives: hasOpenAlternatives.value && cancelAlternativesOnConfirm.value,
+    });
+    isConfirmDialogOpen.value = false;
+    if (order.value?.alternativeGroupId) {
+      purchaseApiService
+        .getPriceComparison(order.value.alternativeGroupId)
+        .then((g) => (groupRfqCount.value = g.totalRfqs))
+        .catch(() => undefined);
+    }
+  } catch {
+    isConfirmDialogOpen.value = false;
+  }
+}
+
+async function handleLockOrder() {
+  if (!order.value) return;
+  try {
+    await purchaseStore.lockOrder(order.value.id);
+  } catch {
+    // Error displayed in purchaseStore.error
+  }
+}
+
+async function handleUnlockOrder() {
+  if (!order.value) return;
+  try {
+    await purchaseStore.unlockOrder(order.value.id);
+  } catch {
+    // Error displayed in purchaseStore.error
+  }
+}
+
+async function handleResetToDraft() {
+  if (!order.value) return;
+  try {
+    await purchaseStore.resetToDraft(order.value.id);
+  } catch {
+    // Error displayed in purchaseStore.error
+  }
+}
+
+async function handleDuplicateOrder() {
+  if (!order.value) return;
+  try {
+    const copy = await purchaseStore.duplicateOrder(order.value.id);
+    openPurchase(`/purchase/orders/${copy.id}`, copy.documentNumber, 'mdi-file-document-outline', 'order-detail', copy.id);
+  } catch {
+    // Error displayed in purchaseStore.error
+  }
+}
+
+async function handleDeleteOrder() {
+  if (!order.value) return;
+  try {
+    await purchaseStore.deleteOrder(order.value.id);
+    isDeleteDialogOpen.value = false;
+    router.push('/purchase/rfqs');
+  } catch {
+    isDeleteDialogOpen.value = false;
+  }
 }
 
 function handleOpenCancel() {
@@ -238,8 +341,12 @@ function handleOpenCancel() {
 
 async function handleConfirmCancel(reason: string) {
   if (!order.value) return;
-  await purchaseStore.cancelOrder(order.value.id, reason);
-  isCancelModalOpen.value = false;
+  try {
+    await purchaseStore.cancelOrder(order.value.id, reason);
+    isCancelModalOpen.value = false;
+  } catch {
+    isCancelModalOpen.value = false;
+  }
 }
 
 function handleOpenAlternative() {
@@ -290,7 +397,7 @@ const actions = computed<RecordAction[]>(() => {
     list.push({ id: 'approve', label: 'Approve order', icon: 'mdi-shield-check-outline', primary: true, loading: purchaseStore.isLoading, onClick: handleApproveOrder });
   }
   if (canConfirm.value && (o.status === 'DRAFT' || o.status === 'RFQ_SENT')) {
-    list.push({ id: 'confirm', label: 'Confirm order', icon: 'mdi-check-decagram-outline', primary: o.status === 'RFQ_SENT', onClick: () => (isConfirmDialogOpen.value = true) });
+    list.push({ id: 'confirm', label: 'Confirm order', icon: 'mdi-check-decagram-outline', primary: o.status === 'RFQ_SENT', onClick: openConfirmDialog });
   }
   if (billing.canInvoice.value) {
     list.push({ id: 'bill', label: 'Create bill', icon: 'mdi-file-document-plus-outline', primary: true, onClick: () => (billDialogOpen.value = true) });
@@ -298,16 +405,30 @@ const actions = computed<RecordAction[]>(() => {
   if (stock.canGenerate.value) {
     list.push({ id: 'receipt', label: 'Create receipt', icon: 'mdi-tray-arrow-down', loading: stock.generating.value, onClick: stock.generate });
   }
-  if (o.alternativeGroupId) {
-    list.push({ id: 'compare', label: 'Compare alternatives', icon: 'mdi-compare-horizontal', onClick: navigateToComparison });
+  if (canUpdate.value && o.status === 'CANCELLED') {
+    list.push({ id: 'reset-draft', label: 'Set to draft', icon: 'mdi-restore', primary: true, loading: purchaseStore.isLoading, onClick: handleResetToDraft });
   }
   if (canCreate.value && isRfq.value) {
-    list.push({ id: 'alternative', label: 'Create alternative', icon: 'mdi-content-copy', onClick: handleOpenAlternative });
+    list.push({ id: 'alternative', label: 'Create alternative', icon: 'mdi-compare-horizontal', onClick: handleOpenAlternative });
   }
-  if (canUpdate.value && (o.status === 'DRAFT' || o.status === 'RFQ_SENT' || o.status === 'CONFIRMED')) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: navigateToEdit });
+  if (canUpdate.value && !o.isLocked && (o.status === 'DRAFT' || o.status === 'RFQ_SENT' || o.status === 'CONFIRMED')) {
+    list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: navigateToEdit });
+  }
+  if (canUpdate.value && o.status === 'CONFIRMED' && !o.isLocked) {
+    list.push({ id: 'lock', label: 'Lock', icon: 'mdi-lock-outline', secondary: true, loading: purchaseStore.isLoading, onClick: handleLockOrder });
+  }
+  if (canManage.value && o.status === 'CONFIRMED' && o.isLocked) {
+    list.push({ id: 'unlock', label: 'Unlock', icon: 'mdi-lock-open-outline', secondary: true, loading: purchaseStore.isLoading, onClick: handleUnlockOrder });
+  }
+  if (canCreate.value) {
+    list.push({ id: 'duplicate', label: 'Duplicate', icon: 'mdi-content-copy', secondary: true, loading: purchaseStore.isLoading, onClick: handleDuplicateOrder });
+  }
   list.push({ id: 'pdf', label: isRfq.value ? 'Print RFQ (PDF)' : 'Print order (PDF)', icon: 'mdi-printer-outline', secondary: true, onClick: printDocumentPdf });
-  if (canCancel.value && o.status !== 'CANCELLED') {
+  if (canCancel.value && o.status !== 'CANCELLED' && !o.isLocked) {
     list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, onClick: handleOpenCancel });
+  }
+  if (canCancel.value && (o.status === 'DRAFT' || o.status === 'CANCELLED')) {
+    list.push({ id: 'delete', label: 'Delete', icon: 'mdi-delete-outline', secondary: true, danger: true, onClick: () => (isDeleteDialogOpen.value = true) });
   }
   return list;
 });
@@ -337,6 +458,9 @@ const actions = computed<RecordAction[]>(() => {
       <v-alert v-if="order.status === 'CANCELLED'" type="error" variant="tonal" density="compact" class="mb-4">
         This purchase document was cancelled{{ order.cancelReason ? `: ${order.cancelReason}` : '.' }}
       </v-alert>
+      <v-alert v-if="order.isLocked" type="info" variant="tonal" density="compact" icon="mdi-lock-outline" class="mb-4">
+        This purchase order is locked. Editing and cancellation are disabled until a purchase manager unlocks it.
+      </v-alert>
       <v-alert v-if="order.status === 'TO_APPROVE'" type="warning" variant="tonal" density="compact" class="mb-4">
         This order is above the approval limit and waits for a purchase approver{{ canApprove ? '. You can approve it.' : '.' }}
       </v-alert>
@@ -360,6 +484,7 @@ const actions = computed<RecordAction[]>(() => {
             <div><dt>Document date</dt><dd>{{ formatDate(order.orderDate) }}</dd></div>
             <div><dt>Expected arrival</dt><dd>{{ formatDate(order.expectedArrivalDate) }}</dd></div>
             <div v-if="order.warehouseName"><dt>Deliver to</dt><dd>{{ order.warehouseName }}</dd></div>
+            <div v-if="order.paymentTermName"><dt>Payment terms</dt><dd>{{ order.paymentTermName }}</dd></div>
             <div v-if="order.status === 'CONFIRMED' && order.receiptStatus !== 'NOTHING'"><dt>Receipt</dt><dd>{{ RECEIPT_LABEL[order.receiptStatus] }}</dd></div>
             <div v-if="order.status === 'CONFIRMED' && order.invoiceStatus !== 'NOTHING'"><dt>Billing</dt><dd>{{ BILLING_LABEL[order.invoiceStatus] }}</dd></div>
             <div><dt>Currency</dt><dd>{{ order.currencyCode }}</dd></div>
@@ -371,15 +496,21 @@ const actions = computed<RecordAction[]>(() => {
 
         <section class="wp-doc-section" aria-labelledby="po-lines">
           <h2 id="po-lines" class="wp-doc-section-title">Products and services</h2>
-          <PurchaseOrderLines :model-value="readonlyLines" :analytic-accounts="analytic.accounts.value" readonly />
+          <PurchaseOrderLines
+            :model-value="readonlyLines"
+            :currency-code="order.currencyCode"
+            :analytic-accounts="analytic.accounts.value"
+            readonly
+          />
           <dl class="doc-totals">
-            <div><dt>Subtotal</dt><dd>{{ formatIdr(order.subtotal) }}</dd></div>
-            <div v-if="Number(order.discountTotal) > 0"><dt>Discount</dt><dd>− {{ formatIdr(order.discountTotal) }}</dd></div>
-            <template v-if="Number(order.taxTotal)">
-              <div><dt>Untaxed amount</dt><dd>{{ formatIdr(order.untaxedTotal) }}</dd></div>
-              <div><dt>Input VAT (PPN)</dt><dd>{{ formatIdr(order.taxTotal) }}</dd></div>
+            <div><dt>Subtotal</dt><dd>{{ formatMoney(order.subtotal) }}</dd></div>
+            <div v-if="Number(order.discountTotal) > 0"><dt>Discount</dt><dd>− {{ formatMoney(order.discountTotal) }}</dd></div>
+            <template v-if="Number(order.taxTotal) || Number(order.withholdingTaxTotal)">
+              <div><dt>Untaxed amount</dt><dd>{{ formatMoney(order.untaxedTotal) }}</dd></div>
             </template>
-            <div class="grand"><dt>Total</dt><dd>{{ formatIdr(order.totalAmount) }}</dd></div>
+            <div v-if="Number(order.taxTotal)"><dt>Input VAT (PPN)</dt><dd>{{ formatMoney(order.taxTotal) }}</dd></div>
+            <div v-if="Number(order.withholdingTaxTotal)"><dt>Withholding tax (PPh)</dt><dd>− {{ formatMoney(order.withholdingTaxTotal) }}</dd></div>
+            <div class="grand"><dt>Total</dt><dd>{{ formatMoney(order.totalAmount) }}</dd></div>
           </dl>
         </section>
 
@@ -413,14 +544,46 @@ const actions = computed<RecordAction[]>(() => {
         @created="async () => { await billing.refresh(); await loadOrder(); }"
       />
 
+      <v-dialog v-model="isConfirmDialogOpen" max-width="480" persistent>
+        <v-card>
+          <v-card-title class="dialog-title">
+            {{ willRequireApproval ? 'Submit order for approval?' : 'Confirm this purchase order?' }}
+          </v-card-title>
+          <v-card-text>
+            <p class="wp-hint mb-3">
+              {{
+                willRequireApproval
+                  ? 'This order meets or exceeds the approval threshold and will be placed in "To approve" for a purchase approver.'
+                  : 'This RFQ becomes a binding purchase order for the goods ordered from the vendor.'
+              }}
+            </p>
+            <v-checkbox
+              v-if="hasOpenAlternatives && !willRequireApproval"
+              v-model="cancelAlternativesOnConfirm"
+              label="Cancel the other open alternative RFQs in this group"
+              density="compact"
+              hide-details
+            />
+          </v-card-text>
+          <v-card-actions class="px-6 pb-4">
+            <v-spacer />
+            <v-btn variant="text" class="text-none" :disabled="purchaseStore.isLoading" @click="isConfirmDialogOpen = false">Cancel</v-btn>
+            <v-btn color="primary" variant="flat" class="text-none" :loading="purchaseStore.isLoading" @click="handleConfirmOrder">
+              {{ willRequireApproval ? 'Submit for approval' : 'Confirm order' }}
+            </v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
+
       <ConfirmDialog
-        v-model="isConfirmDialogOpen"
-        title="Confirm this purchase order?"
-        message="This RFQ becomes a binding purchase order for the goods ordered from the vendor."
-        confirm-text="Confirm order"
-        icon="mdi-check-decagram-outline"
+        v-model="isDeleteDialogOpen"
+        title="Delete purchase document?"
+        :message="`Document ${order.documentNumber} will be permanently deleted.`"
+        confirm-text="Delete"
+        color="error"
+        icon="mdi-delete-outline"
         :loading="purchaseStore.isLoading"
-        @confirm="handleConfirmOrder"
+        @confirm="handleDeleteOrder"
       />
 
       <CancelPurchaseOrderModal
@@ -529,5 +692,11 @@ const actions = computed<RecordAction[]>(() => {
   padding-top: 8px;
   font-size: 14px;
   font-weight: 700;
+}
+
+.link-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 </style>

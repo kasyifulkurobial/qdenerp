@@ -14,11 +14,15 @@ import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import AppDatePicker from '@/components/common/AppDatePicker.vue';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
+import { paymentTermsApi } from '@/features/invoicing/payment-terms.api';
 import type {
   CreatePurchaseOrderPayload,
+  PaymentTermDto,
   UpdatePurchaseOrderPayload,
   WarehouseDto,
 } from '@nusa-erp/core-manifest';
+
+const CURRENCY_OPTIONS = ['IDR', 'USD', 'SGD', 'EUR', 'JPY', 'CNY', 'MYR'];
 
 const route = useRoute();
 const router = useRouter();
@@ -27,7 +31,7 @@ const contactsStore = useContactsStore();
 const workspaceStore = useWorkspaceStore();
 
 const isEditMode = computed(() => !!route.params.id);
-// A confirmed order can still be edited (lines, notes, reference, expected arrival); the vendor, date and warehouse are fixed
+// A confirmed order can still be edited (lines, notes, reference, expected arrival); vendor, date, warehouse, payment term and currency are fixed
 const loadedStatus = ref<string | null>(null);
 const isConfirmedOrder = computed(() => loadedStatus.value === 'CONFIRMED');
 const orderId = computed(() => route.params.id as string);
@@ -43,6 +47,9 @@ const currencyCode = ref<string>('IDR');
 /** Warehouse the goods are received into; empty = the default receiving warehouse */
 const warehouseId = ref<string | null>(null);
 const warehouses = ref<WarehouseDto[]>([]);
+/** Payment terms carried onto generated vendor bills */
+const paymentTermId = ref<string | null>(null);
+const paymentTerms = ref<PaymentTermDto[]>([]);
 const notes = ref<string>('');
 const termsAndConditions = ref<string>(
   'Payment is processed once the order is received in full with the delivery note and an official invoice. Goods must match the agreed specifications.',
@@ -50,17 +57,18 @@ const termsAndConditions = ref<string>(
 const lines = ref<EditablePurchaseOrderLine[]>([]);
 const companyTaxes = useCompanyTaxes();
 
-// Concurrency & Concurrency versioning
+// Concurrency versioning
 const version = ref<number>(1);
 const documentNumber = ref<string>('');
 
 // UI States
 const isSubmitting = ref(false);
-const isLoadingOrder = ref(false);
+const isLoadingOrder = ref(isEditMode.value);
 // The loaded vendor page may not include the order's vendor, so it is added from the order snapshot
 const currentVendor = ref<{ id: string; name: string } | null>(null);
 const formError = ref<string | null>(null);
 const isDirty = ref(false);
+const isHydrating = ref(false);
 const isDiscardConfirmOpen = ref(false);
 // Menu, tab and route changes ask before unsaved changes are lost
 const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
@@ -68,72 +76,86 @@ const leaveGuard = useLeaveGuard(isDirty, isDiscardConfirmOpen);
 const analytic = useAnalyticAccounts();
 
 onMounted(async () => {
-  await Promise.all([
-    companyTaxes.load('PURCHASE'),
-    analytic.load(),
-    inventoryApi.getWarehouses().then((w) => (warehouses.value = w.filter((x) => x.isActive))).catch(() => undefined),
-  ]);
-  // 1. Fetch vendors
-  if (contactsStore.contacts.length === 0) {
-    await contactsStore.fetchContacts({ isVendor: true, isActive: true, limit: 100 });
-  }
-
-  // 2. If Edit mode, load order
-  if (isEditMode.value) {
-    isLoadingOrder.value = true;
-    try {
-      const existing = await purchaseStore.fetchOrderById(orderId.value);
-      if (existing) {
-        documentNumber.value = existing.documentNumber;
-        vendorId.value = existing.vendorId;
-        currentVendor.value = { id: existing.vendorId, name: existing.vendorNameSnapshot };
-        vendorReference.value = existing.vendorReference || '';
-        orderDate.value = existing.orderDate.substring(0, 10);
-        expectedArrivalDate.value = existing.expectedArrivalDate
-          ? existing.expectedArrivalDate.substring(0, 10)
-          : '';
-        currencyCode.value = existing.currencyCode;
-        warehouseId.value = existing.warehouseId ?? null;
-        notes.value = existing.notes || '';
-        termsAndConditions.value = existing.termsAndConditions || '';
-        version.value = existing.version;
-        loadedStatus.value = existing.status;
-
-        lines.value = existing.lines.map((l) => ({
-          id: l.id,
-          productId: l.productId,
-          productNameSnapshot: l.productNameSnapshot,
-          productSkuSnapshot: l.productSkuSnapshot,
-          description: l.description || '',
-          quantity: Number(l.quantity),
-          uomId: l.uomId,
-          uomNameSnapshot: l.uomNameSnapshot,
-          unitPrice: Number(l.unitPrice),
-          discountPercent: Number(l.discountPercent),
-          leadTimeDays: l.leadTimeDays ? Number(l.leadTimeDays) : undefined,
-          taxCodeId: l.taxCodeId,
-          withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
-          analyticDistribution: l.analyticDistribution ?? null,
-        }));
-      }
-    } catch (err: any) {
-      formError.value = err.message || 'The document could not be loaded for editing.';
-    } finally {
-      isLoadingOrder.value = false;
+  isHydrating.value = true;
+  try {
+    await Promise.all([
+      companyTaxes.load('PURCHASE'),
+      analytic.load(),
+      inventoryApi.getWarehouses().then((w) => (warehouses.value = w.filter((x) => x.isActive))).catch(() => undefined),
+      paymentTermsApi.list().then((t) => (paymentTerms.value = t.filter((x) => x.isActive))).catch(() => undefined),
+    ]);
+    // 1. Fetch vendors
+    if (contactsStore.contacts.length === 0) {
+      await contactsStore.fetchContacts({ isVendor: true, isActive: true, limit: 100 });
     }
-  } else {
-    // Initial empty line
-    lines.value = [
-      {
-        productId: null,
-        description: '',
-        quantity: 1,
-        uomId: '',
-        unitPrice: 0,
-        discountPercent: 0,
-        leadTimeDays: 1,
-      },
-    ];
+
+    // 2. If Edit mode, load order
+    if (isEditMode.value) {
+      isLoadingOrder.value = true;
+      try {
+        const existing = await purchaseStore.fetchOrderById(orderId.value);
+        if (existing) {
+          documentNumber.value = existing.documentNumber;
+          vendorId.value = existing.vendorId;
+          currentVendor.value = { id: existing.vendorId, name: existing.vendorNameSnapshot };
+          vendorReference.value = existing.vendorReference || '';
+          orderDate.value = existing.orderDate.substring(0, 10);
+          expectedArrivalDate.value = existing.expectedArrivalDate
+            ? existing.expectedArrivalDate.substring(0, 10)
+            : '';
+          currencyCode.value = existing.currencyCode || 'IDR';
+          warehouseId.value = existing.warehouseId ?? null;
+          paymentTermId.value = existing.paymentTermId ?? null;
+          notes.value = existing.notes || '';
+          termsAndConditions.value = existing.termsAndConditions || '';
+          version.value = existing.version;
+          loadedStatus.value = existing.status;
+
+          lines.value = existing.lines.map((l) => ({
+            id: l.id,
+            productId: l.productId,
+            productNameSnapshot: l.productNameSnapshot,
+            productSkuSnapshot: l.productSkuSnapshot,
+            description: l.description || '',
+            quantity: Number(l.quantity),
+            uomId: l.uomId,
+            uomNameSnapshot: l.uomNameSnapshot,
+            unitPrice: Number(l.unitPrice),
+            discountPercent: Number(l.discountPercent),
+            leadTimeDays: l.leadTimeDays ? Number(l.leadTimeDays) : undefined,
+            taxCodeId: l.taxCodeId,
+            taxName: l.taxName,
+            taxAmount: l.taxAmount,
+            withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
+            withholdingTaxName: l.withholdingTaxName ?? null,
+            withholdingTaxAmount: l.withholdingTaxAmount,
+            analyticDistribution: l.analyticDistribution ?? null,
+          }));
+        }
+      } catch (err: any) {
+        formError.value = err.message || 'The document could not be loaded for editing.';
+      } finally {
+        isLoadingOrder.value = false;
+      }
+    } else {
+      // Initial empty line
+      lines.value = [
+        {
+          productId: null,
+          description: '',
+          quantity: 1,
+          uomId: '',
+          unitPrice: 0,
+          discountPercent: 0,
+          leadTimeDays: 1,
+          taxCodeId: null,
+          withholdingTaxCodeId: null,
+        },
+      ];
+    }
+  } finally {
+    isHydrating.value = false;
+    isDirty.value = false;
   }
 });
 
@@ -155,24 +177,24 @@ const vendorOptions = computed(() => {
   return options;
 });
 
-// Selected Vendor Details
-const selectedVendor = computed(() => {
-  return vendorOptions.value.find((v) => v.id === vendorId.value);
-});
-
-// Live totals with the server's calculation (lines, DPP nilai lain, PPN)
+// Live totals matching the server's calculation (lines, DPP nilai lain, PPN, PPh)
 const totals = computed(() => companyTaxes.previewTotals(lines.value));
 
-function formatIdr(amount: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(amount);
+function formatMoney(amount: number): string {
+  const curr = (currencyCode.value || 'IDR').toUpperCase();
+  try {
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: curr,
+      maximumFractionDigits: curr === 'IDR' ? 0 : 2,
+    }).format(amount);
+  } catch {
+    return `${curr} ${amount.toLocaleString('id-ID')}`;
+  }
 }
 
 function onFormChanged() {
-  isDirty.value = true;
+  if (!isHydrating.value) isDirty.value = true;
 }
 
 function handleDiscard() {
@@ -237,17 +259,20 @@ async function handleSave() {
       const payload: UpdatePurchaseOrderPayload = {
         version: version.value,
         vendorId: vendorId.value,
-        vendorReference: vendorReference.value.trim() || undefined,
+        // Send null explicitly so clearing an existing optional field clears it on the server
+        vendorReference: vendorReference.value.trim() || null,
         orderDate: orderDate.value,
-        expectedArrivalDate: expectedArrivalDate.value || undefined,
+        expectedArrivalDate: expectedArrivalDate.value || null,
         warehouseId: warehouseId.value ?? null,
-        notes: notes.value.trim() || undefined,
-        termsAndConditions: termsAndConditions.value.trim() || undefined,
+        paymentTermId: paymentTermId.value ?? null,
+        currencyCode: currencyCode.value || 'IDR',
+        notes: notes.value.trim() || null,
+        termsAndConditions: termsAndConditions.value.trim() || null,
         lines: lines.value.map((l) => ({
           // The id of an existing line: a confirmed order is edited line by line
           ...(isConfirmedOrder.value && l.id ? { id: l.id } : {}),
           productId: l.productId,
-          description: l.description.trim() || undefined,
+          description: l.description.trim() || null,
           quantity: Number(l.quantity),
           uomId: l.uomId,
           unitPrice: Number(l.unitPrice),
@@ -279,7 +304,8 @@ async function handleSave() {
         orderDate: orderDate.value,
         expectedArrivalDate: expectedArrivalDate.value || undefined,
         warehouseId: warehouseId.value ?? null,
-        currencyCode: currencyCode.value,
+        paymentTermId: paymentTermId.value ?? null,
+        currencyCode: currencyCode.value || 'IDR',
         notes: notes.value.trim() || undefined,
         termsAndConditions: termsAndConditions.value.trim() || undefined,
         lines: lines.value.map((l) => ({
@@ -374,6 +400,7 @@ async function handleSave() {
             persistent-hint
             variant="outlined"
             density="comfortable"
+            clearable
             @update:model-value="onFormChanged"
           />
           <AppDatePicker
@@ -402,21 +429,54 @@ async function handleSave() {
             clearable
             @update:model-value="onFormChanged"
           />
-          <v-text-field v-model="currencyCode" label="Currency" variant="outlined" density="comfortable" readonly disabled hide-details="auto" />
+          <v-autocomplete
+            v-if="paymentTerms.length > 0"
+            v-model="paymentTermId"
+            :disabled="isConfirmedOrder"
+            :items="paymentTerms"
+            item-title="name"
+            item-value="id"
+            label="Payment terms"
+            hint="Carried onto generated vendor bills to compute due date"
+            persistent-hint
+            variant="outlined"
+            density="comfortable"
+            clearable
+            @update:model-value="onFormChanged"
+          />
+          <v-select
+            v-model="currencyCode"
+            :disabled="isConfirmedOrder"
+            :items="CURRENCY_OPTIONS"
+            label="Currency"
+            variant="outlined"
+            density="comfortable"
+            hide-details="auto"
+            @update:model-value="onFormChanged"
+          />
         </div>
       </section>
 
       <section class="wp-doc-section" aria-labelledby="po-lines">
         <h2 id="po-lines" class="wp-doc-section-title">Lines</h2>
-        <PurchaseOrderLines v-model="lines" :vendor-id="vendorId" :tax-codes="companyTaxes.codes.value" :analytic-accounts="analytic.accounts.value" @update:model-value="onFormChanged" />
+        <PurchaseOrderLines
+          v-model="lines"
+          :vendor-id="vendorId"
+          :currency-code="currencyCode"
+          :tax-codes="companyTaxes.codes.value"
+          :withholding-codes="companyTaxes.withholdingCodes.value"
+          :analytic-accounts="analytic.accounts.value"
+          @update:model-value="onFormChanged"
+        />
         <dl class="doc-totals">
-          <div><dt>Subtotal</dt><dd>{{ formatIdr(Number(totals.subtotal)) }}</dd></div>
-          <div v-if="Number(totals.discountTotal)"><dt>Discount</dt><dd>− {{ formatIdr(Number(totals.discountTotal)) }}</dd></div>
-          <template v-if="Number(totals.taxTotal)">
-            <div><dt>Untaxed amount</dt><dd>{{ formatIdr(Number(totals.untaxedTotal)) }}</dd></div>
-            <div><dt>Input VAT (PPN)</dt><dd>{{ formatIdr(Number(totals.taxTotal)) }}</dd></div>
+          <div><dt>Subtotal</dt><dd>{{ formatMoney(Number(totals.subtotal)) }}</dd></div>
+          <div v-if="Number(totals.discountTotal)"><dt>Discount</dt><dd>− {{ formatMoney(Number(totals.discountTotal)) }}</dd></div>
+          <template v-if="Number(totals.taxTotal) || Number(totals.withholdingTaxTotal)">
+            <div><dt>Untaxed amount</dt><dd>{{ formatMoney(Number(totals.untaxedTotal)) }}</dd></div>
           </template>
-          <div class="grand"><dt>Total</dt><dd>{{ formatIdr(Number(totals.totalAmount)) }}</dd></div>
+          <div v-if="Number(totals.taxTotal)"><dt>Input VAT (PPN)</dt><dd>{{ formatMoney(Number(totals.taxTotal)) }}</dd></div>
+          <div v-if="Number(totals.withholdingTaxTotal)"><dt>Withholding tax (PPh)</dt><dd>− {{ formatMoney(Number(totals.withholdingTaxTotal)) }}</dd></div>
+          <div class="grand"><dt>Total</dt><dd>{{ formatMoney(Number(totals.totalAmount)) }}</dd></div>
         </dl>
       </section>
 
@@ -464,6 +524,7 @@ async function handleSave() {
 <style scoped>
 .wp-form-grid {
   gap: 16px;
+  align-items: start;
 }
 
 .doc-totals {

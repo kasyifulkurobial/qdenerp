@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { readDistribution } from '../../core/analytics/analytic-distribution';
-import { taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
+import { lineUntaxed, taxedDocumentDto, taxedLineDto } from '../../core/taxes/tax-amounts';
 import { PrismaService } from '../../core/prisma/prisma.service.js';
 import { endOfLocalDay, startOfLocalDay } from '../../common/date-range';
 import { Prisma, PurchaseOrderInvoiceStatus, PurchaseOrderReceiptStatus, PurchaseOrderStatus } from '@prisma/client';
@@ -79,6 +79,7 @@ export class PurchaseRepository {
           },
         },
         warehouse: { select: { id: true, name: true } },
+        paymentTerm: { select: { id: true, name: true } },
         createdBy: {
           select: { fullName: true },
         },
@@ -92,9 +93,15 @@ export class PurchaseRepository {
     const billedMap = new Map<string, Prisma.Decimal>();
 
     if (lineIds.length > 0) {
-      const goodsLines = order.lines.filter(
-        (l) => l.product?.productType === 'GOODS' && l.product?.baseUom && l.uom,
-      );
+      const installations = await this.prisma.moduleInstallation.findMany({
+        where: { tenantId, moduleId: { in: ['inventory', 'invoicing'] }, status: 'INSTALLED' },
+        select: { moduleId: true },
+      });
+      const installedSet = new Set(installations.map((i) => i.moduleId));
+
+      const goodsLines = installedSet.has('inventory')
+        ? order.lines.filter((l) => l.product?.productType === 'GOODS' && l.product?.baseUom && l.uom)
+        : [];
       if (goodsLines.length > 0) {
         const moveRows = await this.prisma.$queryRaw<
           Array<{ lineId: string; qty: Prisma.Decimal }>
@@ -119,43 +126,45 @@ export class PurchaseRepository {
         }
       }
 
-      const billRows = await this.prisma.invoiceLine.findMany({
-        where: {
-          purchaseOrderLineId: { in: lineIds },
-          lineKind: 'PRODUCT',
-          OR: [
-            {
-              invoice: {
-                documentType: 'VENDOR_BILL',
-                isDownPayment: false,
-                status: { in: ['DRAFT', 'POSTED'] },
+      if (installedSet.has('invoicing')) {
+        const billRows = await this.prisma.invoiceLine.findMany({
+          where: {
+            purchaseOrderLineId: { in: lineIds },
+            lineKind: 'PRODUCT',
+            OR: [
+              {
+                invoice: {
+                  documentType: 'VENDOR_BILL',
+                  isDownPayment: false,
+                  status: { in: ['DRAFT', 'POSTED'] },
+                },
               },
-            },
-            {
-              invoice: {
-                documentType: 'VENDOR_CREDIT_NOTE',
-                isDownPayment: false,
-                status: 'POSTED',
+              {
+                invoice: {
+                  documentType: 'VENDOR_CREDIT_NOTE',
+                  isDownPayment: false,
+                  status: 'POSTED',
+                },
               },
-            },
-          ],
-        },
-        select: {
-          purchaseOrderLineId: true,
-          quantity: true,
-          invoice: { select: { documentType: true } },
-        },
-      });
-      for (const b of billRows) {
-        if (!b.purchaseOrderLineId) continue;
-        const signed =
-          b.invoice.documentType === 'VENDOR_CREDIT_NOTE'
-            ? b.quantity.neg()
-            : b.quantity;
-        billedMap.set(
-          b.purchaseOrderLineId,
-          (billedMap.get(b.purchaseOrderLineId) ?? new Prisma.Decimal(0)).add(signed),
-        );
+            ],
+          },
+          select: {
+            purchaseOrderLineId: true,
+            quantity: true,
+            invoice: { select: { documentType: true } },
+          },
+        });
+        for (const b of billRows) {
+          if (!b.purchaseOrderLineId) continue;
+          const signed =
+            b.invoice.documentType === 'VENDOR_CREDIT_NOTE'
+              ? b.quantity.neg()
+              : b.quantity;
+          billedMap.set(
+            b.purchaseOrderLineId,
+            (billedMap.get(b.purchaseOrderLineId) ?? new Prisma.Decimal(0)).add(signed),
+          );
+        }
       }
     }
 
@@ -166,12 +175,15 @@ export class PurchaseRepository {
       vendorId: order.vendorId,
       vendorReference: order.vendorReference,
       status: order.status as any,
+      isLocked: order.isLocked,
       invoiceStatus: order.invoiceStatus,
       receiptStatus: order.receiptStatus,
       orderDate: order.orderDate.toISOString(),
       expectedArrivalDate: order.expectedArrivalDate?.toISOString() || null,
       warehouseId: order.warehouseId ?? null,
       warehouseName: order.warehouse?.name ?? null,
+      paymentTermId: order.paymentTermId ?? null,
+      paymentTermName: order.paymentTerm?.name ?? null,
       confirmedAt: order.confirmedAt?.toISOString() || null,
       cancelledAt: order.cancelledAt?.toISOString() || null,
       cancelReason: order.cancelReason,
@@ -237,10 +249,12 @@ export class PurchaseRepository {
       isRfq?: boolean;
       receiptStatuses?: PurchaseOrderReceiptStatus[];
       invoiceStatuses?: PurchaseOrderInvoiceStatus[];
+      startDate?: string;
+      endDate?: string;
       sortBy?: string;
       sortOrder?: string;
     },
-  ): Promise<{ items: PurchaseOrderListItemDto[]; total: number }> {
+  ): Promise<{ items: PurchaseOrderListItemDto[]; total: number; page: number; limit: number; totalPages: number }> {
     const page = Math.max(1, params.page || 1);
     const limit = Math.min(100, Math.max(1, params.limit || 20));
     const skip = (page - 1) * limit;
@@ -265,6 +279,11 @@ export class PurchaseRepository {
     }
     if (params.receiptStatuses?.length) where.receiptStatus = { in: params.receiptStatuses };
     if (params.invoiceStatuses?.length) where.invoiceStatus = { in: params.invoiceStatuses };
+    if (params.startDate || params.endDate) {
+      where.orderDate = {};
+      if (params.startDate) where.orderDate.gte = startOfLocalDay(params.startDate);
+      if (params.endDate) where.orderDate.lte = endOfLocalDay(params.endDate);
+    }
 
     if (params.alternativeGroupId) {
       where.alternativeGroupId = params.alternativeGroupId;
@@ -301,6 +320,7 @@ export class PurchaseRepository {
       vendorName: o.vendorNameSnapshot,
       vendorReference: o.vendorReference,
       status: o.status as any,
+      isLocked: o.isLocked,
       invoiceStatus: o.invoiceStatus,
       receiptStatus: o.receiptStatus,
       orderDate: o.orderDate.toISOString(),
@@ -312,7 +332,7 @@ export class PurchaseRepository {
       createdAt: o.createdAt.toISOString(),
     }));
 
-    return { items, total };
+    return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
 
   async create(
@@ -389,10 +409,13 @@ export class PurchaseRepository {
     from: PurchaseOrderStatus[],
     to: PurchaseOrderStatus,
     extraFields: {
-      confirmedAt?: Date;
-      approvalRequestedAt?: Date;
-      approvedAt?: Date;
-      approvedById?: string;
+      confirmedAt?: Date | null;
+      cancelledAt?: Date | null;
+      cancelReason?: string | null;
+      approvalRequestedAt?: Date | null;
+      approvedAt?: Date | null;
+      approvedById?: string | null;
+      isLocked?: boolean;
       updatedById?: string;
     } = {},
     /** The version the caller based its decision on: an edit in between (which raises it) makes the transition fail instead of confirming the new content */
@@ -437,6 +460,7 @@ export class PurchaseRepository {
     return {
       doubleValidation: row?.doubleValidation ?? false,
       doubleValidationAmount: (row?.doubleValidationAmount ?? new Prisma.Decimal(20000000)).toString(),
+      lockConfirmedOrders: row?.lockConfirmedOrders ?? false,
     };
   }
 
@@ -444,16 +468,22 @@ export class PurchaseRepository {
     tenantId: string,
     companyId: string,
     userId: string,
-    data: { doubleValidation: boolean; doubleValidationAmount: number },
+    data: { doubleValidation: boolean; doubleValidationAmount: number; lockConfirmedOrders?: boolean },
   ): Promise<PurchaseSettingsDto> {
+    const payload = {
+      doubleValidation: data.doubleValidation,
+      doubleValidationAmount: data.doubleValidationAmount,
+      ...(data.lockConfirmedOrders !== undefined ? { lockConfirmedOrders: data.lockConfirmedOrders } : {}),
+    };
     const row = await this.prisma.purchaseSettings.upsert({
       where: { companyId },
-      create: { tenantId, companyId, updatedById: userId, ...data },
-      update: { updatedById: userId, ...data },
+      create: { tenantId, companyId, updatedById: userId, ...payload },
+      update: { updatedById: userId, ...payload },
     });
     return {
       doubleValidation: row.doubleValidation,
       doubleValidationAmount: row.doubleValidationAmount.toString(),
+      lockConfirmedOrders: row.lockConfirmedOrders,
     };
   }
 
@@ -504,7 +534,9 @@ export class PurchaseRepository {
       if (groupBy === 'product') {
         for (const l of o.lines ?? []) {
           const key = l.productId ?? l.productNameSnapshot;
-          bump(key, l.productNameSnapshot, l.productSkuSnapshot ?? '-', o.id, Number(l.quantity), Number(l.subtotal) - Number(l.discountAmount), Number(l.totalAmount));
+          const lineUntaxedVal = Number(lineUntaxed(l));
+          const lineNetTotal = lineUntaxedVal + Number(l.taxAmount) - Number(l.withholdingTaxAmount);
+          bump(key, l.productNameSnapshot, l.productSkuSnapshot ?? '-', o.id, Number(l.quantity), lineUntaxedVal, lineNetTotal);
         }
       } else if (groupBy === 'vendor') {
         bump(o.vendorId, o.vendorNameSnapshot, o.vendorEmailSnapshot ?? '-', o.id, 0, untaxed, Number(o.totalAmount));
@@ -537,13 +569,16 @@ export class PurchaseRepository {
   }
 
   async getKpis(tenantId: string, companyId: string): Promise<PurchaseOverviewKpiDto> {
-    const [draftCount, rfqSentCount, confirmedCount, cancelledCount, confirmedAgg, recent] =
+    const [draftCount, rfqSentCount, toApproveCount, confirmedCount, cancelledCount, confirmedAgg, recent] =
       await Promise.all([
         this.prisma.purchaseOrder.count({
           where: { tenantId, companyId, status: 'DRAFT' },
         }),
         this.prisma.purchaseOrder.count({
           where: { tenantId, companyId, status: 'RFQ_SENT' },
+        }),
+        this.prisma.purchaseOrder.count({
+          where: { tenantId, companyId, status: 'TO_APPROVE' },
         }),
         this.prisma.purchaseOrder.count({
           where: { tenantId, companyId, status: 'CONFIRMED' },
@@ -553,7 +588,7 @@ export class PurchaseRepository {
         }),
         this.prisma.purchaseOrder.aggregate({
           where: { tenantId, companyId, status: 'CONFIRMED' },
-          _sum: { totalAmount: true, taxTotal: true },
+          _sum: { totalAmount: true, taxTotal: true, withholdingTaxTotal: true },
         }),
         this.prisma.purchaseOrder.findMany({
           where: { tenantId, companyId },
@@ -568,10 +603,14 @@ export class PurchaseRepository {
     return {
       draftCount,
       rfqSentCount,
+      toApproveCount,
       confirmedCount,
       cancelledCount,
-      // Purchase value excludes creditable PPN Masukan
-      totalConfirmedAmount: new Prisma.Decimal(confirmedAgg._sum.totalAmount || 0).sub(confirmedAgg._sum.taxTotal || 0).toString(),
+      // Purchase value excludes creditable PPN Masukan and restores PPh withholding (untaxed = total - tax + wht)
+      totalConfirmedAmount: new Prisma.Decimal(confirmedAgg._sum.totalAmount || 0)
+        .sub(confirmedAgg._sum.taxTotal || 0)
+        .add(confirmedAgg._sum.withholdingTaxTotal || 0)
+        .toString(),
       recentOrders: recent.map((o) => ({
         id: o.id,
         documentNumber: o.documentNumber,
@@ -579,6 +618,7 @@ export class PurchaseRepository {
         vendorName: o.vendorNameSnapshot,
         vendorReference: o.vendorReference,
         status: o.status as any,
+        isLocked: o.isLocked,
         invoiceStatus: o.invoiceStatus,
         receiptStatus: o.receiptStatus,
         orderDate: o.orderDate.toISOString(),
@@ -754,6 +794,7 @@ export class PurchaseRepository {
         tenantId,
         companyId,
         alternativeGroupId,
+        status: { not: 'CANCELLED' },
       },
       include: {
         lines: true,
@@ -762,15 +803,20 @@ export class PurchaseRepository {
 
     const items: PriceComparisonItemDto[] = [];
 
-    // Group items by productId to compute lowest price
-    const minPriceByProduct: Record<string, number> = {};
+    // Group items by productId to compute lowest untaxed unit price (Odoo get_tender_best_lines)
+    const minUnitPriceByProduct: Record<string, number> = {};
+    const untaxedUnitOf = (line: (typeof orders)[number]['lines'][number]) => {
+      const qty = Number(line.quantity);
+      const untaxed = Number(lineUntaxed(line));
+      return qty > 0 ? untaxed / qty : untaxed;
+    };
 
     for (const ord of orders) {
       for (const line of ord.lines) {
         const prodKey = line.productId || line.productNameSnapshot;
-        const lineTotal = Number(line.totalAmount);
-        if (minPriceByProduct[prodKey] === undefined || lineTotal < minPriceByProduct[prodKey]!) {
-          minPriceByProduct[prodKey] = lineTotal;
+        const unitVal = untaxedUnitOf(line);
+        if (minUnitPriceByProduct[prodKey] === undefined || unitVal < minUnitPriceByProduct[prodKey]!) {
+          minUnitPriceByProduct[prodKey] = unitVal;
         }
       }
     }
@@ -778,12 +824,13 @@ export class PurchaseRepository {
     for (const ord of orders) {
       for (const line of ord.lines) {
         const prodKey = line.productId || line.productNameSnapshot;
-        const lineTotal = Number(line.totalAmount);
-        const isLowest = minPriceByProduct[prodKey] !== undefined && lineTotal <= minPriceByProduct[prodKey]!;
+        const unitVal = untaxedUnitOf(line);
+        const isLowest = minUnitPriceByProduct[prodKey] !== undefined && unitVal <= minUnitPriceByProduct[prodKey]! + 0.0001;
 
         items.push({
           rfqId: ord.id,
           documentNumber: ord.documentNumber,
+          status: ord.status as any,
           vendorId: ord.vendorId,
           vendorName: ord.vendorNameSnapshot,
           orderDate: ord.orderDate.toISOString(),
@@ -796,6 +843,7 @@ export class PurchaseRepository {
           uomId: line.uomId,
           uomName: line.uomNameSnapshot,
           unitPrice: line.unitPrice.toString(),
+          untaxedUnitPrice: unitVal.toFixed(2),
           discountPercent: line.discountPercent.toString(),
           totalAmount: line.totalAmount.toString(),
           leadTimeDays: line.leadTimeDays,

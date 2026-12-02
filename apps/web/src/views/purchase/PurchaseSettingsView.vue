@@ -14,12 +14,14 @@ const error = ref<string | null>(null);
 const saved = ref(false);
 const doubleValidation = ref(false);
 const amount = ref<number>(20000000);
+const lockConfirmedOrders = ref(false);
 
 onMounted(async () => {
   try {
     const s = await purchaseApiService.getSettings();
     doubleValidation.value = s.doubleValidation;
     amount.value = Number(s.doubleValidationAmount);
+    lockConfirmedOrders.value = Boolean(s.lockConfirmedOrders);
   } catch (e: any) {
     error.value = e?.message || 'The settings could not be loaded.';
   } finally {
@@ -35,7 +37,11 @@ async function save() {
   error.value = null;
   saved.value = false;
   try {
-    await purchaseApiService.saveSettings({ doubleValidation: doubleValidation.value, doubleValidationAmount: Number(amount.value) });
+    await purchaseApiService.saveSettings({
+      doubleValidation: doubleValidation.value,
+      doubleValidationAmount: Number(amount.value),
+      lockConfirmedOrders: lockConfirmedOrders.value,
+    });
     saved.value = true;
   } catch (e: any) {
     error.value = e?.message || 'The settings could not be saved.';
@@ -80,6 +86,22 @@ async function save() {
           :disabled="!doubleValidation || !canManage"
           :error-messages="amountValid ? [] : ['Enter zero or a positive amount']"
         />
+
+        <v-divider class="my-4" />
+
+        <h2 class="settings-title">Lock confirmed orders</h2>
+        <v-switch
+          v-model="lockConfirmedOrders"
+          color="primary"
+          density="compact"
+          hide-details
+          :disabled="!canManage"
+          label="Automatically lock confirmed purchase orders"
+        />
+        <p class="settings-hint">
+          When on, confirmed purchase orders are locked immediately to prevent further edits or cancellation until a manager unlocks them.
+        </p>
+
         <v-btn v-if="canManage" color="primary" elevation="0" class="text-none" :loading="saving" :disabled="!amountValid" @click="save">Save</v-btn>
       </section>
     </template>

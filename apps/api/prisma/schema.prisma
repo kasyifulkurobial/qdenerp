@@ -1402,6 +1402,8 @@ model PurchaseSettings {
   companyId              String   @unique
   doubleValidation       Boolean  @default(false)
   doubleValidationAmount Decimal  @default(20000000) @db.Decimal(15, 2)
+  /// Auto-lock confirmed POs to prevent edits/cancellation until unlocked (Odoo lock_confirmed_po)
+  lockConfirmedOrders    Boolean  @default(false)
   updatedById            String?
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
@@ -1420,12 +1422,16 @@ model PurchaseOrder {
   vendorId              String
   vendorReference       String?             @db.VarChar(100)
   status                PurchaseOrderStatus @default(DRAFT)
+  /// Locked confirmed POs cannot be edited or cancelled until unlocked (Odoo purchase.order.locked)
+  isLocked              Boolean             @default(false)
   invoiceStatus         PurchaseOrderInvoiceStatus @default(NOTHING)
   receiptStatus         PurchaseOrderReceiptStatus @default(NOTHING)
   orderDate             DateTime            @default(now())
   expectedArrivalDate   DateTime?
   /// Where the goods are received (Odoo "Deliver To"); empty = the default receiving warehouse
   warehouseId           String?
+  /// Payment terms carried to generated vendor bills (Odoo payment_term_id)
+  paymentTermId         String?
   confirmedAt           DateTime?
   cancelledAt           DateTime?
   cancelReason          String?
@@ -1458,6 +1464,7 @@ model PurchaseOrder {
   company         Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
   vendor          Contact             @relation(fields: [vendorId], references: [id], onDelete: Restrict)
   warehouse       Warehouse?          @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  paymentTerm     PaymentTerm?        @relation(fields: [paymentTermId], references: [id], onDelete: SetNull)
   lines           PurchaseOrderLine[]
   stockOperations StockOperation[]
   invoices        Invoice[]
@@ -1469,6 +1476,7 @@ model PurchaseOrder {
   @@index([tenantId, companyId, orderDate])
   @@index([vendorId])
   @@index([warehouseId])
+  @@index([paymentTermId])
   @@index([alternativeGroupId])
   @@index([documentNumber])
   @@map("mod_purchase_orders")
@@ -4014,9 +4022,10 @@ model PaymentTerm {
 
   tenant      Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  lines       PaymentTermLine[]
-  salesOrders SalesOrder[]
-  invoices    Invoice[]
+  lines          PaymentTermLine[]
+  salesOrders    SalesOrder[]
+  purchaseOrders PurchaseOrder[]
+  invoices       Invoice[]
 
   @@unique([companyId, name])
   @@index([tenantId, companyId, isActive])

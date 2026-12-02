@@ -7,6 +7,7 @@ import type {
   PriceComparisonGroupDto,
   CreatePurchaseOrderPayload,
   UpdatePurchaseOrderPayload,
+  ConfirmPurchaseOrderPayload,
   CreateVendorProductPricePayload,
   CreateAlternativeRfqPayload,
   PurchaseSettingsDto,
@@ -15,6 +16,8 @@ import type {
   PurchaseAnalysisDto,
   PurchaseAnalysisGroupBy,
 } from '@nusa-erp/core-manifest';
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
 
 export interface PurchaseQueryParams {
   search?: string;
@@ -95,12 +98,28 @@ export const purchaseApiService = {
     return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/send`);
   },
 
-  async confirmOrder(id: string): Promise<PurchaseOrderDetailDto> {
-    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/confirm`);
+  async confirmOrder(id: string, payload?: ConfirmPurchaseOrderPayload): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/confirm`, payload);
   },
 
   async approveOrder(id: string): Promise<PurchaseOrderDetailDto> {
     return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/approve`);
+  },
+
+  async lockOrder(id: string): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/lock`);
+  },
+
+  async unlockOrder(id: string): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/unlock`);
+  },
+
+  async resetToDraft(id: string): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/reset-to-draft`);
+  },
+
+  async duplicateOrder(id: string): Promise<PurchaseOrderDetailDto> {
+    return apiClient.post<PurchaseOrderDetailDto>(`/purchase/orders/${id}/duplicate`);
   },
 
   async bulkAction(action: PurchaseBulkAction, ids: string[], reason?: string): Promise<PurchaseBulkActionResultDto> {
@@ -111,7 +130,7 @@ export const purchaseApiService = {
     return apiClient.get<PurchaseSettingsDto>('/purchase/settings');
   },
 
-  async saveSettings(payload: { doubleValidation: boolean; doubleValidationAmount: number }): Promise<PurchaseSettingsDto> {
+  async saveSettings(payload: { doubleValidation: boolean; doubleValidationAmount: number; lockConfirmedOrders?: boolean }): Promise<PurchaseSettingsDto> {
     return apiClient.put<PurchaseSettingsDto>('/purchase/settings', payload);
   },
 
@@ -158,10 +177,12 @@ export const purchaseApiService = {
     productId: string,
     quantity?: number,
     uomId?: string,
+    currencyCode?: string,
   ): Promise<VendorProductPriceDto | null> {
     const query = new URLSearchParams({ vendorId, productId });
     if (quantity) query.append('quantity', String(quantity));
     if (uomId) query.append('uomId', uomId);
+    if (currencyCode) query.append('currencyCode', currencyCode);
     return apiClient.get<VendorProductPriceDto | null>(`/purchase/pricelists/suggest?${query.toString()}`);
   },
 
@@ -180,6 +201,6 @@ export const purchaseApiService = {
   // PDF REPORT STREAMING
   // -------------------------------------------------------------
   getPdfDownloadUrl(id: string, type: 'rfq' | 'po' = 'po'): string {
-    return `/api/v1/purchase/orders/${id}/pdf?type=${type}`;
+    return `${API_BASE_URL}/purchase/orders/${id}/pdf?type=${type}`;
   },
 };

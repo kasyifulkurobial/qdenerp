@@ -20,6 +20,7 @@ import { PurchaseService } from './purchase.service.js';
 import {
   CreatePurchaseOrderDto,
   UpdatePurchaseOrderDto,
+  ConfirmPurchaseOrderDto,
   CancelPurchaseOrderDto,
   PurchaseSettingsDto,
   PurchaseBulkActionDto,
@@ -66,7 +67,7 @@ export class PurchaseController {
   // -------------------------------------------------------------
 
   @Get('kpis')
-  @RequirePermissions('purchase.reports.read')
+  @RequirePermissions('purchase.read')
   async getKpis(@CurrentUser() user: TenantContext) {
     const companyId = this.getActiveCompanyId(user);
     return this.purchaseService.getKpis(user.tenantId, companyId);
@@ -88,6 +89,8 @@ export class PurchaseController {
     @Query('isRfq') isRfq?: string,
     @Query('receiptStatus') receiptStatus?: string,
     @Query('invoiceStatus') invoiceStatus?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
     @Query('sortBy') sortBy?: string,
     @Query('sortOrder') sortOrder?: string,
   ) {
@@ -99,6 +102,8 @@ export class PurchaseController {
     if (status && !PURCHASE_ORDER_STATUSES.includes(status as PurchaseOrderStatus)) {
       throw new BadRequestException(`Invalid status "${status}". Use one of: ${PURCHASE_ORDER_STATUSES.join(', ')}`);
     }
+    if (startDate && Number.isNaN(Date.parse(startDate))) throw new BadRequestException('Invalid startDate');
+    if (endDate && Number.isNaN(Date.parse(endDate))) throw new BadRequestException('Invalid endDate');
     if (sortBy && !Object.prototype.hasOwnProperty.call(PURCHASE_SORT, sortBy)) {
       throw new BadRequestException(`Cannot sort by "${sortBy}". Sort by one of: ${Object.keys(PURCHASE_SORT).join(', ')}`);
     }
@@ -114,6 +119,8 @@ export class PurchaseController {
       isRfq: isRfq !== undefined ? isRfq === 'true' : undefined,
       receiptStatuses,
       invoiceStatuses,
+      startDate,
+      endDate,
       sortBy,
       sortOrder,
     });
@@ -177,9 +184,12 @@ export class PurchaseController {
   async confirmOrder(
     @CurrentUser() user: TenantContext,
     @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body?: ConfirmPurchaseOrderDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.purchaseService.confirmOrder(user.tenantId, companyId, user.userId, id, this.canApprove(user));
+    return this.purchaseService.confirmOrder(user.tenantId, companyId, user.userId, id, this.canApprove(user), {
+      cancelAlternatives: body?.cancelAlternatives === true,
+    });
   }
 
   @Post('orders/:id/approve')
@@ -190,6 +200,51 @@ export class PurchaseController {
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.purchaseService.approveOrder(user.tenantId, companyId, user.userId, id);
+  }
+
+  @Post('orders/:id/lock')
+  @RequirePermissions('purchase.update')
+  async lockOrder(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.purchaseService.lockOrder(user.tenantId, this.getActiveCompanyId(user), user.userId, id);
+  }
+
+  @Post('orders/:id/unlock')
+  @RequirePermissions('purchase.manage')
+  async unlockOrder(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.purchaseService.unlockOrder(user.tenantId, this.getActiveCompanyId(user), user.userId, id);
+  }
+
+  @Post('orders/:id/reset-to-draft')
+  @RequirePermissions('purchase.update')
+  async resetToDraft(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.purchaseService.resetToDraft(user.tenantId, this.getActiveCompanyId(user), user.userId, id);
+  }
+
+  @Post('orders/:id/duplicate')
+  @RequirePermissions('purchase.create')
+  async duplicateOrder(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.purchaseService.duplicateOrder(user.tenantId, this.getActiveCompanyId(user), user.userId, id);
+  }
+
+  @Delete('orders/:id')
+  @RequirePermissions('purchase.cancel')
+  async deleteOrder(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.purchaseService.deleteOrder(user.tenantId, this.getActiveCompanyId(user), user.userId, id);
   }
 
   /** Mass action from the list: send | confirm | approve | cancel. Per-order results; permission checked per action. */

@@ -37,6 +37,7 @@ export interface PurchaseOrderListItemDto {
   vendorName: string;
   vendorReference: string | null;
   status: PurchaseOrderStatus;
+  isLocked?: boolean;
   /** Billing and receipt progress of a confirmed order (kept by Invoicing; NOTHING until it is known) */
   invoiceStatus: PurchaseOrderInvoiceStatus;
   receiptStatus: PurchaseOrderReceiptStatus;
@@ -56,6 +57,7 @@ export interface PurchaseOrderDetailDto extends TaxedDocumentFields {
   vendorId: string;
   vendorReference: string | null;
   status: PurchaseOrderStatus;
+  isLocked: boolean;
   invoiceStatus: PurchaseOrderInvoiceStatus;
   receiptStatus: PurchaseOrderReceiptStatus;
   orderDate: string;
@@ -63,6 +65,9 @@ export interface PurchaseOrderDetailDto extends TaxedDocumentFields {
   /** Warehouse the goods are received into (null = the default receiving warehouse) */
   warehouseId?: string | null;
   warehouseName?: string | null;
+  /** Payment term carried onto generated vendor bills (Odoo payment_term_id) */
+  paymentTermId?: string | null;
+  paymentTermName?: string | null;
   confirmedAt: string | null;
   cancelledAt: string | null;
   cancelReason: string | null;
@@ -109,13 +114,14 @@ export interface CreatePurchaseOrderLinePayload {
 
 export interface CreatePurchaseOrderPayload {
   vendorId: string;
-  vendorReference?: string;
+  vendorReference?: string | null;
   orderDate?: string;
-  expectedArrivalDate?: string;
+  expectedArrivalDate?: string | null;
   warehouseId?: string | null;
+  paymentTermId?: string | null;
   currencyCode?: string;
-  notes?: string;
-  termsAndConditions?: string;
+  notes?: string | null;
+  termsAndConditions?: string | null;
   alternativeGroupId?: string;
   lines: CreatePurchaseOrderLinePayload[];
 }
@@ -128,6 +134,8 @@ export interface UpdatePurchaseOrderPayload {
   orderDate?: string;
   expectedArrivalDate?: string | null;
   warehouseId?: string | null;
+  paymentTermId?: string | null;
+  currencyCode?: string;
   notes?: string | null;
   termsAndConditions?: string | null;
   lines?: CreatePurchaseOrderLinePayload[];
@@ -137,6 +145,13 @@ export interface PurchaseSettingsDto {
   doubleValidation: boolean;
   /** Orders with a total at or above this amount need approval (company currency) */
   doubleValidationAmount: number | string;
+  /** Automatically lock confirmed orders (Odoo lock_confirmed_po) */
+  lockConfirmedOrders: boolean;
+}
+
+export interface ConfirmPurchaseOrderPayload {
+  /** Cancel other open RFQs in the same alternative group upon confirmation (Odoo purchase_requisition) */
+  cancelAlternatives?: boolean;
 }
 
 export type PurchaseBulkAction = 'send' | 'confirm' | 'approve' | 'cancel';
@@ -237,6 +252,7 @@ export interface CreateAlternativeRfqPayload {
 export interface PriceComparisonItemDto {
   rfqId: string;
   documentNumber: string;
+  status?: PurchaseOrderStatus;
   vendorId: string;
   vendorName: string;
   orderDate: string;
@@ -249,6 +265,7 @@ export interface PriceComparisonItemDto {
   uomId: string;
   uomName: string;
   unitPrice: number | string;
+  untaxedUnitPrice?: number | string;
   discountPercent: number | string;
   totalAmount: number | string;
   leadTimeDays: number | null;
@@ -267,6 +284,7 @@ export interface PriceComparisonGroupDto {
 export interface PurchaseOverviewKpiDto {
   draftCount: number;
   rfqSentCount: number;
+  toApproveCount: number;
   confirmedCount: number;
   cancelledCount: number;
   totalConfirmedAmount: number | string;

@@ -22,12 +22,14 @@ const tabBack = useTabBack();
 const priceId = computed(() => (typeof route.params.id === 'string' ? route.params.id : null));
 const isEditing = computed(() => Boolean(priceId.value));
 
+const CURRENCY_OPTIONS = ['IDR', 'USD', 'SGD', 'EUR', 'JPY', 'CNY', 'MYR'];
 const vendorId = ref('');
 const vendorName = ref('');
 const productName = ref('');
 const productId = ref('');
 const minQuantity = ref<number>(1);
 const uomId = ref('');
+const currencyCode = ref<string>('IDR');
 const unitPrice = ref<number>(0);
 const leadTimeDays = ref<number>(1);
 const validFrom = ref('');
@@ -67,6 +69,7 @@ onMounted(async () => {
       productId.value = item.productId;
       minQuantity.value = Number(item.minQuantity);
       uomId.value = item.uomId;
+      currencyCode.value = item.currencyCode || 'IDR';
       unitPrice.value = Number(item.unitPrice);
       leadTimeDays.value = item.leadTimeDays;
       validFrom.value = item.validFrom ? item.validFrom.substring(0, 10) : '';
@@ -81,7 +84,7 @@ onMounted(async () => {
   setTimeout(() => (isDirty.value = false));
 });
 
-watch([vendorId, productId, minQuantity, uomId, unitPrice, leadTimeDays, validFrom, validTo], () => (isDirty.value = true));
+watch([vendorId, productId, minQuantity, uomId, currencyCode, unitPrice, leadTimeDays, validFrom, validTo], () => (isDirty.value = true));
 
 function onProduct(id: string) {
   const p = productOptions.value.find((o) => o.id === id);
@@ -101,14 +104,15 @@ async function save() {
 
   saving.value = true;
   try {
+    const parsedLeadTime = Number(leadTimeDays.value);
     const payload: CreateVendorProductPricePayload = {
       vendorId: vendorId.value,
       productId: productId.value,
       minQuantity: Number(minQuantity.value),
       uomId: uomId.value,
-      currencyCode: 'IDR',
+      currencyCode: currencyCode.value || 'IDR',
       unitPrice: Number(unitPrice.value),
-      leadTimeDays: Number(leadTimeDays.value) || 1,
+      leadTimeDays: Number.isFinite(parsedLeadTime) && parsedLeadTime >= 0 ? parsedLeadTime : 0,
       validFrom: validFrom.value || null,
       validTo: validTo.value || null,
       isActive: true,
@@ -177,10 +181,11 @@ function discard() {
       <section class="wp-doc-section">
         <h2 class="wp-doc-section-title">Price</h2>
         <div class="wp-form-grid">
-          <v-text-field v-model.number="minQuantity" type="number" min="1" label="Minimum quantity *" />
+          <v-text-field v-model.number="minQuantity" type="number" min="0.0001" label="Minimum quantity *" />
           <v-select v-model="uomId" :items="uomOptions" item-value="id" label="Unit *" />
-          <v-text-field v-model.number="unitPrice" type="number" min="0" label="Unit price (IDR) *" prefix="Rp" />
-          <v-text-field v-model.number="leadTimeDays" type="number" min="1" label="Lead time" suffix="days" />
+          <v-select v-model="currencyCode" :items="CURRENCY_OPTIONS" label="Currency *" />
+          <v-text-field v-model.number="unitPrice" type="number" min="0" :label="`Unit price (${currencyCode}) *`" />
+          <v-text-field v-model.number="leadTimeDays" type="number" min="0" label="Lead time" suffix="days" />
         </div>
       </section>
 

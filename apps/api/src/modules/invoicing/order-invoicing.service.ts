@@ -158,7 +158,7 @@ export class OrderInvoicingService {
     try {
       const result = await this.prisma.$transaction(async (tx) => {
         await this.lockConfirmed(tx, actor, 'purchase', purchaseOrderId);
-        const po = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: purchaseOrderId }, select: { vendorId: true, documentNumber: true } });
+        const po = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: purchaseOrderId }, select: { vendorId: true, documentNumber: true, paymentTermId: true } });
         const partner = await this.invoices.resolvePartner(actor, po.vendorId, 'VENDOR');
         const existing = await tx.invoice.findFirst({ where: { purchaseOrderId, documentType: 'VENDOR_BILL', status: 'DRAFT' }, select: invoiceRefSelect });
         if (existing) return { invoice: toRef(existing), created: false };
@@ -167,6 +167,7 @@ export class OrderInvoicingService {
           documentType: 'VENDOR_BILL',
           partner,
           purchaseOrderId,
+          paymentTermId: po.paymentTermId,
           basis: dto.basis ?? 'ORDERED',
           requestKey: dto.requestKey,
           notes: `Ditagih dari ${po.documentNumber}`,

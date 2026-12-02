@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -15,6 +15,16 @@ const emit = defineEmits<{
 const reason = ref('');
 const error = ref('');
 
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) {
+      reason.value = '';
+      error.value = '';
+    }
+  },
+);
+
 function close() {
   reason.value = '';
   error.value = '';
@@ -22,11 +32,13 @@ function close() {
 }
 
 function submit() {
-  if (!reason.value.trim()) {
-    error.value = 'Enter a cancellation reason (required for the audit trail)';
+  const trimmed = reason.value.trim();
+  if (trimmed.length < 3) {
+    error.value = 'Enter a cancellation reason of at least 3 characters (required for the audit trail)';
     return;
   }
-  emit('confirm', reason.value.trim());
+  error.value = '';
+  emit('confirm', trimmed);
 }
 </script>
 
@@ -53,7 +65,7 @@ function submit() {
       </div>
 
       <p class="text-body-2 mb-4 text-high-emphasis">
-        This cannot be undone. A cancelled document can no longer be confirmed as a purchase order.
+        Cancelling stops open receipts for this order. You can reset a cancelled document back to draft later if needed.
       </p>
 
       <v-textarea

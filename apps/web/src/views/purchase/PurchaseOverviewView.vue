@@ -102,6 +102,11 @@ function createNewRfq() {
           <span class="wp-stat-label">RFQs sent</span>
           <span class="wp-stat-hint">Waiting for the vendor quotation</span>
         </button>
+        <button type="button" class="wp-stat" @click="navigateToRfqs">
+          <span class="wp-stat-value">{{ kpis.toApproveCount }}</span>
+          <span class="wp-stat-label">To approve</span>
+          <span class="wp-stat-hint">Above approval threshold</span>
+        </button>
         <button type="button" class="wp-stat" @click="navigateToOrders">
           <span class="wp-stat-value">{{ kpis.confirmedCount }}</span>
           <span class="wp-stat-label">Confirmed orders</span>
@@ -110,7 +115,7 @@ function createNewRfq() {
         <div class="wp-stat static">
           <span class="wp-stat-value">{{ formatIdr(kpis.totalConfirmedAmount) }}</span>
           <span class="wp-stat-label">Confirmed order value</span>
-          <span class="wp-stat-hint">Total of all purchase orders</span>
+          <span class="wp-stat-hint">Untaxed total of confirmed POs</span>
         </div>
       </template>
     </div>

@@ -140,11 +140,12 @@ export class OrderQuantitiesService {
     let invoiceStatus: 'NOTHING' | 'TO_INVOICE' | 'INVOICED' = 'NOTHING';
     let receiptStatus: 'NOTHING' | 'PENDING' | 'PARTIAL' | 'FULL' = 'NOTHING';
     if (order.status === 'CONFIRMED') {
-      const lines = (await this.orderLines(db, 'purchase', purchaseOrderId)).filter((l) => l.productId);
+      // Include non-catalog lines (productId = null) for billing status; only GOODS catalog lines track receipts
+      const lines = await this.orderLines(db, 'purchase', purchaseOrderId);
       const invInstalled = await this.inventoryInstalled(db, order.tenantId);
       const received = invInstalled ? await this.shippedQuantities(db, 'purchase', lines) : new Map<string, Prisma.Decimal>();
       const billed = await this.invoicedQuantities(db, 'purchase', lines.map((l) => l.id), ACTIVE);
-      const goods = invInstalled ? lines.filter((l) => l.productType === 'GOODS') : [];
+      const goods = invInstalled ? lines.filter((l) => l.productId && l.productType === 'GOODS') : [];
       if (goods.length > 0) {
         const total = goods.reduce((sum, l) => sum.add(received.get(l.id) ?? ZERO), ZERO);
         receiptStatus = total.lte(0) ? 'PENDING' : goods.every((l) => (received.get(l.id) ?? ZERO).gte(l.quantity)) ? 'FULL' : 'PARTIAL';

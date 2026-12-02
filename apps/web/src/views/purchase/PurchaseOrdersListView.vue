@@ -201,9 +201,14 @@ function handleLimitChange(limit: number) {
   loadData();
 }
 
-function formatIdr(amount: string | number | undefined | null): string {
+function formatMoney(amount: string | number | undefined | null, currencyCode = 'IDR'): string {
   const num = typeof amount === 'string' ? parseFloat(amount) : Number(amount || 0);
-  return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(num);
+  const curr = (currencyCode || 'IDR').toUpperCase();
+  try {
+    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: curr, maximumFractionDigits: curr === 'IDR' ? 0 : 2 }).format(num);
+  } catch {
+    return `${curr} ${num.toLocaleString('id-ID')}`;
+  }
 }
 
 function formatDate(dateStr: string | undefined | null): string {
@@ -275,7 +280,7 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdF
 
     <FilterToolbar v-model="activePreset" :options="filterOptions" class="mb-4" @change="handlePresetChange">
       <template #append>
-        <SearchField v-model="searchQuery" placeholder="Search number, vendor or reference…" @search="handleSearch" />
+        <SearchField v-model="searchQuery" placeholder="Search PO, vendor, ref…" @search="handleSearch" />
         <ViewSwitcher v-model="currentViewMode" :available-views="['list', 'kanban']" />
       </template>
     </FilterToolbar>
@@ -353,7 +358,7 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdF
       <template #cell:orderDate="{ item }">{{ formatDate(item.orderDate) }}</template>
       <template #cell:expectedArrivalDate="{ item }">{{ formatDate(item.expectedArrivalDate) }}</template>
       <template #cell:totalAmount="{ item }">
-        <span class="wp-num wp-strong">{{ formatIdr(item.totalAmount) }}</span>
+        <span class="wp-num wp-strong">{{ formatMoney(item.totalAmount, item.currencyCode) }}</span>
       </template>
       <template #cell:receiptStatus="{ item }">
         <v-chip v-if="item.receiptStatus === 'PENDING'" size="small" color="warning" variant="flat" prepend-icon="mdi-truck-delivery-outline">Waiting</v-chip>
@@ -367,10 +372,13 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdF
         <span v-else class="text-caption text-muted">-</span>
       </template>
       <template #cell:status="{ item }">
-        <ErpStatusChip :status="item.status" :label="getStatusLabel(item.status)" />
+        <span class="d-inline-flex align-center ga-1">
+          <ErpStatusChip :status="item.status" :label="getStatusLabel(item.status)" />
+          <v-icon v-if="item.isLocked" icon="mdi-lock-outline" size="15" color="medium-emphasis" aria-label="Locked" />
+        </span>
       </template>
       <template #actions="{ item }">
-        <v-tooltip v-if="canCancel && item.status !== 'CANCELLED'" text="Cancel document" location="top">
+        <v-tooltip v-if="canCancel && item.status !== 'CANCELLED' && !item.isLocked" text="Cancel document" location="top">
           <template #activator="{ props: tip }">
             <v-btn v-bind="tip" icon="mdi-cancel" variant="text" size="small" color="error" aria-label="Cancel document" @click.stop="openCancelDialog(item)" />
           </template>
@@ -389,7 +397,7 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdF
             <div class="kcard-vendor">{{ item.vendorName }}</div>
             <div class="kcard-row">
               <span class="wp-muted">{{ item.lineCount || 0 }} lines</span>
-              <span class="wp-num wp-strong">{{ formatIdr(item.totalAmount) }}</span>
+              <span class="wp-num wp-strong">{{ formatMoney(item.totalAmount, item.currencyCode) }}</span>
             </div>
           </div>
         </template>
@@ -473,5 +481,12 @@ const hasFilter = computed(() => Boolean(searchQuery.value) || Boolean(vendorIdF
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.link-btn:focus-visible,
+.kcard:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 </style>

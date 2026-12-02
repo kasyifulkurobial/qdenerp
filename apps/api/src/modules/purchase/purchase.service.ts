@@ -105,6 +105,13 @@ export class PurchaseService {
     const { subtotal, discountTotal, taxTotal, withholdingTaxTotal, totalAmount } = documentTotals(validatedLines);
 
     await assertOwned(this.prisma, { tenantId, companyId }, { warehouse: [payload.warehouseId] });
+    if (payload.paymentTermId) {
+      const term = await this.prisma.paymentTerm.findFirst({
+        where: { id: payload.paymentTermId, tenantId, companyId, isActive: true },
+        select: { id: true },
+      });
+      if (!term) throw new NotFoundException('Payment term not found or inactive');
+    }
 
     // 3. Execute Transaction
     const createdId = await this.prisma.$transaction(async (tx) => {
@@ -129,7 +136,8 @@ export class PurchaseService {
             ? new Date(payload.expectedArrivalDate)
             : null,
           warehouseId: payload.warehouseId || null,
-          currencyCode: payload.currencyCode || 'IDR',
+          paymentTermId: payload.paymentTermId || null,
+          currencyCode: (payload.currencyCode || 'IDR').toUpperCase(),
           vendorNameSnapshot: vendor.name,
           vendorAddressSnapshot,
           vendorPhoneSnapshot: vendor.phone || vendor.mobile || null,
@@ -194,6 +202,10 @@ export class PurchaseService {
       throw new ConflictException('This document was changed by another user. Reload and try again');
     }
 
+    if (existing.isLocked) {
+      throw new BadRequestException('Locked purchase orders cannot be modified. Unlock it first.');
+    }
+
     // A confirmed order can still be edited (quantities, new lines, notes), within what was received and billed already
     if (existing.status === 'CONFIRMED') {
       const editedConfirmed = await this.updateConfirmedOrder(tenantId, companyId, userId, id, existing, payload, canApprove);
@@ -207,6 +219,13 @@ export class PurchaseService {
     }
 
     await assertOwned(this.prisma, { tenantId, companyId }, { warehouse: [payload.warehouseId] });
+    if (payload.paymentTermId) {
+      const term = await this.prisma.paymentTerm.findFirst({
+        where: { id: payload.paymentTermId, tenantId, companyId, isActive: true },
+        select: { id: true },
+      });
+      if (!term) throw new NotFoundException('Payment term not found or inactive');
+    }
 
     let vendorSnapshots: {
       vendorId?: string;
@@ -244,7 +263,10 @@ export class PurchaseService {
     let taxTotal = new Prisma.Decimal(Number(existing.taxTotal));
     let withholdingTaxTotal = new Prisma.Decimal(Number(existing.withholdingTaxTotal ?? 0));
 
-    if (payload.lines && payload.lines.length > 0) {
+    if (payload.lines !== undefined) {
+      if (payload.lines.length === 0) {
+        throw new BadRequestException('A purchase order needs at least one line');
+      }
       const validatedLines = await this.validateAndCalculateLines(
         tenantId,
         companyId,
@@ -302,6 +324,8 @@ export class PurchaseService {
               : null
             : undefined,
         warehouseId: payload.warehouseId !== undefined ? payload.warehouseId || null : undefined,
+        paymentTermId: payload.paymentTermId !== undefined ? payload.paymentTermId || null : undefined,
+        currencyCode: payload.currencyCode !== undefined ? payload.currencyCode.toUpperCase() : undefined,
         notes: payload.notes !== undefined ? payload.notes?.trim() || null : undefined,
         termsAndConditions:
           payload.termsAndConditions !== undefined
@@ -344,6 +368,8 @@ export class PurchaseService {
     const fixed: Array<[string, unknown, unknown]> = [
       ['vendor', payload.vendorId, existing.vendorId],
       ['warehouse', payload.warehouseId, existing.warehouseId ?? null],
+      ['payment term', payload.paymentTermId, existing.paymentTermId ?? null],
+      ['currency', payload.currencyCode?.toUpperCase(), existing.currencyCode],
     ];
     for (const [label, given, current] of fixed) {
       if (given !== undefined && given !== null && given !== current) {
@@ -490,6 +516,7 @@ export class PurchaseService {
     userId: string,
     id: string,
     canApprove = true,
+    options: { cancelAlternatives?: boolean } = {},
   ): Promise<PurchaseOrderDetailDto> {
     const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
     if (!existing) throw new NotFoundException('Purchase order not found');
@@ -520,7 +547,16 @@ export class PurchaseService {
     }
 
     // The threshold was judged on the total read above: confirm only that version (an edit raising the total in between is a 409)
-    return this.finalizeConfirmation(tenantId, companyId, userId, id, canApprove && settings.doubleValidation, ['DRAFT', 'RFQ_SENT'], existing.version);
+    return this.finalizeConfirmation(
+      tenantId,
+      companyId,
+      userId,
+      id,
+      canApprove && settings.doubleValidation,
+      ['DRAFT', 'RFQ_SENT'],
+      existing.version,
+      { lockConfirmedOrders: settings.lockConfirmedOrders, cancelAlternatives: options.cancelAlternatives },
+    );
   }
 
   /** The status was checked on a copy that may be stale: a lost race is a 409, never a silent overwrite (CANCELLED -> CONFIRMED). */
@@ -540,7 +576,10 @@ export class PurchaseService {
     if (existing.status !== 'TO_APPROVE') {
       throw new BadRequestException('Only an order waiting for approval can be approved');
     }
-    return this.finalizeConfirmation(tenantId, companyId, userId, id, true, ['TO_APPROVE'], existing.version);
+    const settings = await this.purchaseRepository.getSettings(tenantId, companyId);
+    return this.finalizeConfirmation(tenantId, companyId, userId, id, true, ['TO_APPROVE'], existing.version, {
+      lockConfirmedOrders: settings.lockConfirmedOrders,
+    });
   }
 
   private async finalizeConfirmation(
@@ -551,25 +590,185 @@ export class PurchaseService {
     recordApproval: boolean,
     from: Array<'DRAFT' | 'RFQ_SENT' | 'TO_APPROVE'>,
     expectedVersion?: number,
+    opts: { lockConfirmedOrders?: boolean; cancelAlternatives?: boolean } = {},
   ): Promise<PurchaseOrderDetailDto> {
     const now = new Date();
     this.assertMoved(
       await this.purchaseRepository.transition(tenantId, companyId, id, from, 'CONFIRMED', {
         confirmedAt: now,
         ...(recordApproval ? { approvedAt: now, approvedById: userId } : {}),
+        ...(opts.lockConfirmedOrders ? { isLocked: true } : {}),
         updatedById: userId,
       }, expectedVersion),
     );
 
-    const confirmed = (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+    const confirmedMeta = (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+    // Odoo _add_supplier_to_product: register vendor price on product if not already present (max 10 per product)
+    await this.addSupplierToProducts(tenantId, companyId, confirmedMeta);
+
+    // Odoo purchase_requisition: optionally cancel competing open RFQs in the same alternative group
+    if (opts.cancelAlternatives && confirmedMeta.alternativeGroupId) {
+      const siblings = await this.prisma.purchaseOrder.findMany({
+        where: {
+          tenantId,
+          companyId,
+          alternativeGroupId: confirmedMeta.alternativeGroupId,
+          id: { not: id },
+          status: { in: ['DRAFT', 'RFQ_SENT', 'TO_APPROVE'] },
+        },
+        select: { id: true },
+      });
+      for (const alt of siblings) {
+        try {
+          await this.cancelOrder(tenantId, companyId, userId, alt.id, `Alternative RFQ ${confirmedMeta.documentNumber} was confirmed`);
+        } catch {
+          // Best-effort: never fail confirmation of the winning PO if a sibling raced
+        }
+      }
+    }
+
     // Who confirmed, and who approved it (an order at or above the approval threshold is confirmed by an approver)
     await this.trace(tenantId, companyId, userId, from.includes('TO_APPROVE') ? 'purchase.order.approved' : 'purchase.order.confirmed', 'PurchaseOrder', id, {
-      documentNumber: confirmed.documentNumber,
-      totalAmount: confirmed.totalAmount,
+      documentNumber: confirmedMeta.documentNumber,
+      totalAmount: confirmedMeta.totalAmount,
       approvedByConfirmer: recordApproval,
+      autoLocked: Boolean(opts.lockConfirmedOrders),
     });
+    // Emit domain events BEFORE loading the final DTO so receiptStatus & invoiceStatus are fresh (P0-1)
     await this.domainEvents.emit('purchase.order.confirmed', { tenantId, companyId, userId, orderId: id });
-    return confirmed;
+    return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+  }
+
+  /** Odoo purchase_order._add_supplier_to_product: auto-register vendor on product pricelist (up to 10 vendors/product). */
+  private async addSupplierToProducts(tenantId: string, companyId: string, order: PurchaseOrderDetailDto): Promise<void> {
+    const productLines = order.lines.filter((l) => l.productId);
+    if (productLines.length === 0) return;
+    const seen = new Set<string>();
+    for (const line of productLines) {
+      const productId = line.productId!;
+      if (seen.has(productId)) continue;
+      seen.add(productId);
+      const existingPrices = await this.prisma.vendorProductPrice.findMany({
+        where: { tenantId, companyId, productId, isActive: true },
+        select: { vendorId: true },
+      });
+      if (existingPrices.length >= 10 || existingPrices.some((p) => p.vendorId === order.vendorId)) continue;
+      await this.purchaseRepository.createVendorPrice(tenantId, companyId, {
+        vendorId: order.vendorId,
+        productId,
+        minQuantity: new Prisma.Decimal(1),
+        uomId: line.uomId,
+        currencyCode: order.currencyCode || 'IDR',
+        unitPrice: new Prisma.Decimal(Number(line.unitPrice) || 0),
+        leadTimeDays: line.leadTimeDays ?? 1,
+        isActive: true,
+      });
+    }
+  }
+
+  /** Lock a confirmed PO to prevent edits or cancellation until unlocked (Odoo button_lock). */
+  async lockOrder(tenantId: string, companyId: string, userId: string, id: string): Promise<PurchaseOrderDetailDto> {
+    const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!existing) throw new NotFoundException('Purchase order not found');
+    if (existing.status !== 'CONFIRMED') {
+      throw new BadRequestException('Only confirmed purchase orders can be locked');
+    }
+    if (existing.isLocked) return existing;
+    const res = await this.prisma.purchaseOrder.updateMany({
+      where: { id, tenantId, companyId, status: 'CONFIRMED', isLocked: false },
+      data: { isLocked: true, updatedById: userId, version: { increment: 1 } },
+    });
+    this.assertMoved(res.count > 0);
+    await this.trace(tenantId, companyId, userId, 'purchase.order.locked', 'PurchaseOrder', id, { documentNumber: existing.documentNumber });
+    return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+  }
+
+  /** Unlock a locked confirmed PO (Odoo button_unlock). */
+  async unlockOrder(tenantId: string, companyId: string, userId: string, id: string): Promise<PurchaseOrderDetailDto> {
+    const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!existing) throw new NotFoundException('Purchase order not found');
+    if (!existing.isLocked) return existing;
+    const res = await this.prisma.purchaseOrder.updateMany({
+      where: { id, tenantId, companyId, isLocked: true },
+      data: { isLocked: false, updatedById: userId, version: { increment: 1 } },
+    });
+    this.assertMoved(res.count > 0);
+    await this.trace(tenantId, companyId, userId, 'purchase.order.unlocked', 'PurchaseOrder', id, { documentNumber: existing.documentNumber });
+    return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+  }
+
+  /** Reset a cancelled PO back to Draft RFQ (Odoo button_draft). */
+  async resetToDraft(tenantId: string, companyId: string, userId: string, id: string): Promise<PurchaseOrderDetailDto> {
+    const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!existing) throw new NotFoundException('Purchase order not found');
+    if (existing.status !== 'CANCELLED') {
+      throw new BadRequestException('Only cancelled purchase documents can be reset to draft');
+    }
+    this.assertMoved(
+      await this.purchaseRepository.transition(tenantId, companyId, id, ['CANCELLED'], 'DRAFT', {
+        cancelledAt: null,
+        cancelReason: null,
+        confirmedAt: null,
+        approvalRequestedAt: null,
+        approvedAt: null,
+        approvedById: null,
+        isLocked: false,
+        updatedById: userId,
+      }, existing.version),
+    );
+    await this.trace(tenantId, companyId, userId, 'purchase.order.reset_to_draft', 'PurchaseOrder', id, { documentNumber: existing.documentNumber });
+    return (await this.purchaseRepository.findById(tenantId, companyId, id))!;
+  }
+
+  /** Duplicate any RFQ or PO into a fresh Draft RFQ (Odoo copy). */
+  async duplicateOrder(tenantId: string, companyId: string, userId: string, id: string): Promise<PurchaseOrderDetailDto> {
+    const source = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!source) throw new NotFoundException('Purchase order not found');
+    return this.createOrder(tenantId, companyId, userId, {
+      vendorId: source.vendorId,
+      vendorReference: null,
+      orderDate: new Date().toISOString(),
+      expectedArrivalDate: source.expectedArrivalDate,
+      warehouseId: source.warehouseId ?? null,
+      paymentTermId: source.paymentTermId ?? null,
+      currencyCode: source.currencyCode,
+      notes: source.notes,
+      termsAndConditions: source.termsAndConditions,
+      lines: source.lines.map((l) => ({
+        productId: l.productId,
+        description: l.description,
+        quantity: Number(l.quantity),
+        uomId: l.uomId,
+        unitPrice: Number(l.unitPrice),
+        discountPercent: Number(l.discountPercent),
+        leadTimeDays: l.leadTimeDays ?? 1,
+        taxCodeId: l.taxCodeId ?? null,
+        withholdingTaxCodeId: l.withholdingTaxCodeId ?? null,
+        analyticDistribution: l.analyticDistribution ?? null,
+      })),
+    });
+  }
+
+  /** Delete a Draft or Cancelled RFQ/PO with no linked receipts or bills (Odoo _unlink_if_cancelled). */
+  async deleteOrder(tenantId: string, companyId: string, userId: string, id: string): Promise<{ success: boolean; message: string }> {
+    const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
+    if (!existing) throw new NotFoundException('Purchase order not found');
+    if (existing.status !== 'DRAFT' && existing.status !== 'CANCELLED') {
+      throw new BadRequestException('In order to delete a purchase order, you must cancel it first.');
+    }
+    const [opsCount, billCount] = await Promise.all([
+      this.prisma.stockOperation.count({ where: { purchaseOrderId: id, tenantId, companyId } }),
+      this.prisma.invoice.count({ where: { purchaseOrderId: id, tenantId, companyId } }),
+    ]);
+    if (opsCount > 0 || billCount > 0) {
+      throw new BadRequestException('This purchase document has linked receipts or vendor bills and cannot be deleted.');
+    }
+    const deleted = await this.prisma.purchaseOrder.deleteMany({
+      where: { id, tenantId, companyId, status: { in: ['DRAFT', 'CANCELLED'] } },
+    });
+    this.assertMoved(deleted.count > 0);
+    await this.trace(tenantId, companyId, userId, 'purchase.order.deleted', 'PurchaseOrder', id, { documentNumber: existing.documentNumber, status: existing.status });
+    return { success: true, message: `Document ${existing.documentNumber} deleted` };
   }
 
   async getSettings(tenantId: string, companyId: string): Promise<PurchaseSettingsDto> {
@@ -580,12 +779,12 @@ export class PurchaseService {
     tenantId: string,
     companyId: string,
     userId: string,
-    data: { doubleValidation: boolean; doubleValidationAmount: number },
+    data: { doubleValidation: boolean; doubleValidationAmount: number; lockConfirmedOrders?: boolean },
   ): Promise<PurchaseSettingsDto> {
     const before = await this.purchaseRepository.getSettings(tenantId, companyId);
     const saved = await this.purchaseRepository.saveSettings(tenantId, companyId, userId, data);
     // The approval threshold gates large orders: a change (and the value it replaced) must leave a trace
-    await this.trace(tenantId, companyId, userId, 'purchase.settings.updated', 'PurchaseSettings', null, changesOf(before as unknown as Record<string, unknown>, data, ['doubleValidation', 'doubleValidationAmount']));
+    await this.trace(tenantId, companyId, userId, 'purchase.settings.updated', 'PurchaseSettings', null, changesOf(before as unknown as Record<string, unknown>, data, ['doubleValidation', 'doubleValidationAmount', 'lockConfirmedOrders']));
     return saved;
   }
 
@@ -641,6 +840,10 @@ export class PurchaseService {
     const existing = await this.purchaseRepository.findById(tenantId, companyId, id);
     if (!existing) throw new NotFoundException('Purchase order not found');
 
+    if (existing.isLocked) {
+      throw new BadRequestException('Unable to cancel a locked purchase order. Unlock it first.');
+    }
+
     if (existing.status === 'CANCELLED') {
       throw new BadRequestException('The document is already cancelled');
     }
@@ -653,7 +856,7 @@ export class PurchaseService {
     // and a concurrent cancel/confirm cannot flip the status the check was made on
     await this.prisma.$transaction(async (tx) => {
       const changed = await tx.purchaseOrder.updateMany({
-        where: { id, tenantId, companyId, status: { not: 'CANCELLED' } },
+        where: { id, tenantId, companyId, status: { not: 'CANCELLED' }, isLocked: false },
         data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason.trim(), updatedById: userId, version: { increment: 1 } },
       });
       if (changed.count === 0) throw new ConflictException('This document was changed by another user. Reload and try again');
@@ -689,10 +892,12 @@ export class PurchaseService {
       isRfq?: boolean;
       receiptStatuses?: PurchaseOrderReceiptStatus[];
       invoiceStatuses?: PurchaseOrderInvoiceStatus[];
+      startDate?: string;
+      endDate?: string;
       sortBy?: string;
       sortOrder?: string;
     },
-  ): Promise<{ items: PurchaseOrderListItemDto[]; total: number }> {
+  ): Promise<{ items: PurchaseOrderListItemDto[]; total: number; page: number; limit: number; totalPages: number }> {
     return this.purchaseRepository.findMany(tenantId, companyId, query);
   }
 
@@ -975,6 +1180,7 @@ export class PurchaseService {
             ? new Date(source.expectedArrivalDate)
             : null,
           warehouseId: source.warehouseId,
+          paymentTermId: source.paymentTermId ?? null,
           currencyCode: source.currencyCode,
           vendorNameSnapshot: vendor.name,
           vendorAddressSnapshot,

@@ -66,7 +66,14 @@ const filteredPrices = computed(() => {
   );
 });
 
-const idr = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
+function formatMoney(amount: number, currencyCode = 'IDR'): string {
+  const curr = (currencyCode || 'IDR').toUpperCase();
+  try {
+    return new Intl.NumberFormat('id-ID', { style: 'currency', currency: curr, maximumFractionDigits: curr === 'IDR' ? 0 : 2 }).format(amount);
+  } catch {
+    return `${curr} ${amount.toLocaleString('id-ID')}`;
+  }
+}
 const formatDate = (d: string | null | undefined) => (d ? new Date(d).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' }) : '—');
 
 const openCreate = () => open('/purchase/pricelists/new', 'New vendor price', 'mdi-plus-box-outline', 'pricelist-new');
@@ -141,7 +148,7 @@ async function handleConfirmDelete() {
         <span v-if="item.productSku" class="wp-muted mr-1">[{{ item.productSku }}]</span>{{ item.productName }}
       </template>
       <template #cell:minQuantity="{ item }"><span class="wp-num">{{ Number(item.minQuantity).toLocaleString('id-ID') }} {{ item.uomName }}</span></template>
-      <template #cell:unitPrice="{ item }"><span class="wp-num wp-strong">{{ idr.format(Number(item.unitPrice)) }}</span></template>
+      <template #cell:unitPrice="{ item }"><span class="wp-num wp-strong">{{ formatMoney(Number(item.unitPrice), item.currencyCode) }}</span></template>
       <template #cell:leadTimeDays="{ item }">{{ item.leadTimeDays }} days</template>
       <template #cell:validity="{ item }">
         <span class="wp-muted">{{ item.validFrom || item.validTo ? `${formatDate(item.validFrom)} to ${formatDate(item.validTo)}` : 'No end date' }}</span>

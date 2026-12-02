@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { computed, onMounted, watch } from 'vue';
 import { useProductsStore } from '@/stores/products';
-import { computeTaxedLine, type AnalyticAccountDto, type TaxCodeDto } from '@nusa-erp/core-manifest';
+import {
+  computeTaxedLine,
+  type AnalyticAccountDto,
+  type TaxCodeDto,
+  type WithholdingTaxCodeDto,
+} from '@nusa-erp/core-manifest';
 import LineTaxCell from '@/components/erp/LineTaxCell.vue';
 import AnalyticDistributionField from '@/features/accounting/components/AnalyticDistributionField.vue';
 import { useProductSearch } from '@/features/products/useProductSearch';
@@ -18,7 +23,7 @@ export interface EditablePurchaseOrderLine {
   uomId: string;
   uomNameSnapshot?: string;
   unitPrice: number;
-  /** The price the vendor price list gave this line: while the price still equals it, a new quantity or unit asks again */
+  /** The price the vendor price list gave this line: while the price still equals it, a new quantity, unit or vendor asks again */
   suggestedUnitPrice?: number;
   discountPercent: number;
   leadTimeDays?: number;
@@ -29,8 +34,10 @@ export interface EditablePurchaseOrderLine {
   taxCodeId?: string | null;
   taxName?: string | null;
   taxAmount?: string | number;
-  /** PPh withholding code (Phase 18.4a): carried through the form untouched, so saving an order does not drop it */
+  /** PPh withholding (Phase 18.4a): editable on form, displayed in detail */
   withholdingTaxCodeId?: string | null;
+  withholdingTaxName?: string | null;
+  withholdingTaxAmount?: string | number;
   /** Analytic distribution { accountId: percent } (Phase 18.8) */
   analyticDistribution?: Record<string, number> | null;
 }
@@ -39,15 +46,20 @@ const props = withDefaults(
   defineProps<{
     modelValue: EditablePurchaseOrderLine[];
     vendorId?: string | null;
+    currencyCode?: string;
     /** Purchase tax codes (empty for a non-PKP company: no tax column) */
     taxCodes?: TaxCodeDto[];
+    /** Purchase withholding tax codes (PPh 21/22/23/4(2)) */
+    withholdingCodes?: WithholdingTaxCodeDto[];
     /** Analytic accounts for the Analytic column (hidden when empty and no line is tagged) */
     analyticAccounts?: AnalyticAccountDto[];
     readonly?: boolean;
   }>(),
   {
     vendorId: null,
+    currencyCode: 'IDR',
     taxCodes: () => [],
+    withholdingCodes: () => [],
     analyticAccounts: () => [],
     readonly: false,
   },
@@ -112,12 +124,32 @@ const uomOptions = computed(() => {
 
 const showAnalytic = computed(() => props.analyticAccounts.length > 0 || props.modelValue.some((l) => l.analyticDistribution));
 const showTax = computed(() => props.taxCodes.length > 0 || props.modelValue.some((l) => l.taxCodeId));
+const showWithholding = computed(
+  () =>
+    (!props.readonly && props.withholdingCodes.length > 0) ||
+    props.modelValue.some((l) => Boolean(l.withholdingTaxCodeId) || Number(l.withholdingTaxAmount ?? 0) > 0),
+);
 const showFulfillment = computed(() => props.readonly && props.modelValue.some((l) => l.receivedQuantity !== undefined || l.billedQuantity !== undefined));
 const codeById = computed(() => new Map(props.taxCodes.map((c) => [c.id, c])));
+const whtById = computed(() => new Map(props.withholdingCodes.map((c) => [c.id, c])));
+
+function whtOptionsFor(line: EditablePurchaseOrderLine) {
+  return props.withholdingCodes
+    .filter((c) => c.isActive || c.id === line.withholdingTaxCodeId)
+    .map((c) => ({ value: c.id, title: `${c.name} (${Number(c.rate)}%)` }));
+}
+
 /** Same calculation as the server (core-manifest tax-calc). */
 function amountsOf(line: EditablePurchaseOrderLine) {
   const code = line.taxCodeId ? codeById.value.get(line.taxCodeId) : undefined;
-  return computeTaxedLine({ quantity: Number(line.quantity) || 0, unitPrice: Number(line.unitPrice) || 0, discountPercent: Number(line.discountPercent) || 0, tax: code ?? null });
+  const wht = line.withholdingTaxCodeId ? whtById.value.get(line.withholdingTaxCodeId) : undefined;
+  return computeTaxedLine({
+    quantity: Number(line.quantity) || 0,
+    unitPrice: Number(line.unitPrice) || 0,
+    discountPercent: Number(line.discountPercent) || 0,
+    tax: code ?? null,
+    withholdingTax: wht ?? null,
+  });
 }
 
 function calculateLineSubtotal(line: EditablePurchaseOrderLine): number {
@@ -130,11 +162,16 @@ function calculateLineSubtotal(line: EditablePurchaseOrderLine): number {
 }
 
 function formatCurrency(val: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(val);
+  const curr = (props.currencyCode || 'IDR').toUpperCase();
+  try {
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: curr,
+      maximumFractionDigits: curr === 'IDR' ? 0 : 2,
+    }).format(val);
+  } catch {
+    return `${curr} ${val.toLocaleString('id-ID')}`;
+  }
 }
 
 async function onProductSelected(index: number, productId: string | null) {
@@ -160,6 +197,7 @@ async function onProductSelected(index: number, productId: string | null) {
     line.uomId = selected.uomId || line.uomId;
     line.uomNameSnapshot = selected.uomName || line.uomNameSnapshot;
     line.unitPrice = selected.costPrice || 0;
+    line.suggestedUnitPrice = undefined;
     // The product's default purchase tax, when the company may use it
     if (selected.taxCodeId && codeById.value.get(selected.taxCodeId)?.isActive) line.taxCodeId = selected.taxCodeId;
 
@@ -171,6 +209,7 @@ async function onProductSelected(index: number, productId: string | null) {
           selected.id,
           line.quantity || 1,
           line.uomId || undefined,
+          props.currencyCode,
         );
         if (vendorPrice) {
           line.unitPrice = Number(vendorPrice.unitPrice);
@@ -194,13 +233,19 @@ function priceIsAutomatic(line: EditablePurchaseOrderLine): boolean {
   return Boolean(product) && Number(line.unitPrice) === Number(product!.costPrice || 0);
 }
 
-/** A new quantity or unit can reach another price tier (Odoo recomputes the price when they change) */
+/** A new quantity, unit, vendor, or currency can match another price tier (Odoo _compute_price_unit) */
 async function refreshVendorPrice(index: number) {
   const line = props.modelValue[index];
   if (!line || !props.vendorId || !line.productId || !priceIsAutomatic(line)) return;
   const product = productOptions.value.find((p) => p.id === line.productId);
   try {
-    const found = await purchaseApiService.getSuggestedVendorPrice(props.vendorId, line.productId, line.quantity || 1, line.uomId || undefined);
+    const found = await purchaseApiService.getSuggestedVendorPrice(
+      props.vendorId,
+      line.productId,
+      line.quantity || 1,
+      line.uomId || undefined,
+      props.currencyCode,
+    );
     const current = props.modelValue[index];
     // The line may have been edited or removed while the answer was on its way
     if (!current || current.productId !== line.productId || current.quantity !== line.quantity || current.uomId !== line.uomId) return;
@@ -213,6 +258,17 @@ async function refreshVendorPrice(index: number) {
     // keep the price as it is
   }
 }
+
+// Re-query vendor pricelists when vendor or currency changes (Odoo purchase_order_line.py:396)
+watch(
+  () => [props.vendorId, props.currencyCode],
+  ([newVendor], [oldVendor]) => {
+    if (props.readonly || !newVendor || newVendor === oldVendor) return;
+    for (let i = 0; i < props.modelValue.length; i++) {
+      void refreshVendorPrice(i);
+    }
+  },
+);
 
 function updateField(index: number, field: keyof EditablePurchaseOrderLine, value: any) {
   const lines = [...props.modelValue];
@@ -243,6 +299,8 @@ function addLine() {
     unitPrice: 0,
     discountPercent: 0,
     leadTimeDays: 1,
+    taxCodeId: null,
+    withholdingTaxCodeId: null,
   };
   emit('update:modelValue', [...props.modelValue, newLine]);
 }
@@ -261,14 +319,15 @@ function removeLine(index: number) {
         <thead>
           <tr>
             <th class="col-seq">#</th>
-            <th>Product and description{{ readonly ? '' : ' *' }}</th>
+            <th class="col-product">Product and description{{ readonly ? '' : ' *' }}</th>
             <th class="col-qty">Quantity{{ readonly ? '' : ' *' }}</th>
             <th v-if="showFulfillment" class="col-qty">Received</th>
             <th v-if="showFulfillment" class="col-qty">Billed</th>
             <th class="col-uom">Unit{{ readonly ? '' : ' *' }}</th>
             <th class="col-price">Unit price{{ readonly ? '' : ' *' }}</th>
             <th class="col-disc">Discount %</th>
-            <th v-if="showTax" class="col-tax">Tax</th>
+            <th v-if="showTax" class="col-tax">Tax (PPN)</th>
+            <th v-if="showWithholding" class="col-tax">Withholding (PPh)</th>
             <th v-if="showAnalytic" class="col-tax">Analytic</th>
             <th class="col-total">Amount</th>
             <th v-if="!readonly" class="col-action"><span class="sr-only">Actions</span></th>
@@ -276,7 +335,7 @@ function removeLine(index: number) {
         </thead>
         <tbody>
           <tr v-if="modelValue.length === 0">
-            <td :colspan="(readonly ? 7 : 8) + (showTax ? 1 : 0) + (showAnalytic ? 1 : 0) + (showFulfillment ? 2 : 0)" class="empty-cell">
+            <td :colspan="(readonly ? 7 : 8) + (showTax ? 1 : 0) + (showWithholding ? 1 : 0) + (showAnalytic ? 1 : 0) + (showFulfillment ? 2 : 0)" class="empty-cell">
               <span class="wp-muted">No lines yet.</span>
             </td>
           </tr>
@@ -284,7 +343,7 @@ function removeLine(index: number) {
           <tr v-for="(line, idx) in modelValue" :key="idx">
             <td class="col-seq seq">{{ idx + 1 }}</td>
 
-            <td>
+            <td class="col-product">
               <template v-if="readonly">
                 <div class="d-flex align-center gap-2">
                   <button
@@ -426,6 +485,36 @@ function removeLine(index: number) {
               />
             </td>
 
+            <td v-if="showWithholding" class="col-tax">
+              <div class="wht-cell">
+                <template v-if="readonly">
+                  <span v-if="line.withholdingTaxCodeId || Number(line.withholdingTaxAmount ?? 0) > 0">
+                    {{ line.withholdingTaxName || 'PPh' }}
+                  </span>
+                  <span v-else class="wp-muted">—</span>
+                  <div v-if="Number(line.withholdingTaxAmount ?? 0) > 0" class="wht-amount">
+                    − {{ formatCurrency(Number(line.withholdingTaxAmount)) }}
+                  </div>
+                </template>
+                <template v-else>
+                  <v-select
+                    :model-value="line.withholdingTaxCodeId ?? null"
+                    :items="whtOptionsFor(line)"
+                    placeholder="No PPh"
+                    clearable
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    aria-label="Withholding tax code"
+                    @update:model-value="(v: string | null) => updateField(idx, 'withholdingTaxCodeId', v ?? null)"
+                  />
+                  <div v-if="line.withholdingTaxCodeId && Number(amountsOf(line).withholdingTaxAmount)" class="wht-amount">
+                    − {{ formatCurrency(Number(amountsOf(line).withholdingTaxAmount)) }}
+                  </div>
+                </template>
+              </div>
+            </td>
+
             <td v-if="showAnalytic" class="col-tax">
               <AnalyticDistributionField
                 :model-value="line.analyticDistribution"
@@ -467,7 +556,13 @@ function removeLine(index: number) {
 
 <style scoped>
 .lines-table.editable {
-  min-width: 900px;
+  min-width: 1260px;
+}
+
+.lines-table.editable th,
+.lines-table.editable td {
+  padding-left: 6px;
+  padding-right: 6px;
 }
 
 .lines-table.editable td {
@@ -475,7 +570,11 @@ function removeLine(index: number) {
 }
 
 .col-seq {
-  width: 40px;
+  width: 36px;
+}
+
+.col-product {
+  min-width: 260px;
 }
 
 .seq {
@@ -488,31 +587,46 @@ function removeLine(index: number) {
 }
 
 .col-qty {
-  width: 110px;
-}
-
-.col-uom {
-  width: 150px;
-}
-
-.col-price {
-  width: 150px;
-}
-
-.col-disc {
   width: 100px;
 }
 
+.col-uom {
+  width: 135px;
+}
+
+.col-price {
+  width: 140px;
+}
+
+.col-disc {
+  width: 90px;
+}
+
+.col-tax {
+  min-width: 170px;
+}
+
 .col-total {
-  width: 160px;
+  width: 150px;
 }
 
 .col-action {
-  width: 52px;
+  width: 48px;
 }
 
 .editable .col-action {
   padding-top: 8px;
+}
+
+.wht-cell {
+  min-width: 165px;
+}
+
+.wht-amount {
+  margin-top: 4px;
+  font-size: var(--erp-fs-meta);
+  color: var(--erp-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .empty-cell {
@@ -530,5 +644,11 @@ function removeLine(index: number) {
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
+}
+
+.link-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 </style>

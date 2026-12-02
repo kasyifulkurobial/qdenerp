@@ -15,9 +15,7 @@ const apiSrc = path.resolve(here, '../src');
 const webSrc = path.resolve(here, '../../web/src');
 
 /** Calls known to be unreachable code or otherwise not a mismatch: file suffix and key. */
-const KNOWN = {
-  'features/purchase/api/purchase.service.ts DELETE /purchase/orders/:p': 'deleteOrder is not used by any screen (an order is cancelled, not deleted)',
-};
+const KNOWN = {};
 
 const walk = (dir, out = []) => {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

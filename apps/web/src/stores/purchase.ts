@@ -9,6 +9,7 @@ import type {
   PriceComparisonGroupDto,
   CreatePurchaseOrderPayload,
   UpdatePurchaseOrderPayload,
+  ConfirmPurchaseOrderPayload,
   CreateVendorProductPricePayload,
   CreateAlternativeRfqPayload,
 } from '@nusa-erp/core-manifest';
@@ -61,9 +62,9 @@ export const usePurchaseStore = defineStore('purchase', () => {
       orders.value = res.items;
       ordersMeta.value = {
         total: res.total,
-        page: res.page,
-        limit: res.limit,
-        totalPages: res.totalPages,
+        page: res.page ?? params?.page ?? 1,
+        limit: res.limit ?? params?.limit ?? 20,
+        totalPages: res.totalPages ?? Math.max(1, Math.ceil(res.total / (params?.limit ?? 20))),
       };
       return res;
     } catch (err: any) {
@@ -125,6 +126,9 @@ export const usePurchaseStore = defineStore('purchase', () => {
     try {
       const res = await purchaseApiService.deleteOrder(id);
       orders.value = orders.value.filter((o) => o.id !== id);
+      if (currentOrder.value && currentOrder.value.id === id) {
+        currentOrder.value = null;
+      }
       return res;
     } catch (err: any) {
       error.value = err.message || 'The purchase order could not be deleted.';
@@ -151,11 +155,11 @@ export const usePurchaseStore = defineStore('purchase', () => {
     }
   }
 
-  async function confirmOrder(id: string) {
+  async function confirmOrder(id: string, payload?: ConfirmPurchaseOrderPayload) {
     isLoading.value = true;
     error.value = null;
     try {
-      const res = await purchaseApiService.confirmOrder(id);
+      const res = await purchaseApiService.confirmOrder(id, payload);
       if (currentOrder.value && currentOrder.value.id === id) {
         currentOrder.value = res;
       }
@@ -179,6 +183,71 @@ export const usePurchaseStore = defineStore('purchase', () => {
       return res;
     } catch (err: any) {
       error.value = err.message || 'The purchase order could not be approved.';
+      throw err;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  async function lockOrder(id: string) {
+    isLoading.value = true;
+    error.value = null;
+    try {
+      const res = await purchaseApiService.lockOrder(id);
+      if (currentOrder.value && currentOrder.value.id === id) {
+        currentOrder.value = res;
+      }
+      return res;
+    } catch (err: any) {
+      error.value = err.message || 'The purchase order could not be locked.';
+      throw err;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  async function unlockOrder(id: string) {
+    isLoading.value = true;
+    error.value = null;
+    try {
+      const res = await purchaseApiService.unlockOrder(id);
+      if (currentOrder.value && currentOrder.value.id === id) {
+        currentOrder.value = res;
+      }
+      return res;
+    } catch (err: any) {
+      error.value = err.message || 'The purchase order could not be unlocked.';
+      throw err;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  async function resetToDraft(id: string) {
+    isLoading.value = true;
+    error.value = null;
+    try {
+      const res = await purchaseApiService.resetToDraft(id);
+      if (currentOrder.value && currentOrder.value.id === id) {
+        currentOrder.value = res;
+      }
+      return res;
+    } catch (err: any) {
+      error.value = err.message || 'The document could not be reset to draft.';
+      throw err;
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  async function duplicateOrder(id: string) {
+    isLoading.value = true;
+    error.value = null;
+    try {
+      const res = await purchaseApiService.duplicateOrder(id);
+      return res;
+    } catch (err: any) {
+      error.value = err.message || 'The document could not be duplicated.';
       throw err;
     } finally {
       isLoading.value = false;
@@ -309,6 +378,10 @@ export const usePurchaseStore = defineStore('purchase', () => {
     markAsSent,
     confirmOrder,
     approveOrder,
+    lockOrder,
+    unlockOrder,
+    resetToDraft,
+    duplicateOrder,
     cancelOrder,
     fetchPricelists,
     createPricelist,

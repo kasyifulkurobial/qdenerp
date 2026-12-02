@@ -35,6 +35,7 @@ const ruleInclude = {
       internalReference: true,
       productType: true,
       purchasePrice: true,
+      purchaseTaxCodeId: true,
       baseUomId: true,
       baseUom: { select: { symbol: true } },
     },
@@ -374,17 +375,38 @@ export class ReorderingRulesService {
       });
       if (!vendor) continue;
 
-      const orderLines = items.map((it, idx) => ({
-        productId: it.rule.productId,
-        uomId: it.rule.product.baseUomId,
-        quantity: it.quantity,
-        unitPrice: Number(it.rule.product.purchasePrice ?? 0),
-        discountPercent: 0,
-      }));
+      let maxLeadTimeDays = 0;
+      const orderLines = await Promise.all(
+        items.map(async (it) => {
+          const suggested = await this.purchaseService.getSuggestedVendorPrice(
+            tenantId,
+            companyId,
+            vendor.id,
+            it.rule.productId,
+            it.quantity,
+            { uomId: it.rule.product.baseUomId },
+          );
+          const leadTimeDays = suggested?.leadTimeDays ?? it.rule.leadTimeDays ?? 1;
+          if (leadTimeDays > maxLeadTimeDays) maxLeadTimeDays = leadTimeDays;
+          return {
+            productId: it.rule.productId,
+            uomId: it.rule.product.baseUomId,
+            quantity: it.quantity,
+            unitPrice: suggested ? Number(suggested.unitPrice) : Number(it.rule.product.purchasePrice ?? 0),
+            discountPercent: 0,
+            leadTimeDays,
+            taxCodeId: it.rule.product.purchaseTaxCodeId ?? null,
+          };
+        }),
+      );
+
+      const expectedArrivalDate =
+        maxLeadTimeDays > 0 ? new Date(Date.now() + maxLeadTimeDays * 86_400_000).toISOString() : undefined;
 
       const po = await this.purchaseService.createOrder(tenantId, companyId, userId || '', {
         vendorId: vendor.id,
         vendorReference: 'Replenishment / Min-Max Rule',
+        expectedArrivalDate,
         warehouseId,
         lines: orderLines,
       });

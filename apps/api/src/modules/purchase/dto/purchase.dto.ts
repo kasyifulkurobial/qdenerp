@@ -29,11 +29,11 @@ export class CreatePurchaseOrderLineDto {
 
   @IsOptional()
   @IsUUID()
-  productId?: string;
+  productId?: string | null;
 
   @IsOptional()
   @IsString()
-  description?: string;
+  description?: string | null;
 
   @IsNotEmpty({ message: 'Quantity is required' })
   @IsNumber({}, { message: 'Quantity must be a number' })
@@ -87,7 +87,7 @@ export class CreatePurchaseOrderDto {
 
   @IsOptional()
   @IsString()
-  vendorReference?: string;
+  vendorReference?: string | null;
 
   @IsOptional()
   @IsDateString({}, { message: 'Invalid order date' })
@@ -95,11 +95,15 @@ export class CreatePurchaseOrderDto {
 
   @IsOptional()
   @IsDateString({}, { message: 'Invalid expected arrival date' })
-  expectedArrivalDate?: string;
+  expectedArrivalDate?: string | null;
 
   @IsOptional()
   @IsUUID('all', { message: 'Invalid warehouse ID' })
   warehouseId?: string | null;
+
+  @IsOptional()
+  @IsUUID('all', { message: 'Invalid payment term ID' })
+  paymentTermId?: string | null;
 
   @IsOptional()
   @IsString()
@@ -107,11 +111,11 @@ export class CreatePurchaseOrderDto {
 
   @IsOptional()
   @IsString()
-  notes?: string;
+  notes?: string | null;
 
   @IsOptional()
   @IsString()
-  termsAndConditions?: string;
+  termsAndConditions?: string | null;
 
   @IsOptional()
   @IsString()
@@ -138,7 +142,7 @@ export class UpdatePurchaseOrderDto {
 
   @IsOptional()
   @IsString()
-  vendorReference?: string;
+  vendorReference?: string | null;
 
   @IsOptional()
   @IsDateString({}, { message: 'Invalid order date' })
@@ -146,19 +150,27 @@ export class UpdatePurchaseOrderDto {
 
   @IsOptional()
   @IsDateString({}, { message: 'Invalid expected arrival date' })
-  expectedArrivalDate?: string;
+  expectedArrivalDate?: string | null;
 
   @IsOptional()
   @IsUUID('all', { message: 'Invalid warehouse ID' })
   warehouseId?: string | null;
 
   @IsOptional()
-  @IsString()
-  notes?: string;
+  @IsUUID('all', { message: 'Invalid payment term ID' })
+  paymentTermId?: string | null;
 
   @IsOptional()
   @IsString()
-  termsAndConditions?: string;
+  currencyCode?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string | null;
+
+  @IsOptional()
+  @IsString()
+  termsAndConditions?: string | null;
 
   @IsOptional()
   @IsArray({ message: 'Order lines must be an array' })
@@ -166,6 +178,18 @@ export class UpdatePurchaseOrderDto {
   @Type(() => CreatePurchaseOrderLineDto)
   @ArrayMaxSize(500)
   lines?: CreatePurchaseOrderLineDto[];
+}
+
+export class ConfirmPurchaseOrderDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'Version must be a whole number' })
+  @Min(1)
+  version?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  cancelAlternatives?: boolean;
 }
 
 export class CancelPurchaseOrderDto {
@@ -225,11 +249,11 @@ export class CreateVendorProductPriceDto {
 
   @IsOptional()
   @IsDateString({}, { message: 'Invalid valid-from date' })
-  validFrom?: string;
+  validFrom?: string | null;
 
   @IsOptional()
   @IsDateString({}, { message: 'Invalid valid-to date' })
-  validTo?: string;
+  validTo?: string | null;
 
   @IsOptional()
   @IsBoolean()
@@ -265,11 +289,11 @@ export class UpdateVendorProductPriceDto {
 
   @IsOptional()
   @IsDateString({}, { message: 'Invalid valid-from date' })
-  validFrom?: string;
+  validFrom?: string | null;
 
   @IsOptional()
   @IsDateString({}, { message: 'Invalid valid-to date' })
-  validTo?: string;
+  validTo?: string | null;
 
   @IsOptional()
   @IsBoolean()
@@ -284,6 +308,10 @@ export class PurchaseSettingsDto {
   @IsNumber({}, { message: 'The approval amount must be a number' })
   @Min(0, { message: 'The approval amount cannot be negative' })
   doubleValidationAmount: number;
+
+  @IsOptional()
+  @IsBoolean()
+  lockConfirmedOrders?: boolean;
 }
 
 export class PurchaseBulkActionDto {
