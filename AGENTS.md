@@ -5,7 +5,8 @@ Welcome to Nusa ERP! This repository is built completely from scratch using Goog
 ## Product Vision & Principles
 - **Product**: Independent modular ERP platform tailored for Indonesian businesses (starting with SMEs/UMKM).
 - **Architecture**: Modular Monolith with strict separation between ERP Core and Business Modules.
-- **Independence**: Never copy Odoo's code, framework, or UI.
+- **Functional Standard**: Strictly mirror the features, business workflows, and navigation hierarchies of Odoo 19 (`E:\Document\Project\Odoo\Odoo 19\odoo\addons\<module>`), while keeping our codebase a clean, independent modern TypeScript modular monolith (do not copy Odoo's internal Python/XML framework code).
+- **Navigation & Filtering**: Topbar menus represent destinations; in-page table filters belong strictly on the page toolbar, never duplicated in the navbar.
 - **Editions**: Community and Enterprise share the exact same module manifest contract.
 - **UI/UX Direction**: Professional Business Operating System utilizing:
   1. Contextual Topbar Navigation

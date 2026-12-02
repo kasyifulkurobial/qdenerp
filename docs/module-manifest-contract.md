@@ -28,6 +28,7 @@ export interface ModuleManifest {
   sequence: number;                // Urutan penampilan dalam App Launcher
   isCore: boolean;                 // true jika modul bawaan yang tidak bisa dicopot
   dependencies: string[];          // ID modul prasyarat
+  optionalDependencies?: string[]; // ID modul yang dipakai bila terpasang, tanpa menjadi prasyarat (integrasi dijaga "apakah modul terpasang")
   permissions: PermissionDefinition[]; // Daftar izin yang disediakan oleh modul
   navigation: NavigationItem[];    // Struktur tautan navigasi
   settingsPath?: string;           // Rute konfigurasi modul

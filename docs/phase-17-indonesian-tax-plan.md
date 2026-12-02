@@ -38,7 +38,7 @@ PKP (VAT-registered) businesses. It is delivered in three steps; each step ships
 
 ### API
 - `PATCH /companies/:id` accepts the profile fields (`companies.manage`); `GET /companies/:id` is limited to members of
-  the company or holders of `companies.read`/`companies.manage`.
+  the company, system administrators and holders of `companies.manage` (`companies.read` alone does not lift the membership scope).
 - `PUT /companies/:id/logo` (`{ dataUrl }`, `companies.manage`), `DELETE /companies/:id/logo`, `GET /companies/:id/logo`
   (members; `Cache-Control: private`).
 - Contacts create/update accept the tax identity fields; list/detail return them.

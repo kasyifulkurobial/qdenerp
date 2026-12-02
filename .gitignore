@@ -122,3 +122,5 @@ scratch/
 temp/
 tmp/
 *.pdf.tmp
+
+.claude
