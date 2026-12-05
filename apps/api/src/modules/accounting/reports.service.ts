@@ -238,6 +238,8 @@ export class ReportsService {
       expense: strip(expense),
       totalIncome: total(income, 'raw').toFixed(2),
       totalExpense: total(expense, 'raw').toFixed(2),
+      compareTotalIncome: previous ? total(income, 'rawCompare').toFixed(2) : null,
+      compareTotalExpense: previous ? total(expense, 'rawCompare').toFixed(2) : null,
       netProfit: total(income, 'raw').sub(total(expense, 'raw')).toFixed(2),
       compareNetProfit: previous ? total(income, 'rawCompare').sub(total(expense, 'rawCompare')).toFixed(2) : null,
     };

@@ -19,6 +19,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
+import { ToNumber } from '../../../common/to-number';
 
 const MONEY = { maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false };
 const QTY = { maxDecimalPlaces: 4, allowNaN: false, allowInfinity: false };
@@ -36,7 +37,7 @@ export class InvoiceLineDto {
   @MaxLength(1000)
   description?: string | null;
 
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(QTY, { message: 'Quantity must be a number (max. 4 decimals)' })
   @Min(0.0001, { message: 'Quantity must be at least 0.0001' })
   @Max(99999999999)
@@ -46,14 +47,14 @@ export class InvoiceLineDto {
   @IsUUID('all', { message: 'Invalid unit of measure ID' })
   uomId?: string | null;
 
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'Unit price must be a number (max. 2 decimals)' })
   @Min(0, { message: 'Unit price cannot be negative' })
   @Max(MAX_AMOUNT)
   unitPrice: number;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'Discount must be a number' })
   @Min(0, { message: 'Discount must be at least 0%' })
   @Max(100, { message: 'Discount can be at most 100%' })
@@ -113,7 +114,7 @@ export class CreateInvoiceDto {
 }
 
 export class UpdateInvoiceDto {
-  @Type(() => Number)
+  @ToNumber()
   @IsInt({ message: 'The document version is required' })
   version: number;
 
@@ -153,9 +154,46 @@ export class UpdateInvoiceDto {
 }
 
 export class VersionDto {
-  @Type(() => Number)
+  @ToNumber()
   @IsInt({ message: 'The document version is required' })
   version: number;
+}
+
+/** `asOf` of the aged balances / partner balances reports */
+export class QueryAgedBalancesDto {
+  @IsOptional()
+  @IsIn(['CUSTOMER', 'VENDOR'], { message: 'side must be CUSTOMER or VENDOR' })
+  side?: 'CUSTOMER' | 'VENDOR';
+
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'asOf must be a valid ISO date (YYYY-MM-DD)' })
+  asOf?: string;
+}
+
+export class QueryPartnerLedgerDto {
+  @IsOptional()
+  @IsIn(['CUSTOMER', 'VENDOR', 'ALL'], { message: 'side must be CUSTOMER, VENDOR or ALL' })
+  side?: 'CUSTOMER' | 'VENDOR' | 'ALL';
+
+  @IsOptional()
+  @IsUUID('all', { message: 'partnerId must be a valid ID' })
+  partnerId?: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'dateFrom must be a valid ISO date (YYYY-MM-DD)' })
+  dateFrom?: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true }, { message: 'dateTo must be a valid ISO date (YYYY-MM-DD)' })
+  dateTo?: string;
+}
+
+/** Version check that clients may omit (the action is guarded by the document status anyway) */
+export class OptionalVersionDto {
+  @IsOptional()
+  @ToNumber()
+  @IsInt({ message: 'The document version must be a whole number' })
+  version?: number;
 }
 
 export class CancelDto extends VersionDto {
@@ -174,14 +212,14 @@ export class CreateFromSalesOrderDto {
   basis?: 'ORDERED' | 'DELIVERED';
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'Percentage must be a number (max. 2 decimals)' })
   @Min(0.01, { message: 'The down payment percentage must be greater than 0' })
   @Max(100, { message: 'The down payment percentage can be at most 100%' })
   percent?: number;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'Amount must be a number (max. 2 decimals)' })
   @Min(0.01, { message: 'The down payment amount must be greater than 0' })
   @Max(MAX_AMOUNT)
@@ -208,7 +246,7 @@ export class PaymentAllocationDto {
   @IsUUID('all', { message: 'Invalid document ID' })
   invoiceId: string;
 
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'The allocation amount must be a number (max. 2 decimals)' })
   @Min(0.01, { message: 'The allocation amount must be greater than 0' })
   @Max(MAX_AMOUNT)
@@ -240,7 +278,7 @@ export class RegisterPaymentDto {
    * the allocations leaves the rest open as a credit of the partner ("Keep open"), to apply to a document later.
    */
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'The amount must be a number (max. 2 decimals)' })
   @Min(0.01, { message: 'The amount must be greater than 0' })
   @Max(MAX_AMOUNT)
@@ -304,7 +342,7 @@ export class RefundPaymentDto {
 
   /** Defaults to the whole open credit */
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'The amount must be a number (max. 2 decimals)' })
   @Min(0.01, { message: 'The amount must be greater than 0' })
   @Max(MAX_AMOUNT)
@@ -323,7 +361,7 @@ export class ApplyCreditDto {
 
   /** Defaults to the smaller of what is due on the document and what the credit still holds */
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'The amount must be a number (max. 2 decimals)' })
   @Min(0.01, { message: 'The amount must be greater than 0' })
   @Max(MAX_AMOUNT)

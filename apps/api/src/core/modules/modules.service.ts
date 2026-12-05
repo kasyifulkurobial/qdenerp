@@ -459,15 +459,18 @@ export class ModulesService implements OnModuleInit {
       // Installed Enterprise modules without entitlement keep their data but leave the navigation
       if (!activeSet.has(manifest.id) || !entitlementOf(manifest).entitled) continue;
 
+      const allowed = (nav: NavigationItem) =>
+        isSystemAdmin || !nav.permissions || nav.permissions.length === 0 || nav.permissions.some((p) => userPermissions.includes(p));
       for (const nav of manifest.navigation) {
-        if (
-          isSystemAdmin ||
-          !nav.permissions ||
-          nav.permissions.length === 0 ||
-          nav.permissions.some((p) => userPermissions.includes(p))
-        ) {
-          items.push(nav);
+        if (!allowed(nav)) continue;
+        if (nav.children?.length) {
+          // Children carry their own permissions; a group whose children are all hidden disappears
+          const children = nav.children.filter(allowed);
+          if (children.length === 0) continue;
+          items.push(children.length === nav.children.length ? nav : { ...nav, children });
+          continue;
         }
+        items.push(nav);
       }
     }
 

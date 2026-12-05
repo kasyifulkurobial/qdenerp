@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import type { ManualEntryDetailDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
@@ -8,6 +8,7 @@ import LoadingState from '@/components/common/LoadingState.vue';
 import RecordHeader, { type RecordAction, type RecordStep } from '@/components/common/RecordHeader.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useTabBack } from '@/composables/useTabNavigation';
 import JournalEntriesPanel from '@/features/invoicing/components/JournalEntriesPanel.vue';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
 import { useAccountingNavigation } from '@/features/accounting/composables/useAccountingNavigation';
@@ -15,6 +16,8 @@ import { ENTRY_STATUS_META, formatDate, formatIdr } from '@/features/accounting/
 // avoid-ai-design-ignore-file: K7 — (onClick here is RecordAction data; the buttons and their focus styles live in RecordHeader)
 
 const route = useRoute();
+const router = useRouter();
+const tabBack = useTabBack();
 const auth = useAuthStore();
 const workspace = useWorkspaceStore();
 const nav = useAccountingNavigation();
@@ -28,6 +31,9 @@ const postOpen = ref(false);
 const cancelOpen = ref(false);
 const reverseOpen = ref(false);
 const reverseReason = ref('');
+const reverseDate = ref(new Date().toISOString().slice(0, 10));
+const deleteOpen = ref(false);
+const resetOpen = ref(false);
 
 const steps: RecordStep[] = [
   { key: 'DRAFT', label: 'Draft' },
@@ -70,10 +76,39 @@ const postEntry = () => run(() => accountingApi.postEntry(entry.value!.id, entry
 const cancelEntry = () => run(() => accountingApi.cancelEntry(entry.value!.id, entry.value!.version), () => (cancelOpen.value = false));
 function reverseEntry() {
   if (reverseReason.value.trim().length < 3) return;
-  run(() => accountingApi.reverseEntry(entry.value!.id, entry.value!.version, reverseReason.value.trim()), () => {
+  run(() => accountingApi.reverseEntry(entry.value!.id, entry.value!.version, reverseReason.value.trim(), reverseDate.value || undefined), () => {
     reverseOpen.value = false;
     reverseReason.value = '';
   });
+}
+
+const resetEntry = () => run(() => accountingApi.resetEntryToDraft(entry.value!.id, entry.value!.version), () => (resetOpen.value = false));
+
+async function duplicateEntry() {
+  busy.value = true;
+  actionError.value = null;
+  try {
+    nav.editEntry(await accountingApi.duplicateEntry(entry.value!.id));
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'The journal entry could not be duplicated';
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function deleteEntry() {
+  busy.value = true;
+  actionError.value = null;
+  try {
+    await accountingApi.deleteEntry(entry.value!.id);
+    deleteOpen.value = false;
+    tabBack(() => router.push('/accounting/entries'));
+  } catch (err) {
+    deleteOpen.value = false;
+    actionError.value = err instanceof Error ? err.message : 'The draft could not be deleted';
+  } finally {
+    busy.value = false;
+  }
 }
 
 const isDraft = computed(() => entry.value?.status === 'DRAFT');
@@ -89,8 +124,15 @@ const actions = computed<RecordAction[]>(() => {
     }
     if (auth.hasPermission('accounting.entries.create')) {
       list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', disabled: busy.value, onClick: () => nav.editEntry(e) });
+      list.push({ id: 'delete', label: 'Delete', icon: 'mdi-delete-outline', danger: true, disabled: busy.value, onClick: () => (deleteOpen.value = true) });
       list.push({ id: 'cancel', label: 'Cancel draft', icon: 'mdi-cancel', danger: true, disabled: busy.value, onClick: () => (cancelOpen.value = true) });
     }
+  }
+  if (e.status === 'CANCELLED' && auth.hasPermission('accounting.entries.create')) {
+    list.push({ id: 'reset-draft', label: 'Reset to draft', icon: 'mdi-restore', primary: true, disabled: busy.value, onClick: () => (resetOpen.value = true) });
+  }
+  if (auth.hasPermission('accounting.entries.create')) {
+    list.push({ id: 'duplicate', label: 'Duplicate', icon: 'mdi-content-copy', secondary: true, disabled: busy.value, onClick: duplicateEntry });
   }
   if (e.status === 'POSTED' && auth.hasPermission('accounting.entries.reverse')) {
     list.push({ id: 'reverse', label: 'Reverse', icon: 'mdi-undo-variant', danger: true, disabled: busy.value, onClick: () => (reverseOpen.value = true) });
@@ -189,7 +231,7 @@ const currentStep = computed(() => (entry.value?.status === 'REVERSED' ? 'POSTED
       <ConfirmDialog
         v-model="reverseOpen"
         title="Reverse this journal entry?"
-        message="A reversing entry with debit and credit swapped is posted today. An entry reconciled with a bank statement line must be unmatched first."
+        message="A reversing entry with debit and credit swapped is posted on the date below. An entry reconciled with a bank statement line must be unmatched first."
         confirm-text="Reverse"
         cancel-text="Back"
         color="error"
@@ -197,8 +239,30 @@ const currentStep = computed(() => (entry.value?.status === 'REVERSED' ? 'POSTED
         :loading="busy"
         @confirm="reverseEntry"
       >
+        <v-text-field v-model="reverseDate" type="date" label="Reversal date" density="compact" variant="outlined" class="mt-3" hint="Must be in an open period" persistent-hint />
         <v-textarea v-model="reverseReason" label="Reason for reversal *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="reverseReason.trim().length < 3 ? 'At least 3 characters' : ''" persistent-hint />
       </ConfirmDialog>
+      <ConfirmDialog
+        v-model="deleteOpen"
+        title="Delete this draft?"
+        message="The draft is removed permanently. This cannot be undone."
+        confirm-text="Delete"
+        cancel-text="Back"
+        color="error"
+        icon="mdi-delete-outline"
+        :loading="busy"
+        @confirm="deleteEntry"
+      />
+      <ConfirmDialog
+        v-model="resetOpen"
+        title="Reset to draft?"
+        message="The cancelled entry becomes an editable draft again."
+        confirm-text="Reset to draft"
+        cancel-text="Back"
+        icon="mdi-restore"
+        :loading="busy"
+        @confirm="resetEntry"
+      />
     </template>
   </div>
 </template>

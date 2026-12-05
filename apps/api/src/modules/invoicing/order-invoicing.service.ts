@@ -201,7 +201,8 @@ export class OrderInvoicingService {
     let downPaymentUndeducted = ZERO;
     if (kind === 'sales') {
       for (const dp of docs.filter((d) => d.isDownPayment && d.status === 'POSTED' && !isCredit(d.documentType))) {
-        downPaymentUndeducted = downPaymentUndeducted.add(dp.totalAmount.sub(await this.quantities.deductedAmount(this.prisma, dp.id)));
+        const remaining = dp.totalAmount.sub(await this.quantities.creditedAmount(this.prisma, dp.id)).sub(await this.quantities.deductedAmount(this.prisma, dp.id));
+        if (remaining.gt(ZERO)) downPaymentUndeducted = downPaymentUndeducted.add(remaining);
       }
     }
     return {
@@ -217,9 +218,14 @@ export class OrderInvoicingService {
 
   async contactSummary(actor: InvoicingActor, contactId: string): Promise<ContactInvoicingSummaryDto> {
     const base = { tenantId: actor.tenantId, companyId: actor.companyId, partnerId: contactId };
+    // Open (unapplied) credit notes net against what the partner owes, as in the aged balances
     const due = async (documentType: 'CUSTOMER_INVOICE' | 'VENDOR_BILL') => {
-      const agg = await this.prisma.invoice.aggregate({ where: { ...base, documentType, status: 'POSTED' }, _sum: { totalAmount: true, amountPaid: true } });
-      return (agg._sum.totalAmount ?? ZERO).sub(agg._sum.amountPaid ?? ZERO);
+      const open = async (type: 'CUSTOMER_INVOICE' | 'VENDOR_BILL' | 'CUSTOMER_CREDIT_NOTE' | 'VENDOR_CREDIT_NOTE') => {
+        const agg = await this.prisma.invoice.aggregate({ where: { ...base, documentType: type, status: 'POSTED' }, _sum: { totalAmount: true, amountPaid: true } });
+        return (agg._sum.totalAmount ?? ZERO).sub(agg._sum.amountPaid ?? ZERO);
+      };
+      const [invoiced, credited] = await Promise.all([open(documentType), open(documentType === 'CUSTOMER_INVOICE' ? 'CUSTOMER_CREDIT_NOTE' : 'VENDOR_CREDIT_NOTE')]);
+      return invoiced.sub(credited);
     };
     const [customerInvoices, vendorBills, payments, receivableDueGross, payableDueGross, contact] = await Promise.all([
       this.prisma.invoice.count({ where: { ...base, documentType: 'CUSTOMER_INVOICE' } }),

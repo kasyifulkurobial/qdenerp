@@ -5,7 +5,6 @@ import type {
   AgedPartnerBalanceDto,
   BalanceSheetDto,
   PartnerLedgerDto,
-  ProfitLossDto,
   ReportLineDto,
   TrialBalanceDto,
 } from '@nusa-erp/core-manifest';
@@ -14,7 +13,8 @@ import PageHeader from '@/components/common/PageHeader.vue';
 import CashFlowPanel from './CashFlowPanel.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
 import { useRequest } from '@/composables/useRequest';
-import { accountingApi } from '@/features/accounting/api/accounting.service';
+import { downloadCsv, type CsvCell } from '@/lib/csv';
+import { accountingApi, type ProfitLossComparisonDto } from '@/features/accounting/api/accounting.service';
 import { useAccountingNavigation } from '@/features/accounting/composables/useAccountingNavigation';
 import { GROUP_LABELS, formatDate, formatIdr, monthStartIso, todayIso, yearStartIso } from '@/features/accounting/accounting.meta';
 
@@ -105,10 +105,65 @@ watch(
 );
 
 const tbData = computed(() => tb.data.value as TrialBalanceDto | null);
-const plData = computed(() => pl.data.value as ProfitLossDto | null);
+const plData = computed(() => pl.data.value as ProfitLossComparisonDto | null);
 const bsData = computed(() => bs.data.value as BalanceSheetDto | null);
 const agedData = computed(() => aged.data.value as AgedPartnerBalanceDto | null);
 const plgData = computed(() => plg.data.value as PartnerLedgerDto | null);
+
+const exportData = computed(() => {
+  if (report.value === 'trial-balance' && tbData.value) return tbData.value;
+  if (report.value === 'profit-loss' && plData.value) return plData.value;
+  if (report.value === 'balance-sheet' && bsData.value) return bsData.value;
+  if (report.value === 'aged-balances' && agedData.value) return agedData.value;
+  if (report.value === 'partner-ledger' && plgData.value) return plgData.value;
+  return null;
+});
+
+function exportCsv() {
+  const rows: CsvCell[][] = [];
+  const line = (l: ReportLineDto) => [l.code ?? '', l.name, l.amount];
+  if (report.value === 'trial-balance' && tbData.value) {
+    rows.push(['Code', 'Account', 'Opening debit', 'Opening credit', 'Period debit', 'Period credit', 'Closing debit', 'Closing credit']);
+    for (const r of tbData.value.rows) rows.push([r.code, r.name, r.openingDebit, r.openingCredit, r.periodDebit, r.periodCredit, r.closingDebit, r.closingCredit]);
+    const t = tbData.value.totals;
+    rows.push(['', 'Total', t.openingDebit, t.openingCredit, t.periodDebit, t.periodCredit, t.closingDebit, t.closingCredit]);
+  } else if (report.value === 'profit-loss' && plData.value) {
+    const d = plData.value;
+    rows.push(['Code', 'Account', 'Amount', ...(d.compareFrom ? ['Previous period'] : [])]);
+    for (const [title, lines, total, cmp] of [
+      ['income', d.income, d.totalIncome, d.compareTotalIncome],
+      ['expenses', d.expense, d.totalExpense, d.compareTotalExpense],
+    ] as const) {
+      for (const l of lines) rows.push([l.code ?? '', l.name, l.amount, ...(d.compareFrom ? [l.compareAmount] : [])]);
+      rows.push(['', `Total ${title}`, total, ...(d.compareFrom ? [cmp] : [])]);
+    }
+    rows.push(['', Number(d.netProfit) >= 0 ? 'Net profit' : 'Net loss', d.netProfit, ...(d.compareFrom ? [d.compareNetProfit] : [])]);
+  } else if (report.value === 'balance-sheet' && bsData.value) {
+    const d = bsData.value;
+    rows.push(['Section', 'Code', 'Account', 'Amount']);
+    for (const [title, lines, total] of [
+      ['Assets', d.assets, d.totalAssets],
+      ['Liabilities', d.liabilities, d.totalLiabilities],
+      ['Equity', d.equity, d.totalEquity],
+    ] as const) {
+      for (const l of lines) rows.push([title, ...line(l)]);
+      rows.push([title, '', `Total ${title.toLowerCase()}`, total]);
+    }
+  } else if (report.value === 'aged-balances' && agedData.value) {
+    const d = agedData.value;
+    rows.push(['Partner', 'Open documents', 'Not due', '1-30 days', '31-60 days', '61-90 days', '> 90 days', 'Total overdue', 'Total balance']);
+    for (const r of d.rows) rows.push([r.partnerName, r.documentCount, r.current, r.days1To30, r.days31To60, r.days61To90, r.daysOver90, r.overdueAmount, r.amountDue]);
+    const t = d.totals;
+    rows.push(['Total', '', t.current, t.days1To30, t.days31To60, t.days61To90, t.daysOver90, t.overdueAmount, t.amountDue]);
+  } else if (report.value === 'partner-ledger' && plgData.value) {
+    rows.push(['Partner', 'Date', 'Entry', 'Journal', 'Account', 'Reference', 'Label', 'Debit', 'Credit', 'Running balance']);
+    for (const p of plgData.value.partners) {
+      rows.push([p.partnerName, '', 'Opening balance', '', '', '', '', '', '', p.openingBalance]);
+      for (const l of p.lines) rows.push([p.partnerName, l.date.slice(0, 10), l.entryNumber, l.journalCode, `${l.accountCode} ${l.accountName}`, l.reference, l.label, l.debit, l.credit, l.runningBalance]);
+    }
+  } else return;
+  downloadCsv(`${report.value}-${report.value === 'balance-sheet' || report.value === 'aged-balances' ? dateTo.value : `${dateFrom.value}_${dateTo.value}`}`, rows);
+}
 
 /** Report lines grouped by report group, in server order. */
 function grouped(lines: ReportLineDto[]) {
@@ -214,6 +269,8 @@ function drillPartnerLedger(partnerId: string, partnerName: string, side: 'CUSTO
         >
           Partner: {{ ledgerPartnerName || ledgerPartnerId }}
         </v-chip>
+        <v-spacer />
+        <v-btn variant="tonal" class="text-none" prepend-icon="mdi-download-outline" :disabled="!exportData" @click="exportCsv">Export CSV</v-btn>
       </div>
       <p class="wp-hint mt-3">
         Calculated from posted journal items and open invoices/bills. A management report, not an audited financial statement.
@@ -291,8 +348,8 @@ function drillPartnerLedger(partnerId: string, partnerName: string, side: 'CUSTO
           <tbody>
             <template
               v-for="section in [
-                { title: 'Income', lines: plData.income, total: plData.totalIncome },
-                { title: 'Expenses', lines: plData.expense, total: plData.totalExpense },
+                { title: 'Income', lines: plData.income, total: plData.totalIncome, compareTotal: plData.compareTotalIncome },
+                { title: 'Expenses', lines: plData.expense, total: plData.totalExpense, compareTotal: plData.compareTotalExpense },
               ]"
               :key="section.title"
             >
@@ -306,7 +363,7 @@ function drillPartnerLedger(partnerId: string, partnerName: string, side: 'CUSTO
                 </tr>
               </template>
               <tr v-if="section.lines.length === 0"><td class="wp-indent wp-muted">None</td><td /><td v-if="plData.compareFrom" /></tr>
-              <tr class="wp-total"><td>Total {{ section.title.toLowerCase() }}</td><td class="wp-num">{{ formatIdr(section.total) }}</td><td v-if="plData.compareFrom" /></tr>
+              <tr class="wp-total"><td>Total {{ section.title.toLowerCase() }}</td><td class="wp-num">{{ formatIdr(section.total) }}</td><td v-if="plData.compareFrom" class="wp-num">{{ section.compareTotal != null ? formatIdr(section.compareTotal) : '' }}</td></tr>
             </template>
           </tbody>
           <tfoot>

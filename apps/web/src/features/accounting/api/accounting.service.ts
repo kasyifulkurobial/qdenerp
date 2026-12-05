@@ -63,6 +63,12 @@ export interface EntryQuery {
   limit?: number;
 }
 
+/** P&L response; the comparison totals are added by the API alongside compareNetProfit (absent on older servers). */
+export type ProfitLossComparisonDto = ProfitLossDto & {
+  compareTotalIncome?: string | null;
+  compareTotalExpense?: string | null;
+};
+
 export interface LedgerQuery {
   accountId: string;
   journalId?: string;
@@ -96,13 +102,17 @@ export const accountingApi = {
   createEntry: (payload: CreateManualEntryPayload) => apiClient.post<ManualEntryDetailDto>('/accounting/entries', payload),
   updateEntry: (id: string, payload: UpdateManualEntryPayload) => apiClient.put<ManualEntryDetailDto>(`/accounting/entries/${id}`, payload),
   postEntry: (id: string, version: number) => apiClient.post<ManualEntryDetailDto>(`/accounting/entries/${id}/post`, { version }),
-  reverseEntry: (id: string, version: number, reason: string) => apiClient.post<ManualEntryDetailDto>(`/accounting/entries/${id}/reverse`, { version, reason }),
+  reverseEntry: (id: string, version: number, reason: string, date?: string) =>
+    apiClient.post<ManualEntryDetailDto>(`/accounting/entries/${id}/reverse`, { version, reason, ...(date ? { date } : {}) }),
+  deleteEntry: (id: string) => apiClient.delete<unknown>(`/accounting/entries/${id}`),
+  duplicateEntry: (id: string) => apiClient.post<ManualEntryDetailDto>(`/accounting/entries/${id}/duplicate`),
+  resetEntryToDraft: (id: string, version: number) => apiClient.post<ManualEntryDetailDto>(`/accounting/entries/${id}/reset-to-draft`, { version }),
   cancelEntry: (id: string, version: number) => apiClient.post<ManualEntryDetailDto>(`/accounting/entries/${id}/cancel`, { version }),
 
   getLedger: (params: LedgerQuery) => apiClient.get<GeneralLedgerDto>(`/accounting/ledger${qs({ ...params })}`),
   getTrialBalance: (dateFrom?: string, dateTo?: string) => apiClient.get<TrialBalanceDto>(`/accounting/reports/trial-balance${qs({ dateFrom, dateTo })}`),
   getProfitLoss: (dateFrom?: string, dateTo?: string, compare = false) =>
-    apiClient.get<ProfitLossDto>(`/accounting/reports/profit-loss${qs({ dateFrom, dateTo, compare: compare || undefined })}`),
+    apiClient.get<ProfitLossComparisonDto>(`/accounting/reports/profit-loss${qs({ dateFrom, dateTo, compare: compare || undefined })}`),
   getBalanceSheet: (asOf?: string) => apiClient.get<BalanceSheetDto>(`/accounting/reports/balance-sheet${qs({ asOf })}`),
   getCashFlow: (params: { dateFrom?: string; dateTo?: string; journalIds?: string[] } = {}) =>
     apiClient.get<CashFlowReportDto>(`/accounting/reports/cash-flow${qs({ dateFrom: params.dateFrom, dateTo: params.dateTo, journalIds: params.journalIds?.join(',') })}`),

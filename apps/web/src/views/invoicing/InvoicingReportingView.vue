@@ -413,7 +413,6 @@ function openLedgerSource(line: PartnerLedgerLineDto) {
   margin: 2px 0 0;
   font-weight: 700;
   font-size: 14px;
-  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
@@ -487,7 +486,6 @@ function openLedgerSource(line: PartnerLedgerLineDto) {
 }
 
 .num-col {
-  text-align: right !important;
   font-variant-numeric: tabular-nums;
 }
 

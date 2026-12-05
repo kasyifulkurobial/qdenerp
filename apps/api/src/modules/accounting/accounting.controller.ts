@@ -29,6 +29,7 @@ import { ReconcileModelsService } from './reconcile-models.service';
 import { ApplyReconcileModelDto, AutoMatchDto, CreateReconcileModelDto, UpdateLockDatesDto, UpdateReconcileModelDto } from './dto/reconcile.dto';
 import { MatchingService } from './matching.service';
 import { InvoicingReportsService } from '../invoicing/invoicing-reports.service';
+import { QueryAgedBalancesDto, QueryPartnerLedgerDto } from '../invoicing/dto/invoicing.dto';
 import {
   ApproveMatchDto,
   CreateAccountDto,
@@ -44,7 +45,8 @@ import {
   QueryMatchingBillsDto,
   QueryRangeDto,
   QueryStatementLinesDto,
-  ReasonDto,
+  ReverseEntryDto,
+  OptionalVersionDto,
   UnlockPeriodDto,
   UpdateAccountDto,
   UpdateJournalDto,
@@ -127,28 +129,18 @@ export class AccountingController {
 
   @Get('reports/aged-balances')
   @RequirePermissions('accounting.reports.read')
-  agedBalances(
-    @CurrentUser() user: AuthenticatedRequestUser,
-    @Query('side') side?: string,
-    @Query('asOf') asOf?: string,
-  ) {
-    return this.invoicingReports.agedBalances(actor(user), side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER', asOf);
+  agedBalances(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryAgedBalancesDto) {
+    return this.invoicingReports.agedBalances(actor(user), q.side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER', q.asOf);
   }
 
   @Get('reports/partner-ledger')
   @RequirePermissions('accounting.reports.read')
-  partnerLedger(
-    @CurrentUser() user: AuthenticatedRequestUser,
-    @Query('side') side?: string,
-    @Query('partnerId') partnerId?: string,
-    @Query('dateFrom') dateFrom?: string,
-    @Query('dateTo') dateTo?: string,
-  ) {
+  partnerLedger(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryPartnerLedgerDto) {
     return this.invoicingReports.partnerLedger(actor(user), {
-      side: side === 'CUSTOMER' || side === 'VENDOR' ? side : 'ALL',
-      partnerId,
-      dateFrom,
-      dateTo,
+      side: q.side ?? 'ALL',
+      partnerId: q.partnerId,
+      dateFrom: q.dateFrom,
+      dateTo: q.dateTo,
     });
   }
 
@@ -234,8 +226,26 @@ export class AccountingController {
 
   @Post('entries/:id/reverse')
   @RequirePermissions('accounting.entries.reverse')
-  reverseEntry(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: ReasonDto) {
+  reverseEntry(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: ReverseEntryDto) {
     return this.entries.reverse(actor(user), id, dto);
+  }
+
+  @Delete('entries/:id')
+  @RequirePermissions('accounting.entries.create')
+  deleteEntry(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.entries.deleteDraft(actor(user), id);
+  }
+
+  @Post('entries/:id/duplicate')
+  @RequirePermissions('accounting.entries.create')
+  duplicateEntry(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.entries.duplicate(actor(user), id);
+  }
+
+  @Post('entries/:id/reset-to-draft')
+  @RequirePermissions('accounting.entries.create')
+  resetEntryToDraft(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: OptionalVersionDto) {
+    return this.entries.resetToDraft(actor(user), id, dto?.version);
   }
 
   @Post('entries/:id/cancel')

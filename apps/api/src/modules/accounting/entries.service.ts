@@ -6,7 +6,8 @@ import { LedgerService } from '../invoicing/ledger.service';
 import { ZERO, isControlRole, money, sum } from '../invoicing/invoicing.constants';
 import { entryInclude, toEntryDto } from '../invoicing/invoicing.repository';
 import { AccountingActor, AccountsService } from './accounts.service';
-import { CreateManualEntryDto, ManualEntryLineDto, QueryEntriesDto, ReasonDto, UpdateManualEntryDto } from './dto/accounting.dto';
+import { CreateManualEntryDto, ManualEntryLineDto, QueryEntriesDto, ReverseEntryDto, UpdateManualEntryDto } from './dto/accounting.dto';
+import { distributionJson, readDistribution, validateDistribution } from '../../core/analytics/analytic-distribution';
 
 const CONCURRENCY = 'Concurrency conflict: the journal entry was changed by another user. Reload and try again.';
 const TX = { timeout: 20000, maxWait: 10000 };
@@ -80,6 +81,7 @@ export class EntriesService {
         label: l.label,
         debit: l.debit.toFixed(2),
         credit: l.credit.toFixed(2),
+        analyticDistribution: readDistribution(l.analyticDistribution),
       })),
       journalEntries: entries.map(toEntryDto),
     };
@@ -131,7 +133,7 @@ export class EntriesService {
       if (e.status !== 'DRAFT') throw new ConflictException(`The journal entry is already ${e.status} and cannot be posted again`);
       if (e.version !== version) throw new ConflictException(CONCURRENCY);
       // Re-validate accounts at posting time: they may have been archived since the draft was saved
-      await this.buildLines(actor, e.lines.map((l) => ({ accountId: l.accountId, partnerId: l.partnerId, label: l.label, debit: Number(l.debit), credit: Number(l.credit) })));
+      await this.buildLines(actor, e.lines.map((l) => ({ accountId: l.accountId, partnerId: l.partnerId, label: l.label, debit: Number(l.debit), credit: Number(l.credit), analyticDistribution: readDistribution(l.analyticDistribution) })));
       const journalEntryId = await this.ledger.post(tx, {
         tenantId: actor.tenantId,
         companyId: actor.companyId,
@@ -140,7 +142,7 @@ export class EntriesService {
         date: e.date,
         reference: e.reference,
         createdById: actor.userId,
-        lines: e.lines.map((l) => ({ accountId: l.accountId, partnerId: l.partnerId, label: l.label, debit: l.debit, credit: l.credit })),
+        lines: e.lines.map((l) => ({ accountId: l.accountId, partnerId: l.partnerId, label: l.label, debit: l.debit, credit: l.credit, analyticDistribution: readDistribution(l.analyticDistribution) })),
       });
       const res = await tx.manualEntry.updateMany({
         where: { id, version, status: 'DRAFT' },
@@ -154,8 +156,10 @@ export class EntriesService {
     return this.get(actor, id);
   }
 
-  async reverse(actor: AccountingActor, id: string, dto: ReasonDto): Promise<ManualEntryDetailDto> {
+  async reverse(actor: AccountingActor, id: string, dto: ReverseEntryDto): Promise<ManualEntryDetailDto> {
     const reason = dto.reason.trim();
+    // The mirror is dated today unless a date is given; LedgerService.post applies the lock dates and closed periods to it
+    const reversalDate = dto.date ? new Date(dto.date.slice(0, 10)) : new Date();
     await this.prisma.$transaction(async (tx) => {
       const e = await this.lock(tx, actor, id);
       if (e.status !== 'POSTED' || !e.journalEntryId) throw new ConflictException('Only POSTED journal entries can be reversed');
@@ -171,7 +175,7 @@ export class EntriesService {
         where: { id: e.journalEntryId },
         reason,
         createdById: actor.userId,
-        date: new Date(),
+        date: reversalDate,
       });
       if (count !== 1) throw new ConflictException('This journal entry was already reversed');
       const res = await tx.manualEntry.updateMany({
@@ -194,6 +198,46 @@ export class EntriesService {
     return this.get(actor, id);
   }
 
+  /** Delete a draft (never posted, so no ledger trace exists) */
+  async deleteDraft(actor: AccountingActor, id: string): Promise<{ id: string; deleted: true }> {
+    const existing = await this.prisma.manualEntry.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
+    if (!existing) throw new NotFoundException('Journal entry not found');
+    const res = await this.prisma.manualEntry.deleteMany({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId, status: 'DRAFT', journalEntryId: null } });
+    if (res.count === 0) throw new BadRequestException('Only draft journal entries can be deleted. Reverse a posted entry instead.');
+    await this.accounts.log(actor, 'accounting.entry.deleted', id, { reference: existing.reference });
+    return { id, deleted: true };
+  }
+
+  /** Copy an entry (any status) into a new draft dated today, without any link to the original posting */
+  async duplicate(actor: AccountingActor, id: string): Promise<ManualEntryDetailDto> {
+    const src = await this.prisma.manualEntry.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, include: { lines: { orderBy: { sequence: 'asc' } } } });
+    if (!src) throw new NotFoundException('Journal entry not found');
+    // The journal may have been archived or changed since: the copy follows the same rules as a new entry
+    await this.assertJournal(actor, src.journalId);
+    const lines = await this.buildLines(actor, src.lines.map((l) => ({ accountId: l.accountId, partnerId: l.partnerId, label: l.label, debit: Number(l.debit), credit: Number(l.credit), analyticDistribution: readDistribution(l.analyticDistribution) })));
+    const today = new Date(new Date().toISOString().slice(0, 10));
+    const copy = await this.prisma.manualEntry.create({
+      data: { tenantId: actor.tenantId, companyId: actor.companyId, journalId: src.journalId, date: today, reference: src.reference.slice(0, 255), createdById: actor.userId, lines: { create: lines } },
+    });
+    await this.accounts.log(actor, 'accounting.entry.duplicated', copy.id, { sourceId: id });
+    return this.get(actor, copy.id);
+  }
+
+  /** A cancelled entry goes back to draft (Odoo button_draft); posted entries are corrected by reversal only */
+  async resetToDraft(actor: AccountingActor, id: string, version?: number): Promise<ManualEntryDetailDto> {
+    const res = await this.prisma.manualEntry.updateMany({
+      where: { id, tenantId: actor.tenantId, companyId: actor.companyId, status: 'CANCELLED', journalEntryId: null, ...(version !== undefined ? { version } : {}) },
+      data: { status: 'DRAFT', version: { increment: 1 } },
+    });
+    if (res.count === 0) {
+      const exists = await this.prisma.manualEntry.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true } });
+      if (!exists) throw new NotFoundException('Journal entry not found');
+      throw new ConflictException('Only cancelled journal entries can be reset to draft (or the document was changed)');
+    }
+    await this.accounts.log(actor, 'accounting.entry.reset-to-draft', id, {});
+    return this.get(actor, id);
+  }
+
   // -------------------------------------------------------------
   // HELPERS
   // -------------------------------------------------------------
@@ -213,12 +257,13 @@ export class EntriesService {
     }
   }
 
-  private async buildLines(actor: AccountingActor, input: ManualEntryLineDto[]): Promise<LineCreate[]> {
+  private async buildLines(actor: AccountingActor, input: Array<Pick<ManualEntryLineDto, 'accountId' | 'label' | 'debit' | 'credit'> & { partnerId?: string | null; analyticDistribution?: Record<string, number> | null }>): Promise<LineCreate[]> {
     const accounts = await this.prisma.financialAccount.findMany({
       where: { id: { in: input.map((l) => l.accountId) }, tenantId: actor.tenantId, companyId: actor.companyId },
     });
     const partnerIds = input.map((l) => l.partnerId).filter((v): v is string => Boolean(v));
     const partners = partnerIds.length ? await this.prisma.contact.findMany({ where: { id: { in: partnerIds }, companyId: actor.companyId }, select: { id: true } }) : [];
+    const distributions = await Promise.all(input.map((l) => validateDistribution(this.prisma, actor.tenantId, actor.companyId, l.analyticDistribution)));
     return input.map((l, i) => {
       const account = accounts.find((a) => a.id === l.accountId);
       if (!account) throw new BadRequestException('Account not found or belongs to another company');
@@ -232,7 +277,7 @@ export class EntriesService {
       if ((debit.gt(0) && credit.gt(0)) || (debit.isZero() && credit.isZero())) {
         throw new BadRequestException(`Line ${i + 1}: enter either a debit or a credit (one of them, greater than 0)`);
       }
-      return { tenantId: actor.tenantId, companyId: actor.companyId, sequence: i + 1, accountId: account.id, partnerId: l.partnerId ?? null, label: l.label.trim(), debit, credit };
+      return { tenantId: actor.tenantId, companyId: actor.companyId, sequence: i + 1, accountId: account.id, partnerId: l.partnerId ?? null, label: l.label.trim(), debit, credit, analyticDistribution: distributionJson(distributions[i] ?? null) };
     });
   }
 

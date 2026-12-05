@@ -13,6 +13,7 @@ import { useRequest } from '@/composables/useRequest';
 import { useAuthStore } from '@/stores/auth';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { formatIdr, WITHHOLDING_TYPE_LABELS } from '@/features/invoicing/invoicing.meta';
+import { roleLabel } from '@/features/accounting/accounting.meta';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
 import { taxesApi } from '@/features/taxes/taxes.service';
 import { companiesApi } from '@/features/companies/companies.service';
@@ -168,7 +169,7 @@ async function createJournal() {
         <template v-else>{{ item.name }}</template>
       </template>
       <template #cell:type="{ item }">{{ TYPE_LABELS[item.type as keyof typeof TYPE_LABELS] }}</template>
-      <template #cell:role="{ item }"><span class="muted">{{ item.role ? ROLE_LABELS[item.role] ?? item.role : 'Additional cash or bank journal' }}</span></template>
+      <template #cell:role="{ item }"><span class="muted">{{ item.role ? ROLE_LABELS[item.role] ?? roleLabel(item.role) : 'Additional cash or bank journal' }}</span></template>
       <template #cell:balance="{ item }"><span class="num">{{ item.balance == null ? '-' : formatIdr(item.balance) }}</span></template>
     </DataTable>
     <p class="hint mb-6">{{ canManage ? 'Click a row to rename the account. Account codes and roles cannot be changed.' : 'Only users with the invoicing.manage permission can change the configuration.' }}</p>

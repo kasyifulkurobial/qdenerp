@@ -206,7 +206,7 @@ async function commitCsvImport() {
       res.possibleDuplicates.length
         ? ` Note: ${res.possibleDuplicates.length} lines look like existing statement lines.`
         : ''
-    }`;
+    }${res.skippedDuplicates ? ` ${res.skippedDuplicates} lines were already recorded and skipped.` : ''}`;
     csvDialog.value = false;
     csvText.value = '';
     csvPreviewLines.value = [];

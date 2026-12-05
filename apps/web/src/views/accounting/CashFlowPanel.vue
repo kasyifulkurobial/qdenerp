@@ -22,7 +22,7 @@ const data = computed(() => req.data.value as CashFlowReportDto | null);
 
 onMounted(async () => {
   try {
-    journals.value = (await accountingApi.getJournals()).filter((j) => (j.type === 'BANK' || j.type === 'CASH' || j.type === 'GENERAL') && j.isActive);
+    journals.value = (await accountingApi.getJournals()).filter((j) => (j.type === 'BANK' || j.type === 'CASH') && j.isActive);
   } catch {
     journals.value = [];
   }

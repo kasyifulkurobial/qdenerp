@@ -9,7 +9,7 @@ import { useRequest } from '@/composables/useRequest';
 import { useAuthStore } from '@/stores/auth';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
 import { useAccountingNavigation } from '@/features/accounting/composables/useAccountingNavigation';
-import { ACCOUNT_TYPE_LABELS, GROUP_LABELS, ROLE_LABELS, formatIdr } from '@/features/accounting/accounting.meta';
+import { ACCOUNT_TYPE_LABELS, GROUP_LABELS, roleLabel, formatIdr } from '@/features/accounting/accounting.meta';
 
 const auth = useAuthStore();
 const nav = useAccountingNavigation();
@@ -118,7 +118,7 @@ async function installStarter() {
       <template #cell:reportGroup="{ item }"><span class="wp-muted">{{ item.reportGroup ? GROUP_LABELS[item.reportGroup as keyof typeof GROUP_LABELS] : '—' }}</span></template>
       <template #cell:flags="{ item }">
         <span class="wp-muted">
-          {{ [item.role ? `System: ${ROLE_LABELS[item.role] ?? item.role}` : null, item.isControlAccount ? 'control account' : null, item.reconcilable ? 'reconcilable' : null, !item.isActive ? 'archived' : null].filter(Boolean).join(', ') || '—' }}
+          {{ [item.role ? `System: ${roleLabel(item.role)}` : null, item.isControlAccount ? 'control account' : null, item.reconcilable ? 'reconcilable' : null, !item.isActive ? 'archived' : null].filter(Boolean).join(', ') || '—' }}
         </span>
       </template>
       <template #cell:balance="{ item }"><span class="wp-num">{{ formatIdr(item.balance) }}</span></template>

@@ -19,7 +19,10 @@ const auth = useAuthStore();
 const nav = useInvoicingNavigation();
 const { openContact } = useMasterDataNavigation();
 
-const filter = ref<'all' | 'INBOUND' | 'OUTBOUND' | 'CREDITS' | 'CANCELLED'>('all');
+const initialDirection = route.query.direction;
+const filter = ref<'all' | 'INBOUND' | 'OUTBOUND' | 'CREDITS' | 'CANCELLED'>(
+  initialDirection === 'INBOUND' || initialDirection === 'OUTBOUND' ? initialDirection : 'all',
+);
 const search = ref('');
 const page = ref(1);
 const limit = ref(20);

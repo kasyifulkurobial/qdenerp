@@ -31,12 +31,18 @@ export class InvoicingReportsService {
   async overview(actor: InvoicingActor): Promise<InvoicingOverviewDto> {
     const base = { tenantId: actor.tenantId, companyId: actor.companyId };
     const today = jakartaDay();
+    // Open credit notes that are not yet applied reduce what the partner owes (same netting as the aged balances)
     const due = async (documentType: 'CUSTOMER_INVOICE' | 'VENDOR_BILL', overdue: boolean) => {
-      const agg = await this.prisma.invoice.aggregate({
-        where: { ...base, documentType, status: 'POSTED', paymentState: { not: 'PAID' }, ...(overdue ? { dueDate: { lt: today } } : {}) },
-        _sum: { totalAmount: true, amountPaid: true },
-      });
-      return (agg._sum.totalAmount ?? ZERO).sub(agg._sum.amountPaid ?? ZERO).toFixed(2);
+      const creditType = documentType === 'CUSTOMER_INVOICE' ? 'CUSTOMER_CREDIT_NOTE' : 'VENDOR_CREDIT_NOTE';
+      const open = async (type: 'CUSTOMER_INVOICE' | 'VENDOR_BILL' | 'CUSTOMER_CREDIT_NOTE' | 'VENDOR_CREDIT_NOTE') => {
+        const agg = await this.prisma.invoice.aggregate({
+          where: { ...base, documentType: type, status: 'POSTED', paymentState: { not: 'PAID' }, ...(overdue ? { dueDate: { lt: today } } : {}) },
+          _sum: { totalAmount: true, amountPaid: true },
+        });
+        return (agg._sum.totalAmount ?? ZERO).sub(agg._sum.amountPaid ?? ZERO);
+      };
+      const [invoiced, credited] = await Promise.all([open(documentType), open(creditType)]);
+      return invoiced.sub(credited).toFixed(2);
     };
     const count = (documentType: 'CUSTOMER_INVOICE' | 'VENDOR_BILL', where: Prisma.InvoiceWhereInput) =>
       this.prisma.invoice.count({ where: { ...base, documentType, ...where } });
@@ -405,11 +411,11 @@ export class InvoicingReportsService {
     return this.journals(actor);
   }
 
-  async renameAccount(actor: InvoicingActor, id: string, dto: UpdateAccountDto): Promise<FinancialAccountDto[]> {
+  async renameAccount(actor: InvoicingActor, id: string, dto: UpdateAccountDto, withBalance = false): Promise<FinancialAccountDto[]> {
     const account = await this.prisma.financialAccount.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
     if (!account) throw new NotFoundException('Account not found');
     await this.prisma.financialAccount.update({ where: { id }, data: { name: dto.name.trim() } });
     await this.audit.log({ tenantId: actor.tenantId, companyId: actor.companyId, userId: actor.userId, action: 'invoicing.account.renamed', entity: 'FinancialAccount', entityId: id, payload: { from: account.name, to: dto.name.trim() } });
-    return this.accounts(actor);
+    return this.accounts(actor, withBalance);
   }
 }

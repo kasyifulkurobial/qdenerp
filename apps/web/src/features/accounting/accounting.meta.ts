@@ -51,7 +51,30 @@ export const ROLE_LABELS: Record<string, string> = {
   CUSTOMER_DOWN_PAYMENT: 'Customer down payments',
   SALES_REVENUE: 'Sales revenue',
   PURCHASE_EXPENSE: 'Purchase expense',
+  INVENTORY_ASSET: 'Inventory asset',
+  COGS: 'Cost of goods sold',
+  INVENTORY_ADJUSTMENT: 'Inventory adjustment',
+  INVENTORY_REVALUATION: 'Inventory revaluation',
+  PURCHASE_PRICE_DIFFERENCE: 'Purchase price difference',
+  VAT_OUTPUT: 'Output VAT',
+  VAT_INPUT: 'Input VAT',
+  WITHHOLDING_PAYABLE_23: 'PPh 23 payable',
+  WITHHOLDING_PAYABLE_4_2: 'PPh final 4(2) payable',
+  WITHHOLDING_PAYABLE_21: 'PPh 21 payable',
+  WITHHOLDING_PAYABLE_22: 'PPh 22 payable',
+  PREPAID_TAX_22: 'Prepaid PPh 22',
+  PREPAID_TAX_23: 'Prepaid PPh 23',
+  PREPAID_TAX_25: 'Prepaid PPh 25',
+  CASH_ROUNDING: 'Cash rounding',
+  COST_OF_SALES: 'Cost of sales',
+  OPERATING_EXPENSE: 'Operating expenses',
+  OTHER_EXPENSE: 'Other expenses',
 };
+
+/** Readable label for an account role code; never shows the raw code in the UI. */
+export function roleLabel(role: string): string {
+  return ROLE_LABELS[role] ?? role.toLowerCase().replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+}
 
 export const ENTRY_STATUS_META: Record<ManualEntryStatus, Tone> = {
   DRAFT: { label: 'Draft', ...NEUTRAL },

@@ -1,5 +1,6 @@
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
+import { ToNumber } from '../../../common/to-number';
 
 export class ReconcileModelLineDto {
   @IsUUID('all', { message: 'Invalid account' })
@@ -14,7 +15,7 @@ export class ReconcileModelLineDto {
   amountType: 'PERCENTAGE' | 'FIXED';
 
   /** A percentage of what is left on the statement line (up to 100), or a fixed amount */
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }, { message: 'The amount must be a number (max. 2 decimals)' })
   @Min(0.01, { message: 'The amount must be greater than 0' })
   @Max(999999999999)

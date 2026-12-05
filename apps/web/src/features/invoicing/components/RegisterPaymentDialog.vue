@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { FinancialAccountDto, FinancialJournalDto, InvoiceDetailDto, PaymentDetailDto, PaymentMethod } from '@nusa-erp/core-manifest';
 import { invoicingApi } from '../api/invoicing.service';
-import { METHOD_LABELS, formatIdr, newKey } from '../invoicing.meta';
+import { METHOD_LABELS, formatIdr, isControlRole, newKey } from '../invoicing.meta';
 
 /** Short transactional dialog; the resulting payment has its own detail page. */
 const props = defineProps<{ modelValue: boolean; document: InvoiceDetailDto }>();
@@ -42,7 +42,7 @@ watch(
     handling.value = 'OPEN';
     writeoffAccountId.value = null;
     try {
-      accounts.value = (await invoicingApi.getAccounts()).filter((a) => a.isActive && !a.role);
+      accounts.value = (await invoicingApi.getAccounts()).filter((a) => a.isActive && !isControlRole(a.role));
       journals.value = (await invoicingApi.getJournals()).filter((j) => j.isActive && (j.type === 'CASH' || j.type === 'BANK'));
       journalId.value = journals.value.find((j) => j.type === 'BANK')?.id ?? journals.value[0]?.id ?? null;
     } catch (err) {

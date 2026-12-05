@@ -6,6 +6,7 @@ import DataTable, { type DataTableColumn } from '@/components/common/DataTable.v
 import EmptyState from '@/components/common/EmptyState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import { useRequest } from '@/composables/useRequest';
+import { downloadCsv } from '@/lib/csv';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
 import { useAccountingNavigation } from '@/features/accounting/composables/useAccountingNavigation';
@@ -63,6 +64,17 @@ const columns: DataTableColumn[] = [
   { key: 'runningBalance', label: 'Balance', width: '160px' },
 ];
 
+/** Exports the lines currently loaded (the selected page). */
+function exportCsv() {
+  const d = ledger.data.value;
+  if (!d) return;
+  downloadCsv(`general-ledger-${d.account.code}`, [
+    ['Date', 'Number', 'Journal', 'Reference', 'Label', 'Partner', 'Debit', 'Credit', 'Balance'],
+    ['', '', '', '', 'Opening balance', '', '', '', d.openingBalance],
+    ...d.lines.items.map((l) => [l.date.slice(0, 10), l.entryNumber, l.journalCode, l.reference, l.label, l.partnerName, l.debit, l.credit, l.runningBalance]),
+  ]);
+}
+
 function openSource(l: LedgerLineDto) {
   const { kind, id } = l.source;
   if (!id) return;
@@ -82,6 +94,7 @@ function openSource(l: LedgerLineDto) {
         <v-select v-model="journalId" :items="journalOptions" label="Journal" clearable density="compact" variant="outlined" hide-details />
         <v-text-field v-model="dateFrom" type="date" label="From" density="compact" variant="outlined" hide-details />
         <v-text-field v-model="dateTo" type="date" label="To" density="compact" variant="outlined" hide-details />
+        <v-btn variant="tonal" class="text-none" prepend-icon="mdi-download-outline" :disabled="!ledger.data.value" @click="exportCsv">Export CSV</v-btn>
       </div>
     </section>
 

@@ -107,6 +107,8 @@ export interface ManualEntryLineDto {
   label: string;
   debit: string;
   credit: string;
+  /** { analyticAccountId: percent } or null */
+  analyticDistribution: Record<string, number> | null;
 }
 
 export interface ManualEntryListItemDto {
@@ -139,6 +141,7 @@ export interface ManualEntryLinePayload {
   label: string;
   debit: number;
   credit: number;
+  analyticDistribution?: Record<string, number> | null;
 }
 
 export interface CreateManualEntryPayload {
@@ -218,6 +221,9 @@ export interface ProfitLossDto {
   expense: ReportLineDto[];
   totalIncome: string;
   totalExpense: string;
+  /** Totals of the comparison period (null without comparison) */
+  compareTotalIncome: string | null;
+  compareTotalExpense: string | null;
   netProfit: string;
   compareNetProfit: string | null;
 }

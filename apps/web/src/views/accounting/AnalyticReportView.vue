@@ -4,6 +4,7 @@ import type { AnalyticPlanDto, AnalyticReportDto } from '@nusa-erp/core-manifest
 import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
+import { downloadCsv } from '@/lib/csv';
 import { analyticApiService } from '@/features/accounting/api/analytic.service';
 
 const plans = ref<AnalyticPlanDto[]>([]);
@@ -46,6 +47,14 @@ onMounted(async () => {
 const rows = computed(() => data.value?.rows ?? []);
 const scale = computed(() => Math.max(1, ...rows.value.map((r) => Math.max(r.income, r.expense))));
 const fmt = (n: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n);
+function exportCsv() {
+  if (!data.value) return;
+  downloadCsv('analytic-report', [
+    ['Code', 'Analytic account', 'Plan', 'Income', 'Expense', 'Profit / loss'],
+    ...rows.value.map((r) => [r.accountCode, r.accountName, r.planName, r.income, r.expense, r.balance]),
+    ['', 'Total', '', data.value.totals.income, data.value.totals.expense, data.value.totals.balance],
+  ]);
+}
 const tone = (n: number) => (n < 0 ? 'neg' : 'pos');
 </script>
 
@@ -67,6 +76,8 @@ const tone = (n: number) => (n < 0 ? 'neg' : 'pos');
       />
       <v-text-field v-model="dateFrom" type="date" label="From" density="compact" variant="outlined" hide-details @update:model-value="load" />
       <v-text-field v-model="dateTo" type="date" label="To" density="compact" variant="outlined" hide-details @update:model-value="load" />
+      <v-spacer />
+      <v-btn variant="tonal" class="text-none" prepend-icon="mdi-download-outline" :disabled="!rows.length" @click="exportCsv">Export CSV</v-btn>
     </div>
 
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>

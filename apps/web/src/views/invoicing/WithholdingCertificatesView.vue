@@ -96,6 +96,7 @@ const editNtpn = ref('');
 const editSettledAt = ref('');
 const editPeriod = ref('');
 const editStatus = ref<'POSTED' | 'SETTLED' | 'REPORTED'>('POSTED');
+const originalStatus = ref<'POSTED' | 'SETTLED' | 'REPORTED'>('POSTED');
 const editNotes = ref('');
 const saving = ref(false);
 const saveError = ref<string | null>(null);
@@ -107,6 +108,7 @@ function openEdit(c: WithholdingCertificateDto) {
   editSettledAt.value = c.settledAt ? c.settledAt.slice(0, 10) : new Date().toISOString().slice(0, 10);
   editPeriod.value = c.reportedPeriod ?? c.certificateDate.slice(0, 7);
   editStatus.value = c.status === 'CANCELLED' ? 'POSTED' : c.status;
+  originalStatus.value = editStatus.value;
   editNotes.value = c.notes ?? '';
   saveError.value = null;
   dialogOpen.value = true;
@@ -131,7 +133,8 @@ async function saveEdit() {
       ntpn: trimmedNtpn || null,
       settledAt: trimmedNtpn && editSettledAt.value ? new Date(editSettledAt.value).toISOString() : null,
       reportedPeriod: editPeriod.value.trim() || null,
-      status: editStatus.value,
+      // Only send the status when the user changed it, so the API can settle automatically once an NTPN is recorded.
+      ...(editStatus.value !== originalStatus.value ? { status: editStatus.value } : {}),
       notes: editNotes.value.trim() || null,
     });
     dialogOpen.value = false;

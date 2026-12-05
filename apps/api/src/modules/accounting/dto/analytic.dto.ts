@@ -1,4 +1,5 @@
 import { Transform, Type } from 'class-transformer';
+import { ToNumber } from '../../../common/to-number';
 import { IsBoolean, IsDateString, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 
 const toBool = ({ value }: { value: unknown }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value);
@@ -79,16 +80,35 @@ export class QueryAnalyticAccountsDto {
 
 export class QueryAnalyticReportDto {
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dateFrom?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dateTo?: string;
 
   @IsOptional()
   @IsUUID('all')
   planId?: string;
+}
+
+export class QueryFollowUpLetterDto {
+  @IsOptional()
+  @IsUUID('all', { message: 'levelId must be a valid ID' })
+  levelId?: string;
+}
+
+export class QueryFollowUpLogDto {
+  @IsOptional()
+  @IsUUID('all', { message: 'partnerId must be a valid ID' })
+  partnerId?: string;
+}
+
+export class QueryFollowUpsDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
 }
 
 export class UpdateDunningLevelDto {
@@ -99,7 +119,7 @@ export class UpdateDunningLevelDto {
   name?: string;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsInt()
   @Min(0)
   @Max(3650)
@@ -139,11 +159,11 @@ export class SendFollowUpDto {
 
 export class QueryCashFlowDto {
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dateFrom?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dateTo?: string;
 
   /** Comma separated journal ids; empty = all bank and cash journals */

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import type { PaymentTermDto } from '@nusa-erp/core-manifest';
 import { paymentTermsApi } from '@/features/invoicing/payment-terms.api';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useAuthStore } from '@/stores/auth';
 import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable from '@/components/common/DataTable.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
@@ -12,6 +13,9 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 
 const router = useRouter();
 const workspace = useWorkspaceStore();
+const auth = useAuthStore();
+const canManage = computed(() => auth.hasPermission('invoicing.manage'));
+const error = ref<string | null>(null);
 
 const terms = ref<PaymentTermDto[]>([]);
 const loading = ref(false);
@@ -19,14 +23,14 @@ const search = ref('');
 const deleteDialogOpen = ref(false);
 const termToDelete = ref<PaymentTermDto | null>(null);
 
-const columns = [
-  { key: 'name', label: 'Term Name', sortable: true },
+const columns = computed(() => [
+  { key: 'name', label: 'Term Name' },
   { key: 'lines', label: 'Due Terms / Installments' },
   { key: 'note', label: 'Description / Note' },
-  { key: 'sequence', label: 'Sequence', sortable: true },
+  { key: 'sequence', label: 'Sequence' },
   { key: 'status', label: 'Status' },
-  { key: 'actions', label: 'Actions' },
-];
+  ...(canManage.value ? [{ key: 'actions', label: 'Actions' }] : []),
+]);
 
 const filteredTerms = computed(() => {
   const q = search.value.trim().toLowerCase();
@@ -36,8 +40,11 @@ const filteredTerms = computed(() => {
 
 async function loadData() {
   loading.value = true;
+  error.value = null;
   try {
     terms.value = await paymentTermsApi.list(true);
+  } catch (err: any) {
+    error.value = err?.message || 'Failed to load payment terms';
   } finally {
     loading.value = false;
   }
@@ -78,7 +85,9 @@ async function executeDelete() {
     termToDelete.value = null;
     await loadData();
   } catch (err: any) {
-    alert(err?.message || 'Failed to delete payment term');
+    deleteDialogOpen.value = false;
+    termToDelete.value = null;
+    error.value = err?.message || 'Failed to delete payment term';
   }
 }
 
@@ -101,7 +110,7 @@ onMounted(loadData);
   <div class="wp-page">
     <PageHeader title="Payment Terms" subtitle="Configured installment schedules, due dates, and commercial credit terms">
       <template #actions>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">
+        <v-btn v-if="canManage" color="primary" variant="flat" prepend-icon="mdi-plus" @click="openNew">
           New Payment Term
         </v-btn>
       </template>
@@ -110,6 +119,8 @@ onMounted(loadData);
     <div class="wp-toolbar">
       <SearchField v-model="search" placeholder="Search payment terms..." />
     </div>
+
+    <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="error = null">{{ error }}</v-alert>
 
     <DataTable :columns="columns" :rows="filteredTerms" :loading="loading">
       <template #cell:name="{ item }">
@@ -129,9 +140,9 @@ onMounted(loadData);
       <template #cell:status="{ item }">
         <ErpStatusChip :status="item.isActive ? 'ACTIVE' : 'INACTIVE'" />
       </template>
-      <template #cell:actions="{ item }">
-        <v-btn icon="mdi-pencil" size="small" variant="text" title="Edit payment term" @click="openEdit(item)" />
-        <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" title="Delete payment term" @click="confirmDelete(item)" />
+      <template v-if="canManage" #cell:actions="{ item }">
+        <v-btn icon="mdi-pencil" size="small" variant="text" title="Edit payment term" aria-label="Edit payment term" @click="openEdit(item)" />
+        <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" title="Delete payment term" aria-label="Delete payment term" @click="confirmDelete(item)" />
       </template>
     </DataTable>
 
@@ -140,7 +151,7 @@ onMounted(loadData);
       title="Delete Payment Term"
       :message="`Are you sure you want to delete payment term '${termToDelete?.name}'?`"
       confirm-text="Delete"
-      confirm-tone="danger"
+      color="error"
       @confirm="executeDelete"
     />
   </div>
@@ -158,6 +169,10 @@ onMounted(loadData);
 .wp-link {
   color: var(--erp-link);
   text-decoration: none;
+}
+.wp-link:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
 }
 .wp-link:hover {
   text-decoration: underline;

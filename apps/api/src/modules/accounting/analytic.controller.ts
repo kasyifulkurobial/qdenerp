@@ -14,6 +14,9 @@ import {
   QueryAnalyticAccountsDto,
   QueryAnalyticReportDto,
   SendFollowUpDto,
+  QueryFollowUpLetterDto,
+  QueryFollowUpLogDto,
+  QueryFollowUpsDto,
   UpdateAnalyticAccountDto,
   UpdateAnalyticPlanDto,
   UpdateDunningLevelDto,
@@ -83,8 +86,8 @@ export class AnalyticController {
 
   @Get('follow-ups')
   @RequirePermissions('accounting.read')
-  followUpList(@CurrentUser() user: AuthenticatedRequestUser, @Query('search') search?: string) {
-    return this.followUps.list(actor(user), search);
+  followUpList(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryFollowUpsDto) {
+    return this.followUps.list(actor(user), q.search);
   }
 
   @Get('follow-ups/levels')
@@ -104,18 +107,18 @@ export class AnalyticController {
   async letter(
     @CurrentUser() user: AuthenticatedRequestUser,
     @Param('partnerId', uuid) partnerId: string,
-    @Query('levelId') levelId: string | undefined,
+    @Query() q: QueryFollowUpLetterDto,
     @Res() res: Response,
   ) {
-    const { buffer, filename } = await this.followUps.letter(actor(user), partnerId, levelId);
+    const { buffer, filename } = await this.followUps.letter(actor(user), partnerId, q.levelId);
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${filename}"`, 'Content-Length': buffer.length });
     res.end(buffer);
   }
 
   @Get('follow-ups/log')
   @RequirePermissions('accounting.read')
-  logs(@CurrentUser() user: AuthenticatedRequestUser, @Query('partnerId') partnerId?: string) {
-    return this.followUps.logs(actor(user), partnerId);
+  logs(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryFollowUpLogDto) {
+    return this.followUps.logs(actor(user), q.partnerId);
   }
 
   @Post('follow-ups/:partnerId/send')

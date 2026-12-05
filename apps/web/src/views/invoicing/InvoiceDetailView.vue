@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import type { AllocationDto, InvoiceDetailDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
@@ -9,6 +9,7 @@ import RecordHeader, { type RecordAction, type RecordStep } from '@/components/c
 import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useTabBack } from '@/composables/useTabNavigation';
 import JournalEntriesPanel from '@/features/invoicing/components/JournalEntriesPanel.vue';
 import RecordChatter from '@/components/common/RecordChatter.vue';
 import EfakturPanel from '@/features/invoicing/components/EfakturPanel.vue';
@@ -31,6 +32,8 @@ import {
 } from '@/features/invoicing/invoicing.meta';
 
 const route = useRoute();
+const router = useRouter();
+const tabBack = useTabBack();
 const auth = useAuthStore();
 const workspace = useWorkspaceStore();
 const nav = useInvoicingNavigation();
@@ -45,6 +48,8 @@ const postOpen = ref(false);
 const cancelOpen = ref(false);
 const cancelReason = ref('');
 const payOpen = ref(false);
+const deleteOpen = ref(false);
+const resetOpen = ref(false);
 
 const meta = computed(() => (inv.value ? DOCUMENT_META[inv.value.documentType] : null));
 // Vendor bill → goods receipts of its PO (Inventory) and three-way matching (Accounting); inert when not installed
@@ -133,6 +138,46 @@ async function createCreditNote() {
     busy.value = false;
   }
 }
+
+async function duplicateDocument() {
+  busy.value = true;
+  actionError.value = null;
+  try {
+    nav.editInvoice(await invoicingApi.duplicateInvoice(inv.value!.id));
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'The document could not be duplicated';
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function deleteDocument() {
+  busy.value = true;
+  actionError.value = null;
+  try {
+    await invoicingApi.deleteInvoice(inv.value!.id);
+    deleteOpen.value = false;
+    const listPath = meta.value!.listPath;
+    tabBack(() => router.push(listPath));
+  } catch (err) {
+    deleteOpen.value = false;
+    actionError.value = err instanceof Error ? err.message : 'The draft could not be deleted';
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function resetToDraft() {
+  await run(() => invoicingApi.resetInvoiceToDraft(inv.value!.id, inv.value!.version));
+  resetOpen.value = false;
+}
+
+const BASIS_LABELS: Record<string, string> = {
+  ORDERED: 'Ordered quantity',
+  DELIVERED: 'Delivered quantity',
+  RECEIVED: 'Received quantity',
+  RECURRING: 'Recurring contract',
+};
 
 function openPdf() {
   window.open(invoicingApi.invoicePdfUrl(inv.value!.id), '_blank', 'noopener');
@@ -234,8 +279,18 @@ const actions = computed<RecordAction[]>(() => {
   if (d.status === 'POSTED' && !isCredit.value && auth.hasPermission('invoicing.create')) {
     list.push({ id: 'credit-note', label: 'Create credit note', icon: 'mdi-file-undo-outline', loading: busy.value, onClick: createCreditNote });
   }
+  // Backend only reopens documents cancelled from draft; posted-then-cancelled ones are duplicated instead.
+  if (d.status === 'CANCELLED' && !d.postedAt && !d.documentNumber && !d.taxInvoiceNumber && !d.efakturExportedAt && auth.hasPermission('invoicing.cancel')) {
+    list.push({ id: 'reset-draft', label: 'Reset to draft', icon: 'mdi-restore', primary: true, disabled: busy.value, onClick: () => (resetOpen.value = true) });
+  }
   if (landedCosts.action.value && d.status !== 'CANCELLED') list.push(landedCosts.action.value);
+  if (auth.hasPermission('invoicing.create')) {
+    list.push({ id: 'duplicate', label: 'Duplicate', icon: 'mdi-content-copy', secondary: true, disabled: busy.value, onClick: duplicateDocument });
+  }
   list.push({ id: 'pdf', label: 'PDF', icon: 'mdi-printer-outline', secondary: true, onClick: openPdf });
+  if (d.status === 'DRAFT' && auth.hasPermission('invoicing.update')) {
+    list.push({ id: 'delete', label: 'Delete', icon: 'mdi-delete-outline', danger: true, disabled: busy.value, onClick: () => (deleteOpen.value = true) });
+  }
   if (d.status !== 'CANCELLED' && auth.hasPermission('invoicing.cancel')) {
     list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, disabled: busy.value, onClick: () => (cancelOpen.value = true) });
   }
@@ -285,7 +340,8 @@ const actions = computed<RecordAction[]>(() => {
           <div v-if="inv.vendorReference"><dt>Vendor reference</dt><dd>{{ inv.vendorReference }}</dd></div>
           <div><dt>Date</dt><dd>{{ formatDate(inv.invoiceDate) }}</dd></div>
           <div><dt>Due date</dt><dd :class="{ overdue: isOverdue(inv.dueDate, inv.amountDue) }">{{ formatDate(inv.dueDate) }}</dd></div>
-          <div v-if="inv.invoicingBasis"><dt>Invoicing basis</dt><dd>{{ inv.invoicingBasis === 'ORDERED' ? 'Ordered quantity' : inv.invoicingBasis === 'DELIVERED' ? 'Delivered quantity' : 'Received quantity' }}</dd></div>
+          <div v-if="inv.invoicingBasis"><dt>Invoicing basis</dt><dd>{{ BASIS_LABELS[inv.invoicingBasis] ?? inv.invoicingBasis }}</dd></div>
+          <div v-if="inv.paymentTerm"><dt>Payment term</dt><dd>{{ inv.paymentTerm.name }}</dd></div>
           <div><dt>Created by</dt><dd>{{ inv.createdByName || 'System' }}</dd></div>
           <div v-if="inv.postedAt"><dt>Posted</dt><dd>{{ formatDate(inv.postedAt) }}</dd></div>
         </dl>
@@ -484,6 +540,27 @@ const actions = computed<RecordAction[]>(() => {
       >
         <v-textarea v-model="cancelReason" label="Cancellation reason *" rows="2" auto-grow density="compact" variant="outlined" class="mt-3" :hint="cancelReason.trim().length < 3 ? 'At least 3 characters' : ''" persistent-hint />
       </ConfirmDialog>
+      <ConfirmDialog
+        v-model="deleteOpen"
+        title="Delete this draft?"
+        message="The draft is removed permanently. This cannot be undone."
+        confirm-text="Delete"
+        cancel-text="Back"
+        color="error"
+        icon="mdi-delete-outline"
+        :loading="busy"
+        @confirm="deleteDocument"
+      />
+      <ConfirmDialog
+        v-model="resetOpen"
+        title="Reset to draft?"
+        message="The cancelled document becomes an editable draft again. It is posted again with a new journal entry."
+        confirm-text="Reset to draft"
+        cancel-text="Back"
+        icon="mdi-restore"
+        :loading="busy"
+        @confirm="resetToDraft"
+      />
       <RegisterPaymentDialog v-model="payOpen" :document="inv" @registered="load" />
     </template>
   </div>

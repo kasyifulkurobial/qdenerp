@@ -6,6 +6,12 @@ import { AccountRole, DEFAULT_ACCOUNTS, DEFAULT_JOURNALS, ZERO, money, sum } fro
 
 type Db = Prisma.TransactionClient | PrismaService;
 
+/** Roles subject to the tax lock date: PPN accounts and every PPh (prepaid / withholding payable) account. */
+const isTaxRole = (role: string | null | undefined): boolean =>
+  role === 'VAT_OUTPUT' ||
+  role === 'VAT_INPUT' ||
+  (role != null && (role.startsWith('PREPAID_TAX_') || role.startsWith('WITHHOLDING_PAYABLE_')));
+
 export interface PostingLine {
   accountId: string;
   partnerId?: string | null;
@@ -141,7 +147,7 @@ export class LedgerService {
         );
       }
       try {
-        await this.assertLockDates(db, params.companyId, day, { journalType: e.journal.type, taxed: e.lines.some((l) => l.account.role === 'VAT_OUTPUT' || l.account.role === 'VAT_INPUT') });
+        await this.assertLockDates(db, params.companyId, day, { journalType: e.journal.type, taxed: e.lines.some((l) => isTaxRole(l.account.role)) });
       } catch (err) {
         if (err instanceof BadRequestException) {
           throw new BadRequestException(`${params.what} was posted on a date that is locked (entry ${e.entryNumber}, ${day.toISOString().slice(0, 10)}) and cannot be cancelled. Issue a credit note or a refund instead.`);
@@ -199,7 +205,7 @@ export class LedgerService {
 
     await this.assertPeriodOpen(tx, req.companyId, req.date, {
       journalType: journal.type,
-      taxed: accounts.some((a) => a.role === 'VAT_OUTPUT' || a.role === 'VAT_INPUT'),
+      taxed: accounts.some((a) => isTaxRole(a.role)),
     });
     const entryNumber = await this.nextEntryNumber(tx, req.tenantId, req.companyId, journal.code, req.date);
     try {

@@ -1,4 +1,5 @@
 import { Transform, Type } from 'class-transformer';
+import { ToNumber } from '../../../common/to-number';
 import { IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 const SCOPES = ['SALE', 'PURCHASE'] as const;
@@ -17,19 +18,19 @@ export class CreateTaxCodeDto {
   @IsIn(SCOPES as unknown as string[], { message: 'Tax scope must be SALE or PURCHASE' })
   scope!: 'SALE' | 'PURCHASE';
 
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Rate must be a number (at most 2 decimals)' })
   @Min(0, { message: 'Rate must be at least 0%' })
   @Max(100, { message: 'Rate can be at most 100%' })
   rate!: number;
 
-  @Type(() => Number)
+  @ToNumber()
   @IsInt({ message: 'DPP numerator must be an integer' })
   @Min(1)
   @Max(100)
   dppNumerator!: number;
 
-  @Type(() => Number)
+  @ToNumber()
   @IsInt({ message: 'DPP denominator must be an integer' })
   @Min(1)
   @Max(100)
@@ -55,21 +56,21 @@ export class UpdateTaxCodeDto {
   scope?: 'SALE' | 'PURCHASE';
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Rate must be a number (at most 2 decimals)' })
   @Min(0)
   @Max(100)
   rate?: number;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsInt()
   @Min(1)
   @Max(100)
   dppNumerator?: number;
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsInt()
   @Min(1)
   @Max(100)
@@ -111,7 +112,7 @@ export class CreateWithholdingTaxCodeDto {
   @IsIn(SCOPES as unknown as string[], { message: 'Tax scope must be SALE or PURCHASE' })
   scope!: 'SALE' | 'PURCHASE';
 
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Rate must be a number (at most 2 decimals)' })
   @Min(0.01, { message: 'Withholding rate must be greater than 0%' })
   @Max(100, { message: 'Withholding rate can be at most 100%' })
@@ -143,7 +144,7 @@ export class UpdateWithholdingTaxCodeDto {
   scope?: 'SALE' | 'PURCHASE';
 
   @IsOptional()
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Rate must be a number (at most 2 decimals)' })
   @Min(0.01)
   @Max(100)

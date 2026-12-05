@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { JournalConfigDto, ReconcileModelDto, ReconciliationCandidateDto, StatementLineDto, StatementLineStatus } from '@nusa-erp/core-manifest';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
@@ -161,7 +162,11 @@ async function match(c: ReconciliationCandidateDto) {
   }
 }
 
+const unmatchId = ref<string | null>(null);
+const unmatchOpen = computed({ get: () => unmatchId.value !== null, set: (v: boolean) => !v && (unmatchId.value = null) });
+
 async function unmatch(matchId: string) {
+  unmatchId.value = null;
   busy.value = true;
   actionError.value = null;
   try {
@@ -237,7 +242,7 @@ async function unmatch(matchId: string) {
                 <span class="wp-code">{{ m.entryNumber }}</span>
                 <span class="wp-num">{{ formatIdr(m.amount) }}</span>
                 <span class="wp-muted">{{ m.status === 'ACTIVE' ? formatDate(m.createdAt) : 'removed' }}</span>
-                <v-btn v-if="m.status === 'ACTIVE'" size="small" variant="text" color="error" class="text-none" :disabled="busy" @click="unmatch(m.id)">Unmatch</v-btn>
+                <v-btn v-if="m.status === 'ACTIVE'" size="small" variant="text" color="error" class="text-none" :disabled="busy" @click="unmatchId = m.id">Unmatch</v-btn>
               </li>
             </ul>
           </template>
@@ -282,6 +287,18 @@ async function unmatch(matchId: string) {
         </template>
       </section>
     </div>
+
+    <ConfirmDialog
+      v-model="unmatchOpen"
+      title="Remove this match?"
+      message="The statement line and the journal item become unreconciled again."
+      confirm-text="Unmatch"
+      cancel-text="Back"
+      color="error"
+      icon="mdi-link-variant-off"
+      :loading="busy"
+      @confirm="unmatchId && unmatch(unmatchId)"
+    />
   </div>
 </template>
 

@@ -95,6 +95,11 @@ export class InvoicesService {
       }
     }
 
+    const invoiceDay = dto.invoiceDate ? new Date(dto.invoiceDate) : jakartaDay();
+    if (dueDate && jakartaDay(dueDate).getTime() < jakartaDay(invoiceDay).getTime()) {
+      throw new BadRequestException('The due date cannot be before the invoice date');
+    }
+
     const created = await this.prisma.invoice.create({
       data: {
         tenantId: actor.tenantId,
@@ -190,6 +195,85 @@ export class InvoicesService {
     }, TX_OPTIONS);
 
     await this.log(actor, 'invoicing.document.updated', id, {});
+    return this.get(actor, id);
+  }
+
+  /** Delete a draft: it never reached the ledger, so nothing else refers to it */
+  async deleteDraft(actor: InvoicingActor, id: string): Promise<{ id: string; deleted: true }> {
+    await this.prisma.$transaction(async (tx) => {
+      const inv = await tx.invoice.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
+      if (!inv) throw new NotFoundException('Document not found');
+      if (inv.status !== 'DRAFT') throw new BadRequestException('Only draft documents can be deleted. Cancel a posted document or issue a credit note instead.');
+      const res = await tx.invoice.deleteMany({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId, status: 'DRAFT' } });
+      if (res.count === 0) throw new ConflictException(CONCURRENCY_MESSAGE);
+      if (!inv.isDownPayment) await this.refreshOrderStatus(tx, inv);
+      await this.logIn(tx, actor, 'invoicing.document.deleted', id, { documentType: inv.documentType, partner: inv.partnerNameSnapshot, totalAmount: inv.totalAmount.toFixed(2) });
+    }, TX_OPTIONS);
+    return { id, deleted: true };
+  }
+
+  /**
+   * New draft with the same partner, payment term, notes and product lines, dated today. It carries no order, posting,
+   * down-payment, vendor reference or e-Faktur link, and its taxes are resolved again with the current tax codes.
+   */
+  async duplicate(actor: InvoicingActor, id: string): Promise<InvoiceDetailDto> {
+    const src = await this.prisma.invoice.findFirst({
+      where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
+      include: { lines: { orderBy: { sequence: 'asc' } } },
+    });
+    if (!src) throw new NotFoundException('Document not found');
+    if (DOCUMENT_TYPES[src.documentType].isCreditNote) {
+      throw new BadRequestException('A credit note belongs to its origin document and cannot be duplicated');
+    }
+    const lines = src.lines.filter((l) => l.lineKind === 'PRODUCT');
+    if (lines.length === 0) throw new BadRequestException('This document has no lines that can be duplicated');
+    const created = await this.create(actor, {
+      documentType: src.documentType as 'CUSTOMER_INVOICE' | 'VENDOR_BILL',
+      partnerId: src.partnerId,
+      paymentTermId: src.paymentTermId,
+      notes: src.notes,
+      lines: lines.map((l) => ({
+        productId: l.productId,
+        description: l.description ?? (l.productId ? null : l.productNameSnapshot),
+        quantity: Number(l.quantity),
+        uomId: l.uomId,
+        unitPrice: Number(l.unitPrice),
+        discountPercent: Number(l.discountPercent),
+        taxCodeId: l.taxCodeId,
+        withholdingTaxCodeId: l.withholdingTaxCodeId,
+        analyticDistribution: readDistribution(l.analyticDistribution),
+      })),
+    });
+    await this.log(actor, 'invoicing.document.duplicated', created.id, { sourceId: id });
+    return created;
+  }
+
+  /**
+   * A cancelled draft goes back to draft. A document that was posted and then cancelled keeps its reversed ledger entries (the
+   * posting key is unique), so it cannot be reopened: duplicate it instead. An e-Faktur number or export blocks it too.
+   */
+  async resetToDraft(actor: InvoicingActor, id: string, version?: number): Promise<InvoiceDetailDto> {
+    await this.prisma.$transaction(async (tx) => {
+      const head = await tx.invoice.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId }, select: { reversedInvoiceId: true } });
+      if (!head) throw new NotFoundException('Document not found');
+      await this.repo.lockInvoices(tx, actor.tenantId, actor.companyId, [id, ...(head.reversedInvoiceId ? [head.reversedInvoiceId] : [])]);
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id } });
+      if (inv.status !== 'CANCELLED') throw new BadRequestException('Only cancelled documents can be reset to draft');
+      if (version !== undefined && inv.version !== version) throw new ConflictException(CONCURRENCY_MESSAGE);
+      if (inv.efakturExportedAt || inv.taxInvoiceNumber) {
+        throw new BadRequestException('This document already has an e-Faktur tax invoice number or was exported (Coretax) and cannot be reopened. Issue a credit note instead.');
+      }
+      if (inv.postedAt || inv.documentNumber) {
+        throw new BadRequestException('A document that was posted and then cancelled has reversed ledger entries and cannot be reopened. Duplicate it to start a new draft.');
+      }
+      const res = await tx.invoice.updateMany({
+        where: { id, version: inv.version, status: 'CANCELLED' },
+        data: { status: 'DRAFT', cancelledAt: null, cancelReason: null, updatedById: actor.userId, version: { increment: 1 } },
+      });
+      if (res.count === 0) throw new ConflictException(CONCURRENCY_MESSAGE);
+      if (!inv.isDownPayment) await this.refreshOrderStatus(tx, inv);
+      await this.logIn(tx, actor, 'invoicing.document.reset_to_draft', id, { documentType: inv.documentType });
+    }, TX_OPTIONS);
     return this.get(actor, id);
   }
 
@@ -693,6 +777,9 @@ export class InvoicesService {
       }
       if (type === 'PPH_23') return 'PREPAID_TAX_23';
       if (type === 'PPH_4_2') return 'PREPAID_TAX_4_2';
+      if (type === 'PPH_21') {
+        throw new BadRequestException('PPh 21 withholding is only supported on vendor bills; it cannot be posted on customer documents');
+      }
       return 'PREPAID_TAX_22';
     };
     const whtLabelFor = (type: WithholdingTaxType): string => {

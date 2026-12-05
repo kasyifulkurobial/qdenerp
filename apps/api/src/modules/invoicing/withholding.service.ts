@@ -87,7 +87,8 @@ export class WithholdingService {
           : existing.settledAt;
 
     let status = dto.status ?? existing.status;
-    if (dto.status === undefined && ntpn && existing.status === 'POSTED') {
+    // A client that resends the unchanged status together with a new NTPN also settles the certificate
+    if ((dto.status === undefined || dto.status === existing.status) && ntpn && existing.status === 'POSTED') {
       status = 'SETTLED';
     }
 

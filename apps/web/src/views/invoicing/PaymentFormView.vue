@@ -10,7 +10,7 @@ import { useTabBack } from '@/composables/useTabNavigation';
 import { contactsApiService } from '@/features/contacts/contacts.service';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
-import { METHOD_LABELS, formatDate, formatIdr, newKey } from '@/features/invoicing/invoicing.meta';
+import { METHOD_LABELS, formatDate, formatIdr, isControlRole, newKey } from '@/features/invoicing/invoicing.meta';
 
 /** One payment settling several posted documents of the same partner (full-page form). */
 const route = useRoute();
@@ -39,7 +39,7 @@ const idempotencyKey = newKey();
 onMounted(async () => {
   journals.value = (await invoicingApi.getJournals()).filter((j) => j.isActive && (j.type === 'CASH' || j.type === 'BANK'));
   journalId.value = journals.value.find((j) => j.type === 'BANK')?.id ?? journals.value[0]?.id ?? null;
-  accounts.value = (await invoicingApi.getAccounts()).filter((a) => a.isActive && !a.role);
+  accounts.value = (await invoicingApi.getAccounts()).filter((a) => a.isActive && !isControlRole(a.role));
   await loadPartners();
   await loadDocuments();
 });

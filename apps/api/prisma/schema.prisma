@@ -2715,6 +2715,8 @@ model ManualEntryLine {
   label     String  @db.VarChar(255)
   debit     Decimal @default(0) @db.Decimal(15, 2)
   credit    Decimal @default(0) @db.Decimal(15, 2)
+  /// { analyticAccountId: percent } (Odoo analytic_distribution); copied to the ledger line when the entry is posted
+  analyticDistribution Json?
 
   tenant  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)

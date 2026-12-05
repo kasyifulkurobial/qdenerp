@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router';
-import type { AccountDto, ContactListItemDto, JournalConfigDto, ManualEntryDetailDto } from '@nusa-erp/core-manifest';
+import type { AccountDto, AnalyticAccountDto, ContactListItemDto, JournalConfigDto, ManualEntryDetailDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import AppDatePicker from '@/components/common/AppDatePicker.vue';
+import { useAnalyticAccounts } from '@/composables/useAnalyticAccounts';
+import AnalyticDistributionField from '@/features/accounting/components/AnalyticDistributionField.vue';
 import { useTabBack } from '@/composables/useTabNavigation';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { contactsApiService } from '@/features/contacts/contacts.service';
@@ -20,6 +22,7 @@ interface EditableLine {
   label: string;
   debit: number | null;
   credit: number | null;
+  analyticDistribution: Record<string, number> | null;
 }
 
 const route = useRoute();
@@ -33,14 +36,16 @@ const existing = ref<ManualEntryDetailDto | null>(null);
 const journals = ref<JournalConfigDto[]>([]);
 const accounts = ref<AccountDto[]>([]);
 const partners = ref<ContactListItemDto[]>([]);
+const analytic = useAnalyticAccounts();
+const analyticAccounts = computed<AnalyticAccountDto[]>(() => analytic.accounts.value);
 
 const journalId = ref<string | null>(null);
 const date = ref(todayIso());
 const reference = ref('');
 let nextKey = 3;
 const lines = ref<EditableLine[]>([
-  { key: 1, accountId: null, partnerId: null, label: '', debit: null, credit: null },
-  { key: 2, accountId: null, partnerId: null, label: '', debit: null, credit: null },
+  { key: 1, accountId: null, partnerId: null, label: '', debit: null, credit: null, analyticDistribution: null },
+  { key: 2, accountId: null, partnerId: null, label: '', debit: null, credit: null, analyticDistribution: null },
 ]);
 
 const loading = ref(true);
@@ -54,7 +59,8 @@ let pendingTarget: string | null = null;
 
 onMounted(async () => {
   try {
-    const [j, a, c] = await Promise.all([
+    const [, j, a, c] = await Promise.all([
+      analytic.load(),
       accountingApi.getJournals(),
       accountingApi.getAccounts(),
       // Partners are optional on manual lines; a missing Contacts permission must not block the form
@@ -69,7 +75,7 @@ onMounted(async () => {
       journalId.value = e.journalId;
       date.value = e.date.slice(0, 10);
       reference.value = e.reference;
-      lines.value = e.lines.map((l, i) => ({ key: i + 1, accountId: l.accountId, partnerId: l.partnerId, label: l.label, debit: Number(l.debit) || null, credit: Number(l.credit) || null }));
+      lines.value = e.lines.map((l, i) => ({ key: i + 1, accountId: l.accountId, partnerId: l.partnerId, label: l.label, debit: Number(l.debit) || null, credit: Number(l.credit) || null, analyticDistribution: l.analyticDistribution ?? null }));
       nextKey = lines.value.length + 1;
       if (e.status !== 'DRAFT') error.value = 'Only draft journal entries can be edited. Correct a posted entry by reversing it.';
     } else {
@@ -107,6 +113,7 @@ const partnerOptions = computed(() => {
   return options;
 });
 
+const showAnalytic = computed(() => analyticAccounts.value.length > 0 || lines.value.some((l) => l.analyticDistribution));
 const cents = (v: number | null) => Math.round((v ?? 0) * 100);
 const totalDebit = computed(() => lines.value.reduce((s, l) => s + cents(l.debit), 0));
 const totalCredit = computed(() => lines.value.reduce((s, l) => s + cents(l.credit), 0));
@@ -122,6 +129,7 @@ function addLine() {
     label: lines.value[lines.value.length - 1]?.label ?? '',
     debit: diff < 0 ? -diff / 100 : null,
     credit: diff > 0 ? diff / 100 : null,
+    analyticDistribution: null,
   });
 }
 
@@ -155,7 +163,7 @@ async function save() {
     journalId: journalId.value!,
     date: date.value,
     reference: reference.value.trim(),
-    lines: lines.value.map((l) => ({ accountId: l.accountId!, partnerId: l.partnerId, label: l.label.trim(), debit: l.debit ?? 0, credit: l.credit ?? 0 })),
+    lines: lines.value.map((l) => ({ accountId: l.accountId!, partnerId: l.partnerId, label: l.label.trim(), debit: l.debit ?? 0, credit: l.credit ?? 0, analyticDistribution: l.analyticDistribution })),
   };
   try {
     const saved = existing.value
@@ -233,6 +241,7 @@ function stayOnForm() {
                 <th style="width: 26%">Account *</th>
                 <th style="width: 18%">Partner</th>
                 <th>Label *</th>
+                <th v-if="showAnalytic" style="width: 170px">Analytic</th>
                 <th class="wp-num" style="width: 150px">Debit</th>
                 <th class="wp-num" style="width: 150px">Credit</th>
                 <th style="width: 48px"><span class="sr-only">Delete</span></th>
@@ -244,16 +253,19 @@ function stayOnForm() {
                   <td><v-autocomplete v-model="l.accountId" :items="accountOptions" density="compact" variant="outlined" hide-details aria-label="Account" :error="Boolean(lineErrors[l.key]) && !l.accountId" /></td>
                   <td><v-autocomplete v-model="l.partnerId" :items="partnerOptions" density="compact" variant="outlined" hide-details clearable aria-label="Partner" /></td>
                   <td><v-text-field v-model="l.label" density="compact" variant="outlined" hide-details aria-label="Label" maxlength="255" /></td>
+                  <td v-if="showAnalytic">
+                    <AnalyticDistributionField v-model="l.analyticDistribution" :accounts="analyticAccounts" />
+                  </td>
                   <td><v-text-field v-model.number="l.debit" type="number" min="0" step="0.01" density="compact" variant="outlined" hide-details aria-label="Debit" class="num-input" @update:model-value="(v: unknown) => Number(v) > 0 && (l.credit = null)" /></td>
                   <td><v-text-field v-model.number="l.credit" type="number" min="0" step="0.01" density="compact" variant="outlined" hide-details aria-label="Credit" class="num-input" @update:model-value="(v: unknown) => Number(v) > 0 && (l.debit = null)" /></td>
                   <td><v-btn icon="mdi-close" size="small" variant="text" :disabled="lines.length <= 2" aria-label="Delete line" @click="removeLine(l.key)" /></td>
                 </tr>
-                <tr v-if="lineErrors[l.key]" class="error-row"><td colspan="6">{{ lineErrors[l.key] }}</td></tr>
+                <tr v-if="lineErrors[l.key]" class="error-row"><td :colspan="showAnalytic ? 7 : 6">{{ lineErrors[l.key] }}</td></tr>
               </template>
             </tbody>
             <tfoot>
               <tr>
-                <td colspan="3">
+                <td :colspan="showAnalytic ? 4 : 3">
                   <v-btn variant="text" color="primary" size="small" class="text-none" prepend-icon="mdi-plus" @click="addLine">Add a line</v-btn>
                 </td>
                 <td class="wp-num">{{ formatIdr(totalDebit / 100) }}</td>

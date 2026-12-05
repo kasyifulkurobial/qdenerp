@@ -3,6 +3,7 @@ import {
   Body,
   CanActivate,
   Controller,
+  Delete,
   ExecutionContext,
   ForbiddenException,
   Get,
@@ -47,6 +48,9 @@ import {
   UpdateAccountDto,
   UpdateInvoiceDto,
   VersionDto,
+  OptionalVersionDto,
+  QueryAgedBalancesDto,
+  QueryPartnerLedgerDto,
   QueryWithholdingCertificatesDto,
   UpdateWithholdingCertificateDto,
 } from './dto/invoicing.dto';
@@ -107,38 +111,24 @@ export class InvoicingController {
 
   @Get('reports/partner-balances')
   @RequirePermissions('invoicing.reports.read')
-  partnerBalances(
-    @CurrentUser() user: AuthenticatedRequestUser,
-    @Query('side') side?: string,
-    @Query('asOf') asOf?: string,
-  ) {
-    return this.reports.partnerBalances(actor(user), side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER', asOf);
+  partnerBalances(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryAgedBalancesDto) {
+    return this.reports.partnerBalances(actor(user), q.side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER', q.asOf);
   }
 
   @Get('reports/aged-balances')
   @RequirePermissions('invoicing.reports.read')
-  agedBalances(
-    @CurrentUser() user: AuthenticatedRequestUser,
-    @Query('side') side?: string,
-    @Query('asOf') asOf?: string,
-  ) {
-    return this.reports.agedBalances(actor(user), side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER', asOf);
+  agedBalances(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryAgedBalancesDto) {
+    return this.reports.agedBalances(actor(user), q.side === 'VENDOR' ? 'VENDOR' : 'CUSTOMER', q.asOf);
   }
 
   @Get('reports/partner-ledger')
   @RequirePermissions('invoicing.reports.read')
-  partnerLedger(
-    @CurrentUser() user: AuthenticatedRequestUser,
-    @Query('side') side?: string,
-    @Query('partnerId') partnerId?: string,
-    @Query('dateFrom') dateFrom?: string,
-    @Query('dateTo') dateTo?: string,
-  ) {
+  partnerLedger(@CurrentUser() user: AuthenticatedRequestUser, @Query() q: QueryPartnerLedgerDto) {
     return this.reports.partnerLedger(actor(user), {
-      side: side === 'CUSTOMER' || side === 'VENDOR' ? side : 'ALL',
-      partnerId,
-      dateFrom,
-      dateTo,
+      side: q.side ?? 'ALL',
+      partnerId: q.partnerId,
+      dateFrom: q.dateFrom,
+      dateTo: q.dateTo,
     });
   }
 
@@ -186,6 +176,24 @@ export class InvoicingController {
   @RequirePermissions('invoicing.create')
   creditNote(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
     return this.invoices.createCreditNote(actor(user), id);
+  }
+
+  @Delete('invoices/:id')
+  @RequirePermissions('invoicing.update')
+  deleteDraft(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.invoices.deleteDraft(actor(user), id);
+  }
+
+  @Post('invoices/:id/duplicate')
+  @RequirePermissions('invoicing.create')
+  duplicate(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    return this.invoices.duplicate(actor(user), id);
+  }
+
+  @Post('invoices/:id/reset-to-draft')
+  @RequirePermissions('invoicing.cancel')
+  resetToDraft(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: OptionalVersionDto) {
+    return this.invoices.resetToDraft(actor(user), id, dto?.version);
   }
 
   @Get('invoices/:id/pdf')
@@ -348,7 +356,8 @@ export class InvoicingController {
   @Put('accounts/:id')
   @RequirePermissions('invoicing.manage')
   renameAccount(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string, @Body() dto: UpdateAccountDto) {
-    return this.reports.renameAccount(actor(user), id, dto);
+    const mayReadLedger = user.roles.includes('system-admin') || user.permissions.some((p) => p === 'accounting.read' || p === 'accounting.reports.read');
+    return this.reports.renameAccount(actor(user), id, dto, mayReadLedger);
   }
 
   @Get('journals')

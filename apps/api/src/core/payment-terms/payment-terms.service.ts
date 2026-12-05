@@ -1,11 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PaymentTerm, PaymentTermLine, PaymentTermValueType, Prisma } from '@prisma/client';
-import type {
-  CreatePaymentTermDto,
-  PaymentTermDto,
-  PaymentTermLineDto,
-  UpdatePaymentTermDto,
-} from '@nusa-erp/core-manifest';
+import type { PaymentTermDto, PaymentTermLineDto } from '@nusa-erp/core-manifest';
+import type { CreatePaymentTermDto, UpdatePaymentTermDto } from './dto/payment-term.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService, providedFields } from '../audit/audit.service';
 

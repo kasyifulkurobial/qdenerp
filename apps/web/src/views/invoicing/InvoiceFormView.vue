@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router';
-import type { ContactInvoicingSummaryDto, ContactListItemDto, InvoiceDetailDto, ProductListItemDto, UomDto } from '@nusa-erp/core-manifest';
+import { computePaymentSchedule, type ContactInvoicingSummaryDto, type ContactListItemDto, type InvoiceDetailDto, type PaymentTermDto, type ProductListItemDto, type UomDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
@@ -12,6 +12,7 @@ import { contactsApiService } from '@/features/contacts/contacts.service';
 import { productsApiService } from '@/features/products/products.service';
 import { useAnalyticAccounts } from '@/composables/useAnalyticAccounts';
 import InvoiceLinesEditor, { type EditableInvoiceLine } from '@/features/invoicing/components/InvoiceLinesEditor.vue';
+import { paymentTermsApi } from '@/features/invoicing/payment-terms.api';
 import { invoicingApi } from '@/features/invoicing/api/invoicing.service';
 import { useInvoicingNavigation } from '@/features/invoicing/composables/useInvoicingNavigation';
 import { DOCUMENT_META } from '@/features/invoicing/invoicing.meta';
@@ -33,6 +34,10 @@ const existing = ref<InvoiceDetailDto | null>(null);
 const partnerId = ref<string | null>(null);
 const invoiceDate = ref(new Date().toISOString().slice(0, 10));
 const dueDate = ref(new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10));
+const paymentTermId = ref<string | null>(null);
+const paymentTerms = ref<PaymentTermDto[]>([]);
+// A due date typed by the user wins over the one computed from the payment term
+const dueManual = ref(false);
 const vendorReference = ref('');
 const notes = ref('');
 const lines = ref<EditableInvoiceLine[]>([
@@ -78,6 +83,8 @@ onMounted(async () => {
       partnerId.value = inv.partnerId;
       invoiceDate.value = inv.invoiceDate.slice(0, 10);
       dueDate.value = inv.dueDate?.slice(0, 10) ?? '';
+      paymentTermId.value = inv.paymentTerm?.id ?? null;
+      dueManual.value = true;
       vendorReference.value = inv.vendorReference ?? '';
       notes.value = inv.notes ?? '';
       lines.value = inv.lines.map((l, i) => ({
@@ -96,13 +103,15 @@ onMounted(async () => {
       }));
       if (inv.status !== 'DRAFT') error.value = 'Only draft documents can be edited. Use a credit note for corrections.';
     }
-    const [, , c, p, u] = await Promise.all([
+    const [, , c, p, u, terms] = await Promise.all([
       companyTaxes.load(isVendor.value ? 'PURCHASE' : 'SALE'),
       analytic.load(),
       contactsApiService.getContacts({ isActive: true, limit: 100, ...(isVendor.value ? { isVendor: true } : { isCustomer: true }) }),
       productsApiService.getProducts({ isActive: true, limit: 100 }),
       productsApiService.getUoms(),
+      paymentTermsApi.list().catch(() => [] as PaymentTermDto[]),
     ]);
+    paymentTerms.value = terms;
     partners.value = c.data;
     products.value = p.data;
     uoms.value = u;
@@ -114,7 +123,35 @@ onMounted(async () => {
   }
 });
 
-watch([partnerId, invoiceDate, dueDate, vendorReference, notes, lines], () => (isDirty.value = true), { deep: true });
+watch([partnerId, invoiceDate, dueDate, paymentTermId, vendorReference, notes, lines], () => (isDirty.value = true), { deep: true });
+
+const paymentTermOptions = computed(() => {
+  const options = paymentTerms.value.map((t) => ({ value: t.id, title: t.name }));
+  const stored = existing.value?.paymentTerm;
+  if (stored && !options.some((o) => o.value === stored.id)) options.unshift({ value: stored.id, title: stored.name });
+  return options;
+});
+
+function documentTotal(): number {
+  return Number(
+    companyTaxes.previewTotals(lines.value.map((l) => ({ quantity: l.quantity ?? 0, unitPrice: l.unitPrice ?? 0, discountPercent: l.discountPercent ?? 0, taxCodeId: l.taxCodeId, withholdingTaxCodeId: l.withholdingTaxCodeId }))).totalAmount ?? 0,
+  );
+}
+
+/** Due date = the last installment date of the selected term, until the user types a due date. */
+function applyTermDueDate() {
+  if (dueManual.value || !paymentTermId.value || !invoiceDate.value) return;
+  const term = paymentTerms.value.find((t) => t.id === paymentTermId.value);
+  if (!term) return;
+  const schedule = computePaymentSchedule(term, documentTotal() || 1, invoiceDate.value);
+  const last = schedule[schedule.length - 1]?.dueDate;
+  if (last) dueDate.value = last;
+}
+watch([paymentTermId, invoiceDate, lines], applyTermDueDate, { deep: true });
+function onPaymentTermChange() {
+  dueManual.value = false;
+  applyTermDueDate();
+}
 
 const partnerCreditSummary = ref<ContactInvoicingSummaryDto | null>(null);
 watch(
@@ -221,6 +258,7 @@ async function save() {
   );
   const header = {
     invoiceDate: new Date(invoiceDate.value).toISOString(),
+    paymentTermId: paymentTermId.value,
     dueDate: dueDate.value ? new Date(dueDate.value).toISOString() : null,
     vendorReference: isVendor.value ? vendorReference.value.trim() || null : undefined,
     notes: notes.value.trim() || null,
@@ -306,7 +344,17 @@ function stayOnForm() {
           />
           <v-text-field v-if="isVendor" v-model="vendorReference" label="Vendor bill number" hint="External reference; a duplicate for the same vendor is rejected" persistent-hint density="comfortable" variant="outlined" maxlength="100" />
           <AppDatePicker v-model="invoiceDate" :label="isVendor ? 'Bill date' : 'Invoice date'" />
-          <AppDatePicker v-model="dueDate" label="Due date" />
+          <v-autocomplete
+            v-model="paymentTermId"
+            :items="paymentTermOptions"
+            label="Payment term"
+            clearable
+            density="comfortable"
+            variant="outlined"
+            hide-details
+            @update:model-value="onPaymentTermChange"
+          />
+          <AppDatePicker v-model="dueDate" label="Due date" @update:model-value="dueManual = true" />
         </div>
         <v-textarea v-model="notes" label="Notes" rows="2" auto-grow density="comfortable" variant="outlined" hide-details class="mt-2" />
       </section>

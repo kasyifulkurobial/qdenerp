@@ -145,6 +145,7 @@ export class TaxesService {
   }
 
   async createWithholding(actor: TaxActor, dto: CreateWithholdingTaxCodeDto): Promise<WithholdingTaxCodeDto> {
+    assertWithholdingScope(dto.taxType, dto.scope);
     const code = dto.code.trim().toUpperCase();
     try {
       const created = await this.prisma.withholdingTaxCode.create({
@@ -180,6 +181,7 @@ export class TaxesService {
   async updateWithholding(actor: TaxActor, id: string, dto: UpdateWithholdingTaxCodeDto): Promise<WithholdingTaxCodeDto> {
     const existing = await this.prisma.withholdingTaxCode.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
     if (!existing) throw new NotFoundException('Withholding tax code not found');
+    assertWithholdingScope(dto.taxType ?? existing.taxType, dto.scope ?? existing.scope);
     const inUse = await this.isWithholdingInUse(id);
     const changesAmounts = dto.rate !== undefined || dto.taxType !== undefined || dto.taxObjectCode !== undefined || dto.scope !== undefined;
     if (inUse && changesAmounts) {
@@ -242,6 +244,7 @@ export class TaxesService {
       const c = codes.find((x) => x.id === id);
       if (!c) throw new BadRequestException('Withholding tax code not found or belongs to another company');
       if (!c.isActive) throw new BadRequestException(`Withholding tax code ${c.code} is no longer active`);
+      assertWithholdingScope(c.taxType, c.scope);
       if (c.scope !== scope) {
         throw new BadRequestException(`Withholding tax code ${c.code} is for ${c.scope === 'SALE' ? 'sales' : 'purchases'} and cannot be used on this document`);
       }
@@ -298,6 +301,13 @@ function toDto(c: TaxCode, inUse: boolean): TaxCodeDto {
     isActive: c.isActive,
     inUse,
   };
+}
+
+/** PPh 21 is withheld on payments to individuals (purchase side); there is no prepaid PPh 21 account for sales. */
+export function assertWithholdingScope(taxType: string, scope: string): void {
+  if (taxType === 'PPH_21' && scope === 'SALE') {
+    throw new BadRequestException('PPh 21 withholding is only supported on the purchase side; it cannot be used on sales documents');
+  }
 }
 
 function toWithholdingDto(c: WithholdingTaxCode, inUse: boolean): WithholdingTaxCodeDto {

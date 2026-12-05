@@ -77,3 +77,7 @@ export function isOverdue(dueDate: string | null, amountDue: string): boolean {
 export function newKey(): string {
   return crypto.randomUUID();
 }
+
+/** Control accounts are settled only through documents; mirrors the API's CONTROL_ACCOUNT_ROLES. */
+export const CONTROL_ACCOUNT_ROLES: readonly string[] = ['RECEIVABLE', 'PAYABLE', 'CUSTOMER_DOWN_PAYMENT'];
+export const isControlRole = (role: string | null | undefined): boolean => CONTROL_ACCOUNT_ROLES.includes(role ?? '');

@@ -7,6 +7,7 @@ import {
   IsIn,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -19,6 +20,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
+import { ToNumber } from '../../../common/to-number';
 
 const MONEY = { maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false };
 const MAX_AMOUNT = 9999999999999;
@@ -148,17 +150,22 @@ export class ManualEntryLineDto {
   @MaxLength(255)
   label: string;
 
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'Debit must be a number (max. 2 decimals)' })
   @Min(0, { message: 'Debit cannot be negative' })
   @Max(MAX_AMOUNT)
   debit: number;
 
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'Credit must be a number (max. 2 decimals)' })
   @Min(0, { message: 'Credit cannot be negative' })
   @Max(MAX_AMOUNT)
   credit: number;
+
+  /** Analytic distribution { analyticAccountId: percent }; null clears it. Validated in EntriesService. */
+  @IsOptional()
+  @IsObject({ message: 'Invalid analytic distribution' })
+  analyticDistribution?: Record<string, number> | null;
 }
 
 export class CreateManualEntryDto {
@@ -182,7 +189,7 @@ export class CreateManualEntryDto {
 }
 
 export class UpdateManualEntryDto {
-  @Type(() => Number)
+  @ToNumber()
   @IsInt({ message: 'The document version is required' })
   version: number;
 
@@ -210,9 +217,17 @@ export class UpdateManualEntryDto {
 }
 
 export class VersionDto {
-  @Type(() => Number)
+  @ToNumber()
   @IsInt({ message: 'The document version is required' })
   version: number;
+}
+
+/** Version check that clients may omit (the action is guarded by the document status anyway) */
+export class OptionalVersionDto {
+  @IsOptional()
+  @ToNumber()
+  @IsInt({ message: 'The document version must be a whole number' })
+  version?: number;
 }
 
 export class ReasonDto extends VersionDto {
@@ -220,6 +235,13 @@ export class ReasonDto extends VersionDto {
   @MinLength(3, { message: 'The reason needs at least 3 characters' })
   @MaxLength(500)
   reason: string;
+}
+
+export class ReverseEntryDto extends ReasonDto {
+  /** Reversal date (default today); the lock dates apply to it */
+  @IsOptional()
+  @IsDateString({}, { message: 'Invalid reversal date' })
+  date?: string;
 }
 
 export class QueryEntriesDto {
@@ -259,11 +281,11 @@ export class QueryLedgerDto {
   journalId?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dateFrom?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dateTo?: string;
 
   @IsOptional()
@@ -282,11 +304,11 @@ export class QueryLedgerDto {
 
 export class QueryRangeDto {
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dateFrom?: string;
 
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   dateTo?: string;
 
   @IsOptional()
@@ -297,7 +319,7 @@ export class QueryRangeDto {
 
 export class QueryAsOfDto {
   @IsOptional()
-  @IsDateString()
+  @IsDateString({ strict: true })
   asOf?: string;
 }
 
@@ -349,7 +371,7 @@ export class StatementLineDto {
   externalId?: string | null;
 
   /** Positive = money in, negative = money out. */
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'The amount must be a number (max. 2 decimals)' })
   @NotEquals(0, { message: 'The amount cannot be 0' })
   @Min(-MAX_AMOUNT)
@@ -399,7 +421,7 @@ export class CreateMatchDto {
   @IsUUID('all')
   entryLineId: string;
 
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY, { message: 'The match amount must be a number (max. 2 decimals)' })
   @Min(0.01, { message: 'The match amount must be greater than 0' })
   @Max(MAX_AMOUNT)
@@ -437,13 +459,13 @@ export class ImportBankCsvDto {
 // -------------------------------------------------------------
 
 export class UpdateMatchPolicyDto {
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY)
   @Min(0)
   @Max(100)
   quantityTolerancePercent: number;
 
-  @Type(() => Number)
+  @ToNumber()
   @IsNumber(MONEY)
   @Min(0)
   @Max(100)

@@ -154,7 +154,7 @@ export class MatchingService implements OnModuleInit {
       }
 
       const blocking = classification !== 'MATCHED' && (classification !== 'MISSING_PURCHASE_ORDER' || p.requirePurchaseOrder);
-      const fingerprint = fingerprintOf(classification, l.quantity, l.unitPrice, receivedQty, others);
+      const fingerprint = fingerprintOf(classification, l.quantity, l.unitPrice, l.discountPercent, receivedQty, others);
       const approval = bill.matchApprovals.find((a) => a.invoiceLineId === l.id && a.fingerprint === fingerprint) ?? null;
       return {
         invoiceLineId: l.id,
@@ -283,6 +283,7 @@ export class MatchingService implements OnModuleInit {
       evaluated.classification,
       lineRow.quantity,
       lineRow.unitPrice,
+      lineRow.discountPercent,
       evaluated.receivedQuantity === null ? null : new Prisma.Decimal(evaluated.receivedQuantity),
       new Prisma.Decimal(evaluated.billedOtherQuantity),
     );
@@ -342,8 +343,8 @@ export class MatchingService implements OnModuleInit {
   }
 }
 
-function fingerprintOf(cls: string, qty: Prisma.Decimal, price: Prisma.Decimal, received: Prisma.Decimal | null, others: Prisma.Decimal): string {
-  return [cls, q(qty), price.toFixed(2), received === null ? '-' : q(received), q(others)].join('|');
+function fingerprintOf(cls: string, qty: Prisma.Decimal, price: Prisma.Decimal, discount: Prisma.Decimal, received: Prisma.Decimal | null, others: Prisma.Decimal): string {
+  return [cls, q(qty), price.toFixed(2), discount.toFixed(2), received === null ? '-' : q(received), q(others)].join('|');
 }
 
 function toPolicyDto(p: Policy): BillMatchPolicyDto {

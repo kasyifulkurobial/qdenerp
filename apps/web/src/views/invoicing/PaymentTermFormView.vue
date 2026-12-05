@@ -11,6 +11,7 @@ import { paymentTermsApi } from '@/features/invoicing/payment-terms.api';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { useTabBack } from '@/composables/useTabNavigation';
+import { useAuthStore } from '@/stores/auth';
 import PageHeader from '@/components/common/PageHeader.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
@@ -19,6 +20,8 @@ const route = useRoute();
 const router = useRouter();
 const workspace = useWorkspaceStore();
 const tabBack = useTabBack();
+const auth = useAuthStore();
+const canManage = computed(() => auth.hasPermission('invoicing.manage'));
 
 const id = computed(() => route.params.id as string | undefined);
 const isEdit = computed(() => Boolean(id.value));
@@ -133,6 +136,10 @@ function navigateBack() {
 }
 
 async function save() {
+  if (!canManage.value) {
+    error.value = 'You do not have permission to change payment terms';
+    return;
+  }
   if (!name.value.trim()) {
     error.value = 'Please provide a payment term name';
     return;
@@ -185,13 +192,13 @@ async function save() {
         <v-btn variant="outlined" :disabled="saving" @click="handleCancel">
           Cancel
         </v-btn>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-check" :loading="saving" @click="save">
+        <v-btn v-if="canManage" color="primary" variant="flat" prepend-icon="mdi-check" :loading="saving" @click="save">
           Save Term
         </v-btn>
       </template>
     </PageHeader>
 
-    <LoadingState v-if="loading" message="Loading payment term details..." />
+    <LoadingState v-if="loading" :rows="4" :columns="3" />
 
     <div v-else class="form-container">
       <v-alert v-if="error" type="error" density="compact" class="mb-4" closable @click:close="error = null">
@@ -328,7 +335,7 @@ async function save() {
       title="Discard Changes"
       message="You have unsaved changes. Are you sure you want to discard them?"
       confirm-text="Discard"
-      confirm-tone="warning"
+      color="warning"
       @confirm="confirmDiscard"
     />
   </div>

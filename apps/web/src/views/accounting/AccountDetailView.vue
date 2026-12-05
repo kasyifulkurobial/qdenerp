@@ -11,7 +11,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
 import { useAccountingNavigation } from '@/features/accounting/composables/useAccountingNavigation';
-import { ACCOUNT_TYPE_LABELS, GROUP_LABELS, ROLE_LABELS, formatDate, formatIdr, yearStartIso, todayIso } from '@/features/accounting/accounting.meta';
+import { ACCOUNT_TYPE_LABELS, GROUP_LABELS, roleLabel, formatDate, formatIdr, yearStartIso, todayIso } from '@/features/accounting/accounting.meta';
 // avoid-ai-design-ignore-file: K7 — (focus-visible styles for .wp-stat and .link live in styles/workspace-pages.css)
 
 const route = useRoute();
@@ -114,7 +114,7 @@ const ARCHIVED_TONE = { label: 'Archived', color: 'var(--erp-text-secondary)', b
       <section class="wp-card mb-4">
         <dl class="wp-facts">
           <div><dt>Balance (debit − credit)</dt><dd>{{ formatIdr(account.balance) }}</dd></div>
-          <div><dt>System role</dt><dd>{{ account.role ? ROLE_LABELS[account.role] ?? account.role : '—' }}</dd></div>
+          <div><dt>System role</dt><dd>{{ account.role ? roleLabel(account.role) : '—' }}</dd></div>
           <div><dt>Parent account</dt><dd>{{ account.parentCode ?? '—' }}</dd></div>
           <div><dt>Bank reconciliation</dt><dd>{{ account.reconcilable ? 'Yes' : 'No' }}</dd></div>
           <div><dt>Journal entries</dt><dd>{{ account.isControlAccount ? 'Not allowed (document control account)' : 'Allowed' }}</dd></div>

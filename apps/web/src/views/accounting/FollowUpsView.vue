@@ -68,6 +68,12 @@ onMounted(load);
 
 // Sending is confirmed first: the customer receives an email
 const pending = ref<{ row: FollowUpPartnerDto; recordOnly: boolean } | null>(null);
+// Level chosen per customer (defaults to the suggested one) and the "send again" override for a level sent in the last 7 days
+const levelPick = ref<Record<string, string>>({});
+const sendAgain = ref<Record<string, boolean>>({});
+const activeLevels = computed(() => levels.value.filter((l) => l.isActive).map((l) => ({ value: l.id, title: l.name })));
+const chosenLevelId = (row: FollowUpPartnerDto) => levelPick.value[row.partnerId] ?? row.suggestedLevel?.id ?? null;
+const chosenLevelName = (row: FollowUpPartnerDto) => levels.value.find((l) => l.id === chosenLevelId(row))?.name ?? row.suggestedLevel?.name ?? '';
 const confirmOpen = computed({ get: () => pending.value !== null, set: (v: boolean) => !v && (pending.value = null) });
 
 async function runSend() {
@@ -77,7 +83,11 @@ async function runSend() {
   error.value = null;
   notice.value = null;
   try {
-    const log = await analyticApiService.sendFollowUp(row.partnerId, { recordOnly });
+    const log = await analyticApiService.sendFollowUp(row.partnerId, {
+      recordOnly,
+      levelId: chosenLevelId(row) ?? undefined,
+      sendAgain: sendAgain.value[row.partnerId] || undefined,
+    });
     notice.value = recordOnly ? `Reminder "${log.levelName}" recorded for ${row.partnerName}.` : `Reminder "${log.levelName}" sent to ${log.recipientEmail}.`;
     pending.value = null;
     await load();
@@ -90,7 +100,7 @@ async function runSend() {
 }
 
 function printLetter(row: FollowUpPartnerDto) {
-  window.open(analyticApiService.letterUrl(row.partnerId, row.suggestedLevel?.id), '_blank', 'noopener');
+  window.open(analyticApiService.letterUrl(row.partnerId, chosenLevelId(row) ?? undefined), '_blank', 'noopener');
 }
 
 // Levels: edited in place, saved per level
@@ -151,25 +161,47 @@ async function saveLevel(l: DunningLevelDto) {
               <span>{{ i.daysOverdue }} days overdue</span>
               <span class="wp-num">{{ fmt(i.amountDue) }}</span>
             </div>
-            <div v-if="canManage" class="inv-actions">
-              <v-btn
+            <div class="inv-actions">
+              <v-select
+                :model-value="chosenLevelId(item)"
+                :items="activeLevels"
+                label="Reminder level"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="level-pick"
+                :disabled="activeLevels.length === 0"
+                @update:model-value="(v: string) => (levelPick[item.partnerId] = v)"
+              />
+              <v-checkbox
+                v-if="canManage"
+                :model-value="sendAgain[item.partnerId] ?? false"
+                label="Send again"
+                density="compact"
+                hide-details
                 color="primary"
-                elevation="0"
-                size="small"
-                class="text-none"
-                prepend-icon="mdi-email-send-outline"
-                :disabled="!item.suggestedLevel || !item.email"
-                :loading="busy === item.partnerId"
-                @click="pending = { row: item, recordOnly: false }"
-              >
-                Send reminder
-              </v-btn>
-              <v-btn variant="tonal" size="small" class="text-none" prepend-icon="mdi-notebook-check-outline" :disabled="!item.suggestedLevel" @click="pending = { row: item, recordOnly: true }">
-                Record without sending
-              </v-btn>
-              <v-btn variant="text" size="small" class="text-none" prepend-icon="mdi-file-pdf-box" :disabled="!item.suggestedLevel" @click="printLetter(item)">Print letter</v-btn>
-              <span v-if="!item.suggestedLevel" class="wp-muted">No level applies yet.</span>
-              <span v-else-if="!item.email" class="wp-muted">Add an email address to the customer to send.</span>
+                @update:model-value="(v: boolean | null) => (sendAgain[item.partnerId] = Boolean(v))"
+              />
+              <template v-if="canManage">
+                <v-btn
+                  color="primary"
+                  elevation="0"
+                  size="small"
+                  class="text-none"
+                  prepend-icon="mdi-email-send-outline"
+                  :disabled="!chosenLevelId(item) || !item.email"
+                  :loading="busy === item.partnerId"
+                  @click="pending = { row: item, recordOnly: false }"
+                >
+                  Send reminder
+                </v-btn>
+                <v-btn variant="tonal" size="small" class="text-none" prepend-icon="mdi-notebook-check-outline" :disabled="!chosenLevelId(item)" @click="pending = { row: item, recordOnly: true }">
+                  Record without sending
+                </v-btn>
+              </template>
+              <v-btn variant="text" size="small" class="text-none" prepend-icon="mdi-file-pdf-box" :disabled="!chosenLevelId(item)" @click="printLetter(item)">Print letter</v-btn>
+              <span v-if="!chosenLevelId(item)" class="wp-muted">No level applies yet.</span>
+              <span v-else-if="canManage && !item.email" class="wp-muted">Add an email address to the customer to send.</span>
             </div>
           </div>
         </template>
@@ -225,8 +257,8 @@ async function saveLevel(l: DunningLevelDto) {
       :message="
         pending
           ? pending.recordOnly
-            ? `Record the ${pending.row.suggestedLevel?.name ?? ''} reminder for ${pending.row.partnerName} without sending an email.`
-            : `${pending.row.partnerName} will receive the ${pending.row.suggestedLevel?.name ?? ''} reminder at ${pending.row.email}.`
+            ? `Record the ${chosenLevelName(pending.row)} reminder for ${pending.row.partnerName} without sending an email.`
+            : `${pending.row.partnerName} will receive the ${chosenLevelName(pending.row)} reminder at ${pending.row.email}.`
           : ''
       "
       :confirm-text="pending?.recordOnly ? 'Record' : 'Send'"
@@ -263,6 +295,10 @@ async function saveLevel(l: DunningLevelDto) {
   align-items: center;
   gap: 8px;
   margin-top: 8px;
+}
+
+.level-pick {
+  max-width: 220px;
 }
 
 .level-card {
