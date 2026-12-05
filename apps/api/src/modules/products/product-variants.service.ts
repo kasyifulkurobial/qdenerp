@@ -12,7 +12,15 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
 import type { ModuleActor } from '../../core/modules/module-active.guard';
 import { ProductsService } from './products.service';
-import { AttributeDto, AttributeValueDto, CreateTemplateDto, GenerateVariantsDto } from './dto/product-variants.dto';
+import {
+  AttributeDto,
+  AttributeValueDto,
+  CreateTemplateDto,
+  GenerateVariantsDto,
+  UpdateAttributeDto,
+  UpdateAttributeValueDto,
+  UpdateTemplateDto,
+} from './dto/product-variants.dto';
 
 /** Variants created per request and per template: combinations are never generated without a bound. */
 export const MAX_VARIANTS_PER_REQUEST = 100;
@@ -65,7 +73,12 @@ export class ProductVariantsService {
   async attributes(actor: ModuleActor): Promise<ProductAttributeDto[]> {
     await this.products.assertModuleActive(actor.tenantId);
     const rows = await this.prisma.productAttribute.findMany({ where: { tenantId: actor.tenantId, companyId: actor.companyId }, include: attributeInclude, orderBy: [{ sequence: 'asc' }, { name: 'asc' }] });
-    return rows.map((a) => ({ id: a.id, name: a.name, sequence: a.sequence, values: a.values.map((v) => ({ id: v.id, name: v.name, code: v.code, sequence: v.sequence })) }));
+    return rows.map((a) => ({
+      id: a.id,
+      name: a.name,
+      sequence: a.sequence,
+      values: a.values.map((v) => ({ id: v.id, name: v.name, code: v.code, sequence: v.sequence, priceExtra: v.priceExtra.toFixed(2) })),
+    }));
   }
 
   async createAttribute(actor: ModuleActor, dto: AttributeDto): Promise<ProductAttributeDto[]> {
@@ -78,7 +91,14 @@ export class ProductVariantsService {
           companyId: actor.companyId,
           name: dto.name.trim(),
           sequence: dto.sequence ?? 0,
-          values: { create: dto.values.map((v, i) => ({ name: v.name.trim(), code: v.code.toUpperCase(), sequence: v.sequence ?? i })) },
+          values: {
+            create: dto.values.map((v, i) => ({
+              name: v.name.trim(),
+              code: v.code.toUpperCase(),
+              sequence: v.sequence ?? i,
+              priceExtra: new Prisma.Decimal(v.priceExtra ?? 0),
+            })),
+          },
         },
       });
       await this.log(actor, 'product.attribute.created', row.id, { name: row.name, values: dto.values.length });
@@ -89,17 +109,100 @@ export class ProductVariantsService {
     return this.attributes(actor);
   }
 
+  async updateAttribute(actor: ModuleActor, attributeId: string, dto: UpdateAttributeDto): Promise<ProductAttributeDto[]> {
+    await this.products.assertModuleActive(actor.tenantId);
+    const existing = await this.prisma.productAttribute.findFirst({ where: { id: attributeId, tenantId: actor.tenantId, companyId: actor.companyId } });
+    if (!existing) throw new NotFoundException('Attribute not found');
+    const data: Prisma.ProductAttributeUpdateInput = {};
+    if (dto.name !== undefined) data.name = dto.name.trim();
+    if (dto.sequence !== undefined) data.sequence = dto.sequence;
+    try {
+      await this.prisma.productAttribute.update({ where: { id: attributeId }, data });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`Attribute "${dto.name?.trim()}" already exists`);
+      throw err;
+    }
+    await this.log(actor, 'product.attribute.updated', attributeId, { ...dto });
+    return this.attributes(actor);
+  }
+
+  async deleteAttribute(actor: ModuleActor, attributeId: string): Promise<ProductAttributeDto[]> {
+    await this.products.assertModuleActive(actor.tenantId);
+    const existing = await this.prisma.productAttribute.findFirst({
+      where: { id: attributeId, tenantId: actor.tenantId, companyId: actor.companyId },
+      include: { _count: { select: { templates: true } } },
+    });
+    if (!existing) throw new NotFoundException('Attribute not found');
+    if (existing._count.templates > 0) {
+      throw new BadRequestException(`Attribute "${existing.name}" is used on ${existing._count.templates} template(s) and cannot be deleted.`);
+    }
+    try {
+      await this.prisma.productAttribute.delete({ where: { id: attributeId } });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
+        throw new BadRequestException(`Attribute "${existing.name}" is referenced by other records and cannot be deleted.`);
+      }
+      throw err;
+    }
+    await this.log(actor, 'product.attribute.deleted', attributeId, { name: existing.name });
+    return this.attributes(actor);
+  }
+
   async addValue(actor: ModuleActor, attributeId: string, dto: AttributeValueDto): Promise<ProductAttributeDto[]> {
     await this.products.assertModuleActive(actor.tenantId);
     const attribute = await this.prisma.productAttribute.findFirst({ where: { id: attributeId, tenantId: actor.tenantId, companyId: actor.companyId }, select: { id: true } });
     if (!attribute) throw new NotFoundException('Attribute not found');
     try {
-      await this.prisma.productAttributeValue.create({ data: { attributeId, name: dto.name.trim(), code: dto.code.toUpperCase(), sequence: dto.sequence ?? 0 } });
+      await this.prisma.productAttributeValue.create({
+        data: {
+          attributeId,
+          name: dto.name.trim(),
+          code: dto.code.toUpperCase(),
+          sequence: dto.sequence ?? 0,
+          priceExtra: new Prisma.Decimal(dto.priceExtra ?? 0),
+        },
+      });
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('This attribute already has a value with that name or code');
       throw err;
     }
-    await this.log(actor, 'product.attribute.value_added', attributeId, { name: dto.name.trim(), code: dto.code.toUpperCase() });
+    await this.log(actor, 'product.attribute.value_added', attributeId, { name: dto.name.trim(), code: dto.code.toUpperCase(), priceExtra: dto.priceExtra ?? 0 });
+    return this.attributes(actor);
+  }
+
+  async updateValue(actor: ModuleActor, attributeId: string, valueId: string, dto: UpdateAttributeValueDto): Promise<ProductAttributeDto[]> {
+    await this.products.assertModuleActive(actor.tenantId);
+    const val = await this.prisma.productAttributeValue.findFirst({
+      where: { id: valueId, attributeId, attribute: { tenantId: actor.tenantId, companyId: actor.companyId } },
+    });
+    if (!val) throw new NotFoundException('Attribute value not found');
+    const data: Prisma.ProductAttributeValueUpdateInput = {};
+    if (dto.name !== undefined) data.name = dto.name.trim();
+    if (dto.code !== undefined) data.code = dto.code.toUpperCase();
+    if (dto.sequence !== undefined) data.sequence = dto.sequence;
+    if (dto.priceExtra !== undefined) data.priceExtra = new Prisma.Decimal(dto.priceExtra);
+    try {
+      await this.prisma.productAttributeValue.update({ where: { id: valueId }, data });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException('This attribute already has a value with that name or code');
+      throw err;
+    }
+    await this.log(actor, 'product.attribute.value_updated', attributeId, { valueId, ...dto });
+    return this.attributes(actor);
+  }
+
+  async deleteValue(actor: ModuleActor, attributeId: string, valueId: string): Promise<ProductAttributeDto[]> {
+    await this.products.assertModuleActive(actor.tenantId);
+    const val = await this.prisma.productAttributeValue.findFirst({
+      where: { id: valueId, attributeId, attribute: { tenantId: actor.tenantId, companyId: actor.companyId } },
+      include: { _count: { select: { variants: true } } },
+    });
+    if (!val) throw new NotFoundException('Attribute value not found');
+    if (val._count.variants > 0) {
+      throw new BadRequestException(`Value "${val.name}" is used by ${val._count.variants} product variant(s) and cannot be deleted.`);
+    }
+    await this.prisma.productAttributeValue.delete({ where: { id: valueId } });
+    await this.log(actor, 'product.attribute.value_deleted', attributeId, { valueId, name: val.name });
     return this.attributes(actor);
   }
 
@@ -158,10 +261,18 @@ export class ProductVariantsService {
       baseUomName: t.baseUom.name,
       salePrice: t.salePrice.toFixed(2),
       purchasePrice: t.purchasePrice.toFixed(2),
+      purchasePolicy: t.purchasePolicy,
+      salesInvoicePolicy: t.salesInvoicePolicy,
+      trackingMethod: t.trackingMethod,
       isActive: t.isActive,
       attributeNames: t.attributes.map((a) => a.attribute.name),
       variantCount: t.variants.length,
-      attributes: t.attributes.map(({ attribute: a }) => ({ id: a.id, name: a.name, sequence: a.sequence, values: a.values.map((v) => ({ id: v.id, name: v.name, code: v.code, sequence: v.sequence })) })),
+      attributes: t.attributes.map(({ attribute: a }) => ({
+        id: a.id,
+        name: a.name,
+        sequence: a.sequence,
+        values: a.values.map((v) => ({ id: v.id, name: v.name, code: v.code, sequence: v.sequence, priceExtra: v.priceExtra.toFixed(2) })),
+      })),
       variants: t.variants.map((v) => toVariantDto(v)),
     };
   }
@@ -190,6 +301,9 @@ export class ProductVariantsService {
           baseUomId: dto.baseUomId,
           salePrice: new Prisma.Decimal(dto.salePrice),
           purchasePrice: new Prisma.Decimal(dto.purchasePrice),
+          purchasePolicy: dto.purchasePolicy ?? 'ORDERED',
+          salesInvoicePolicy: dto.salesInvoicePolicy ?? 'ORDERED',
+          trackingMethod: dto.trackingMethod ?? 'NONE',
           createdById: actor.userId,
           attributes: { create: ids.map((attributeId, i) => ({ attributeId, sequence: i })) },
         },
@@ -200,6 +314,73 @@ export class ProductVariantsService {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') throw new ConflictException(`SKU prefix ${dto.skuPrefix.toUpperCase()} is already used by another template`);
       throw err;
     }
+  }
+
+  async updateTemplate(actor: ModuleActor, id: string, dto: UpdateTemplateDto): Promise<ProductTemplateDetailDto> {
+    await this.products.assertModuleActive(actor.tenantId);
+    const existing = await this.prisma.productTemplate.findFirst({ where: { id, tenantId: actor.tenantId, companyId: actor.companyId } });
+    if (!existing) throw new NotFoundException('Product template not found');
+
+    if (dto.categoryId !== undefined && dto.categoryId !== null) {
+      const cat = await this.prisma.productCategory.findFirst({ where: { id: dto.categoryId, tenantId: actor.tenantId, companyId: actor.companyId } });
+      if (!cat) throw new BadRequestException('Category not found in this company');
+    }
+
+    const data: Prisma.ProductTemplateUpdateInput = {};
+    if (dto.name !== undefined) data.name = dto.name.trim();
+    if (dto.skuPrefix !== undefined) data.skuPrefix = dto.skuPrefix.toUpperCase();
+    if (dto.categoryId !== undefined) data.category = dto.categoryId ? { connect: { id: dto.categoryId } } : { disconnect: true };
+    if (dto.salePrice !== undefined) data.salePrice = new Prisma.Decimal(dto.salePrice);
+    if (dto.purchasePrice !== undefined) data.purchasePrice = new Prisma.Decimal(dto.purchasePrice);
+    if (dto.purchasePolicy !== undefined) data.purchasePolicy = dto.purchasePolicy;
+    if (dto.salesInvoicePolicy !== undefined) data.salesInvoicePolicy = dto.salesInvoicePolicy;
+    if (dto.trackingMethod !== undefined) data.trackingMethod = dto.trackingMethod;
+    if (dto.isActive !== undefined) data.isActive = dto.isActive;
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.productTemplate.update({ where: { id }, data });
+        // Odoo 19 product_template.py:532-533 — archiving a template cascades archive to its active variants
+        if (dto.isActive === false && existing.isActive) {
+          await tx.product.updateMany({
+            where: { tenantId: actor.tenantId, companyId: actor.companyId, templateId: id, isActive: true },
+            data: { isActive: false, updatedById: actor.userId },
+          });
+        }
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException(`SKU prefix ${dto.skuPrefix?.toUpperCase()} is already used by another template`);
+      }
+      throw err;
+    }
+
+    await this.log(actor, 'product.template.updated', id, { ...dto });
+    return this.template(actor, id);
+  }
+
+  async deleteTemplate(actor: ModuleActor, id: string): Promise<{ success: boolean; message: string }> {
+    await this.products.assertModuleActive(actor.tenantId);
+    const existing = await this.prisma.productTemplate.findFirst({
+      where: { id, tenantId: actor.tenantId, companyId: actor.companyId },
+      include: { _count: { select: { variants: true } } },
+    });
+    if (!existing) throw new NotFoundException('Product template not found');
+    if (existing._count.variants > 0) {
+      throw new BadRequestException(
+        `Template "${existing.name}" still has ${existing._count.variants} variant(s) and cannot be deleted. Archive it instead.`,
+      );
+    }
+    try {
+      await this.prisma.productTemplate.delete({ where: { id } });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
+        throw new BadRequestException(`Template "${existing.name}" is referenced by other records and cannot be deleted. Archive it instead.`);
+      }
+      throw err;
+    }
+    await this.log(actor, 'product.template.deleted', id, { name: existing.name });
+    return { success: true, message: `Template "${existing.name}" deleted.` };
   }
 
   /**
@@ -246,12 +427,17 @@ export class ProductVariantsService {
     if (t._count.variants + fresh.length > MAX_VARIANTS_PER_TEMPLATE) {
       throw new BadRequestException(`This template would exceed the limit of ${MAX_VARIANTS_PER_TEMPLATE} variants`);
     }
-    const planned = fresh.map((values) => ({
-      values,
-      key: keyOf(values),
-      sku: `${t.skuPrefix}-${values.map((v) => v.code).join('-')}`,
-      name: `${t.name} - ${values.map((v) => v.name).join(' / ')}`,
-    }));
+    const planned = fresh.map((values) => {
+      const extra = values.reduce((sum, v) => sum.add(v.priceExtra ?? 0), new Prisma.Decimal(0));
+      const variantSalePrice = t.salePrice.add(extra);
+      return {
+        values,
+        key: keyOf(values),
+        sku: `${t.skuPrefix}-${values.map((v) => v.code).join('-')}`,
+        name: `${t.name} - ${values.map((v) => v.name).join(' / ')}`,
+        salePrice: variantSalePrice.lt(0) ? new Prisma.Decimal(0) : variantSalePrice,
+      };
+    });
     if (planned.length > 0) {
       const clash = await this.prisma.product.findMany({ where: { companyId: actor.companyId, internalReference: { in: planned.map((p) => p.sku) } }, select: { internalReference: true } });
       if (clash.length > 0) throw new ConflictException(`SKU already used by another product: ${clash.map((c) => c.internalReference).join(', ')}`);
@@ -269,8 +455,11 @@ export class ProductVariantsService {
               productType: t.productType,
               categoryId: t.categoryId,
               baseUomId: t.baseUomId,
-              salePrice: t.salePrice,
+              salePrice: p.salePrice,
               purchasePrice: t.purchasePrice,
+              purchasePolicy: t.purchasePolicy,
+              salesInvoicePolicy: t.salesInvoicePolicy,
+              trackingMethod: t.trackingMethod,
               templateId: t.id,
               variantKey: p.key,
               createdById: actor.userId,
@@ -291,6 +480,7 @@ export class ProductVariantsService {
 
   /** Template membership of one product (Smart Button on the product page). */
   async variantInfo(actor: ModuleActor, productId: string): Promise<ProductVariantInfoDto> {
+    await this.products.assertModuleActive(actor.tenantId);
     const p = await this.prisma.product.findFirst({ where: { id: productId, tenantId: actor.tenantId, companyId: actor.companyId }, include: { ...variantInclude, template: { select: { name: true } } } });
     if (!p) throw new NotFoundException('Product not found');
     if (!p.templateId) return { templateId: null, templateName: null, siblingCount: 0, values: [] };

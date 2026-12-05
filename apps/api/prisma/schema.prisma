@@ -1706,6 +1706,7 @@ model StockOperation {
   type                   StockOperationType
   status                 StockOperationStatus   @default(DRAFT)
   warehouseId            String?
+  operationTypeId        String?
   sourceLocationId       String
   destinationLocationId  String
   partnerId              String?
@@ -1736,6 +1737,7 @@ model StockOperation {
   tenant              Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company             Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
   warehouse           Warehouse?            @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  operationType       OperationTypeConfig?  @relation(fields: [operationTypeId], references: [id], onDelete: SetNull)
   sourceLocation      StockLocation         @relation("OperationSource", fields: [sourceLocationId], references: [id], onDelete: Restrict)
   destinationLocation StockLocation         @relation("OperationDestination", fields: [destinationLocationId], references: [id], onDelete: Restrict)
   partner             Contact?              @relation(fields: [partnerId], references: [id], onDelete: SetNull)
@@ -1766,6 +1768,7 @@ model StockOperation {
   @@index([purchaseOrderId])
   @@index([returnOfId])
   @@index([chainedPredecessorId])
+  @@index([operationTypeId])
   @@map("mod_inventory_operations")
 }
 
@@ -2134,8 +2137,9 @@ model OperationTypeConfig {
   tenant                     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company                    Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   warehouse                  Warehouse?     @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
-  defaultSourceLocation      StockLocation? @relation("OperationTypeDefaultSource", fields: [defaultSourceLocationId], references: [id], onDelete: SetNull)
-  defaultDestinationLocation StockLocation? @relation("OperationTypeDefaultDestination", fields: [defaultDestinationLocationId], references: [id], onDelete: SetNull)
+  defaultSourceLocation      StockLocation?   @relation("OperationTypeDefaultSource", fields: [defaultSourceLocationId], references: [id], onDelete: SetNull)
+  defaultDestinationLocation StockLocation?   @relation("OperationTypeDefaultDestination", fields: [defaultDestinationLocationId], references: [id], onDelete: SetNull)
+  operations                 StockOperation[]
 
   @@unique([companyId, sequencePrefix])
   @@index([tenantId, companyId, warehouseId, type, isActive])
@@ -3244,6 +3248,8 @@ model ProductAttributeValue {
   /// Short code used in generated SKUs, e.g. "XL", "MRH"
   code        String   @db.VarChar(10)
   sequence    Int      @default(0)
+  /// Extra sales price added to template base price when generating variants (Odoo 19 price_extra)
+  priceExtra  Decimal  @default(0) @db.Decimal(15, 2)
   createdAt   DateTime @default(now())
 
   attribute ProductAttribute      @relation(fields: [attributeId], references: [id], onDelete: Cascade)
@@ -3255,20 +3261,23 @@ model ProductAttributeValue {
 }
 
 model ProductTemplate {
-  id            String      @id @default(uuid())
-  tenantId      String
-  companyId     String
-  name          String      @db.VarChar(200)
-  skuPrefix     String      @db.VarChar(30)
-  productType   ProductType @default(GOODS)
-  categoryId    String?
-  baseUomId     String
-  salePrice     Decimal     @default(0) @db.Decimal(15, 2)
-  purchasePrice Decimal     @default(0) @db.Decimal(15, 2)
-  isActive      Boolean     @default(true)
-  createdById   String?
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  id                 String                @id @default(uuid())
+  tenantId           String
+  companyId          String
+  name               String                @db.VarChar(200)
+  skuPrefix          String                @db.VarChar(30)
+  productType        ProductType           @default(GOODS)
+  categoryId         String?
+  baseUomId          String
+  salePrice          Decimal               @default(0) @db.Decimal(15, 2)
+  purchasePrice      Decimal               @default(0) @db.Decimal(15, 2)
+  purchasePolicy     PurchaseBillingPolicy @default(ORDERED)
+  salesInvoicePolicy SalesInvoicePolicy    @default(ORDERED)
+  trackingMethod     TrackingMethod        @default(NONE)
+  isActive           Boolean               @default(true)
+  createdById        String?
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
 
   tenant         Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   company        Company                    @relation(fields: [companyId], references: [id], onDelete: Cascade)

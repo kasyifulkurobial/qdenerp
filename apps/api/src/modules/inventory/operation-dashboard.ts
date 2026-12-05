@@ -89,6 +89,7 @@ export interface DashboardOperation {
   type: StockOperationType;
   status: string;
   warehouseId: string | null;
+  operationTypeId?: string | null;
   scheduledDate: Date;
   backorderOfId: string | null;
 }
@@ -167,11 +168,26 @@ export function buildOperationCards(
 ): OperationTypeCardDto[] {
   const startToday = startOfDay(now);
   const fallbackWarehouseId = warehouses[0]?.id ?? null;
+  const defs = cardDefinitions(warehouses, configs);
 
-  return cardDefinitions(warehouses, configs).map((def) => {
-    const ops = openOperations.filter(
-      (op) => op.type === def.type && (def.type === 'ADJUSTMENT' || (op.warehouseId ?? fallbackWarehouseId) === def.warehouseId),
-    );
+  // Track which (type, warehouseId) key has already claimed unlinked legacy operations so multiple
+  // OperationTypeConfigs of the same (type, warehouseId) never double-count the same operations.
+  const firstCardByBucket = new Map<string, string>();
+  for (const def of defs) {
+    const key = def.type === 'ADJUSTMENT' ? 'ADJUSTMENT' : `${def.type}|${def.warehouseId ?? ''}`;
+    if (!firstCardByBucket.has(key)) firstCardByBucket.set(key, def.id);
+  }
+
+  return defs.map((def) => {
+    const bucketKey = def.type === 'ADJUSTMENT' ? 'ADJUSTMENT' : `${def.type}|${def.warehouseId ?? ''}`;
+    const isPrimaryForBucket = firstCardByBucket.get(bucketKey) === def.id;
+    const ops = openOperations.filter((op) => {
+      if (op.operationTypeId && def.operationTypeId) {
+        return op.operationTypeId === def.operationTypeId;
+      }
+      if (!isPrimaryForBucket) return false;
+      return op.type === def.type && (def.type === 'ADJUSTMENT' || (op.warehouseId ?? fallbackWarehouseId) === def.warehouseId);
+    });
 
     const bucketCounts = new Map<OperationScheduleBucket, number>(SCHEDULE_BUCKET_KEYS.map((b) => [b, 0]));
     for (const op of ops) {

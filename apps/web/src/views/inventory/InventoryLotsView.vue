@@ -9,12 +9,15 @@ import { useRequest } from '@/composables/useRequest';
 import { useInventoryLookups } from '@/features/inventory/composables/useInventoryLookups';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
+import { useAuthStore } from '@/stores/auth';
 import { formatDate, formatQty } from '@/features/inventory/inventory.meta';
 
 const route = useRoute();
+const auth = useAuthStore();
 const openTab = useTabNavigation('inventory');
 const { openProduct } = useMasterDataNavigation();
 const lookups = useInventoryLookups();
+const canManage = computed(() => auth.hasPermission('inventory.warehouses.manage'));
 
 const q = (key: string) => (route.query[key] as string) || null;
 const search = ref('');
@@ -147,6 +150,7 @@ function getStatusLabel(status: LotExpirationStatus) {
     >
       <template #actions>
         <v-btn
+          v-if="canManage"
           color="primary"
           variant="flat"
           prepend-icon="mdi-plus"
@@ -209,42 +213,42 @@ function getStatusLabel(status: LotExpirationStatus) {
       @update:limit="(l) => (limit = l)"
       @row-click="openLot"
     >
-      <template #cell-lotNumber="{ row }">
+      <template #cell:lotNumber="{ item }">
         <div class="d-flex align-center gap-1">
           <v-icon icon="mdi-barcode-scan" size="small" color="primary" class="mr-1" />
-          <button type="button" class="link-btn font-weight-medium" @click.stop="openLot(row)">
-            {{ row.lotNumber }}
+          <button type="button" class="link-btn font-weight-medium" @click.stop="openLot(item)">
+            {{ item.lotNumber }}
           </button>
         </div>
       </template>
 
-      <template #cell-productName="{ row }">
+      <template #cell:productName="{ item }">
         <div class="d-flex align-center gap-1">
-          <button type="button" class="link-btn" @click.stop="openProduct(row.productId, row.productName)">
-            {{ row.productName }}
+          <button type="button" class="link-btn" @click.stop="openProduct(item.productId, item.productName)">
+            {{ item.productName }}
           </button>
-          <span v-if="row.productSku" class="sku-chip ml-1">({{ row.productSku }})</span>
+          <span v-if="item.productSku" class="sku-chip ml-1">({{ item.productSku }})</span>
         </div>
       </template>
 
-      <template #cell-onHandQuantity="{ row }">
+      <template #cell:onHandQuantity="{ item }">
         <span class="font-weight-medium">
-          {{ formatQty(row.onHandQuantity) }} {{ row.baseUomSymbol }}
+          {{ formatQty(item.onHandQuantity) }} {{ item.baseUomSymbol }}
         </span>
       </template>
 
-      <template #cell-expirationDate="{ row }">
-        <span>{{ formatDate(row.expirationDate) }}</span>
+      <template #cell:expirationDate="{ item }">
+        <span>{{ formatDate(item.expirationDate) }}</span>
       </template>
 
-      <template #cell-expirationStatus="{ row }">
-        <v-chip :color="getStatusColor(row.expirationStatus)" size="small" variant="tonal">
-          {{ getStatusLabel(row.expirationStatus) }}
+      <template #cell:expirationStatus="{ item }">
+        <v-chip :color="getStatusColor(item.expirationStatus)" size="small" variant="tonal">
+          {{ getStatusLabel(item.expirationStatus) }}
         </v-chip>
       </template>
 
-      <template #cell-createdAt="{ row }">
-        <span>{{ formatDate(row.createdAt) }}</span>
+      <template #cell:createdAt="{ item }">
+        <span>{{ formatDate(item.createdAt) }}</span>
       </template>
     </DataTable>
 
@@ -362,6 +366,11 @@ function getStatusLabel(status: LotExpirationStatus) {
 
 .link-btn:hover {
   text-decoration: underline;
+}
+
+.link-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
 }
 
 .flex-1 {

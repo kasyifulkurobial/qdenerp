@@ -7,6 +7,7 @@ import SearchField from '@/components/fragments/SearchField.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
+import { useAuthStore } from '@/stores/auth';
 import PageHeader from '@/components/common/PageHeader.vue';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useRequest } from '@/composables/useRequest';
@@ -14,8 +15,10 @@ import { formatQty } from '@/features/inventory/inventory.meta';
 
 const route = useRoute();
 const router = useRouter();
+const auth = useAuthStore();
 const nav = useInventoryNavigation();
 const { openProduct } = useMasterDataNavigation();
+const canAdjust = computed(() => auth.hasPermission('inventory.adjustments.manage'));
 
 /** Products page defaults to per-product stock; Reporting defaults to per-warehouse. */
 /** Opened from a product's "On Hand" Smart Button: show where that product is stocked. */
@@ -58,18 +61,28 @@ const warehouseItems = computed(() => [
 
 const columns = computed<DataTableColumn[]>(() => {
   const qty: DataTableColumn[] = [
-    { key: 'onHand', label: 'On hand', width: '150px' },
-    { key: 'reserved', label: 'Reserved', width: '130px' },
-    { key: 'available', label: 'Available', width: '130px' },
+    { key: 'onHand', label: 'On hand', width: '130px' },
+    { key: 'reserved', label: 'Reserved', width: '110px' },
+    { key: 'available', label: 'Available', width: '110px' },
+    { key: 'incoming', label: 'Incoming', width: '110px' },
+    { key: 'outgoing', label: 'Outgoing', width: '110px' },
+    { key: 'forecasted', label: 'Forecasted', width: '120px' },
   ];
   if (groupBy.value === 'warehouse') {
-    return [{ key: 'warehouseCode', label: 'Warehouse', width: '160px' }, { key: 'productName', label: 'Product' }, ...qty];
+    return [{ key: 'warehouseCode', label: 'Warehouse', width: '150px' }, { key: 'productName', label: 'Product' }, ...qty];
   }
   if (groupBy.value === 'location') {
-    return [{ key: 'locationCode', label: 'Location', width: '220px' }, { key: 'productName', label: 'Product' }, ...qty];
+    return [{ key: 'locationCode', label: 'Location', width: '200px' }, { key: 'productName', label: 'Product' }, ...qty];
   }
-  return [{ key: 'productName', label: 'Product' }, { key: 'productSku', label: 'SKU', width: '150px' }, ...qty];
+  return [{ key: 'productName', label: 'Product' }, { key: 'productSku', label: 'SKU', width: '140px' }, ...qty];
 });
+
+function adjustStock(row: StockBalanceRowDto) {
+  const params = new URLSearchParams({ type: 'ADJUSTMENT' });
+  if (row.locationId) params.set('locationId', row.locationId);
+  if (row.productId) params.set('productId', row.productId);
+  nav.open(`/inventory/operations/new?${params.toString()}`, 'New inventory adjustment', 'mdi-scale-balance', 'operation-new-ADJUSTMENT');
+}
 
 function openRow(row: StockBalanceRowDto) {
   if (groupBy.value === 'warehouse' && row.warehouseId && !row.productId) {
@@ -154,6 +167,23 @@ function openRow(row: StockBalanceRowDto) {
       </template>
       <template #cell:reserved="{ item }"><span class="num">{{ formatQty(item.reserved) }}</span></template>
       <template #cell:available="{ item }"><span class="num strong">{{ formatQty(item.available) }}</span></template>
+      <template #cell:incoming="{ item }"><span class="num text-primary">{{ formatQty(item.incoming ?? '0') }}</span></template>
+      <template #cell:outgoing="{ item }"><span class="num muted">{{ formatQty(item.outgoing ?? '0') }}</span></template>
+      <template #cell:forecasted="{ item }">
+        <span class="num strong" :class="{ 'text-error': Number(item.forecasted ?? item.onHand) < 0 }">{{ formatQty(item.forecasted ?? item.onHand) }}</span>
+      </template>
+      <template v-if="groupBy === 'location' && canAdjust" #actions="{ item }">
+        <v-btn
+          v-if="item.locationId && item.productId"
+          size="x-small"
+          variant="tonal"
+          color="primary"
+          class="text-none"
+          @click.stop="adjustStock(item)"
+        >
+          Adjust
+        </v-btn>
+      </template>
     </DataTable>
   </div>
 </template>

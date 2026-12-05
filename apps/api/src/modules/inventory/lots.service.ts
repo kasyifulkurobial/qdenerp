@@ -92,8 +92,8 @@ export class LotsService {
     const lotIds = rows.map((r) => r.id);
     const balanceRows = await this.prisma.$queryRaw<Array<{ lotId: string; qty: Prisma.Decimal }>>`
       SELECT m."lotId",
-        SUM(CASE WHEN d.type = 'INTERNAL' THEN m."baseQuantity" ELSE 0 END) -
-        SUM(CASE WHEN s.type = 'INTERNAL' THEN m."baseQuantity" ELSE 0 END) AS qty
+        SUM(CASE WHEN d.type IN ('INTERNAL','TRANSIT') THEN m."baseQuantity" ELSE 0 END) -
+        SUM(CASE WHEN s.type IN ('INTERNAL','TRANSIT') THEN m."baseQuantity" ELSE 0 END) AS qty
       FROM mod_inventory_movements m
       JOIN mod_inventory_locations s ON s.id = m."sourceLocationId"
       JOIN mod_inventory_locations d ON d.id = m."destinationLocationId"
@@ -163,7 +163,7 @@ export class LotsService {
         SUM(CASE WHEN m."destinationLocationId" = l.id THEN m."baseQuantity" ELSE -m."baseQuantity" END) AS qty
       FROM mod_inventory_movements m
       JOIN mod_inventory_locations l ON (l.id = m."destinationLocationId" OR l.id = m."sourceLocationId")
-      WHERE m."companyId" = ${companyId} AND m."lotId" = ${id} AND l.type = 'INTERNAL'
+      WHERE m."companyId" = ${companyId} AND m."lotId" = ${id} AND l.type IN ('INTERNAL','TRANSIT')
       GROUP BY l.id, l.code, l.name
       HAVING SUM(CASE WHEN m."destinationLocationId" = l.id THEN m."baseQuantity" ELSE -m."baseQuantity" END) > 0
       ORDER BY l.code ASC

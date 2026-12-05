@@ -105,7 +105,8 @@ export class ProductsService {
     }
 
     if (categoryId) {
-      where.categoryId = categoryId;
+      const descendantIds = await this.resolveCategorySubtreeIds(tenantId, companyId, categoryId);
+      where.categoryId = { in: descendantIds };
     }
 
     if (productType) {
@@ -192,6 +193,60 @@ export class ProductsService {
     };
   }
 
+  /** Resolve a category and all of its nested subcategories (Odoo 19 `child_of` domain). */
+  private async resolveCategorySubtreeIds(tenantId: string, companyId: string, rootId: string): Promise<string[]> {
+    const all = await this.prisma.productCategory.findMany({
+      where: { tenantId, companyId },
+      select: { id: true, parentId: true },
+    });
+    const childrenByParent = new Map<string, string[]>();
+    for (const c of all) {
+      if (c.parentId) {
+        const list = childrenByParent.get(c.parentId) ?? [];
+        list.push(c.id);
+        childrenByParent.set(c.parentId, list);
+      }
+    }
+    const result = new Set<string>([rootId]);
+    const queue = [rootId];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      for (const childId of childrenByParent.get(current) ?? []) {
+        if (!result.has(childId)) {
+          result.add(childId);
+          queue.push(childId);
+        }
+      }
+    }
+    return Array.from(result);
+  }
+
+  /** Walk full ancestor chain for a category (Odoo 19 `product.category.complete_name`). */
+  private async buildCategoryBreadcrumb(
+    tenantId: string,
+    companyId: string,
+    category: { id: string; name: string; parentId: string | null },
+  ): Promise<{ breadcrumb: string; parentName: string | null }> {
+    const parts = [category.name];
+    let parentName: string | null = null;
+    let currentParentId = category.parentId;
+    const visited = new Set<string>([category.id]);
+    let hops = 0;
+    while (currentParentId && hops < 15 && !visited.has(currentParentId)) {
+      visited.add(currentParentId);
+      hops += 1;
+      const ancestor = await this.prisma.productCategory.findFirst({
+        where: { id: currentParentId, tenantId, companyId },
+        select: { id: true, name: true, parentId: true },
+      });
+      if (!ancestor) break;
+      if (parentName === null) parentName = ancestor.name;
+      parts.unshift(ancestor.name);
+      currentParentId = ancestor.parentId;
+    }
+    return { breadcrumb: parts.join(' / '), parentName };
+  }
+
   /**
    * Find product by ID with category and UoM details
    */
@@ -204,19 +259,26 @@ export class ProductsService {
       throw new NotFoundException(`Product "${id}" was not found in the active company.`);
     }
 
-    // Build hierarchy breadcrumb for category
+    // Build full recursive hierarchy breadcrumb and populated category object
     let categoryBreadcrumb: string | null = null;
+    let categoryDto: ProductDetailDto['category'] = null;
     if (product.category) {
-      categoryBreadcrumb = product.category.name;
-      if (product.category.parentId) {
-        const parent = await this.prisma.productCategory.findUnique({
-          where: { id: product.category.parentId },
-          select: { name: true },
-        });
-        if (parent) {
-          categoryBreadcrumb = `${parent.name} / ${categoryBreadcrumb}`;
-        }
-      }
+      const { breadcrumb, parentName } = await this.buildCategoryBreadcrumb(tenantId, companyId, product.category);
+      categoryBreadcrumb = breadcrumb;
+      categoryDto = {
+        id: product.category.id,
+        companyId: product.category.companyId,
+        name: product.category.name,
+        completeName: breadcrumb,
+        code: product.category.code,
+        parentId: product.category.parentId,
+        parentName,
+        costingMethod: product.category.costingMethod,
+        valuationMode: product.category.valuationMode,
+        isActive: product.category.isActive,
+        createdAt: product.category.createdAt.toISOString(),
+        updatedAt: product.category.updatedAt.toISOString(),
+      };
     }
 
     return {
@@ -229,6 +291,7 @@ export class ProductsService {
       productType: product.productType,
       categoryId: product.categoryId,
       categoryName: product.category?.name || null,
+      category: categoryDto,
       categoryBreadcrumb,
       baseUomId: product.baseUomId,
       baseUomName: product.baseUom.name,
@@ -251,7 +314,9 @@ export class ProductsService {
       removalTimeDays: product.removalTimeDays,
       alertTimeDays: product.alertTimeDays,
       saleTaxCodeId: product.saleTaxCodeId,
+      saleTaxCodeName: product.saleTaxCode?.name ?? null,
       purchaseTaxCodeId: product.purchaseTaxCodeId,
+      purchaseTaxCodeName: product.purchaseTaxCode?.name ?? null,
       currencyCode: product.currencyCode,
       canBeSold: product.canBeSold,
       canBePurchased: product.canBePurchased,
@@ -621,7 +686,13 @@ export class ProductsService {
       throw new NotFoundException('Product not found.');
     }
 
-    await this.productsRepo.setActiveState(id, false, userId);
+    await this.prisma.$transaction(async (tx) => {
+      await this.hooks.run('product.before-archive', tx, { tenantId, companyId, productId: id });
+      await tx.product.update({
+        where: { id },
+        data: { isActive: false, updatedById: userId },
+      });
+    });
 
     await this.audit.log({
       tenantId,
@@ -671,6 +742,115 @@ export class ProductsService {
     return {
       success: true,
       message: `Product "${product.name}" restored.`,
+    };
+  }
+
+  /**
+   * Duplicate product (Odoo 19 ProductTemplate.copy() semantics: clears unique SKU & barcode).
+   */
+  async duplicate(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Promise<ProductDetailDto> {
+    await this.assertModuleActive(tenantId);
+
+    const source = await this.productsRepo.findById(tenantId, companyId, id);
+    if (!source) {
+      throw new NotFoundException('Product not found.');
+    }
+
+    const created = await this.productsRepo.create({
+      tenant: { connect: { id: tenantId } },
+      company: { connect: { id: companyId } },
+      name: `${source.name} (Copy)`,
+      internalReference: null,
+      barcode: null,
+      description: source.description,
+      productType: source.productType,
+      purchasePolicy: source.purchasePolicy,
+      salesInvoicePolicy: source.salesInvoicePolicy,
+      landedCostOk: source.landedCostOk,
+      landedCostSplitMethod: source.landedCostSplitMethod,
+      weight: source.weight,
+      volume: source.volume,
+      trackingMethod: source.trackingMethod,
+      useExpirationDate: source.useExpirationDate,
+      expirationTimeDays: source.expirationTimeDays,
+      useTimeDays: source.useTimeDays,
+      removalTimeDays: source.removalTimeDays,
+      alertTimeDays: source.alertTimeDays,
+      category: source.categoryId ? { connect: { id: source.categoryId } } : undefined,
+      baseUom: { connect: { id: source.baseUomId } },
+      purchaseUom: source.purchaseUomId ? { connect: { id: source.purchaseUomId } } : undefined,
+      saleTaxCode: source.saleTaxCodeId ? { connect: { id: source.saleTaxCodeId } } : undefined,
+      purchaseTaxCode: source.purchaseTaxCodeId ? { connect: { id: source.purchaseTaxCodeId } } : undefined,
+      salePrice: source.salePrice,
+      purchasePrice: source.purchasePrice,
+      currencyCode: source.currencyCode,
+      canBeSold: source.canBeSold,
+      canBePurchased: source.canBePurchased,
+      isActive: true,
+      createdById: userId,
+    });
+
+    await this.audit.log({
+      tenantId,
+      companyId,
+      userId,
+      action: 'PRODUCT_DUPLICATED',
+      entity: 'Product',
+      entityId: created.id,
+      payload: { sourceId: source.id, name: created.name },
+    });
+
+    return this.findById(tenantId, companyId, created.id);
+  }
+
+  /**
+   * Permanently delete an unused product (Odoo 19 unlink guard: refuses if referenced by orders, stock, or invoices).
+   */
+  async remove(
+    tenantId: string,
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Promise<{ success: boolean; message: string }> {
+    await this.assertModuleActive(tenantId);
+
+    const product = await this.productsRepo.findById(tenantId, companyId, id);
+    if (!product) {
+      throw new NotFoundException('Product not found.');
+    }
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await this.hooks.run('product.before-delete', tx, { tenantId, companyId, productId: id });
+        await tx.product.delete({ where: { id } });
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
+        throw new BadRequestException(
+          `Product "${product.name}" is referenced by existing records and cannot be deleted. Archive it instead.`,
+        );
+      }
+      throw err;
+    }
+
+    await this.audit.log({
+      tenantId,
+      companyId,
+      userId,
+      action: 'PRODUCT_DELETED',
+      entity: 'Product',
+      entityId: id,
+      payload: { name: product.name, sku: product.internalReference },
+    });
+
+    return {
+      success: true,
+      message: `Product "${product.name}" deleted.`,
     };
   }
 }

@@ -2,10 +2,17 @@ import { IsString, IsNotEmpty, IsOptional, IsBoolean, IsUUID, IsIn, ValidateIf }
 import { CORETAX_UNIT_CODES } from '@nusa-erp/core-manifest';
 import { Transform } from 'class-transformer';
 
+export class CreateUomCategoryDto {
+  @IsString()
+  @IsNotEmpty({ message: 'UoM category name is required' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  name: string;
+}
+
 export class CreateUomDto {
   @IsString()
   @IsNotEmpty({ message: 'Select a UoM category' })
-  @IsUUID('4', { message: 'UoM category ID must be a valid UUID' })
+  @IsUUID('all', { message: 'UoM category ID must be a valid UUID' })
   categoryId: string;
 
   @IsString()
@@ -68,12 +75,12 @@ export class UpdateUomDto {
 export class ConvertUomDto {
   @IsString()
   @IsNotEmpty({ message: 'Source unit ID is required' })
-  @IsUUID('4', { message: 'Source unit ID must be a valid UUID' })
+  @IsUUID('all', { message: 'Source unit ID must be a valid UUID' })
   fromUomId: string;
 
   @IsString()
   @IsNotEmpty({ message: 'Target unit ID is required' })
-  @IsUUID('4', { message: 'Target unit ID must be a valid UUID' })
+  @IsUUID('all', { message: 'Target unit ID must be a valid UUID' })
   toUomId: string;
 
   @IsNotEmpty({ message: 'Quantity to convert is required' })

@@ -28,6 +28,8 @@ export interface StockReportRow {
   locationCode: string | null;
   onHand: Prisma.Decimal;
   reserved: Prisma.Decimal;
+  incoming: Prisma.Decimal;
+  outgoing: Prisma.Decimal;
 }
 
 /**
@@ -193,13 +195,13 @@ export class StockLedgerRepository {
     return result;
   }
 
-  /** On-hand base quantity per product summed over the company's internal locations. */
+  /** On-hand base quantity per product summed over the company's owned (internal and transit) locations. */
   async onHandTotals(db: Db, companyId: string, productIds: string[]): Promise<Map<string, Prisma.Decimal>> {
     const result = new Map<string, Prisma.Decimal>();
     if (productIds.length === 0) return result;
     const ids = Prisma.join(Array.from(new Set(productIds)));
     const rows = await db.$queryRaw<Array<{ productId: string; qty: Prisma.Decimal }>>`
-      SELECT m."productId", SUM(CASE WHEN d.type = 'INTERNAL' THEN m."baseQuantity" ELSE 0 END) - SUM(CASE WHEN s.type = 'INTERNAL' THEN m."baseQuantity" ELSE 0 END) AS qty
+      SELECT m."productId", SUM(CASE WHEN d.type IN ('INTERNAL','TRANSIT') THEN m."baseQuantity" ELSE 0 END) - SUM(CASE WHEN s.type IN ('INTERNAL','TRANSIT') THEN m."baseQuantity" ELSE 0 END) AS qty
       FROM mod_inventory_movements m
       JOIN mod_inventory_locations s ON s.id = m."sourceLocationId"
       JOIN mod_inventory_locations d ON d.id = m."destinationLocationId"
@@ -410,10 +412,32 @@ export class StockLedgerRepository {
           UNION ALL
           SELECT "productId", "locationId", "baseQuantity" FROM mod_inventory_stock_holds WHERE "companyId" = ${companyId}
         ) x GROUP BY x.pid, x.lid
+      ), inc AS (
+        SELECT ol."productId" AS pid, op."destinationLocationId" AS lid,
+          SUM(ol."plannedQuantity" * ul."conversionFactor" / ub."conversionFactor") AS q
+        FROM mod_inventory_operation_lines ol
+        JOIN mod_inventory_operations op ON op.id = ol."operationId"
+        JOIN mod_products p2 ON p2.id = ol."productId"
+        JOIN mod_uoms ul ON ul.id = ol."uomId"
+        JOIN mod_uoms ub ON ub.id = p2."baseUomId"
+        WHERE op."companyId" = ${companyId} AND op.status IN ('DRAFT','READY') AND op.type IN ('RECEIPT','INTERNAL_TRANSFER')
+        GROUP BY ol."productId", op."destinationLocationId"
+      ), outg AS (
+        SELECT ol."productId" AS pid, op."sourceLocationId" AS lid,
+          SUM(ol."plannedQuantity" * ul."conversionFactor" / ub."conversionFactor") AS q
+        FROM mod_inventory_operation_lines ol
+        JOIN mod_inventory_operations op ON op.id = ol."operationId"
+        JOIN mod_products p2 ON p2.id = ol."productId"
+        JOIN mod_uoms ul ON ul.id = ol."uomId"
+        JOIN mod_uoms ub ON ub.id = p2."baseUomId"
+        WHERE op."companyId" = ${companyId} AND op.status IN ('DRAFT','READY') AND op.type IN ('DELIVERY','INTERNAL_TRANSFER')
+        GROUP BY ol."productId", op."sourceLocationId"
       )
       SELECT ${select},
         COALESCE(SUM(o.q), 0) AS "onHand",
         COALESCE(SUM(r.q), 0) AS reserved,
+        COALESCE(SUM(i.q), 0) AS incoming,
+        COALESCE(SUM(og.q), 0) AS outgoing,
         COUNT(*) OVER () AS total
       FROM onhand o
       JOIN mod_inventory_locations l ON l.id = o.lid AND l.type IN ('INTERNAL','TRANSIT')
@@ -421,6 +445,8 @@ export class StockLedgerRepository {
       JOIN mod_uoms u ON u.id = p."baseUomId"
       LEFT JOIN mod_inventory_warehouses w ON w.id = l."warehouseId"
       LEFT JOIN res r ON r.pid = o.pid AND r.lid = o.lid
+      LEFT JOIN inc i ON i.pid = o.pid AND i.lid = o.lid
+      LEFT JOIN outg og ON og.pid = o.pid AND og.lid = o.lid
       WHERE l."companyId" = ${companyId} ${locationFilter} ${productFilter}
       GROUP BY ${group}
       HAVING COALESCE(SUM(o.q), 0) <> 0 OR COALESCE(SUM(r.q), 0) <> 0
@@ -432,6 +458,8 @@ export class StockLedgerRepository {
         ...r,
         onHand: new Prisma.Decimal(r.onHand ?? 0),
         reserved: new Prisma.Decimal(r.reserved ?? 0),
+        incoming: new Prisma.Decimal(r.incoming ?? 0).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP),
+        outgoing: new Prisma.Decimal(r.outgoing ?? 0).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP),
       })),
       total: rows.length > 0 ? Number(rows[0]!.total) : 0,
     };

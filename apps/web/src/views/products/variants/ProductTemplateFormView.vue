@@ -13,7 +13,7 @@ const open = useTabNavigation('products');
 const tabBack = useTabBack();
 const attributes = ref<ProductAttributeDto[]>([]);
 const uoms = ref<UomDto[]>([]);
-const categories = ref<Array<{ id: string; name: string }>>([]);
+const categories = ref<Array<{ id: string; name: string; completeName?: string }>>([]);
 
 const name = ref('');
 const skuPrefix = ref('');
@@ -22,6 +22,9 @@ const baseUomId = ref<string | null>(null);
 const categoryId = ref<string | null>(null);
 const salePrice = ref<number>(0);
 const purchasePrice = ref<number>(0);
+const salesInvoicePolicy = ref<'ORDERED' | 'DELIVERED'>('ORDERED');
+const purchasePolicy = ref<'ORDERED' | 'RECEIVED'>('ORDERED');
+const trackingMethod = ref<'NONE' | 'LOT' | 'SERIAL'>('NONE');
 const attributeIds = ref<string[]>([]);
 const loading = ref(true);
 const saving = ref(false);
@@ -62,6 +65,9 @@ async function save() {
       categoryId: categoryId.value,
       salePrice: salePrice.value || 0,
       purchasePrice: purchasePrice.value || 0,
+      salesInvoicePolicy: salesInvoicePolicy.value,
+      purchasePolicy: purchasePolicy.value,
+      trackingMethod: productType.value === 'GOODS' ? trackingMethod.value : 'NONE',
       attributeIds: attributeIds.value,
     });
     open(`/products/templates/${t.id}`, t.name, 'mdi-shape-plus-outline', 'template', t.id);
@@ -90,9 +96,33 @@ async function save() {
           <v-text-field v-model="skuPrefix" label="SKU prefix *" placeholder="POLO" hint="Variant SKU: PREFIX-CODE-CODE" persistent-hint density="comfortable" variant="outlined" maxlength="20" />
           <v-select v-model="productType" :items="[{ value: 'GOODS', title: 'Goods (stocked)' }, { value: 'SERVICE', title: 'Service' }]" label="Type *" density="comfortable" variant="outlined" />
           <v-select v-model="baseUomId" :items="uoms.filter((u) => u.isActive).map((u) => ({ value: u.id, title: `${u.name} (${u.symbol})` }))" label="Base unit *" density="comfortable" variant="outlined" />
-          <v-select v-model="categoryId" :items="categories.map((c) => ({ value: c.id, title: c.name }))" label="Category" clearable density="comfortable" variant="outlined" />
+          <v-select v-model="categoryId" :items="categories.map((c) => ({ value: c.id, title: c.completeName || c.name }))" label="Category" clearable density="comfortable" variant="outlined" />
           <v-text-field v-model.number="salePrice" type="number" min="0" step="0.01" label="Base sales price" density="comfortable" variant="outlined" />
           <v-text-field v-model.number="purchasePrice" type="number" min="0" step="0.01" label="Base purchase price" density="comfortable" variant="outlined" />
+          <v-select
+            v-if="productType === 'GOODS'"
+            v-model="salesInvoicePolicy"
+            :items="[{ value: 'ORDERED', title: 'Ordered quantities' }, { value: 'DELIVERED', title: 'Delivered quantities' }]"
+            label="Sales invoicing policy"
+            density="comfortable"
+            variant="outlined"
+          />
+          <v-select
+            v-if="productType === 'GOODS'"
+            v-model="purchasePolicy"
+            :items="[{ value: 'ORDERED', title: 'Ordered quantities' }, { value: 'RECEIVED', title: 'Received quantities' }]"
+            label="Purchase billing policy"
+            density="comfortable"
+            variant="outlined"
+          />
+          <v-select
+            v-if="productType === 'GOODS'"
+            v-model="trackingMethod"
+            :items="[{ value: 'NONE', title: 'No tracking' }, { value: 'LOT', title: 'By unique lots' }, { value: 'SERIAL', title: 'By unique serial number' }]"
+            label="Inventory tracking"
+            density="comfortable"
+            variant="outlined"
+          />
         </div>
       </section>
       <section class="wp-card" aria-label="Variant attributes">

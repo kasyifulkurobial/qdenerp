@@ -2,7 +2,7 @@
 import { ApiError } from '@/lib/api-client';
 import { lotsFefoApi } from '@/features/inventory/api/lots-fefo.service';
 import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import type { LinkedOperationRef, StockOperationDetailDto } from '@nusa-erp/core-manifest';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
@@ -20,6 +20,7 @@ import { ADJUSTMENT_REASON_LABELS, OPERATION_TYPE_META, STATUS_META, formatDate,
 import { formatIdr } from '@/features/invoicing/invoicing.meta';
 
 const route = useRoute();
+const router = useRouter();
 const auth = useAuthStore();
 const workspace = useWorkspaceStore();
 const nav = useInventoryNavigation();
@@ -40,7 +41,12 @@ const expiredMessage = ref('');
 const notice = ref<string | null>(null);
 const cancelOpen = ref(false);
 const cancelReason = ref('');
+const deleteOpen = ref(false);
 const isReturnModalOpen = ref(false);
+const scrapOpen = ref(false);
+const scrapLoading = ref(false);
+const scrapError = ref<string | null>(null);
+const scrapForm = ref({ lineId: '', quantity: 1, reason: 'Damaged during handling / transit' });
 
 function onReturned(newOp: StockOperationDetailDto) {
   load();
@@ -62,7 +68,18 @@ const shortProducts = computed(() => {
 const canEdit = computed(() => Boolean(meta.value && auth.hasPermission(meta.value.createPermission)));
 const canValidate = computed(() => Boolean(meta.value && auth.hasPermission(meta.value.validatePermission)));
 const canCancel = computed(() => auth.hasPermission('inventory.manage'));
+const canScrap = computed(() => auth.hasPermission('inventory.adjustments.manage'));
 const editableDone = computed(() => isOpen.value && !isAdjustment.value && canValidate.value);
+const showExpiryColumn = computed(() => editableDone.value && op.value?.type === 'RECEIPT' && (op.value?.lines ?? []).some((l) => l.useExpirationDate || (l.trackingMethod && l.trackingMethod !== 'NONE')));
+const hasReturnableLines = computed(() => (op.value?.lines ?? []).some((l) => Number(l.doneQuantity) > Number(l.returnedQuantity ?? 0)));
+const canReturnOperation = computed(() => {
+  const o = op.value;
+  if (!o || o.status !== 'DONE' || o.type === 'ADJUSTMENT' || !canValidate.value) return false;
+  if (o.returnOfId) return false;
+  if (o.type === 'INTERNAL_TRANSFER' && (o.salesOrderId || o.purchaseOrderId)) return false;
+  return hasReturnableLines.value;
+});
+const backorderPolicy = computed(() => op.value?.backorderPolicy ?? 'ASK');
 
 const steps: RecordStep[] = [
   { key: 'DRAFT', label: 'Draft' },
@@ -108,6 +125,8 @@ function setOperation(res: StockOperationDetailDto) {
     }),
   );
   lineLots.value = Object.fromEntries(res.lines.map((l) => [l.id, l.lotNumberSnapshot || '']));
+  lineExpDates.value = Object.fromEntries(res.lines.map((l) => [l.id, '']));
+  createBackorder.value = (res.backorderPolicy ?? 'ASK') !== 'NEVER';
   workspace.updateTabTitle(`inventory:operation:${res.id}`, res.documentNumber);
 }
 
@@ -208,6 +227,73 @@ async function cancelOperation() {
   if (ok) {
     cancelOpen.value = false;
     cancelReason.value = '';
+  }
+}
+
+async function deleteOperation() {
+  if (!op.value) return;
+  busy.value = true;
+  actionError.value = null;
+  try {
+    const listPath = meta.value?.listPath ?? '/inventory/operations';
+    await inventoryApi.deleteOperation(op.value.id);
+    deleteOpen.value = false;
+    router.push(listPath);
+  } catch (err) {
+    actionError.value = err instanceof Error ? err.message : 'The operation could not be deleted';
+  } finally {
+    busy.value = false;
+  }
+}
+
+function openPdf(format: 'delivery' | 'picking') {
+  if (!op.value) return;
+  window.open(inventoryApi.getOperationPdfUrl(op.value.id, format), '_blank', 'noopener');
+}
+
+function openScrapModal() {
+  if (!op.value || op.value.lines.length === 0) return;
+  const first = op.value.lines[0]!;
+  scrapForm.value = {
+    lineId: first.id,
+    quantity: Math.max(1, Number(first.doneQuantity || first.plannedQuantity || 1)),
+    reason: 'Damaged during handling / transit',
+  };
+  scrapError.value = null;
+  scrapOpen.value = true;
+}
+
+async function submitQuickScrap() {
+  if (!op.value) return;
+  const line = op.value.lines.find((l) => l.id === scrapForm.value.lineId);
+  if (!line) {
+    scrapError.value = 'Select a product line to scrap.';
+    return;
+  }
+  if (!scrapForm.value.quantity || scrapForm.value.quantity <= 0) {
+    scrapError.value = 'Quantity must be greater than zero.';
+    return;
+  }
+  scrapLoading.value = true;
+  scrapError.value = null;
+  try {
+    const sourceLocationId = op.value.type === 'RECEIPT' ? op.value.destinationLocationId : op.value.sourceLocationId;
+    const created = await inventoryApi.createScrap({
+      productId: line.productId,
+      lotId: line.lotId || undefined,
+      sourceLocationId,
+      quantity: scrapForm.value.quantity,
+      uomId: line.uomId,
+      reason: scrapForm.value.reason.trim() || undefined,
+      origin: op.value.documentNumber,
+      autoValidate: true,
+    });
+    scrapOpen.value = false;
+    notice.value = `Scrap order ${created.scrapNumber} posted for ${line.productName}.`;
+  } catch (err) {
+    scrapError.value = err instanceof Error ? err.message : 'Could not post scrap order.';
+  } finally {
+    scrapLoading.value = false;
   }
 }
 
@@ -370,7 +456,7 @@ const actions = computed<RecordAction[]>(() => {
       onClick: () => (validateOpen.value = true),
     });
   }
-  if (o.status === 'DONE' && o.type !== 'ADJUSTMENT' && canValidate.value) {
+  if (canReturnOperation.value) {
     list.push({
       id: 'return',
       label: 'Return',
@@ -378,11 +464,31 @@ const actions = computed<RecordAction[]>(() => {
       onClick: () => (isReturnModalOpen.value = true),
     });
   }
+  if ((o.status === 'READY' || o.status === 'DONE') && o.type !== 'ADJUSTMENT' && canScrap.value && o.lines.length > 0) {
+    list.push({
+      id: 'scrap',
+      label: 'Scrap',
+      icon: 'mdi-delete-alert-outline',
+      disabled: busy.value,
+      onClick: openScrapModal,
+    });
+  }
+  if (o.status !== 'CANCELLED') {
+    list.push({
+      id: 'print-slip',
+      label: o.type === 'DELIVERY' ? 'Print Delivery Slip' : o.type === 'RECEIPT' ? 'Print Receipt Slip' : 'Print Picking',
+      icon: 'mdi-printer-outline',
+      onClick: () => openPdf(o.type === 'INTERNAL_TRANSFER' ? 'picking' : 'delivery'),
+    });
+  }
   if (draftEditable) {
     list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', disabled: busy.value, onClick: () => nav.editOperation(o) });
   }
   if (isOpen.value && canCancel.value) {
     list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, disabled: busy.value, onClick: () => (cancelOpen.value = true) });
+  }
+  if ((o.status === 'DRAFT' || o.status === 'CANCELLED') && canEdit.value) {
+    list.push({ id: 'delete', label: 'Delete', icon: 'mdi-delete-outline', danger: true, disabled: busy.value, onClick: () => (deleteOpen.value = true) });
   }
   return list;
 });
@@ -484,6 +590,7 @@ const actions = computed<RecordAction[]>(() => {
                   <th v-if="op.isReserved" class="num">Reserved</th>
                   <th class="num">Done</th>
                   <th>Lot / Serial</th>
+                  <th v-if="showExpiryColumn">Expiration Date</th>
                 </template>
                 <template v-if="op.status === 'DONE' && op.type !== 'INTERNAL_TRANSFER'">
                   <th class="num">Unit cost</th>
@@ -570,6 +677,19 @@ const actions = computed<RecordAction[]>(() => {
                       <span v-else class="text-medium-emphasis">—</span>
                     </template>
                   </td>
+                  <td v-if="showExpiryColumn">
+                    <v-text-field
+                      v-if="line.useExpirationDate || (line.trackingMethod && line.trackingMethod !== 'NONE')"
+                      v-model="lineExpDates[line.id]"
+                      type="date"
+                      density="compact"
+                      variant="outlined"
+                      hide-details
+                      style="min-width: 145px;"
+                      :aria-label="`Expiration date for ${line.productName}`"
+                    />
+                    <span v-else class="text-medium-emphasis">—</span>
+                  </td>
                 </template>
                 <template v-if="op.status === 'DONE' && op.type !== 'INTERNAL_TRANSFER'">
                   <td class="num">{{ line.unitCost ? formatIdr(line.unitCost) : '—' }}</td>
@@ -602,14 +722,75 @@ const actions = computed<RecordAction[]>(() => {
         @confirm="validate(false)"
       >
         <v-checkbox
-          v-if="!isAdjustment && remainingLines > 0"
+          v-if="!isAdjustment && remainingLines > 0 && backorderPolicy === 'ASK'"
           v-model="createBackorder"
           label="Create a backorder for the remaining quantities"
           density="compact"
           hide-details
           class="mt-3"
         />
+        <p v-else-if="!isAdjustment && remainingLines > 0 && backorderPolicy === 'ALWAYS'" class="text-caption text-medium-emphasis mt-3 mb-0">
+          Backorder policy is set to Always: a backorder will automatically be created for remaining quantities.
+        </p>
+        <p v-else-if="!isAdjustment && remainingLines > 0 && backorderPolicy === 'NEVER'" class="text-caption text-medium-emphasis mt-3 mb-0">
+          Backorder policy is set to Never: remaining quantities will not generate a backorder.
+        </p>
       </ConfirmDialog>
+
+      <ConfirmDialog
+        v-model="deleteOpen"
+        title="Delete this stock operation?"
+        message="This unposted stock operation will be permanently deleted."
+        confirm-text="Delete"
+        cancel-text="Back"
+        color="error"
+        icon="mdi-delete-outline"
+        :loading="busy"
+        @confirm="deleteOperation"
+      />
+
+      <v-dialog v-model="scrapOpen" max-width="520" persistent>
+        <v-card class="pa-2">
+          <v-card-title class="d-flex align-center justify-space-between pt-4 px-4">
+            <span class="text-h6">Scrap from {{ op.documentNumber }}</span>
+            <v-btn icon="mdi-close" variant="text" density="compact" aria-label="Close" @click="scrapOpen = false" />
+          </v-card-title>
+          <v-card-text class="px-4 py-2">
+            <v-alert v-if="scrapError" type="error" variant="tonal" density="compact" class="mb-3">{{ scrapError }}</v-alert>
+            <v-select
+              v-model="scrapForm.lineId"
+              :items="op.lines.map((l) => ({ value: l.id, title: `${l.productName}${l.lotNumberSnapshot ? ` (${l.lotNumberSnapshot})` : ''}` }))"
+              label="Product Line *"
+              variant="outlined"
+              density="comfortable"
+              class="mb-3"
+            />
+            <v-text-field
+              v-model.number="scrapForm.quantity"
+              type="number"
+              min="0.0001"
+              step="any"
+              label="Quantity to Scrap *"
+              variant="outlined"
+              density="comfortable"
+              class="mb-3"
+            />
+            <v-text-field
+              v-model="scrapForm.reason"
+              label="Reason"
+              variant="outlined"
+              density="comfortable"
+            />
+          </v-card-text>
+          <v-card-actions class="px-4 pb-4">
+            <v-spacer />
+            <v-btn variant="text" class="text-none" :disabled="scrapLoading" @click="scrapOpen = false">Cancel</v-btn>
+            <v-btn color="error" variant="flat" class="text-none" :loading="scrapLoading" @click="submitQuickScrap">
+              Validate Scrap
+            </v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
 
       <ReturnPickingModal
         v-model="isReturnModalOpen"

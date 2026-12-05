@@ -69,12 +69,12 @@ export class ProductPackagingsController {
   @Post(':productId/packagings')
   @RequirePermissions('products.update')
   async create(
-    @CurrentUser() user: any,
+    @CurrentUser() user: TenantContext,
     @Param('productId', new ParseUUIDPipe()) productId: string,
     @Body() dto: CreateProductPackagingDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.packagingService.create(user.tenantId, companyId, user.id, productId, dto);
+    return this.packagingService.create(user.tenantId, companyId, user.userId, productId, dto);
   }
 
   /**
@@ -96,12 +96,12 @@ export class ProductPackagingsController {
   @Patch('packagings/:id')
   @RequirePermissions('products.update')
   async update(
-    @CurrentUser() user: any,
+    @CurrentUser() user: TenantContext,
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateProductPackagingDto,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.packagingService.update(user.tenantId, companyId, user.id, id, dto);
+    return this.packagingService.update(user.tenantId, companyId, user.userId, id, dto);
   }
 
   /**
@@ -110,11 +110,11 @@ export class ProductPackagingsController {
   @Delete('packagings/:id')
   @RequirePermissions('products.update')
   async delete(
-    @CurrentUser() user: any,
+    @CurrentUser() user: TenantContext,
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     const companyId = this.getActiveCompanyId(user);
-    return this.packagingService.delete(user.tenantId, companyId, user.id, id);
+    return this.packagingService.delete(user.tenantId, companyId, user.userId, id);
   }
 }
 

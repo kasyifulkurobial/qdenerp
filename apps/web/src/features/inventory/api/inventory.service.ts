@@ -175,6 +175,12 @@ export const inventoryApi = {
   createOperation: (payload: CreateStockOperationPayload) => apiClient.post<StockOperationDetailDto>('/inventory/operations', payload),
   updateOperation: (id: string, payload: UpdateStockOperationPayload) =>
     apiClient.put<StockOperationDetailDto>(`/inventory/operations/${id}`, payload),
+  deleteOperation: (id: string) => apiClient.delete<void>(`/inventory/operations/${id}`),
+  getOperationPdfUrl: (id: string, format: 'delivery' | 'picking' = 'delivery') => {
+    const base = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
+    return `${base}/inventory/operations/${id}/pdf?format=${format}`;
+  },
+  reserveDueOperations: () => apiClient.post<{ reserved: number }>('/inventory/operations/reserve-due', {}),
   markReady: (id: string, version: number) => apiClient.post<StockOperationDetailDto>(`/inventory/operations/${id}/ready`, { version }),
   unreserve: (id: string, version: number) => apiClient.post<StockOperationDetailDto>(`/inventory/operations/${id}/unreserve`, { version }),
   validate: (id: string, payload: ValidateStockOperationPayload) =>
@@ -237,9 +243,10 @@ export const inventoryApi = {
   validateScrap: (id: string, payload: ValidateScrapOrderPayload = {}) =>
     apiClient.post<ScrapOrderDto>(`/inventory/scraps/${id}/validate`, payload),
   cancelScrap: (id: string) => apiClient.post<ScrapOrderDto>(`/inventory/scraps/${id}/cancel`),
+  deleteScrap: (id: string) => apiClient.delete<void>(`/inventory/scraps/${id}`),
 
   // Operation Types Configuration (Odoo 19 stock.picking.type parity)
-  getOperationTypes: (params: { warehouseId?: string; type?: StockOperationType; search?: string; includeInactive?: boolean; isActive?: boolean } = {}) =>
+  getOperationTypes: (params: { warehouseId?: string; type?: StockOperationType; search?: string; includeInactive?: boolean } = {}) =>
     apiClient.get<OperationTypeConfigDto[]>(`/inventory/operation-types${qs({ ...params })}`),
   getOperationType: (id: string) => apiClient.get<OperationTypeConfigDto>(`/inventory/operation-types/${id}`),
   createOperationType: (payload: CreateOperationTypeConfigPayload) =>

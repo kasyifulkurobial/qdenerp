@@ -29,7 +29,7 @@ const list = useRequest(() =>
     warehouseId: warehouseId.value ?? undefined,
     type: typeFilter.value === 'all' ? undefined : typeFilter.value,
     search: search.value.trim() || undefined,
-    isActive: scope.value === 'active' ? true : undefined,
+    includeInactive: scope.value === 'all' ? true : undefined,
   }),
 );
 
@@ -148,12 +148,14 @@ function openRow(item: OperationTypeConfigDto) {
       :columns="columns"
       :rows="pageRows"
       :loading="list.loading.value"
-      :total-items="rows.length"
-      v-model:page="page"
-      v-model:items-per-page="limit"
+      :total="rows.length"
+      :page="page"
+      :limit="limit"
       empty-icon="mdi-cog-transfer-outline"
       empty-title="No operation types found"
       empty-description="Operation types are initialized automatically per warehouse, or you can create custom types."
+      @update:page="page = $event"
+      @update:limit="limit = $event"
       @row-click="openRow"
     >
       <template #cell:name="{ item }">

@@ -48,7 +48,7 @@ function openRow(row: StorageCategoryDto) {
     </PageHeader>
     <FilterToolbar v-model="scope" :options="scopeOptions" class="mb-4" />
     <v-alert v-if="list.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ list.error.value }}</v-alert>
-    <DataTable :columns="columns" :rows="rows" :loading="list.loading.value" :total-items="rows.length" empty-icon="mdi-archive-outline" empty-title="No storage categories" empty-description="Create one and give it to the locations it describes." @row-click="openRow">
+    <DataTable :columns="columns" :rows="rows" :loading="list.loading.value" :total="rows.length" hide-pagination empty-icon="mdi-archive-outline" empty-title="No storage categories" empty-description="Create one and give it to the locations it describes." @row-click="openRow">
       <template #cell:name="{ item }"><span class="font-weight-medium">{{ item.name }}</span></template>
       <template #cell:allowNewProduct="{ item }">{{ ALLOW_LABELS[item.allowNewProduct as StorageCategoryDto['allowNewProduct']] }}</template>
       <template #cell:capacities="{ item }">{{ item.capacities.length }} product(s)</template>

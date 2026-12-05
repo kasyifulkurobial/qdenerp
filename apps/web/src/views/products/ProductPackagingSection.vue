@@ -48,7 +48,7 @@ async function loadPackagings() {
   try {
     packagings.value = await productsApiService.getProductPackagings(props.productId);
   } catch (err: any) {
-    error.value = err?.message || 'Gagal memuat kemasan produk';
+    error.value = err?.message || 'Could not load product packagings';
   } finally {
     loading.value = false;
   }
@@ -86,11 +86,11 @@ function openEditModal(pkg: ProductPackagingDto) {
 
 async function submitModal() {
   if (!form.value.name.trim()) {
-    modalError.value = 'Nama kemasan harus diisi';
+    modalError.value = 'Packaging name is required';
     return;
   }
   if (!form.value.quantity || form.value.quantity <= 0) {
-    modalError.value = 'Jumlah isi harus lebih besar dari 0';
+    modalError.value = 'Contained quantity must be greater than zero';
     return;
   }
 
@@ -98,30 +98,23 @@ async function submitModal() {
   modalError.value = null;
 
   try {
+    const payload = {
+      name: form.value.name.trim(),
+      quantity: form.value.quantity,
+      barcode: form.value.barcode.trim() || null,
+      isDefaultSales: form.value.isDefaultSales,
+      isDefaultPurchase: form.value.isDefaultPurchase,
+      sequence: form.value.sequence,
+    };
     if (isEditing.value && editingId.value) {
-      await productsApiService.updateProductPackaging(editingId.value, {
-        name: form.value.name.trim(),
-        quantity: form.value.quantity,
-        barcode: form.value.barcode.trim() || null,
-        isDefaultSales: form.value.isDefaultSales,
-        isDefaultPurchase: form.value.isDefaultPurchase,
-        sequence: form.value.sequence,
-      });
+      await productsApiService.updateProductPackaging(editingId.value, payload);
     } else {
-      await productsApiService.createProductPackaging(props.productId, {
-        productId: props.productId,
-        name: form.value.name.trim(),
-        quantity: form.value.quantity,
-        barcode: form.value.barcode.trim() || null,
-        isDefaultSales: form.value.isDefaultSales,
-        isDefaultPurchase: form.value.isDefaultPurchase,
-        sequence: form.value.sequence,
-      });
+      await productsApiService.createProductPackaging(props.productId, payload);
     }
     isModalOpen.value = false;
     loadPackagings();
   } catch (err: any) {
-    modalError.value = err?.message || 'Gagal menyimpan kemasan';
+    modalError.value = err?.message || 'Could not save packaging';
   } finally {
     modalLoading.value = false;
   }
@@ -135,12 +128,15 @@ function promptDelete(pkg: ProductPackagingDto) {
 async function confirmDelete() {
   if (!deletingPackaging.value) return;
   deleteLoading.value = true;
+  error.value = null;
   try {
     await productsApiService.deleteProductPackaging(deletingPackaging.value.id);
     isDeleteOpen.value = false;
+    deletingPackaging.value = null;
     loadPackagings();
   } catch (err: any) {
-    alert(err?.message || 'Gagal menghapus kemasan');
+    error.value = err?.message || 'Could not delete packaging';
+    isDeleteOpen.value = false;
   } finally {
     deleteLoading.value = false;
   }
@@ -154,9 +150,9 @@ watch(() => props.productId, loadPackagings);
   <section class="wp-doc-section">
     <div class="d-flex align-center justify-space-between mb-3">
       <div>
-        <h2 class="wp-doc-section-title mb-0">Satuan Kemasan (Product Packaging)</h2>
+        <h2 class="wp-doc-section-title mb-0">Product Packagings</h2>
         <div class="text-caption text-medium-emphasis">
-          Definisikan tingkatan kemasan (Dus, Pack, Box, Pallet) dan barcode kemasan untuk scanning cepat.
+          Define packaging tiers (Box, Pack, Carton, Pallet) and packaging barcodes for fast scanning.
         </div>
       </div>
       <v-btn
@@ -164,10 +160,11 @@ watch(() => props.productId, loadPackagings);
         size="small"
         color="primary"
         variant="tonal"
+        class="text-none"
         prepend-icon="mdi-package-variant-plus"
         @click="openAddModal"
       >
-        Tambah Kemasan
+        Add packaging
       </v-btn>
     </div>
 
@@ -177,46 +174,46 @@ watch(() => props.productId, loadPackagings);
       variant="tonal"
       density="compact"
       class="mb-3"
+      closable
+      @click:close="error = null"
     >
       {{ error }}
     </v-alert>
 
-    <!-- Empty State -->
     <div
       v-if="!loading && packagings.length === 0"
       class="empty-packaging pa-6 text-center text-medium-emphasis"
     >
       <v-icon icon="mdi-package-variant-closed" size="36" class="mb-2" />
-      <div class="text-body-2 font-weight-medium">Belum ada kemasan khusus</div>
+      <div class="text-body-2 font-weight-medium">No packagings defined yet</div>
       <div class="text-caption">
-        Produk hanya diperjualbelikan dalam satuan dasar ({{ baseUomSymbol }}). Tambahkan kemasan seperti Dus atau Pack jika ada.
+        This product is traded in its base unit ({{ baseUomSymbol }}). Add packagings such as Box or Pack if needed.
       </div>
     </div>
 
-    <!-- Table of Packagings -->
     <v-table v-else-if="packagings.length > 0" density="comfortable" class="packaging-table">
       <thead>
         <tr>
-          <th>Nama Kemasan</th>
-          <th class="text-right">Isi Satuan Dasar</th>
-          <th>Barcode Kemasan</th>
-          <th>Default</th>
-          <th v-if="!readonly" class="text-right" style="width: 100px;">Aksi</th>
+          <th class="text-left">Packaging</th>
+          <th class="text-left">Contained quantity</th>
+          <th class="text-left">Barcode</th>
+          <th class="text-left">Default</th>
+          <th v-if="!readonly" class="text-left" style="width: 110px;">Actions</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="pkg in packagings" :key="pkg.id">
-          <td class="font-weight-medium">
+          <td class="text-left font-weight-medium">
             <div class="d-flex align-center">
               <v-icon icon="mdi-package-variant" size="18" class="mr-2 text-medium-emphasis" />
               <span>{{ pkg.name }}</span>
             </div>
           </td>
-          <td class="text-right font-weight-bold">
+          <td class="text-left wp-num font-weight-bold">
             {{ parseFloat(pkg.quantity) }}
             <span class="text-caption font-weight-regular text-medium-emphasis ml-1">{{ baseUomSymbol }}</span>
           </td>
-          <td>
+          <td class="text-left">
             <v-chip
               v-if="pkg.barcode"
               size="x-small"
@@ -228,33 +225,20 @@ watch(() => props.productId, loadPackagings);
             </v-chip>
             <span v-else class="text-caption text-medium-emphasis">—</span>
           </td>
-          <td>
+          <td class="text-left">
             <div class="d-flex gap-1">
-              <v-chip
-                v-if="pkg.isDefaultSales"
-                size="x-small"
-                variant="flat"
-                color="info"
-              >
-                Jual
-              </v-chip>
-              <v-chip
-                v-if="pkg.isDefaultPurchase"
-                size="x-small"
-                variant="flat"
-                color="secondary"
-              >
-                Beli
-              </v-chip>
+              <v-chip v-if="pkg.isDefaultSales" size="x-small" variant="flat" color="info">Sales</v-chip>
+              <v-chip v-if="pkg.isDefaultPurchase" size="x-small" variant="flat" color="secondary">Purchase</v-chip>
               <span v-if="!pkg.isDefaultSales && !pkg.isDefaultPurchase" class="text-caption text-medium-emphasis">—</span>
             </div>
           </td>
-          <td v-if="!readonly" class="text-right">
+          <td v-if="!readonly" class="text-left">
             <v-btn
               size="x-small"
               variant="text"
               icon="mdi-pencil-outline"
-              title="Edit Kemasan"
+              aria-label="Edit packaging"
+              title="Edit packaging"
               @click="openEditModal(pkg)"
             />
             <v-btn
@@ -262,7 +246,8 @@ watch(() => props.productId, loadPackagings);
               variant="text"
               color="error"
               icon="mdi-delete-outline"
-              title="Hapus Kemasan"
+              aria-label="Delete packaging"
+              title="Delete packaging"
               @click="promptDelete(pkg)"
             />
           </td>
@@ -274,12 +259,11 @@ watch(() => props.productId, loadPackagings);
       <v-progress-circular indeterminate size="24" color="primary" />
     </div>
 
-    <!-- Modal Form -->
     <v-dialog v-model="isModalOpen" max-width="500px" persistent>
       <v-card class="pa-2">
         <v-card-title class="d-flex align-center justify-space-between pt-4 px-4">
-          <span class="text-h6">{{ isEditing ? 'Edit Kemasan' : 'Tambah Kemasan Produk' }}</span>
-          <v-btn icon="mdi-close" variant="text" density="compact" @click="isModalOpen = false" />
+          <span class="text-h6">{{ isEditing ? 'Edit packaging' : 'Add product packaging' }}</span>
+          <v-btn icon="mdi-close" variant="text" density="compact" aria-label="Close" @click="isModalOpen = false" />
         </v-card-title>
 
         <v-card-text class="px-4 py-2">
@@ -299,8 +283,8 @@ watch(() => props.productId, loadPackagings);
             <v-col cols="12">
               <v-text-field
                 v-model="form.name"
-                label="Nama Kemasan *"
-                placeholder="Contoh: Dus isi 24, Pack isi 10, Box, Pallet"
+                label="Packaging name *"
+                placeholder="e.g. Box of 24, Pack of 10, Carton, Pallet"
                 variant="outlined"
                 density="comfortable"
               />
@@ -309,7 +293,7 @@ watch(() => props.productId, loadPackagings);
             <v-col cols="12" sm="6">
               <v-text-field
                 v-model.number="form.quantity"
-                label="Isi Satuan Dasar *"
+                label="Contained quantity *"
                 type="number"
                 min="0.0001"
                 step="any"
@@ -322,8 +306,8 @@ watch(() => props.productId, loadPackagings);
             <v-col cols="12" sm="6">
               <v-text-field
                 v-model="form.barcode"
-                label="Barcode Kemasan (Opsional)"
-                placeholder="Barcode dus/pack"
+                label="Packaging barcode (optional)"
+                placeholder="EAN / GS1 barcode"
                 variant="outlined"
                 density="comfortable"
                 prepend-inner-icon="mdi-barcode"
@@ -333,7 +317,7 @@ watch(() => props.productId, loadPackagings);
             <v-col cols="12" sm="6">
               <v-checkbox
                 v-model="form.isDefaultSales"
-                label="Default untuk Penjualan"
+                label="Default for Sales"
                 density="compact"
                 hide-details
                 color="info"
@@ -343,7 +327,7 @@ watch(() => props.productId, loadPackagings);
             <v-col cols="12" sm="6">
               <v-checkbox
                 v-model="form.isDefaultPurchase"
-                label="Default untuk Pembelian"
+                label="Default for Purchase"
                 density="compact"
                 hide-details
                 color="secondary"
@@ -354,28 +338,19 @@ watch(() => props.productId, loadPackagings);
 
         <v-card-actions class="px-4 pb-4">
           <v-spacer />
-          <v-btn variant="text" :disabled="modalLoading" @click="isModalOpen = false">
-            Batal
-          </v-btn>
-          <v-btn
-            color="primary"
-            variant="flat"
-            :loading="modalLoading"
-            @click="submitModal"
-          >
-            Simpan
-          </v-btn>
+          <v-btn variant="text" class="text-none" :disabled="modalLoading" @click="isModalOpen = false">Cancel</v-btn>
+          <v-btn color="primary" variant="flat" class="text-none" :loading="modalLoading" @click="submitModal">Save</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <!-- Delete Confirm -->
     <ConfirmDialog
       v-model="isDeleteOpen"
-      title="Hapus Kemasan"
-      :message="`Apakah Anda yakin ingin menghapus kemasan '${deletingPackaging?.name}'?`"
-      confirm-text="Hapus"
-      confirm-color="error"
+      title="Delete packaging?"
+      :message="`Are you sure you want to remove packaging '${deletingPackaging?.name}'?`"
+      confirm-text="Delete"
+      color="error"
+      icon="mdi-trash-can-outline"
       :loading="deleteLoading"
       @confirm="confirmDelete"
     />
@@ -396,5 +371,11 @@ watch(() => props.productId, loadPackagings);
 
 .gap-1 {
   gap: 4px;
+}
+
+button:focus-visible,
+:deep(.v-btn:focus-visible) {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
 }
 </style>

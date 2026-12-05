@@ -8,7 +8,7 @@ import {
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { AuditService } from '../../core/audit/audit.service';
 import { PostingHooksService } from '../../core/events/posting-hooks.service';
-import { CreateUomDto, UpdateUomDto, ConvertUomDto } from './dto/uom.dto';
+import { CreateUomCategoryDto, CreateUomDto, UpdateUomDto, ConvertUomDto } from './dto/uom.dto';
 import { UomCategoryDto, UomDto, UomConversionResultDto } from '@nusa-erp/core-manifest';
 import { Prisma } from '@prisma/client';
 
@@ -83,13 +83,49 @@ export class UomService {
   }
 
   /**
-   * List all UoMs, optionally filtered by categoryId
+   * Create a new UoM category
    */
-  async getUoms(tenantId: string, categoryId?: string): Promise<UomDto[]> {
+  async createCategory(tenantId: string, userId: string, dto: CreateUomCategoryDto): Promise<UomCategoryDto> {
+    await this.assertModuleActive(tenantId);
+    const dup = await this.prisma.uomCategory.findFirst({
+      where: { tenantId, name: { equals: dto.name, mode: 'insensitive' } },
+    });
+    if (dup) {
+      throw new BadRequestException(`UoM category "${dto.name}" already exists.`);
+    }
+    const created = await this.prisma.uomCategory.create({
+      data: { tenantId, name: dto.name, isActive: true },
+    });
+    await this.audit.log({
+      tenantId,
+      userId,
+      action: 'UOM_CATEGORY_CREATED',
+      entity: 'UomCategory',
+      entityId: created.id,
+      payload: { name: created.name },
+    });
+    return {
+      id: created.id,
+      tenantId: created.tenantId,
+      name: created.name,
+      isActive: created.isActive,
+      uoms: [],
+      createdAt: created.createdAt.toISOString(),
+      updatedAt: created.updatedAt.toISOString(),
+    };
+  }
+
+  /**
+   * List all UoMs, optionally filtered by categoryId and/or activeOnly
+   */
+  async getUoms(tenantId: string, categoryId?: string, activeOnly = false): Promise<UomDto[]> {
     await this.assertModuleActive(tenantId);
     const where: Prisma.UomWhereInput = { tenantId };
     if (categoryId) {
       where.categoryId = categoryId;
+    }
+    if (activeOnly) {
+      where.isActive = true;
     }
 
     const uoms = await this.prisma.uom.findMany({
@@ -314,14 +350,12 @@ export class UomService {
         );
       }
 
-      // Documents in other modules (orders, stock moves, price lists) are expressed in this unit too: changing the factor
-      // would change what every one of them means
-      if (!newFactor.equals(uom.conversionFactor)) {
-        await this.hooks.run('uom.before-factor-change', this.prisma as unknown as Prisma.TransactionClient, { tenantId, uomId: id });
-      }
-
       updateData.conversionFactor = newFactor;
     }
+
+    const factorChanged =
+      updateData.conversionFactor !== undefined &&
+      !(updateData.conversionFactor as Prisma.Decimal).equals(uom.conversionFactor);
 
     if (dto.roundingPrecision !== undefined) {
       let precision: Prisma.Decimal;
@@ -337,16 +371,26 @@ export class UomService {
     if (dto.coretaxUnitCode !== undefined) updateData.coretaxUnitCode = dto.coretaxUnitCode;
 
     if (dto.isActive !== undefined) {
+      if (!dto.isActive && uom.isBaseUnit) {
+        throw new BadRequestException('A base unit of measure cannot be deactivated.');
+      }
       if (!dto.isActive && referencedProductCount > 0) {
         throw new BadRequestException('A unit of measure used by products cannot be deactivated.');
       }
       updateData.isActive = dto.isActive;
     }
 
-    const updated = await this.prisma.uom.update({
-      where: { id },
-      data: updateData,
-      include: { category: { select: { name: true } } },
+    // Documents in other modules (orders, stock moves, invoices, price lists) are expressed in this unit too:
+    // run the guard hook inside the same transaction as the update.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (factorChanged) {
+        await this.hooks.run('uom.before-factor-change', tx, { tenantId, uomId: id });
+      }
+      return tx.uom.update({
+        where: { id },
+        data: updateData,
+        include: { category: { select: { name: true } } },
+      });
     });
 
     await this.audit.log({
@@ -373,6 +417,48 @@ export class UomService {
       createdAt: updated.createdAt.toISOString(),
       updatedAt: updated.updatedAt.toISOString(),
     };
+  }
+
+  /**
+   * Delete an unused unit of measure (refuses base units or any unit referenced by products/documents)
+   */
+  async deleteUom(tenantId: string, userId: string, id: string): Promise<{ success: boolean; message: string }> {
+    await this.assertModuleActive(tenantId);
+    const uom = await this.prisma.uom.findFirst({ where: { id, tenantId } });
+    if (!uom) throw new NotFoundException('Unit of measure not found.');
+    if (uom.isBaseUnit) {
+      throw new BadRequestException('A base unit of measure cannot be deleted.');
+    }
+    const [prodCount, tmplCount] = await Promise.all([
+      this.prisma.product.count({ where: { tenantId, OR: [{ baseUomId: id }, { purchaseUomId: id }] } }),
+      this.prisma.productTemplate.count({ where: { tenantId, baseUomId: id } }),
+    ]);
+    if (prodCount + tmplCount > 0) {
+      throw new BadRequestException('This unit is used by products or templates and cannot be deleted.');
+    }
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await this.hooks.run('uom.before-factor-change', tx, { tenantId, uomId: id });
+        await tx.uom.delete({ where: { id } });
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
+        throw new BadRequestException('This unit is referenced by existing documents and cannot be deleted. Deactivate it instead.');
+      }
+      throw err;
+    }
+
+    await this.audit.log({
+      tenantId,
+      userId,
+      action: 'UOM_DELETED',
+      entity: 'Uom',
+      entityId: id,
+      payload: { name: uom.name, symbol: uom.symbol },
+    });
+
+    return { success: true, message: `Unit "${uom.name}" deleted.` };
   }
 
   /**

@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Post,
@@ -59,6 +61,13 @@ export class ScrapController {
   @RequirePermissions('inventory.adjustments.manage')
   cancel(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.scrapService.cancel(toActor(user), id);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @RequirePermissions('inventory.adjustments.manage')
+  async remove(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', ParseUUIDPipe) id: string) {
+    await this.scrapService.remove(toActor(user), id);
   }
 }
 

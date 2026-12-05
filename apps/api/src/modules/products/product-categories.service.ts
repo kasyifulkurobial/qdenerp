@@ -42,8 +42,55 @@ export class ProductCategoriesService {
     }
   }
 
+  /** Compute full ancestor path ("Parent / Child / Leaf") and recursive descendant product counts. */
+  private computeHierarchyMeta(
+    categories: Array<{ id: string; name: string; parentId: string | null; _count: { products: number } }>,
+  ): { completeNameById: Map<string, string>; totalCountById: Map<string, number> } {
+    const byId = new Map(categories.map((c) => [c.id, c]));
+    const childrenByParent = new Map<string, string[]>();
+    for (const c of categories) {
+      if (c.parentId) {
+        const list = childrenByParent.get(c.parentId) ?? [];
+        list.push(c.id);
+        childrenByParent.set(c.parentId, list);
+      }
+    }
+
+    const completeNameById = new Map<string, string>();
+    for (const c of categories) {
+      const parts = [c.name];
+      let cur = c.parentId;
+      const visited = new Set<string>([c.id]);
+      while (cur && !visited.has(cur)) {
+        visited.add(cur);
+        const parent = byId.get(cur);
+        if (!parent) break;
+        parts.unshift(parent.name);
+        cur = parent.parentId;
+      }
+      completeNameById.set(c.id, parts.join(' / '));
+    }
+
+    const totalCountById = new Map<string, number>();
+    const sumSubtree = (id: string, seen: Set<string>): number => {
+      if (totalCountById.has(id)) return totalCountById.get(id)!;
+      if (seen.has(id)) return 0;
+      seen.add(id);
+      const node = byId.get(id);
+      let total = node?._count.products ?? 0;
+      for (const childId of childrenByParent.get(id) ?? []) {
+        total += sumSubtree(childId, seen);
+      }
+      totalCountById.set(id, total);
+      return total;
+    };
+    for (const c of categories) sumSubtree(c.id, new Set());
+
+    return { completeNameById, totalCountById };
+  }
+
   /**
-   * List all categories for the active company, including product counts
+   * List all categories for the active company, including hierarchical names and recursive product counts
    */
   async findAll(tenantId: string, companyId: string): Promise<ProductCategoryDto[]> {
     await this.assertModuleActive(tenantId);
@@ -56,20 +103,25 @@ export class ProductCategoriesService {
       orderBy: [{ name: 'asc' }],
     });
 
-    return categories.map((c) => ({
-      id: c.id,
-      companyId: c.companyId,
-      name: c.name,
-      code: c.code,
-      parentId: c.parentId,
-      parentName: c.parent?.name || null,
-      costingMethod: c.costingMethod,
-      valuationMode: c.valuationMode,
-      isActive: c.isActive,
-      productCount: c._count.products,
-      createdAt: c.createdAt.toISOString(),
-      updatedAt: c.updatedAt.toISOString(),
-    }));
+    const { completeNameById, totalCountById } = this.computeHierarchyMeta(categories);
+
+    return categories
+      .map((c) => ({
+        id: c.id,
+        companyId: c.companyId,
+        name: c.name,
+        completeName: completeNameById.get(c.id) ?? c.name,
+        code: c.code,
+        parentId: c.parentId,
+        parentName: c.parent?.name || null,
+        costingMethod: c.costingMethod,
+        valuationMode: c.valuationMode,
+        isActive: c.isActive,
+        productCount: totalCountById.get(c.id) ?? c._count.products,
+        createdAt: c.createdAt.toISOString(),
+        updatedAt: c.updatedAt.toISOString(),
+      }))
+      .sort((a, b) => (a.completeName ?? a.name).localeCompare(b.completeName ?? b.name));
   }
 
   /**
@@ -77,32 +129,14 @@ export class ProductCategoriesService {
    */
   async findById(tenantId: string, companyId: string, id: string): Promise<ProductCategoryDto> {
     await this.assertModuleActive(tenantId);
-    const category = await this.prisma.productCategory.findFirst({
-      where: { id, tenantId, companyId },
-      include: {
-        parent: { select: { id: true, name: true } },
-        _count: { select: { products: true } },
-      },
-    });
+    const all = await this.findAll(tenantId, companyId);
+    const category = all.find((c) => c.id === id);
 
     if (!category) {
       throw new NotFoundException('Product category not found.');
     }
 
-    return {
-      id: category.id,
-      companyId: category.companyId,
-      name: category.name,
-      code: category.code,
-      parentId: category.parentId,
-      parentName: category.parent?.name || null,
-      costingMethod: category.costingMethod,
-      valuationMode: category.valuationMode,
-      isActive: category.isActive,
-      productCount: category._count.products,
-      createdAt: category.createdAt.toISOString(),
-      updatedAt: category.updatedAt.toISOString(),
-    };
+    return category;
   }
 
   /**

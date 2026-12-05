@@ -117,7 +117,7 @@ onMounted(async () => {
       @update:limit="limit = $event; page = 1"
       @row-click="openEdit"
     >
-      <template #cell:name="{ item }"><span class="wp-strong">{{ item.name }}</span></template>
+      <template #cell:name="{ item }"><span class="wp-strong">{{ item.completeName || item.name }}</span></template>
       <template #cell:code="{ item }"><span :class="item.code ? 'wp-code' : 'wp-muted'">{{ item.code || '—' }}</span></template>
       <template #cell:parentName="{ item }">
         <span v-if="item.parentName">{{ item.parentName }}</span>

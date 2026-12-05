@@ -22,6 +22,7 @@ import { Type, Transform } from 'class-transformer';
 
 const LOCATION_TYPES = ['INTERNAL', 'TRANSIT', 'SUPPLIER', 'CUSTOMER', 'INVENTORY_ADJUSTMENT'] as const;
 const OPERATION_TYPES = ['RECEIPT', 'DELIVERY', 'INTERNAL_TRANSFER', 'ADJUSTMENT'] as const;
+const QUERY_OPERATION_TYPES = ['RECEIPT', 'DELIVERY', 'INTERNAL_TRANSFER', 'ADJUSTMENT', 'PRODUCTION'] as const;
 const OPERATION_STATUSES = ['DRAFT', 'READY', 'DONE', 'CANCELLED'] as const;
 const ADJUSTMENT_REASONS = ['INITIAL_STOCK', 'COUNT_CORRECTION', 'DAMAGED', 'LOSS', 'OTHER'] as const;
 const SCHEDULE_BUCKETS = ['before', 'yesterday', 'today', 'day_1', 'day_2', 'after'] as const;
@@ -205,6 +206,10 @@ export class CreateStockOperationDto {
   warehouseId?: string | null;
 
   @IsOptional()
+  @IsUUID('all', { message: 'Invalid operation type ID' })
+  operationTypeId?: string | null;
+
+  @IsOptional()
   @IsUUID('all', { message: 'Invalid source location ID' })
   sourceLocationId?: string;
 
@@ -333,8 +338,12 @@ export class CancelStockOperationDto extends OperationVersionDto {
 
 export class QueryOperationsDto {
   @IsOptional()
-  @IsIn(OPERATION_TYPES)
-  type?: (typeof OPERATION_TYPES)[number];
+  @IsIn(QUERY_OPERATION_TYPES)
+  type?: (typeof QUERY_OPERATION_TYPES)[number];
+
+  @IsOptional()
+  @IsUUID('all')
+  operationTypeId?: string;
 
   @IsOptional()
   @IsIn(OPERATION_STATUSES)

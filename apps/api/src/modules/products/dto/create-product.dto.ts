@@ -13,6 +13,11 @@ import {
 import { Type, Transform } from 'class-transformer';
 import { ProductType, PurchaseBillingPolicy, SalesInvoicePolicy, TrackingMethod } from '@prisma/client';
 
+const optionalNullableInt = ({ value }: { value: unknown }) => {
+  if (value === null || value === undefined || value === '') return null;
+  return Number(value);
+};
+
 export class CreateProductDto {
   @IsString()
   @IsNotEmpty({ message: 'Product name is required' })
@@ -74,41 +79,47 @@ export class CreateProductDto {
   useExpirationDate?: boolean;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(optionalNullableInt)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber({}, { message: 'Expiration time must be a number of days' })
   @Min(0)
   expirationTimeDays?: number | null;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(optionalNullableInt)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber({}, { message: 'Use time must be a number of days' })
   @Min(0)
   useTimeDays?: number | null;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(optionalNullableInt)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber({}, { message: 'Removal time must be a number of days' })
   @Min(0)
   removalTimeDays?: number | null;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(optionalNullableInt)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber({}, { message: 'Alert time must be a number of days' })
   @Min(0)
   alertTimeDays?: number | null;
 
   @IsOptional()
-  @IsUUID('4', { message: 'Category ID must be a valid UUID' })
-  categoryId?: string;
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID('all', { message: 'Category ID must be a valid UUID' })
+  categoryId?: string | null;
 
   @IsString()
   @IsNotEmpty({ message: 'Select a base unit of measure' })
-  @IsUUID('4', { message: 'Base unit ID must be a valid UUID' })
+  @IsUUID('all', { message: 'Base unit ID must be a valid UUID' })
   baseUomId: string;
 
   @IsOptional()
-  @IsUUID('4', { message: 'Purchase unit ID must be a valid UUID' })
-  purchaseUomId?: string;
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID('all', { message: 'Purchase unit ID must be a valid UUID' })
+  purchaseUomId?: string | null;
 
   @IsOptional()
   @Type(() => Number)

@@ -8,6 +8,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import ProductArchiveModal from './ProductArchiveModal.vue';
 import ProductPackagingSection from './ProductPackagingSection.vue';
 import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { useTabNavigation } from '@/composables/useTabNavigation';
@@ -17,19 +18,24 @@ import { usePosOrdersButton } from '@/features/pos/composables/usePosSmartButton
 import { useRelatedButtons } from '@/composables/useRelatedButtons';
 import { variantsApi } from '@/features/products/variants.service';
 import { purchaseApiService } from '@/features/purchase/api/purchase.service';
+import { inventoryApi } from '@/features/inventory/api/inventory.service';
 
 const route = useRoute();
 const productsStore = useProductsStore();
 const authStore = useAuthStore();
 const workspaceStore = useWorkspaceStore();
 const open = useTabNavigation('products');
+const openInventory = useTabNavigation('inventory');
 
 const productId = computed(() => route.params.id as string);
 const product = ref<ProductDetailDto | null>(null);
 
-// Modal states
+// Modal & action states
 const isArchiveModalOpen = ref(false);
+const isDeleteModalOpen = ref(false);
+const actionError = ref<string | null>(null);
 
+const canCreate = computed(() => authStore.hasPermission('products.create'));
 const canUpdate = computed(() => authStore.hasPermission('products.update'));
 const canArchive = computed(() => authStore.hasPermission('products.archive'));
 
@@ -73,9 +79,48 @@ const pricelistButtons = useRelatedButtons(
 );
 
 
+// Reordering & Putaway Rules Smart Buttons (GOODS only; inert when Inventory is not installed)
+const reorderingButtons = useRelatedButtons(
+  'inventory',
+  'inventory.read',
+  computed(() => (product.value?.productType === 'GOODS' ? product.value.id : undefined)),
+  (id) => inventoryApi.getReorderingRules({ productId: id, limit: 1 }),
+  (d, id) => [
+    {
+      id: `product-reordering-${id}`,
+      icon: 'mdi-repeat',
+      label: 'Reordering Rules',
+      count: d ? d.total : null,
+      onClick: () => openInventory(`/inventory/reordering-rules?productId=${id}`, 'Reordering Rules', 'mdi-repeat', 'reordering-rules', `productId=${id}`),
+    },
+  ],
+);
+const putawayButtons = useRelatedButtons(
+  'inventory',
+  'inventory.read',
+  computed(() => (product.value?.productType === 'GOODS' ? product.value.id : undefined)),
+  (id) => inventoryApi.getPutawayRules({ productId: id, limit: 1 }),
+  (d, id) => [
+    {
+      id: `product-putaway-${id}`,
+      icon: 'mdi-arrow-down-box',
+      label: 'Putaway Rules',
+      count: d ? d.total : null,
+      onClick: () => openInventory(`/inventory/putaway-rules?productId=${id}`, 'Putaway Rules', 'mdi-arrow-down-box', 'putaway-rules', `productId=${id}`),
+    },
+  ],
+);
+
 const smartButtons = computed<SmartButtonItem[]>(() => {
   if (!product.value) return [];
-  const list = [...stockButtons.value, ...pricelistButtons.value, ...variantButtons.value, ...posButtons.value];
+  const list = [
+    ...stockButtons.value,
+    ...reorderingButtons.value,
+    ...putawayButtons.value,
+    ...pricelistButtons.value,
+    ...variantButtons.value,
+    ...posButtons.value,
+  ];
   if (product.value.productType === 'GOODS' && product.value.trackingMethod && product.value.trackingMethod !== 'NONE') {
     list.push({
       id: `lots-${product.value.id}`,
@@ -97,15 +142,40 @@ const actions = computed<RecordAction[]>(() => {
   if (!p) return [];
   const list: RecordAction[] = [];
   if (canUpdate.value) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: openEditForm });
+  if (canCreate.value) list.push({ id: 'duplicate', label: 'Duplicate', icon: 'mdi-content-copy', onClick: handleDuplicate });
   if (canArchive.value) {
     list.push(
       p.isActive
         ? { id: 'archive', label: 'Archive', icon: 'mdi-archive-arrow-down-outline', danger: true, onClick: () => (isArchiveModalOpen.value = true) }
         : { id: 'restore', label: 'Restore', icon: 'mdi-restore', onClick: () => (isArchiveModalOpen.value = true) },
     );
+    list.push({ id: 'delete', label: 'Delete', icon: 'mdi-trash-can-outline', danger: true, onClick: () => (isDeleteModalOpen.value = true) });
   }
   return list;
 });
+
+async function handleDuplicate() {
+  if (!product.value) return;
+  actionError.value = null;
+  const copy = await productsStore.duplicateProduct(product.value.id);
+  if (!copy) {
+    actionError.value = productsStore.error || 'Could not duplicate the product';
+    return;
+  }
+  open(`/products/${copy.id}`, copy.name, copy.productType === 'SERVICE' ? 'mdi-briefcase-outline' : 'mdi-cube-outline', 'product-detail', copy.id);
+}
+
+async function handleConfirmDelete() {
+  if (!product.value) return;
+  actionError.value = null;
+  const ok = await productsStore.deleteProduct(product.value.id);
+  isDeleteModalOpen.value = false;
+  if (!ok) {
+    actionError.value = productsStore.error || 'Could not delete the product';
+    return;
+  }
+  goBack();
+}
 
 async function loadProduct() {
   if (!productId.value) return;
@@ -137,13 +207,29 @@ const formatDateTime = (iso: string) => new Date(iso).toLocaleString('en-GB', { 
 const headerSubtitle = computed(() => {
   const p = product.value;
   if (!p) return '';
-  return [p.internalReference, p.productType === 'GOODS' ? 'Goods' : 'Service', p.category?.name].filter(Boolean).join(' · ');
+  return [p.internalReference, p.productType === 'GOODS' ? 'Goods' : 'Service', p.categoryBreadcrumb || p.category?.name || p.categoryName]
+    .filter(Boolean)
+    .join(' · ');
 });
 
 const categoryLabel = computed(() => {
-  const c = product.value?.category;
-  if (!c) return 'No category';
-  return c.code ? `${c.name} (${c.code})` : c.name;
+  const p = product.value;
+  if (!p) return 'No category';
+  const base = p.categoryBreadcrumb || p.category?.name || p.categoryName;
+  if (!base) return 'No category';
+  return p.category?.code ? `${base} (${p.category.code})` : base;
+});
+
+const costingLabel = computed(() => {
+  const m = product.value?.category?.costingMethod ?? 'AVCO';
+  if (m === 'FIFO') return 'First-In, First-Out (FIFO)';
+  if (m === 'STANDARD') return 'Standard Price';
+  return 'Average Cost (AVCO)';
+});
+
+const valuationLabel = computed(() => {
+  const v = product.value?.category?.valuationMode ?? 'AUTOMATED';
+  return v === 'MANUAL' ? 'Manual (Periodic)' : 'Automated (Perpetual)';
 });
 
 /** How many base units one purchase unit holds (both factors are relative to the category's base unit). */
@@ -181,6 +267,10 @@ onMounted(() => {
         :smart-buttons="smartButtons"
       />
 
+      <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">
+        {{ actionError }}
+      </v-alert>
+
       <article class="wp-card">
         <section class="wp-doc-section">
           <h2 class="wp-doc-section-title">Identity</h2>
@@ -190,6 +280,7 @@ onMounted(() => {
             <div><dt>SKU / internal reference</dt><dd>{{ product.internalReference || '—' }}</dd></div>
             <div><dt>Barcode / EAN</dt><dd>{{ product.barcode || '—' }}</dd></div>
             <div><dt>Category</dt><dd>{{ categoryLabel }}</dd></div>
+            <div v-if="product.productType === 'GOODS'"><dt>Costing / Valuation</dt><dd>{{ costingLabel }} · {{ valuationLabel }}</dd></div>
           </dl>
         </section>
 
@@ -204,9 +295,21 @@ onMounted(() => {
               <dt>Reference purchase price</dt>
               <dd>{{ productsStore.formatIDR(product.purchasePrice) }} <span class="wp-muted">per {{ product.purchaseUomSymbol || product.baseUomSymbol }}</span></dd>
             </div>
+            <div v-if="product.productType === 'GOODS'">
+              <dt>Average cost (AVCO)</dt>
+              <dd>{{ productsStore.formatIDR(product.averageCost ?? 0) }} <span class="wp-muted">per {{ product.baseUomSymbol }}</span></dd>
+            </div>
             <div><dt>Currency</dt><dd>{{ product.currencyCode }}</dd></div>
             <div><dt>Sales</dt><dd>{{ product.canBeSold ? 'Can be sold' : 'Not sold' }}</dd></div>
             <div><dt>Purchase</dt><dd>{{ product.canBePurchased ? 'Can be purchased' : 'Not purchased' }}</dd></div>
+            <div v-if="product.saleTaxCodeName">
+              <dt>Default sales tax</dt>
+              <dd>{{ product.saleTaxCodeName }}</dd>
+            </div>
+            <div v-if="product.purchaseTaxCodeName">
+              <dt>Default purchase tax</dt>
+              <dd>{{ product.purchaseTaxCodeName }}</dd>
+            </div>
             <div v-if="product.canBeSold && product.productType === 'GOODS'">
               <dt>Sales invoicing policy</dt>
               <dd>{{ product.salesInvoicePolicy === 'DELIVERED' ? 'On delivered quantities' : 'On ordered quantities' }}</dd>
@@ -311,6 +414,17 @@ onMounted(() => {
       :product="product"
       :action-type="product?.isActive ? 'archive' : 'restore'"
       @confirmed="loadProduct"
+    />
+
+    <ConfirmDialog
+      v-model="isDeleteModalOpen"
+      title="Delete product?"
+      :message="`Permanently delete '${product?.name ?? ''}'? Products already used in orders, stock moves, or invoices cannot be deleted — archive them instead.`"
+      confirm-text="Delete"
+      color="error"
+      icon="mdi-trash-can-outline"
+      :loading="productsStore.isSaving"
+      @confirm="handleConfirmDelete"
     />
   </div>
 </template>

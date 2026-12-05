@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import type { OperationScheduleBucket, StockOperationType } from '@nusa-erp/core-manifest';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import EmptyState from '@/components/common/EmptyState.vue';
@@ -14,6 +14,30 @@ import { OPERATION_TYPE_META, formatDate, formatQty } from '@/features/inventory
 const auth = useAuthStore();
 const nav = useInventoryNavigation();
 const overview = useRequest(() => inventoryApi.getOverview());
+const schedulerRunning = ref(false);
+const schedulerNotice = ref<string | null>(null);
+const schedulerError = ref<string | null>(null);
+const canCreateTransfer = computed(() => auth.hasPermission('inventory.transfers.create'));
+const canRunScheduler = computed(() => auth.hasPermission('inventory.deliveries.create'));
+
+async function handleRunScheduler() {
+  schedulerRunning.value = true;
+  schedulerNotice.value = null;
+  schedulerError.value = null;
+  try {
+    const res = await inventoryApi.reserveDueOperations();
+    schedulerNotice.value =
+      res.reserved > 0
+        ? `Scheduler completed: ${res.reserved} due operation(s) reserved.`
+        : 'Scheduler completed: no additional due operations needed reservation.';
+    await overview.run();
+  } catch (err) {
+    schedulerError.value = err instanceof Error ? err.message : 'Failed to run reservation scheduler';
+  } finally {
+    schedulerRunning.value = false;
+  }
+}
+
 onMounted(() => overview.run());
 
 const tiles = computed(() => {
@@ -90,9 +114,25 @@ const columns: DataTableColumn[] = [
 
 <template>
   <div class="inv-page pa-4 pa-md-6">
-    <PageHeader title="Inventory Overview" subtitle="All figures are calculated from the posted stock moves of the active company." />
+    <PageHeader title="Inventory Overview" subtitle="All figures are calculated from the posted stock moves of the active company.">
+      <template #actions>
+        <v-btn
+          v-if="canRunScheduler"
+          variant="outlined"
+          size="small"
+          class="text-none"
+          prepend-icon="mdi-calendar-sync"
+          :loading="schedulerRunning"
+          @click="handleRunScheduler"
+        >
+          Run Scheduler
+        </v-btn>
+      </template>
+    </PageHeader>
 
     <v-alert v-if="overview.error.value" type="error" variant="tonal" density="compact" class="mb-4">{{ overview.error.value }}</v-alert>
+    <v-alert v-if="schedulerError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="schedulerError = null">{{ schedulerError }}</v-alert>
+    <v-alert v-if="schedulerNotice" type="success" variant="tonal" density="compact" class="mb-4" closable @click:close="schedulerNotice = null">{{ schedulerNotice }}</v-alert>
 
     <EmptyState
       v-if="overview.data.value && overview.data.value.warehouseCount === 0"
@@ -121,7 +161,7 @@ const columns: DataTableColumn[] = [
       <div class="d-flex align-center justify-space-between mb-3">
         <h2 class="section-title mb-0">Operations Overview</h2>
         <v-btn
-          v-if="auth.hasPermission('inventory.operations.create')"
+          v-if="canCreateTransfer"
           size="small"
           variant="tonal"
           prepend-icon="mdi-plus"
@@ -259,6 +299,12 @@ const columns: DataTableColumn[] = [
   }
   100% {
     opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-skeleton {
+    animation: none;
   }
 }
 

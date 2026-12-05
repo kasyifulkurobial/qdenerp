@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Res, UseGuards, UseInterceptors } from '@nestjs/common';
+import type { Response } from 'express';
 import { AuthGuard } from '../../core/auth/guards/auth.guard';
 import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
 import { CurrentUser, type AuthenticatedRequestUser } from '../../core/auth/decorators/current-user.decorator';
@@ -9,6 +10,7 @@ import { StockOperationsService } from './stock-operations.service';
 import { InventoryReportsService } from './inventory-reports.service';
 import { CreateRevaluationDto } from './dto/putaway.dto';
 import { InventoryRevaluationService } from './inventory-revaluation.service';
+import { InventoryPdfService } from './inventory-pdf.service';
 import {
   CancelStockOperationDto,
   CreateReturnOperationDto,
@@ -40,6 +42,7 @@ export class InventoryController {
     private readonly operations: StockOperationsService,
     private readonly reports: InventoryReportsService,
     private readonly revaluation: InventoryRevaluationService,
+    private readonly pdf: InventoryPdfService,
   ) {}
 
   // -------------------------------------------------------------
@@ -189,6 +192,32 @@ export class InventoryController {
   @RequirePermissions('inventory.read')
   getOperation(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
     return this.operations.getOperation(toActor(user), id);
+  }
+
+  @Get('operations/:id/pdf')
+  @RequirePermissions('inventory.read')
+  async operationPdf(
+    @CurrentUser() user: AuthenticatedRequestUser,
+    @Param('id', uuid) id: string,
+    @Query('format') format: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.pdf.operationPdf(toActor(user), id, format);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${filename}"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  @Delete('operations/:id')
+  @HttpCode(204)
+  @RequirePermissions('inventory.read')
+  async deleteOperation(@CurrentUser() user: AuthenticatedRequestUser, @Param('id', uuid) id: string) {
+    const actor = toActor(user);
+    assertOperationPermission(user, await this.operations.getOperationType(actor, id), 'create');
+    await this.operations.remove(actor, id);
   }
 
   @Post('operations')

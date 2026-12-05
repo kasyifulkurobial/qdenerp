@@ -81,9 +81,10 @@ onMounted(async () => {
     await productsStore.fetchUoms();
   }
 
-  // Set default base unit if creating
+  // Set default base unit if creating (active units only)
   if (!isEditMode.value) {
-    const defaultUom = productsStore.uoms.find((u) => u.isBaseUnit) || productsStore.uoms[0];
+    const activeUoms = productsStore.uoms.filter((u) => u.isActive);
+    const defaultUom = activeUoms.find((u) => u.isBaseUnit) || activeUoms[0];
     if (defaultUom) {
       baseUomId.value = defaultUom.id;
     }
@@ -143,10 +144,34 @@ const selectedBaseUom = computed(() => {
   return productsStore.uoms.find((u) => u.id === baseUomId.value);
 });
 
+const selectableBaseUoms = computed(() =>
+  productsStore.uoms.filter((u) => u.isActive || u.id === baseUomId.value),
+);
+
 const compatiblePurchaseUoms = computed(() => {
-  if (!selectedBaseUom.value) return productsStore.uoms;
-  return productsStore.uoms.filter((u) => u.categoryId === selectedBaseUom.value!.categoryId);
+  const active = productsStore.uoms.filter((u) => u.isActive || u.id === purchaseUomId.value);
+  if (!selectedBaseUom.value) return active;
+  return active.filter((u) => u.categoryId === selectedBaseUom.value!.categoryId);
 });
+
+// Auto-clear incompatible purchase UoM when switching base UoM across UoM categories
+watch(baseUomId, () => {
+  if (!purchaseUomId.value || !selectedBaseUom.value) return;
+  const currentPurchase = productsStore.uoms.find((u) => u.id === purchaseUomId.value);
+  if (currentPurchase && currentPurchase.categoryId !== selectedBaseUom.value.categoryId) {
+    purchaseUomId.value = null;
+  }
+});
+
+const categorySelectItems = computed(() =>
+  productsStore.categories.map((c) => ({ id: c.id, title: c.completeName || c.name })),
+);
+
+function parseNullableDays(val: number | string | null | undefined): number | null {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
 
 function handleDiscard() {
   if (isDirty.value) {
@@ -189,21 +214,22 @@ async function handleSave() {
   if (!baseUomId.value) {
     formErrors.value.baseUomId = 'Select the base unit';
   }
-  if (salePrice.value < 0) {
+  if (Number(salePrice.value) < 0) {
     formErrors.value.salePrice = 'The sales price cannot be negative';
   }
-  if (purchasePrice.value < 0) {
+  if (Number(purchasePrice.value) < 0) {
     formErrors.value.purchasePrice = 'The purchase price cannot be negative';
-  }
-  if (!canBeSold.value && !canBePurchased.value) {
-    submitError.value = 'Select at least one use: can be sold or can be purchased';
-    return;
   }
   if (Object.keys(formErrors.value).length > 0) return;
 
   isSubmitting.value = true;
 
   try {
+    const expDays = useExpirationDate.value ? parseNullableDays(expirationTimeDays.value) : null;
+    const useDays = useExpirationDate.value ? parseNullableDays(useTimeDays.value) : null;
+    const remDays = useExpirationDate.value ? parseNullableDays(removalTimeDays.value) : null;
+    const alrtDays = useExpirationDate.value ? parseNullableDays(alertTimeDays.value) : null;
+
     if (isEditMode.value) {
       const payload: UpdateProductPayload = {
         name: name.value.trim(),
@@ -216,18 +242,18 @@ async function handleSave() {
         volume: productType.value === 'GOODS' ? volume.value ?? 0 : undefined,
         trackingMethod: trackingMethod.value,
         useExpirationDate: useExpirationDate.value,
-        expirationTimeDays: expirationTimeDays.value,
-        useTimeDays: useTimeDays.value,
-        removalTimeDays: removalTimeDays.value,
-        alertTimeDays: alertTimeDays.value,
+        expirationTimeDays: expDays,
+        useTimeDays: useDays,
+        removalTimeDays: remDays,
+        alertTimeDays: alrtDays,
         internalReference: internalReference.value.trim() || null,
         barcode: barcode.value.trim() || null,
         description: description.value.trim() || null,
         categoryId: categoryId.value || null,
         baseUomId: baseUomId.value,
         purchaseUomId: purchaseUomId.value || null,
-        salePrice: salePrice.value,
-        purchasePrice: purchasePrice.value,
+        salePrice: Number(salePrice.value) || 0,
+        purchasePrice: Number(purchasePrice.value) || 0,
         saleTaxCodeId: saleTaxCodeId.value,
         purchaseTaxCodeId: purchaseTaxCodeId.value,
         canBeSold: canBeSold.value,
@@ -252,18 +278,18 @@ async function handleSave() {
         volume: productType.value === 'GOODS' ? volume.value ?? 0 : undefined,
         trackingMethod: trackingMethod.value,
         useExpirationDate: useExpirationDate.value,
-        expirationTimeDays: expirationTimeDays.value,
-        useTimeDays: useTimeDays.value,
-        removalTimeDays: removalTimeDays.value,
-        alertTimeDays: alertTimeDays.value,
+        expirationTimeDays: expDays,
+        useTimeDays: useDays,
+        removalTimeDays: remDays,
+        alertTimeDays: alrtDays,
         internalReference: internalReference.value.trim() || undefined,
         barcode: barcode.value.trim() || undefined,
         description: description.value.trim() || undefined,
         categoryId: categoryId.value || undefined,
         baseUomId: baseUomId.value,
         purchaseUomId: purchaseUomId.value || undefined,
-        salePrice: salePrice.value,
-        purchasePrice: purchasePrice.value,
+        salePrice: Number(salePrice.value) || 0,
+        purchasePrice: Number(purchasePrice.value) || 0,
         saleTaxCodeId: saleTaxCodeId.value,
         purchaseTaxCodeId: purchaseTaxCodeId.value,
         canBeSold: canBeSold.value,
@@ -324,8 +350,8 @@ async function handleSave() {
           <v-text-field v-model="name" label="Product name *" :error-messages="formErrors.name" />
           <v-select
             v-model="categoryId"
-            :items="productsStore.categories"
-            item-title="name"
+            :items="categorySelectItems"
+            item-title="title"
             item-value="id"
             label="Category"
             clearable
@@ -345,7 +371,7 @@ async function handleSave() {
         <div class="wp-form-grid">
           <v-select
             v-model="baseUomId"
-            :items="productsStore.uoms"
+            :items="selectableBaseUoms"
             item-title="name"
             item-value="id"
             label="Base unit *"

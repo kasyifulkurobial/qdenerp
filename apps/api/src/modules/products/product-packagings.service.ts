@@ -268,9 +268,9 @@ export class ProductPackagingsService {
       throw new BadRequestException('Barcode string cannot be empty.');
     }
 
-    // 1. Check Product Packaging
+    // 1. Check Product Packaging (active products only, multi-tenant scoped)
     const packaging = await this.prisma.productPackaging.findFirst({
-      where: { companyId, barcode: code },
+      where: { tenantId, companyId, barcode: code, product: { isActive: true } },
       include: packagingInclude,
     });
     if (packaging) {
@@ -290,9 +290,9 @@ export class ProductPackagingsService {
       };
     }
 
-    // 2. Check Product
+    // 2. Check Product (active products only, multi-tenant scoped)
     const product = await this.prisma.product.findFirst({
-      where: { companyId, barcode: code },
+      where: { tenantId, companyId, barcode: code, isActive: true },
       select: {
         id: true,
         name: true,

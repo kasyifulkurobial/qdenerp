@@ -58,6 +58,8 @@ export const OPERATION_TYPE_META: Record<StockOperationType, OperationTypeMeta> 
 };
 
 export const OPERATION_TYPES = Object.keys(OPERATION_TYPE_META) as StockOperationType[];
+/** Operation types that can be created manually from stock screens (PRODUCTION is posted by Manufacturing). */
+export const MANUAL_OPERATION_TYPES: StockOperationType[] = ['RECEIPT', 'DELIVERY', 'INTERNAL_TRANSFER', 'ADJUSTMENT'];
 
 export const STATUS_META: Record<StockOperationStatus, { label: string; color: string; bg: string; icon: string }> = {
   DRAFT: { label: 'Draft', color: 'var(--erp-text-secondary)', bg: 'var(--erp-disabled-bg)', icon: 'mdi-file-edit-outline' },

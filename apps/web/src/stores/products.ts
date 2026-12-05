@@ -235,6 +235,33 @@ export const useProductsStore = defineStore('products', () => {
     }
   }
 
+  async function duplicateProduct(id: string): Promise<ProductDetailDto | null> {
+    isSaving.value = true;
+    error.value = null;
+    try {
+      return await productsApiService.duplicateProduct(id);
+    } catch (err: any) {
+      error.value = err.message || 'Could not duplicate the product';
+      return null;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  async function deleteProduct(id: string): Promise<boolean> {
+    isSaving.value = true;
+    error.value = null;
+    try {
+      await productsApiService.deleteProduct(id);
+      return true;
+    } catch (err: any) {
+      error.value = err.message || 'Could not delete the product';
+      return false;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
   /**
    * Fetch all categories
    */
@@ -266,7 +293,7 @@ export const useProductsStore = defineStore('products', () => {
   /**
    * Update category
    */
-  async function updateCategory(id: string, payload: { name?: string; code?: string; parentId?: string | null; costingMethod?: CostingMethod; valuationMode?: ValuationMode }): Promise<ProductCategoryDto | null> {
+  async function updateCategory(id: string, payload: { name?: string; code?: string | null; parentId?: string | null; costingMethod?: CostingMethod; valuationMode?: ValuationMode }): Promise<ProductCategoryDto | null> {
     isSaving.value = true;
     try {
       const cat = await productsApiService.updateCategory(id, payload);
@@ -308,12 +335,42 @@ export const useProductsStore = defineStore('products', () => {
     }
   }
 
+  async function createUomCategory(name: string): Promise<UomCategoryDto | null> {
+    isSaving.value = true;
+    error.value = null;
+    try {
+      const cat = await productsApiService.createUomCategory({ name });
+      await fetchUomCategories();
+      return cat;
+    } catch (err: any) {
+      error.value = err.message || 'Could not create the unit category';
+      return null;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  async function deleteUom(id: string): Promise<boolean> {
+    isSaving.value = true;
+    error.value = null;
+    try {
+      await productsApiService.deleteUom(id);
+      await fetchUoms();
+      return true;
+    } catch (err: any) {
+      error.value = err.message || 'Could not delete the unit';
+      return false;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
   /**
    * Fetch UoMs
    */
-  async function fetchUoms(categoryId?: string): Promise<void> {
+  async function fetchUoms(categoryId?: string, activeOnly = false): Promise<void> {
     try {
-      uoms.value = await productsApiService.getUoms(categoryId);
+      uoms.value = await productsApiService.getUoms(categoryId, activeOnly);
     } catch {
       uoms.value = [];
     }
@@ -393,14 +450,18 @@ export const useProductsStore = defineStore('products', () => {
     updateProduct,
     archiveProduct,
     restoreProduct,
+    duplicateProduct,
+    deleteProduct,
     fetchCategories,
     createCategory,
     updateCategory,
     deleteCategory,
     fetchUomCategories,
+    createUomCategory,
     fetchUoms,
     createUom,
     updateUom,
+    deleteUom,
     convertUom,
   };
 });

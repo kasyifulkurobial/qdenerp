@@ -73,5 +73,22 @@ export class OrderCancelGuardService implements OnModuleInit {
         },
       });
     });
+
+    // Invoice lines reference units and products: prevent changing a unit factor or deleting a product already billed
+    this.hooks.register('uom.before-factor-change', async (tx, ctx) => {
+      const lines = await tx.invoiceLine.count({ where: { uomId: ctx.uomId, invoice: { tenantId: ctx.tenantId } } });
+      if (lines > 0) {
+        throw new BadRequestException('This unit is used on customer invoices or vendor bills. Its conversion factor cannot be changed.');
+      }
+    });
+
+    this.hooks.register('product.before-delete', async (tx, ctx) => {
+      const lines = await tx.invoiceLine.count({
+        where: { productId: ctx.productId, invoice: { tenantId: ctx.tenantId, companyId: ctx.companyId } },
+      });
+      if (lines > 0) {
+        throw new BadRequestException('This product is used on customer invoices or vendor bills and cannot be deleted. Archive it instead.');
+      }
+    });
   }
 }

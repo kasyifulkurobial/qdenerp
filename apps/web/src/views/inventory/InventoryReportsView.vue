@@ -747,8 +747,8 @@ onMounted(loadData);
               <thead>
                 <tr>
                   <th class="text-left font-weight-medium text-caption wp-muted pb-2">Entity</th>
-                  <th class="text-right font-weight-medium text-caption wp-muted pb-2">Share</th>
-                  <th class="text-right font-weight-medium text-caption wp-muted pb-2">Quantity</th>
+                  <th class="text-left font-weight-medium text-caption wp-muted pb-2">Share</th>
+                  <th class="text-left font-weight-medium text-caption wp-muted pb-2">Quantity</th>
                 </tr>
               </thead>
               <tbody>
@@ -764,7 +764,7 @@ onMounted(loadData);
                     />
                     <span class="font-weight-medium">{{ slice.name }}</span>
                   </td>
-                  <td class="py-2 text-right">
+                  <td class="py-2">
                     <div class="d-inline-flex align-center gap-2">
                       <div class="progress-bar-track">
                         <div
@@ -775,7 +775,7 @@ onMounted(loadData);
                       <span class="wp-num text-caption wp-muted" style="min-width: 32px;">{{ slice.percent }}%</span>
                     </div>
                   </td>
-                  <td class="py-2 text-right wp-num font-weight-medium">
+                  <td class="py-2 wp-num font-weight-medium">
                     {{ formatNumber(slice.value) }} units
                   </td>
                 </tr>

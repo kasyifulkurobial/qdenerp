@@ -257,15 +257,25 @@ export class StockOperationsService {
     const lines = await this.buildLines(tenantId, companyId, dto.type, dto.lines);
 
     const id = await this.prisma.$transaction(async (tx) => {
-      const opConfig = await tx.operationTypeConfig.findFirst({
-        where: {
-          companyId,
-          type: dto.type,
-          isActive: true,
-          ...(locations.warehouseId ? { warehouseId: locations.warehouseId } : {}),
-        },
-        orderBy: [{ sequence: 'asc' }],
-      });
+      let opConfig: { id: string; sequencePrefix: string } | null = null;
+      if (dto.operationTypeId) {
+        opConfig = await tx.operationTypeConfig.findFirst({
+          where: { id: dto.operationTypeId, tenantId, companyId, type: dto.type, isActive: true },
+          select: { id: true, sequencePrefix: true },
+        });
+        if (!opConfig) throw new BadRequestException('Selected operation type not found or does not match operation type');
+      } else {
+        opConfig = await tx.operationTypeConfig.findFirst({
+          where: {
+            companyId,
+            type: dto.type,
+            isActive: true,
+            ...(locations.warehouseId ? { warehouseId: locations.warehouseId } : {}),
+          },
+          orderBy: [{ sequence: 'asc' }],
+          select: { id: true, sequencePrefix: true },
+        });
+      }
       const documentNumber = await this.repo.generateDocumentNumber(
         tx,
         tenantId,
@@ -279,6 +289,7 @@ export class StockOperationsService {
           companyId,
           documentNumber,
           type: dto.type,
+          operationTypeId: opConfig?.id ?? null,
           ...locations,
           partnerId,
           adjustmentReason: dto.type === 'ADJUSTMENT' ? dto.adjustmentReason : null,
@@ -1648,6 +1659,43 @@ export class StockOperationsService {
     await this.log(actor, 'inventory.operation.cancelled', id, { documentNumber: documentNumber.documentNumber, reason: dto.reason.trim() });
     await this.assignWaiting(actor, [documentNumber.locationId], documentNumber.productIds);
     return this.getOperation(actor, id);
+  }
+
+  async remove(actor: InventoryActor, id: string): Promise<void> {
+    const freed = await this.prisma.$transaction(async (tx) => {
+      const found = await this.ledger.lockOperation(tx, actor.tenantId, actor.companyId, id);
+      if (!found) throw new NotFoundException('Stock operation not found');
+      const op = await tx.stockOperation.findUniqueOrThrow({
+        where: { id },
+        select: {
+          id: true,
+          documentNumber: true,
+          status: true,
+          sourceLocationId: true,
+          lines: { select: { productId: true } },
+          _count: { select: { movements: true, backorders: true, returns: true, chainedSuccessors: true } },
+        },
+      });
+      if (op.status !== 'DRAFT' && op.status !== 'CANCELLED') {
+        throw new BadRequestException(`Only DRAFT or CANCELLED stock operations can be deleted (current status: ${op.status})`);
+      }
+      if (op._count.movements > 0) {
+        throw new BadRequestException('An operation with posted stock movements cannot be deleted');
+      }
+      if (op._count.backorders > 0 || op._count.returns > 0 || op._count.chainedSuccessors > 0) {
+        throw new BadRequestException('Cannot delete an operation referenced by linked backorders, returns, or chained steps');
+      }
+      await this.releaseReservations(tx, op.id, 'RELEASED');
+      await tx.stockReservation.deleteMany({ where: { operationLine: { operationId: op.id } } });
+      await tx.stockOperationLine.deleteMany({ where: { operationId: op.id } });
+      await tx.stockOperation.delete({ where: { id: op.id } });
+      return { documentNumber: op.documentNumber, locationId: op.sourceLocationId, productIds: Array.from(new Set(op.lines.map((l) => l.productId))) };
+    }, TX_OPTIONS);
+
+    await this.log(actor, 'inventory.operation.deleted', id, { documentNumber: freed.documentNumber });
+    if (freed.productIds.length > 0) {
+      await this.assignWaiting(actor, [freed.locationId], freed.productIds);
+    }
   }
 
   // -------------------------------------------------------------

@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
@@ -21,6 +22,53 @@ const categoryFilter = ref('all');
 const search = ref('');
 const page = ref(1);
 const limit = ref(20);
+const actionError = ref<string | null>(null);
+
+// New UoM Category dialog
+const isNewCategoryOpen = ref(false);
+const newCategoryName = ref('');
+const newCategoryError = ref<string | null>(null);
+
+// Delete UoM confirm
+const isDeleteOpen = ref(false);
+const uomToDelete = ref<UomDto | null>(null);
+
+async function submitNewCategory() {
+  newCategoryError.value = null;
+  if (!newCategoryName.value.trim()) {
+    newCategoryError.value = 'Enter a category name';
+    return;
+  }
+  const created = await productsStore.createUomCategory(newCategoryName.value.trim());
+  if (!created) {
+    newCategoryError.value = productsStore.error || 'Could not create unit category';
+    return;
+  }
+  newCategoryName.value = '';
+  isNewCategoryOpen.value = false;
+}
+
+async function toggleUomActive(u: UomDto) {
+  actionError.value = null;
+  const updated = await productsStore.updateUom(u.id, { isActive: !u.isActive });
+  if (!updated) {
+    actionError.value = productsStore.error || 'Could not update unit status';
+  }
+}
+
+function askDeleteUom(u: UomDto) {
+  actionError.value = null;
+  uomToDelete.value = u;
+  isDeleteOpen.value = true;
+}
+
+async function confirmDeleteUom() {
+  if (!uomToDelete.value) return;
+  const ok = await productsStore.deleteUom(uomToDelete.value.id);
+  isDeleteOpen.value = false;
+  if (!ok) actionError.value = productsStore.error || 'Could not delete the unit';
+  uomToDelete.value = null;
+}
 
 const filterOptions = computed<FilterOption[]>(() => [
   { id: 'all', label: 'All', badge: productsStore.uoms.length },
@@ -119,9 +167,14 @@ onMounted(async () => {
   <div class="wp-page uom-page">
     <PageHeader title="Units of Measure" subtitle="Base and derived units per category, with the conversion factors used in documents.">
       <template #actions>
+        <v-btn v-if="canManage" variant="outlined" class="text-none mr-2" prepend-icon="mdi-folder-plus-outline" @click="isNewCategoryOpen = true">New category</v-btn>
         <v-btn v-if="canManage" color="primary" variant="flat" class="text-none" prepend-icon="mdi-plus" @click="openNew">New unit</v-btn>
       </template>
     </PageHeader>
+
+    <v-alert v-if="actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">
+      {{ actionError }}
+    </v-alert>
 
     <FilterToolbar v-model="categoryFilter" :options="filterOptions" class="mb-4">
       <template #append>
@@ -162,6 +215,23 @@ onMounted(async () => {
         <v-tooltip text="Edit unit" location="top">
           <template #activator="{ props: tip }">
             <v-btn v-bind="tip" icon="mdi-pencil-outline" size="small" variant="text" aria-label="Edit unit" @click="openEdit(item)" />
+          </template>
+        </v-tooltip>
+        <v-tooltip v-if="!item.isBaseUnit" :text="item.isActive ? 'Deactivate unit' : 'Activate unit'" location="top">
+          <template #activator="{ props: tip }">
+            <v-btn
+              v-bind="tip"
+              :icon="item.isActive ? 'mdi-archive-outline' : 'mdi-restore'"
+              size="small"
+              variant="text"
+              :aria-label="item.isActive ? 'Deactivate unit' : 'Activate unit'"
+              @click="toggleUomActive(item)"
+            />
+          </template>
+        </v-tooltip>
+        <v-tooltip v-if="!item.isBaseUnit" text="Delete unit" location="top">
+          <template #activator="{ props: tip }">
+            <v-btn v-bind="tip" icon="mdi-trash-can-outline" size="small" variant="text" color="error" aria-label="Delete unit" @click="askDeleteUom(item)" />
           </template>
         </v-tooltip>
       </template>
@@ -211,6 +281,42 @@ onMounted(async () => {
         <p v-else-if="calcError" class="calc-result wp-negative" role="alert">{{ calcError }}</p>
       </div>
     </section>
+
+    <v-dialog v-model="isNewCategoryOpen" max-width="440" persistent>
+      <v-card class="pa-2">
+        <v-card-title class="d-flex align-center justify-space-between pt-4 px-4">
+          <span class="text-h6">New unit category</span>
+          <v-btn icon="mdi-close" variant="text" density="compact" aria-label="Close" @click="isNewCategoryOpen = false" />
+        </v-card-title>
+        <v-card-text class="px-4 py-2">
+          <v-alert v-if="newCategoryError" type="error" variant="tonal" density="compact" class="mb-3">{{ newCategoryError }}</v-alert>
+          <v-text-field
+            v-model="newCategoryName"
+            label="Category name *"
+            placeholder="e.g. Area, Temperature, Packaging"
+            variant="outlined"
+            density="comfortable"
+            @keydown.enter.prevent="submitNewCategory"
+          />
+        </v-card-text>
+        <v-card-actions class="px-4 pb-4">
+          <v-spacer />
+          <v-btn variant="text" class="text-none" :disabled="productsStore.isSaving" @click="isNewCategoryOpen = false">Cancel</v-btn>
+          <v-btn color="primary" variant="flat" class="text-none" :loading="productsStore.isSaving" @click="submitNewCategory">Save</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <ConfirmDialog
+      v-model="isDeleteOpen"
+      title="Delete unit of measure?"
+      :message="`Delete '${uomToDelete?.name ?? ''}' (${uomToDelete?.symbol ?? ''})? Units referenced by products or documents cannot be deleted.`"
+      confirm-text="Delete"
+      color="error"
+      icon="mdi-trash-can-outline"
+      :loading="productsStore.isSaving"
+      @confirm="confirmDeleteUom"
+    />
   </div>
 </template>
 

@@ -1,24 +1,43 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { GeneratedRfqRef, ReplenishmentSuggestionDto } from '@nusa-erp/core-manifest';
+import type { ContactListItemDto, GeneratedRfqRef, ReplenishmentSuggestionDto } from '@nusa-erp/core-manifest';
 import PageHeader from '@/components/common/PageHeader.vue';
 import LoadingState from '@/components/common/LoadingState.vue';
-import EmptyState from '@/components/common/EmptyState.vue';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
+import { contactsApiService } from '@/features/contacts/contacts.service';
+import { useAuthStore } from '@/stores/auth';
+import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import { formatQty } from '@/features/inventory/inventory.meta';
 
+const auth = useAuthStore();
+const registry = useModuleRegistryStore();
 const { openProduct, openContact } = useMasterDataNavigation();
 const openTab = useTabNavigation('purchase');
 
+const canOrder = computed(() => auth.hasPermission('inventory.warehouses.manage') && auth.hasPermission('purchase.create'));
 const loading = ref(false);
 const error = ref<string | null>(null);
 const suggestions = ref<ReplenishmentSuggestionDto[]>([]);
 const orderQuantities = ref<Record<string, number>>({});
+const selectedVendors = ref<Record<string, string | null>>({});
+const vendors = ref<ContactListItemDto[]>([]);
 const selectedRuleIds = ref<string[]>([]);
 const orderLoading = ref(false);
 const generatedRfqs = ref<GeneratedRfqRef[]>([]);
+
+const vendorOptions = computed(() => vendors.value.map((v) => ({ value: v.id, title: v.name })));
+
+async function loadVendors() {
+  if (!registry.isModuleInstalled('contacts') || !auth.hasPermission('contacts.read')) return;
+  try {
+    const res = await contactsApiService.getContacts({ isActive: true, isVendor: true, limit: 100 });
+    vendors.value = res.data;
+  } catch {
+    vendors.value = [];
+  }
+}
 
 async function loadSuggestions() {
   loading.value = true;
@@ -27,6 +46,7 @@ async function loadSuggestions() {
     const list = await inventoryApi.getReplenishmentSuggestions();
     suggestions.value = list;
     orderQuantities.value = Object.fromEntries(list.map((s) => [s.ruleId, Number(s.toOrderQuantity)]));
+    selectedVendors.value = Object.fromEntries(list.map((s) => [s.ruleId, s.vendorId]));
     selectedRuleIds.value = list.map((s) => s.ruleId);
   } catch (err: any) {
     error.value = err.message || 'Could not load replenishment suggestions.';
@@ -35,7 +55,10 @@ async function loadSuggestions() {
   }
 }
 
-onMounted(() => loadSuggestions());
+onMounted(() => {
+  loadSuggestions();
+  loadVendors();
+});
 
 const allSelected = computed(() => suggestions.value.length > 0 && selectedRuleIds.value.length === suggestions.value.length);
 
@@ -64,6 +87,7 @@ async function orderItems(ruleIds: string[]) {
     const items = ruleIds.map((id) => ({
       ruleId: id,
       quantity: orderQuantities.value[id],
+      vendorId: selectedVendors.value[id] || undefined,
     }));
 
     const res = await inventoryApi.runReplenishment({ items });
@@ -89,7 +113,7 @@ function openPurchaseOrder(po: GeneratedRfqRef) {
     >
       <template #actions>
         <v-btn
-          v-if="suggestions.length > 0"
+          v-if="canOrder && suggestions.length > 0"
           color="primary"
           variant="flat"
           prepend-icon="mdi-cart-arrow-down"
@@ -193,19 +217,32 @@ function openPurchaseOrder(po: GeneratedRfqRef) {
                 <button v-if="s.vendorId && s.vendorName" type="button" class="link-btn" @click="openContact(s.vendorId, s.vendorName)">
                   {{ s.vendorName }}
                 </button>
+                <v-autocomplete
+                  v-else-if="canOrder && vendorOptions.length > 0"
+                  v-model="selectedVendors[s.ruleId]"
+                  :items="vendorOptions"
+                  placeholder="Select vendor…"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  clearable
+                  style="min-width: 180px;"
+                />
                 <span v-else class="text-error font-italic">No vendor assigned</span>
               </td>
               <td>
                 <v-btn
+                  v-if="canOrder"
                   size="small"
                   variant="tonal"
                   color="primary"
                   class="text-none"
-                  :disabled="orderLoading"
+                  :disabled="orderLoading || (!s.vendorId && !selectedVendors[s.ruleId])"
                   @click="orderItems([s.ruleId])"
                 >
                   Order
                 </v-btn>
+                <span v-else class="text-medium-emphasis">—</span>
               </td>
             </tr>
           </tbody>
@@ -248,7 +285,8 @@ function openPurchaseOrder(po: GeneratedRfqRef) {
 
 .replenish-table th.num,
 .replenish-table td.num {
-  text-align: right;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
 }
 
 .row-selected {
@@ -257,7 +295,6 @@ function openPurchaseOrder(po: GeneratedRfqRef) {
 
 .qty-field {
   max-width: 130px;
-  margin-left: auto;
 }
 
 .sku-chip {
@@ -276,6 +313,11 @@ function openPurchaseOrder(po: GeneratedRfqRef) {
 
 .link-btn:hover {
   text-decoration: underline;
+}
+
+.link-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
 }
 
 .cursor-pointer {

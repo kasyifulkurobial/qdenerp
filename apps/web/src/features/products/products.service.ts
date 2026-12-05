@@ -62,6 +62,14 @@ export const productsApiService = {
     return apiClient.post(`/products/${id}/restore`);
   },
 
+  async duplicateProduct(id: string): Promise<ProductDetailDto> {
+    return apiClient.post<ProductDetailDto>(`/products/${id}/duplicate`);
+  },
+
+  async deleteProduct(id: string): Promise<{ success: boolean; message: string }> {
+    return apiClient.delete(`/products/${id}`);
+  },
+
   // Categories
   async getCategories(): Promise<ProductCategoryDto[]> {
     return apiClient.get<ProductCategoryDto[]>('/product-categories');
@@ -71,7 +79,7 @@ export const productsApiService = {
     return apiClient.post<ProductCategoryDto>('/product-categories', payload);
   },
 
-  async updateCategory(id: string, payload: { name?: string; code?: string; parentId?: string | null; costingMethod?: CostingMethod; valuationMode?: ValuationMode }): Promise<ProductCategoryDto> {
+  async updateCategory(id: string, payload: { name?: string; code?: string | null; parentId?: string | null; costingMethod?: CostingMethod; valuationMode?: ValuationMode }): Promise<ProductCategoryDto> {
     return apiClient.patch<ProductCategoryDto>(`/product-categories/${id}`, payload);
   },
 
@@ -84,9 +92,16 @@ export const productsApiService = {
     return apiClient.get<UomCategoryDto[]>('/uom/categories');
   },
 
-  async getUoms(categoryId?: string): Promise<UomDto[]> {
-    const qs = categoryId ? `?categoryId=${encodeURIComponent(categoryId)}` : '';
-    return apiClient.get<UomDto[]>(`/uom${qs}`);
+  async createUomCategory(payload: { name: string }): Promise<UomCategoryDto> {
+    return apiClient.post<UomCategoryDto>('/uom/categories', payload);
+  },
+
+  async getUoms(categoryId?: string, activeOnly = false): Promise<UomDto[]> {
+    const query = new URLSearchParams();
+    if (categoryId) query.append('categoryId', categoryId);
+    if (activeOnly) query.append('activeOnly', 'true');
+    const qs = query.toString();
+    return apiClient.get<UomDto[]>(`/uom${qs ? `?${qs}` : ''}`);
   },
 
   async createUom(payload: any): Promise<UomDto> {
@@ -95,6 +110,10 @@ export const productsApiService = {
 
   async updateUom(id: string, payload: any): Promise<UomDto> {
     return apiClient.patch<UomDto>(`/uom/${id}`, payload);
+  },
+
+  async deleteUom(id: string): Promise<{ success: boolean; message: string }> {
+    return apiClient.delete(`/uom/${id}`);
   },
 
   async convertUom(payload: { fromUomId: string; toUomId: string; quantity: number | string }): Promise<UomConversionResultDto> {

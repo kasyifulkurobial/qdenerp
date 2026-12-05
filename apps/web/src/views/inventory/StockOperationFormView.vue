@@ -97,14 +97,25 @@ onMounted(async () => {
       submitError.value = err instanceof Error ? err.message : 'Could not load the operation';
     }
   } else {
-    // Prefer the warehouse passed from the Overview Kanban card (Odoo picking type default locations)
+    // Prefer the warehouse/location/product passed from Overview Kanban or Stock Report Quick Adjust
     const requestedWarehouseId = route.query.warehouseId as string | undefined;
+    const requestedLocationId = route.query.locationId as string | undefined;
+    const requestedProductId = route.query.productId as string | undefined;
     const requestedWarehouse = requestedWarehouseId
       ? lookups.warehouses.value.find((w) => w.id === requestedWarehouseId)
       : undefined;
-    const defaultLocation = (requestedWarehouse ?? lookups.warehouses.value[0])?.stockLocationId ?? null;
+    const defaultLocation = requestedLocationId ?? (requestedWarehouse ?? lookups.warehouses.value[0])?.stockLocationId ?? null;
     if (needsSource.value && type.value !== 'INTERNAL_TRANSFER') sourceLocationId.value = defaultLocation;
     if (type.value !== 'DELIVERY' && type.value !== 'INTERNAL_TRANSFER') destinationLocationId.value = defaultLocation;
+    if (requestedProductId) {
+      const prod = lookups.products.value.find((p) => p.id === requestedProductId);
+      if (prod) {
+        lines.value = [{ key: 1, productId: prod.id, uomId: prod.baseUomId, quantity: type.value === 'ADJUSTMENT' ? 0 : 1 }];
+      }
+    }
+    if (type.value === 'ADJUSTMENT' && requestedLocationId) {
+      adjustmentReason.value = 'COUNT_CORRECTION';
+    }
   }
   await loadPartners();
   await loadSystemQuantity();

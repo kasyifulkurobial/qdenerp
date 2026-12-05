@@ -119,6 +119,11 @@ export interface StockOperationLineDto {
   purchaseOrderLineId: string | null;
   salesOrderLineId: string | null;
   returnOfLineId?: string | null;
+  /** Quantity already returned by non-cancelled return operations (in the line UoM) */
+  returnedQuantity?: string;
+  /** Product tracking metadata so the detail view knows whether lot/serial & expiry inputs apply */
+  trackingMethod?: 'NONE' | 'LOT' | 'SERIAL';
+  useExpirationDate?: boolean;
   lotId?: string | null;
   lotNumberSnapshot?: string | null;
   unitCost?: string | null;
@@ -158,6 +163,8 @@ export interface LinkedOperationRef {
 
 export interface StockOperationDetailDto extends StockOperationListItemDto {
   warehouseId: string | null;
+  operationTypeId?: string | null;
+  backorderPolicy?: BackorderPolicy;
   partnerId: string | null;
   purchaseOrderId: string | null;
   salesOrderId: string | null;
@@ -197,6 +204,8 @@ export interface StockOperationLinePayload {
 
 export interface CreateStockOperationPayload {
   type: StockOperationType;
+  warehouseId?: string | null;
+  operationTypeId?: string | null;
   sourceLocationId?: string;
   destinationLocationId?: string;
   partnerId?: string | null;
@@ -281,6 +290,9 @@ export interface StockBalanceRowDto {
   onHand: string;
   reserved: string;
   available: string;
+  incoming?: string;
+  outgoing?: string;
+  forecasted?: string;
 }
 
 export interface ProductStockSummaryDto {

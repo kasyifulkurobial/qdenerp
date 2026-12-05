@@ -10,9 +10,10 @@ import {
 import LoadingState from '@/components/common/LoadingState.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 import RecordHeader, { type RecordAction } from '@/components/common/RecordHeader.vue';
+import type { SmartButtonItem } from '@/components/common/RecordSmartButtons.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import AppDatePicker from '@/components/common/AppDatePicker.vue';
-import { useTabBack } from '@/composables/useTabNavigation';
+import { useTabBack, useTabNavigation } from '@/composables/useTabNavigation';
 import { useLeaveGuard } from '@/composables/useLeaveGuard';
 import { landedCostsApi } from '@/features/inventory/api/landed-costs.service';
 import { accountingApi } from '@/features/accounting/api/accounting.service';
@@ -52,7 +53,7 @@ const products = ref<Array<{ id: string; name: string; splitMethod: LandedCostSp
 const accounts = ref<Array<{ value: string | null; title: string }>>([{ value: null, title: 'Default: 1310 Akrual Biaya Masuk (Clearing)' }]);
 
 const loading = ref(true);
-const busy = ref<'save' | 'compute' | 'validate' | 'cancel' | null>(null);
+const busy = ref<'save' | 'compute' | 'validate' | 'cancel' | 'delete' | null>(null);
 const error = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const fieldError = ref<string | null>(null);
@@ -60,7 +61,10 @@ const isDirty = ref(false);
 const discardOpen = ref(false);
 const validateOpen = ref(false);
 const cancelOpen = ref(false);
+const deleteOpen = ref(false);
 const guard = useLeaveGuard(isDirty, discardOpen);
+const openInvoicing = useTabNavigation('invoicing');
+const openAccounting = useTabNavigation('accounting');
 
 const readonly = computed(() => !canManage.value || (cost.value !== null && cost.value.status !== 'DRAFT'));
 const total = computed(() => lines.value.reduce((s, l) => s + (Number(l.amount) || 0), 0));
@@ -205,6 +209,51 @@ async function cancelCost() {
   }
 }
 
+async function deleteCost() {
+  deleteOpen.value = false;
+  if (!cost.value) return;
+  busy.value = 'delete';
+  error.value = null;
+  try {
+    await landedCostsApi.remove(cost.value.id);
+    isDirty.value = false;
+    router.push('/inventory/landed-costs');
+  } catch (e: any) {
+    error.value = e?.message || 'The landed cost could not be deleted.';
+  } finally {
+    busy.value = null;
+  }
+}
+
+const smartButtons = computed<SmartButtonItem[]>(() => {
+  const c = cost.value;
+  if (!c) return [];
+  const items: SmartButtonItem[] = [];
+  if (c.vendorBillId) {
+    items.push({
+      id: `bill-${c.vendorBillId}`,
+      icon: 'mdi-file-document-outline',
+      label: 'Vendor Bill',
+      count: c.vendorBillNumber ?? 'Bill',
+      onClick: () => openInvoicing(`/invoicing/bills/${c.vendorBillId}`, c.vendorBillNumber || 'Vendor Bill', 'mdi-file-document-outline', 'bill', c.vendorBillId!),
+      module: 'invoicing',
+      permission: 'invoicing.read',
+    });
+  }
+  if (c.journalEntryId) {
+    items.push({
+      id: `je-${c.journalEntryId}`,
+      icon: 'mdi-book-open-variant',
+      label: 'Journal Entry',
+      count: c.journalEntryNumber ?? 'STK',
+      onClick: () => openAccounting(`/accounting/entries/${c.journalEntryId}`, c.journalEntryNumber || 'Journal Entry', 'mdi-book-open-variant', 'entry', c.journalEntryId!),
+      module: 'accounting',
+      permission: 'accounting.read',
+    });
+  }
+  return items;
+});
+
 function leave() {
   tabBack(() => router.push('/inventory/landed-costs'));
 }
@@ -233,6 +282,7 @@ const actions = computed<RecordAction[]>(() => {
   if (!isNew.value) {
     list.push({ id: 'validate', label: 'Validate', icon: 'mdi-check-decagram-outline', primary: !needsSave && hasAdjustments.value, loading: busy.value === 'validate', onClick: () => (validateOpen.value = true) });
     list.push({ id: 'cancel', label: 'Cancel', icon: 'mdi-cancel', danger: true, onClick: () => (cancelOpen.value = true) });
+    list.push({ id: 'delete', label: 'Delete', icon: 'mdi-delete-outline', danger: true, loading: busy.value === 'delete', onClick: () => (deleteOpen.value = true) });
   }
   return list;
 });
@@ -257,6 +307,7 @@ const adjustmentTotals = computed(() => {
         :subtitle="cost.vendorBillNumber ? `From vendor bill ${cost.vendorBillNumber}` : 'Additional costs spread over received products'"
         :status="status"
         :actions="actions"
+        :smart-buttons="smartButtons"
         :steps="steps"
         :current-step="cost.status"
       />
@@ -433,6 +484,17 @@ const adjustmentTotals = computed(() => {
       @confirm="cancelCost"
     />
     <ConfirmDialog
+      v-model="deleteOpen"
+      title="Delete this draft landed cost?"
+      message="This draft landed cost will be permanently removed."
+      confirm-text="Delete"
+      cancel-text="Cancel"
+      color="error"
+      icon="mdi-delete-outline"
+      :loading="busy === 'delete'"
+      @confirm="deleteCost"
+    />
+    <ConfirmDialog
       v-model="discardOpen"
       title="Discard changes?"
       message="The changes to this landed cost are not saved and will be lost."
@@ -484,5 +546,10 @@ const adjustmentTotals = computed(() => {
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
+}
+
+.wp-page :deep(button:focus-visible) {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
 }
 </style>

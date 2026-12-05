@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Param,
   Query,
   Body,
@@ -115,5 +116,33 @@ export class ProductsController {
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.productsService.restore(user.tenantId, companyId, user.userId, id);
+  }
+
+  /**
+   * Duplicate a product (Odoo 19 ProductTemplate.copy())
+   */
+  @Post(':id/duplicate')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions('products.create')
+  async duplicate(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.productsService.duplicate(user.tenantId, companyId, user.userId, id);
+  }
+
+  /**
+   * Permanently delete an unused product (refuses if referenced by documents or stock)
+   */
+  @Delete(':id')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions('products.archive')
+  async remove(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.productsService.remove(user.tenantId, companyId, user.userId, id);
   }
 }

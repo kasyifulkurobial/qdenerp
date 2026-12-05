@@ -10,12 +10,16 @@ import { useRequest } from '@/composables/useRequest';
 import { useInventoryLookups } from '@/features/inventory/composables/useInventoryLookups';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
+import { useAuthStore } from '@/stores/auth';
 import { formatQty } from '@/features/inventory/inventory.meta';
 
 const route = useRoute();
+const auth = useAuthStore();
 const openTab = useTabNavigation('inventory');
 const { openProduct, openContact } = useMasterDataNavigation();
 const lookups = useInventoryLookups();
+const canManage = computed(() => auth.hasPermission('inventory.warehouses.manage'));
+const actionError = ref<string | null>(null);
 
 const q = (key: string) => (route.query[key] as string) || null;
 const search = ref('');
@@ -77,7 +81,7 @@ const internalLocations = computed(() =>
   lookups.locations.value.filter((l) => l.type === 'INTERNAL').map((l) => ({ value: l.id, title: `${l.code} — ${l.name}`, warehouseId: l.warehouseId })),
 );
 
-const columns: DataTableColumn[] = [
+const columns = computed<DataTableColumn[]>(() => [
   { key: 'productName', label: 'Product' },
   { key: 'locationCode', label: 'Location', width: '150px' },
   { key: 'minQuantity', label: 'Min Qty', width: '110px' },
@@ -86,8 +90,7 @@ const columns: DataTableColumn[] = [
   { key: 'currentOnHand', label: 'On Hand', width: '120px' },
   { key: 'currentForecasted', label: 'Forecasted', width: '120px' },
   { key: 'vendorName', label: 'Preferred Vendor', width: '180px' },
-  { key: 'actions', label: 'Actions', width: '100px' },
-];
+]);
 
 function openNewRuleDialog() {
   isEditing.value = false;
@@ -178,6 +181,7 @@ function promptDelete(rule: ReorderingRuleDto) {
 async function confirmDelete() {
   if (!deletingRule.value) return;
   deleteLoading.value = true;
+  actionError.value = null;
   try {
     await inventoryApi.deleteReorderingRule(deletingRule.value.id);
     isDeleteOpen.value = false;
@@ -185,7 +189,8 @@ async function confirmDelete() {
     list.run();
     suggestions.run();
   } catch (err: any) {
-    alert(err.message || 'Could not delete rule');
+    actionError.value = err?.message || 'Could not delete reordering rule.';
+    isDeleteOpen.value = false;
   } finally {
     deleteLoading.value = false;
   }
@@ -214,6 +219,7 @@ function openReplenishment() {
           Replenishment Needed ({{ suggestions.data.value.length }})
         </v-btn>
         <v-btn
+          v-if="canManage"
           color="primary"
           variant="flat"
           prepend-icon="mdi-plus"
@@ -256,8 +262,8 @@ function openReplenishment() {
       />
     </section>
 
-    <v-alert v-if="list.error.value" type="error" variant="tonal" density="compact" class="mb-4">
-      {{ list.error.value }}
+    <v-alert v-if="list.error.value || actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">
+      {{ list.error.value || actionError }}
     </v-alert>
 
     <DataTable
@@ -267,58 +273,60 @@ function openReplenishment() {
       :total="list.data.value?.total ?? 0"
       :page="page"
       :limit="limit"
+      :clickable-rows="canManage"
       @update:page="(p) => (page = p)"
       @update:limit="(l) => (limit = l)"
+      @row-click="(r) => canManage && openEditRuleDialog(r)"
     >
-      <template #cell-productName="{ row }">
+      <template #cell:productName="{ item }">
         <div class="d-flex align-center gap-1">
-          <button type="button" class="link-btn font-weight-medium" @click.stop="openProduct(row.productId, row.productName)">
-            {{ row.productName }}
+          <button type="button" class="link-btn font-weight-medium" @click.stop="openProduct(item.productId, item.productName)">
+            {{ item.productName }}
           </button>
-          <span v-if="row.productSku" class="sku-chip ml-1">({{ row.productSku }})</span>
+          <span v-if="item.productSku" class="sku-chip ml-1">({{ item.productSku }})</span>
         </div>
       </template>
 
-      <template #cell-locationCode="{ row }">
-        <span>{{ row.locationCode }}</span>
+      <template #cell:locationCode="{ item }">
+        <span>{{ item.locationCode }}</span>
       </template>
 
-      <template #cell-minQuantity="{ row }">
-        <span>{{ formatQty(row.minQuantity) }} {{ row.baseUomSymbol }}</span>
+      <template #cell:minQuantity="{ item }">
+        <span>{{ formatQty(item.minQuantity) }} {{ item.baseUomSymbol }}</span>
       </template>
 
-      <template #cell-maxQuantity="{ row }">
-        <span>{{ formatQty(row.maxQuantity) }} {{ row.baseUomSymbol }}</span>
+      <template #cell:maxQuantity="{ item }">
+        <span>{{ formatQty(item.maxQuantity) }} {{ item.baseUomSymbol }}</span>
       </template>
 
-      <template #cell-multipleQuantity="{ row }">
-        <span>{{ formatQty(row.multipleQuantity) }}</span>
+      <template #cell:multipleQuantity="{ item }">
+        <span>{{ formatQty(item.multipleQuantity) }}</span>
       </template>
 
-      <template #cell-currentOnHand="{ row }">
-        <span class="font-weight-medium">{{ formatQty(row.currentOnHand) }} {{ row.baseUomSymbol }}</span>
+      <template #cell:currentOnHand="{ item }">
+        <span class="font-weight-medium">{{ formatQty(item.currentOnHand) }} {{ item.baseUomSymbol }}</span>
       </template>
 
-      <template #cell-currentForecasted="{ row }">
+      <template #cell:currentForecasted="{ item }">
         <span
           class="font-weight-bold"
-          :class="{ 'text-error': Number(row.currentForecasted) < Number(row.minQuantity), 'text-success': Number(row.currentForecasted) >= Number(row.minQuantity) }"
+          :class="{ 'text-error': Number(item.currentForecasted) < Number(item.minQuantity), 'text-success': Number(item.currentForecasted) >= Number(item.minQuantity) }"
         >
-          {{ formatQty(row.currentForecasted) }} {{ row.baseUomSymbol }}
+          {{ formatQty(item.currentForecasted) }} {{ item.baseUomSymbol }}
         </span>
       </template>
 
-      <template #cell-vendorName="{ row }">
-        <button v-if="row.vendorId && row.vendorName" type="button" class="link-btn" @click.stop="openContact(row.vendorId, row.vendorName)">
-          {{ row.vendorName }}
+      <template #cell:vendorName="{ item }">
+        <button v-if="item.vendorId && item.vendorName" type="button" class="link-btn" @click.stop="openContact(item.vendorId, item.vendorName)">
+          {{ item.vendorName }}
         </button>
         <span v-else class="text-medium-emphasis">—</span>
       </template>
 
-      <template #cell-actions="{ row }">
-        <div class="d-flex gap-1 justify-end">
-          <v-btn icon="mdi-pencil-outline" variant="text" size="small" @click.stop="openEditRuleDialog(row)" />
-          <v-btn icon="mdi-delete-outline" variant="text" size="small" color="error" @click.stop="promptDelete(row)" />
+      <template v-if="canManage" #actions="{ item }">
+        <div class="d-flex gap-1">
+          <v-btn icon="mdi-pencil-outline" variant="text" size="small" aria-label="Edit reordering rule" @click.stop="openEditRuleDialog(item)" />
+          <v-btn icon="mdi-delete-outline" variant="text" size="small" color="error" aria-label="Delete reordering rule" @click.stop="promptDelete(item)" />
         </div>
       </template>
     </DataTable>
@@ -456,6 +464,11 @@ function openReplenishment() {
 
 .link-btn:hover {
   text-decoration: underline;
+}
+
+.link-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
 }
 
 .flex-1 {

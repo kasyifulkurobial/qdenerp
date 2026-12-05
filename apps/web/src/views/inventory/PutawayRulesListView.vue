@@ -74,12 +74,14 @@ function openRow(rule: PutawayRuleDto) {
       :columns="columns"
       :rows="rows"
       :loading="list.loading.value"
-      :total-items="list.data.value?.total ?? 0"
-      v-model:page="page"
-      v-model:items-per-page="limit"
+      :total="list.data.value?.total ?? 0"
+      :page="page"
+      :limit="limit"
       empty-icon="mdi-arrow-down-box"
       empty-title="No putaway rules"
       empty-description="Without a rule, goods stay at the location the receipt sends them to."
+      @update:page="page = $event"
+      @update:limit="limit = $event"
       @row-click="openRow"
     >
       <template #cell:locationInCode="{ item }">

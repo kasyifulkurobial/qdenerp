@@ -29,6 +29,7 @@ const genealogy = ref<MrpLotGenealogyDto | null>(null);
 const auth = useAuthStore();
 const registry = useModuleRegistryStore();
 const genealogyVisible = computed(() => registry.isModuleInstalled('manufacturing') && auth.hasPermission('manufacturing.read'));
+const canManage = computed(() => auth.hasPermission('inventory.warehouses.manage'));
 
 // Edit dates dialog
 const isEditOpen = ref(false);
@@ -146,6 +147,7 @@ function getStatusLabel(status: LotExpirationStatus) {
             {{ getStatusLabel(lot.expirationStatus) }}
           </v-chip>
           <v-btn
+            v-if="canManage"
             variant="outlined"
             prepend-icon="mdi-pencil-outline"
             class="text-none"

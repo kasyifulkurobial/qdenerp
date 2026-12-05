@@ -35,7 +35,7 @@ const scrapInclude = {
     },
   },
   lot: { select: { id: true, lotNumber: true } },
-  sourceLocation: { select: { id: true, code: true, name: true, type: true } },
+  sourceLocation: { select: { id: true, code: true, name: true, type: true, warehouseId: true } },
   scrapLocation: { select: { id: true, code: true, name: true, type: true } },
   uom: { select: { id: true, symbol: true, categoryId: true, conversionFactor: true } },
   stockOperation: { select: { id: true, documentNumber: true } },
@@ -340,6 +340,7 @@ export class ScrapService {
           type: 'ADJUSTMENT',
           adjustmentReason: 'DAMAGED',
           status: 'DONE',
+          warehouseId: existing.sourceLocation.warehouseId,
           sourceLocationId: existing.sourceLocationId,
           destinationLocationId: existing.scrapLocationId,
           scheduledDate: now,
@@ -350,14 +351,9 @@ export class ScrapService {
         },
       });
 
-      // 5. Unit cost
-      const latestVal = await tx.stockValuationLayer.findFirst({
-        where: { tenantId, companyId, productId: existing.productId },
-        orderBy: { createdAt: 'desc' },
-        select: { unitCost: true },
-      });
-      const unitCost = latestVal?.unitCost ?? existing.product.purchasePrice ?? ZERO;
-      const totalValue = unitCost.mul(baseQty).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      // 5. Initial placeholder cost (recomputed accurately by recordOperationValuation according to FIFO/AVCO/STANDARD)
+      const fallbackUnitCost = existing.product.purchasePrice ?? ZERO;
+      const fallbackTotalValue = fallbackUnitCost.mul(baseQty).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 
       // 6. One line and one posted movement for each location the scrapped stock sits in (the source and the locations under it)
       const pieces = await this.ledger.freePieces(tx, companyId, existing.sourceLocationId, existing.productId, existing.lotId, baseQty, undefined, new Map());
@@ -369,12 +365,12 @@ export class ScrapService {
       }
       let movement: { id: string } | null = null;
       let quantityLeft = existing.quantity;
-      let valueLeft = totalValue;
+      let valueLeft = fallbackTotalValue;
       for (let k = 0; k < pieces.length; k++) {
         const piece = pieces[k]!;
         const last = k === pieces.length - 1;
         const quantity = last ? quantityLeft : existing.quantity.mul(piece.base).div(baseQty);
-        const value = last ? valueLeft : unitCost.mul(piece.base).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+        const value = last ? valueLeft : fallbackUnitCost.mul(piece.base).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
         quantityLeft = quantityLeft.sub(quantity);
         valueLeft = valueLeft.sub(value);
         const line = await tx.stockOperationLine.create({
@@ -406,7 +402,7 @@ export class ScrapService {
             baseQuantity: piece.base,
             lotId: existing.lotId,
             lotNumberSnapshot: existing.lot?.lotNumber ?? null,
-            unitCost,
+            unitCost: fallbackUnitCost,
             totalValue: value,
             effectiveAt: now,
             createdById: userId,
@@ -415,16 +411,28 @@ export class ScrapService {
         movement ??= created;
       }
 
-      // 8. Record valuation layer write-off
+      // 8. Record valuation layer write-off (computes true FIFO / AVCO / STANDARD cost and updates movements + GL)
       await this.valuation.recordOperationValuation(tx, actor, op.id);
+
+      // Re-read the valued movements so ScrapOrder reflects the exact cost posted to Valuation Layers & GL
+      const valuedMovements = await tx.stockMovement.findMany({
+        where: { operationId: op.id },
+        select: { totalValue: true },
+      });
+      const actualTotalCost = valuedMovements
+        .reduce((sum, m) => sum.add(new Prisma.Decimal(m.totalValue).abs()), ZERO)
+        .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      const actualUnitCost = baseQty.gt(0)
+        ? actualTotalCost.div(baseQty).toDecimalPlaces(4, Prisma.Decimal.ROUND_HALF_UP)
+        : ZERO;
 
       // 9. Update ScrapOrder to VALIDATED
       await tx.scrapOrder.update({
         where: { id: existing.id },
         data: {
           status: 'VALIDATED',
-          unitCost,
-          totalCost: totalValue,
+          unitCost: actualUnitCost,
+          totalCost: actualTotalCost,
           stockOperationId: op.id,
           stockMovementId: movement!.id,
           validatedById: userId,
@@ -480,6 +488,37 @@ export class ScrapService {
     });
 
     return this.findById(actor, id);
+  }
+
+  async remove(actor: InventoryActor, id: string): Promise<void> {
+    const { tenantId, companyId, userId } = actor;
+    const existing = await this.prisma.scrapOrder.findFirst({
+      where: { id, tenantId, companyId },
+      select: { id: true, status: true, scrapNumber: true },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Scrap order "${id}" was not found`);
+    }
+    if (existing.status === 'VALIDATED') {
+      throw new BadRequestException('Validated scrap orders cannot be deleted.');
+    }
+
+    const deleted = await this.prisma.scrapOrder.deleteMany({
+      where: { id, tenantId, companyId, status: { in: ['DRAFT', 'CANCELLED'] } },
+    });
+    if (deleted.count === 0) {
+      throw new ConflictException(`Scrap order ${existing.scrapNumber} was changed by someone else and can no longer be deleted`);
+    }
+
+    await this.audit.log({
+      tenantId,
+      companyId,
+      userId,
+      action: 'inventory.scrap.deleted',
+      entity: 'ScrapOrder',
+      entityId: id,
+      payload: { scrapNumber: existing.scrapNumber },
+    });
   }
 
   // -------------------------------------------------------------

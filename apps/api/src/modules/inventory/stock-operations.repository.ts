@@ -32,14 +32,21 @@ const detailInclude = {
   backorderOf: { select: refSelect },
   backorders: { select: refSelect, orderBy: { createdAt: 'asc' } },
   returnOf: { select: refSelect },
-  returns: { select: refSelect, orderBy: { createdAt: 'asc' } },
+  returns: {
+    select: {
+      ...refSelect,
+      lines: { select: { returnOfLineId: true, plannedQuantity: true, doneQuantity: true } },
+    },
+    orderBy: { createdAt: 'asc' },
+  },
+  operationType: { select: { id: true, createBackorder: true } },
   createdBy: { select: { fullName: true } },
   validatedBy: { select: { fullName: true } },
   journalEntry: { select: { entryNumber: true } },
   lines: {
     orderBy: { sequence: 'asc' },
     include: {
-      product: { select: { name: true, internalReference: true, trackingMethod: true, baseUom: { select: { symbol: true, conversionFactor: true } } } },
+      product: { select: { name: true, internalReference: true, trackingMethod: true, useExpirationDate: true, baseUom: { select: { symbol: true, conversionFactor: true } } } },
       uom: { select: { symbol: true, conversionFactor: true } },
       reservation: { select: { status: true, baseQuantity: true } },
       movement: { select: { baseQuantity: true, sourceLocationId: true, unitCost: true, totalValue: true } },
@@ -87,7 +94,17 @@ export class StockOperationsRepository {
 
   async findDetail(db: Db, tenantId: string, companyId: string, id: string): Promise<StockOperationDetailDto | null> {
     const op = await db.stockOperation.findFirst({ where: { id, tenantId, companyId }, include: detailInclude });
-    return op ? this.toDetailDto(op) : null;
+    if (!op) return null;
+    let backorderPolicy = op.operationType?.createBackorder ?? null;
+    if (!backorderPolicy) {
+      const cfg = await db.operationTypeConfig.findFirst({
+        where: { companyId, type: op.type, isActive: true, ...(op.warehouseId ? { warehouseId: op.warehouseId } : {}) },
+        orderBy: [{ sequence: 'asc' }],
+        select: { createBackorder: true },
+      });
+      backorderPolicy = cfg?.createBackorder ?? 'ASK';
+    }
+    return this.toDetailDto(op, backorderPolicy);
   }
 
   async findMany(tenantId: string, companyId: string, q: QueryOperationsDto): Promise<PaginatedResult<StockOperationListItemDto>> {
@@ -101,6 +118,7 @@ export class StockOperationsRepository {
       tenantId,
       companyId,
       ...(q.type ? { type: q.type } : {}),
+      ...(q.operationTypeId ? { operationTypeId: q.operationTypeId } : {}),
       ...(q.status ? { status: q.status } : {}),
       ...(q.warehouseId ? { warehouseId: q.warehouseId } : {}),
       ...(q.late ? { scheduledDate: { lt: startOfToday }, status: { in: ['DRAFT', 'READY'] } } : {}),
@@ -217,17 +235,28 @@ export class StockOperationsRepository {
     };
   }
 
-  private toDetailDto(op: OperationWithDetail): StockOperationDetailDto {
+  private toDetailDto(op: OperationWithDetail, backorderPolicy: 'ASK' | 'ALWAYS' | 'NEVER' = 'ASK'): StockOperationDetailDto {
+    const returnedByLine = new Map<string, Prisma.Decimal>();
+    for (const ret of op.returns) {
+      if (ret.status === 'CANCELLED') continue;
+      for (const rl of ret.lines) {
+        if (!rl.returnOfLineId) continue;
+        const qty = ret.status === 'DONE' ? rl.doneQuantity : rl.plannedQuantity;
+        returnedByLine.set(rl.returnOfLineId, (returnedByLine.get(rl.returnOfLineId) ?? new Prisma.Decimal(0)).add(qty));
+      }
+    }
     return {
       ...this.toListDto(op),
       warehouseId: op.warehouseId,
+      operationTypeId: op.operationTypeId ?? null,
+      backorderPolicy,
       partnerId: op.partnerId,
       purchaseOrderId: op.purchaseOrderId,
       salesOrderId: op.salesOrderId,
       origin: op.origin ?? null,
       returnOfId: op.returnOfId ?? null,
       returnOf: (op.returnOf as LinkedOperationRef | null) ?? null,
-      returns: (op.returns as LinkedOperationRef[]) ?? [],
+      returns: op.returns.map((r) => ({ id: r.id, documentNumber: r.documentNumber, status: r.status, type: r.type })),
       chainedPredecessorId: (op as any).chainedPredecessorId ?? null,
       chainedPredecessor: ((op as any).chainedPredecessor as LinkedOperationRef | null) ?? null,
       chainedSuccessors: ((op as any).chainedSuccessors as LinkedOperationRef[]) ?? [],
@@ -276,6 +305,9 @@ export class StockOperationsRepository {
           purchaseOrderLineId: l.purchaseOrderLineId,
           salesOrderLineId: l.salesOrderLineId,
           returnOfLineId: l.returnOfLineId,
+          returnedQuantity: (returnedByLine.get(l.id) ?? new Prisma.Decimal(0)).toString(),
+          trackingMethod: l.product.trackingMethod,
+          useExpirationDate: l.product.useExpirationDate,
           lotId: l.lotId,
           lotNumberSnapshot: l.lotNumberSnapshot,
           destinationLocationId: l.destinationLocationId ?? null,

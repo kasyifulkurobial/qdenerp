@@ -13,6 +13,12 @@ import {
 import { Type, Transform } from 'class-transformer';
 import { ProductType, PurchaseBillingPolicy, SalesInvoicePolicy, TrackingMethod } from '@prisma/client';
 
+const optionalNullableInt = ({ value }: { value: unknown }) => {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  return Number(value);
+};
+
 export class UpdateProductDto {
   @IsOptional()
   @IsString()
@@ -75,37 +81,45 @@ export class UpdateProductDto {
   useExpirationDate?: boolean;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(optionalNullableInt)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber({}, { message: 'Expiration time must be a number of days' })
   @Min(0)
   expirationTimeDays?: number | null;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(optionalNullableInt)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber({}, { message: 'Use time must be a number of days' })
   @Min(0)
   useTimeDays?: number | null;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(optionalNullableInt)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber({}, { message: 'Removal time must be a number of days' })
   @Min(0)
   removalTimeDays?: number | null;
 
   @IsOptional()
-  @Type(() => Number)
+  @Transform(optionalNullableInt)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsNumber({}, { message: 'Alert time must be a number of days' })
   @Min(0)
   alertTimeDays?: number | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID('all', { message: 'Category ID must be a valid UUID' })
   categoryId?: string | null;
 
   @IsOptional()
-  @IsUUID('4', { message: 'Base unit ID must be a valid UUID' })
+  @IsUUID('all', { message: 'Base unit ID must be a valid UUID' })
   baseUomId?: string;
 
   @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID('all', { message: 'Purchase unit ID must be a valid UUID' })
   purchaseUomId?: string | null;
 
   @IsOptional()

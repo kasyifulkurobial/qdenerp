@@ -47,6 +47,13 @@ export interface UomFactorChangeContext {
   uomId: string;
 }
 
+/** A product that is about to be deleted or archived: modules holding active documents/rules may refuse or react. */
+export interface ProductLifecycleContext {
+  tenantId: string;
+  companyId: string;
+  productId: string;
+}
+
 /**
  * A product whose standard price (the purchase price, when its category values at standard cost) or category changed, inside the
  * transaction of the change: Inventory revalues the stock on hand (Odoo revalues the stock when the standard price changes).
@@ -84,6 +91,8 @@ export interface PostingHookMap {
   /** Inside the transaction that switches the valuation mode of a category: Inventory refuses a user who may not revalue stock */
   'product-category.valuation-mode-changed': CategoryValuationModeChangeContext;
   'product.before-structure-change': ProductStructureChangeContext;
+  'product.before-delete': ProductLifecycleContext;
+  'product.before-archive': ProductLifecycleContext;
   'uom.before-factor-change': UomFactorChangeContext;
   'vendor-bill.before-post': DocumentPostingContext;
   /** Inside the transaction of a validated purchase receipt, after its stock was valued (Manufacturing completes subcontract orders) */

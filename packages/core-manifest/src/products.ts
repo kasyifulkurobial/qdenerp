@@ -14,6 +14,7 @@ export interface ProductCategoryDto {
   id: string;
   companyId: string;
   name: string;
+  completeName?: string;
   code: string | null;
   parentId: string | null;
   parentName?: string | null;
@@ -119,6 +120,8 @@ export interface ProductDetailDto extends ProductListItemDto {
   categoryBreadcrumb?: string | null;
   baseUom?: UomDto | null;
   purchaseUom?: UomDto | null;
+  saleTaxCodeName?: string | null;
+  purchaseTaxCodeName?: string | null;
   createdById: string | null;
   updatedById: string | null;
 }
@@ -153,7 +156,6 @@ export interface ProductPackagingDto {
 }
 
 export interface CreateProductPackagingPayload {
-  productId: string;
   name: string;
   quantity: number | string;
   barcode?: string | null;

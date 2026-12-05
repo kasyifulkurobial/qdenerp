@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Param,
   Query,
   Body,
@@ -13,7 +14,7 @@ import {
 } from '@nestjs/common';
 import { TenantContext } from '@nusa-erp/core-manifest';
 import { UomService } from './uom.service';
-import { CreateUomDto, UpdateUomDto, ConvertUomDto } from './dto/uom.dto';
+import { CreateUomCategoryDto, CreateUomDto, UpdateUomDto, ConvertUomDto } from './dto/uom.dto';
 import { AuthGuard } from '../../core/auth/guards/auth.guard';
 import { PermissionsGuard } from '../../core/auth/guards/permissions.guard';
 import { CurrentUser } from '../../core/auth/decorators/current-user.decorator';
@@ -34,6 +35,19 @@ export class UomController {
   }
 
   /**
+   * Create a new UoM category
+   */
+  @Post('categories')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermissions('products.uom.manage')
+  async createCategory(
+    @CurrentUser() user: TenantContext,
+    @Body() dto: CreateUomCategoryDto,
+  ) {
+    return this.uomService.createCategory(user.tenantId, user.userId, dto);
+  }
+
+  /**
    * List all units of measure
    */
   @Get()
@@ -41,8 +55,9 @@ export class UomController {
   async getUoms(
     @CurrentUser() user: TenantContext,
     @Query('categoryId') categoryId?: string,
+    @Query('activeOnly') activeOnly?: string,
   ) {
-    return this.uomService.getUoms(user.tenantId, categoryId);
+    return this.uomService.getUoms(user.tenantId, categoryId, activeOnly === 'true');
   }
 
   /**
@@ -69,6 +84,19 @@ export class UomController {
     @Body() dto: UpdateUomDto,
   ) {
     return this.uomService.updateUom(user.tenantId, user.userId, id, dto);
+  }
+
+  /**
+   * Delete an unused unit of measure (refuses base units or referenced units)
+   */
+  @Delete(':id')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions('products.uom.manage')
+  async deleteUom(
+    @CurrentUser() user: TenantContext,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.uomService.deleteUom(user.tenantId, user.userId, id);
   }
 
   /**

@@ -24,6 +24,7 @@ const symbol = ref('');
 const factor = ref('1.0');
 const precision = ref('0.001');
 const isBaseUnit = ref(false);
+const isActive = ref(true);
 /** DJP unit code for e-Faktur (Phase 17.3) */
 const coretaxUnitCode = ref<string | null>(null);
 const coretaxOptions = CORETAX_UNIT_CODES.map((u) => ({ code: u.code, title: `${u.code} — ${u.name}` }));
@@ -51,6 +52,7 @@ onMounted(async () => {
       factor.value = u.conversionFactor;
       precision.value = u.roundingPrecision;
       isBaseUnit.value = u.isBaseUnit;
+      isActive.value = u.isActive;
       coretaxUnitCode.value = u.coretaxUnitCode;
       loadedName.value = u.name;
       workspace.updateTabTitle(`products:uom-edit:${u.id}`, `Edit ${u.name}`);
@@ -64,7 +66,7 @@ onMounted(async () => {
   setTimeout(() => (isDirty.value = false));
 });
 
-watch([categoryId, name, symbol, factor, precision, isBaseUnit, coretaxUnitCode], () => (isDirty.value = true));
+watch([categoryId, name, symbol, factor, precision, isBaseUnit, isActive, coretaxUnitCode], () => (isDirty.value = true));
 
 // A base unit always has factor 1.0
 watch(isBaseUnit, (base) => {
@@ -103,8 +105,9 @@ async function save() {
     ? await productsStore.updateUom(uomId.value!, {
         name: name.value.trim(),
         symbol: symbol.value.trim(),
-        conversionFactor: factor.value,
+        conversionFactor: isBaseUnit.value ? '1.0' : factor.value,
         roundingPrecision: precision.value,
+        isActive: isBaseUnit.value ? true : isActive.value,
         coretaxUnitCode: coretaxUnitCode.value,
       })
     : await productsStore.createUom({
@@ -188,7 +191,8 @@ function confirmDiscard() {
             :model-value="factor"
             label="Factor to the base unit *"
             inputmode="decimal"
-            :hint="`1 ${symbol || 'unit'} = ${factor || 'X'} base units`"
+            :disabled="isEdit && isBaseUnit"
+            :hint="isEdit && isBaseUnit ? 'Base unit factor is always 1.0' : `1 ${symbol || 'unit'} = ${factor || 'X'} base units`"
             persistent-hint
             :error-messages="errors.factor"
             @keydown="onPositiveDecimalKeydown"
@@ -207,6 +211,15 @@ function confirmDiscard() {
           v-model="isBaseUnit"
           label="Make this the base unit of the category"
           hint="Each category has exactly one base unit, with a factor of 1.0."
+          persistent-hint
+          color="primary"
+          class="mt-2"
+        />
+        <v-switch
+          v-else-if="!isBaseUnit"
+          v-model="isActive"
+          label="Active unit of measure"
+          hint="Inactive units are hidden when creating new products"
           persistent-hint
           color="primary"
           class="mt-2"

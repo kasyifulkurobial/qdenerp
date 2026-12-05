@@ -95,7 +95,8 @@ export class ReorderingRulesService {
       return { items: [], total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
     }
 
-    const items = await Promise.all(rows.map((r) => this.mapRuleDto(r, companyId)));
+    const metricsMap = await this.calculateStockMetricsBatch(rows, companyId);
+    const items = rows.map((r) => this.mapRuleDtoWithMetrics(r, metricsMap.get(r.id)!));
     return {
       items,
       total,
@@ -287,10 +288,11 @@ export class ReorderingRulesService {
 
     if (rules.length === 0) return [];
 
+    const metricsMap = await this.calculateStockMetricsBatch(rules, companyId);
     const suggestions: ReplenishmentSuggestionDto[] = [];
 
     for (const rule of rules) {
-      const stock = await this.calculateStockMetrics(rule, companyId);
+      const stock = metricsMap.get(rule.id)!;
       if (stock.forecasted.lt(rule.minQuantity)) {
         const deficiency = rule.maxQuantity.sub(stock.forecasted);
         const multiple = rule.multipleQuantity.gt(0) ? rule.multipleQuantity : new Prisma.Decimal(1);
@@ -327,6 +329,14 @@ export class ReorderingRulesService {
 
   async runReplenishment(actor: InventoryActor, dto: RunReplenishmentDto): Promise<RunReplenishmentResultDto> {
     const { tenantId, companyId, userId } = actor;
+
+    const purchaseInstalled = await this.prisma.moduleInstallation.findUnique({
+      where: { tenantId_moduleId: { tenantId, moduleId: 'purchase' } },
+      select: { status: true },
+    });
+    if (purchaseInstalled?.status !== 'INSTALLED') {
+      throw new BadRequestException('The Purchase module must be installed to generate replenishment RFQs.');
+    }
 
     const ruleIds = dto.items.map((i) => i.ruleId);
     const rules = await this.prisma.reorderingRule.findMany({
@@ -497,8 +507,187 @@ export class ReorderingRulesService {
     return { onHand, reserved, incoming, forecasted };
   }
 
+  /**
+   * Batched stock metrics for a set of reordering rules (5 bulk queries total instead of 7*N).
+   * Preserves exact parity with calculateStockMetrics including sub-location stock, active holds,
+   * incoming receipts/transfers, open RFQs, and unreserved draft deliveries/transfers.
+   */
+  private async calculateStockMetricsBatch(
+    rules: Array<{ id: string; productId: string; locationId: string; warehouseId?: string | null }>,
+    companyId: string,
+  ): Promise<Map<string, { onHand: Prisma.Decimal; reserved: Prisma.Decimal; incoming: Prisma.Decimal; forecasted: Prisma.Decimal }>> {
+    const result = new Map<string, { onHand: Prisma.Decimal; reserved: Prisma.Decimal; incoming: Prisma.Decimal; forecasted: Prisma.Decimal }>();
+    if (rules.length === 0) return result;
+
+    const productIds = Array.from(new Set(rules.map((r) => r.productId)));
+    const locationIds = Array.from(new Set(rules.map((r) => r.locationId)));
+
+    // Resolve location subtrees once per unique location
+    const subtreeByLoc = new Map<string, string[]>();
+    await Promise.all(
+      locationIds.map(async (locId) => {
+        subtreeByLoc.set(locId, await this.ledger.subtreeIds(this.prisma, companyId, locId));
+      }),
+    );
+    const allLocIds = Array.from(new Set(Array.from(subtreeByLoc.values()).flat()));
+
+    const inBase = (quantity: Prisma.Decimal, lineFactor: Prisma.Decimal, baseFactor: Prisma.Decimal) =>
+      toBaseQuantity(quantity, lineFactor, baseFactor);
+
+    const [onHandRows, resRows, holdRows, opLines, receiptType, rfqLines, draftResRows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ productId: string; locId: string; qty: Prisma.Decimal }>>`
+        SELECT t."productId", t.loc AS "locId", SUM(t.q) AS qty FROM (
+          SELECT "productId", "destinationLocationId" AS loc, "baseQuantity" AS q FROM mod_inventory_movements
+          WHERE "companyId" = ${companyId} AND "destinationLocationId" IN (${Prisma.join(allLocIds)}) AND "productId" IN (${Prisma.join(productIds)})
+          UNION ALL
+          SELECT "productId", "sourceLocationId" AS loc, -"baseQuantity" AS q FROM mod_inventory_movements
+          WHERE "companyId" = ${companyId} AND "sourceLocationId" IN (${Prisma.join(allLocIds)}) AND "productId" IN (${Prisma.join(productIds)})
+        ) t GROUP BY t."productId", t.loc`,
+      this.prisma.stockReservation.groupBy({
+        by: ['productId', 'locationId'],
+        where: { companyId, status: 'ACTIVE', locationId: { in: allLocIds }, productId: { in: productIds } },
+        _sum: { baseQuantity: true },
+      }),
+      this.prisma.stockHold.groupBy({
+        by: ['productId', 'locationId'],
+        where: { companyId, locationId: { in: allLocIds }, productId: { in: productIds } },
+        _sum: { baseQuantity: true },
+      }),
+      this.prisma.stockOperationLine.findMany({
+        where: {
+          companyId,
+          productId: { in: productIds },
+          operation: {
+            status: { in: ['DRAFT', 'READY'] },
+            OR: [
+              { destinationLocationId: { in: locationIds }, type: { in: ['RECEIPT', 'INTERNAL_TRANSFER'] } },
+              { sourceLocationId: { in: locationIds }, type: { in: ['DELIVERY', 'INTERNAL_TRANSFER'] }, status: 'DRAFT' },
+            ],
+          },
+        },
+        select: {
+          productId: true,
+          plannedQuantity: true,
+          uom: { select: { conversionFactor: true } },
+          product: { select: { baseUom: { select: { conversionFactor: true } } } },
+          operation: { select: { status: true, type: true, sourceLocationId: true, destinationLocationId: true } },
+        },
+      }),
+      this.prisma.operationTypeConfig.findFirst({
+        where: { companyId, type: 'RECEIPT', isActive: true },
+        orderBy: { sequence: 'asc' },
+        select: { defaultDestinationLocationId: true },
+      }),
+      this.prisma.purchaseOrderLine.findMany({
+        where: {
+          companyId,
+          productId: { in: productIds },
+          purchaseOrder: { status: { in: ['DRAFT', 'RFQ_SENT', 'TO_APPROVE'] } },
+        },
+        select: {
+          productId: true,
+          quantity: true,
+          uom: { select: { conversionFactor: true } },
+          product: { select: { baseUom: { select: { conversionFactor: true } } } },
+          purchaseOrder: { select: { warehouseId: true } },
+        },
+      }),
+      this.prisma.stockReservation.findMany({
+        where: {
+          companyId,
+          status: 'ACTIVE',
+          productId: { in: productIds },
+          operationLine: { operation: { sourceLocationId: { in: locationIds }, type: { in: ['DELIVERY', 'INTERNAL_TRANSFER'] }, status: 'DRAFT' } },
+        },
+        select: {
+          productId: true,
+          baseQuantity: true,
+          operationLine: { select: { operation: { select: { sourceLocationId: true } } } },
+        },
+      }),
+    ]);
+
+    const key = (pid: string, lid: string) => `${pid}|${lid}`;
+    const onHandByExact = new Map<string, Prisma.Decimal>();
+    for (const r of onHandRows) onHandByExact.set(key(r.productId, r.locId), new Prisma.Decimal(r.qty ?? 0));
+
+    const resByExact = new Map<string, Prisma.Decimal>();
+    for (const r of resRows) {
+      const k = key(r.productId, r.locationId);
+      resByExact.set(k, (resByExact.get(k) ?? ZERO).add(r._sum.baseQuantity ?? ZERO));
+    }
+    for (const h of holdRows) {
+      const k = key(h.productId, h.locationId);
+      resByExact.set(k, (resByExact.get(k) ?? ZERO).add(h._sum.baseQuantity ?? ZERO));
+    }
+
+    const incByKey = new Map<string, Prisma.Decimal>();
+    const draftOutByKey = new Map<string, Prisma.Decimal>();
+    for (const l of opLines) {
+      const base = inBase(l.plannedQuantity, l.uom.conversionFactor, l.product.baseUom.conversionFactor);
+      if (l.operation.type === 'RECEIPT' || l.operation.type === 'INTERNAL_TRANSFER') {
+        const k = key(l.productId, l.operation.destinationLocationId);
+        incByKey.set(k, (incByKey.get(k) ?? ZERO).add(base));
+      }
+      if (l.operation.status === 'DRAFT' && (l.operation.type === 'DELIVERY' || l.operation.type === 'INTERNAL_TRANSFER')) {
+        const k = key(l.productId, l.operation.sourceLocationId);
+        draftOutByKey.set(k, (draftOutByKey.get(k) ?? ZERO).add(base));
+      }
+    }
+
+    const draftResByKey = new Map<string, Prisma.Decimal>();
+    for (const dr of draftResRows) {
+      const k = key(dr.productId, dr.operationLine.operation.sourceLocationId);
+      draftResByKey.set(k, (draftResByKey.get(k) ?? ZERO).add(dr.baseQuantity));
+    }
+
+    const rfqByProdWh = new Map<string, Prisma.Decimal>();
+    for (const l of rfqLines) {
+      if (!l.productId || !l.product) continue;
+      const base = inBase(l.quantity, l.uom.conversionFactor, l.product.baseUom.conversionFactor);
+      const k = `${l.productId}|${l.purchaseOrder.warehouseId ?? ''}`;
+      rfqByProdWh.set(k, (rfqByProdWh.get(k) ?? ZERO).add(base));
+    }
+
+    const defaultReceiptLoc = receiptType?.defaultDestinationLocationId ?? null;
+
+    for (const rule of rules) {
+      const subtree = subtreeByLoc.get(rule.locationId) ?? [rule.locationId];
+      let onHand = ZERO;
+      let reserved = ZERO;
+      for (const loc of subtree) {
+        onHand = onHand.add(onHandByExact.get(key(rule.productId, loc)) ?? ZERO);
+        reserved = reserved.add(resByExact.get(key(rule.productId, loc)) ?? ZERO);
+      }
+
+      let incoming = incByKey.get(key(rule.productId, rule.locationId)) ?? ZERO;
+      if (defaultReceiptLoc === rule.locationId) {
+        incoming = incoming.add(rfqByProdWh.get(`${rule.productId}|`) ?? ZERO);
+      }
+      if (rule.warehouseId) {
+        incoming = incoming.add(rfqByProdWh.get(`${rule.productId}|${rule.warehouseId}`) ?? ZERO);
+      }
+
+      const draftOut = draftOutByKey.get(key(rule.productId, rule.locationId)) ?? ZERO;
+      const draftReserved = draftResByKey.get(key(rule.productId, rule.locationId)) ?? ZERO;
+      const draftLack = draftOut.sub(draftReserved);
+      const forecasted = onHand.sub(reserved).sub(draftLack.gt(0) ? draftLack : ZERO).add(incoming);
+
+      result.set(rule.id, { onHand, reserved, incoming, forecasted });
+    }
+
+    return result;
+  }
+
   private async mapRuleDto(r: RuleWithRelations, companyId: string): Promise<ReorderingRuleDto> {
     const stock = await this.calculateStockMetrics(r, companyId);
+    return this.mapRuleDtoWithMetrics(r, stock);
+  }
+
+  private mapRuleDtoWithMetrics(
+    r: RuleWithRelations,
+    stock: { onHand: Prisma.Decimal; reserved: Prisma.Decimal; incoming: Prisma.Decimal; forecasted: Prisma.Decimal },
+  ): ReorderingRuleDto {
     return {
       id: r.id,
       companyId: r.companyId,

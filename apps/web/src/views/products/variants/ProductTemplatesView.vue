@@ -8,10 +8,12 @@ import ViewSwitcher, { type ViewMode } from '@/components/common/ViewSwitcher.vu
 import { useRequest } from '@/composables/useRequest';
 import { useTabNavigation } from '@/composables/useTabNavigation';
 import { useAuthStore } from '@/stores/auth';
+import { useProductsStore } from '@/stores/products';
 import { variantsApi } from '@/features/products/variants.service';
-import { formatIdr } from '@/features/invoicing/invoicing.meta';
 
 const auth = useAuthStore();
+const productsStore = useProductsStore();
+const formatIdr = (v: string | number) => productsStore.formatIDR(v);
 const open = useTabNavigation('products');
 const search = ref('');
 const currentViewMode = ref<ViewMode>('list');
@@ -185,5 +187,13 @@ const openTemplate = (t: ProductTemplateListItemDto) =>
 .kanban-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kanban-card,
+  .kanban-card:hover {
+    transition: none;
+    transform: none;
+  }
 }
 </style>

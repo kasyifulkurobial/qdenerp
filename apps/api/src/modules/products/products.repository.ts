@@ -42,13 +42,30 @@ export class ProductsRepository {
       where: { id, tenantId, companyId },
       include: {
         category: {
-          select: { id: true, name: true, code: true, parentId: true },
+          select: {
+            id: true,
+            companyId: true,
+            name: true,
+            code: true,
+            parentId: true,
+            costingMethod: true,
+            valuationMode: true,
+            isActive: true,
+            createdAt: true,
+            updatedAt: true,
+          },
         },
         baseUom: {
           include: { category: true },
         },
         purchaseUom: {
           include: { category: true },
+        },
+        saleTaxCode: {
+          select: { id: true, name: true },
+        },
+        purchaseTaxCode: {
+          select: { id: true, name: true },
         },
       },
     });

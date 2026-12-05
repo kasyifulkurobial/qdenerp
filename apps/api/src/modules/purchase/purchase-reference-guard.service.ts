@@ -16,5 +16,15 @@ export class PurchaseReferenceGuardService implements OnModuleInit {
         throw new BadRequestException('This unit is used on purchase orders or vendor prices. Its conversion factor cannot be changed.');
       }
     });
+
+    this.hooks.register('product.before-delete', async (tx, ctx) => {
+      const [lines, prices] = await Promise.all([
+        tx.purchaseOrderLine.count({ where: { tenantId: ctx.tenantId, productId: ctx.productId } }),
+        tx.vendorProductPrice.count({ where: { tenantId: ctx.tenantId, companyId: ctx.companyId, productId: ctx.productId } }),
+      ]);
+      if (lines + prices > 0) {
+        throw new BadRequestException('This product is used on purchase orders or vendor pricelists and cannot be deleted. Archive it instead.');
+      }
+    });
   }
 }

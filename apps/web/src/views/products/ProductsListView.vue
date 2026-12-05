@@ -53,11 +53,12 @@ const canArchive = computed(() => authStore.hasPermission('products.archive'));
 const columns: DataTableColumn[] = [
   { key: 'name', label: 'Product', sortable: true },
   { key: 'internalReference', label: 'SKU', width: '150px', sortable: true },
-  { key: 'productType', label: 'Type', width: '100px' },
-  { key: 'categoryName', label: 'Category', width: '180px' },
-  { key: 'salePrice', label: 'Sales price', width: '150px', sortable: true },
-  { key: 'baseUomSymbol', label: 'Unit', width: '90px' },
-  { key: 'isActive', label: 'Status', width: '110px' },
+  { key: 'productType', label: 'Type', width: '90px' },
+  { key: 'categoryName', label: 'Category', width: '160px' },
+  { key: 'salePrice', label: 'Sales price', width: '140px', sortable: true },
+  { key: 'purchasePrice', label: 'Cost', width: '140px' },
+  { key: 'baseUomSymbol', label: 'Unit', width: '80px' },
+  { key: 'isActive', label: 'Status', width: '100px' },
 ];
 
 function buildQueryParams(): ProductsQueryParams {
@@ -159,7 +160,7 @@ function openProductDetail(product: ProductListItemDto) {
 
 const categoryItems = computed(() => [
   { id: '', title: 'All categories' },
-  ...productsStore.categories.map((c) => ({ id: c.id, title: c.name })),
+  ...productsStore.categories.map((c) => ({ id: c.id, title: c.completeName || c.name })),
 ]);
 
 const archiveName = computed(() => productToArchiveOrRestore.value?.name ?? '');
@@ -239,6 +240,7 @@ onMounted(() => {
         <span v-else class="wp-muted">—</span>
       </template>
       <template #cell:salePrice="{ item }"><span class="wp-num">{{ productsStore.formatIDR(item.salePrice) }}</span></template>
+      <template #cell:purchasePrice="{ item }"><span class="wp-num wp-muted">{{ productsStore.formatIDR(item.purchasePrice) }}</span></template>
       <template #cell:baseUomSymbol="{ item }">{{ item.baseUomSymbol }}</template>
       <template #cell:isActive="{ item }"><ErpStatusChip :status="item.isActive ? 'active' : 'archived'" /></template>
 
@@ -401,5 +403,13 @@ onMounted(() => {
 .product-price {
   font-size: 15px;
   color: var(--erp-primary-active);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .product-card,
+  .product-card:hover {
+    transition: none;
+    transform: none;
+  }
 }
 </style>

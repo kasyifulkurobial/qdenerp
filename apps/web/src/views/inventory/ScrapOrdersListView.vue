@@ -5,23 +5,31 @@ import type { ScrapOrderDto, ScrapStatus, LotSerialDto, ProductStockSummaryDto }
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
+import SearchField from '@/components/fragments/SearchField.vue';
+import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
+import { useAuthStore } from '@/stores/auth';
 import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useRequest } from '@/composables/useRequest';
 import { useInventoryLookups } from '@/features/inventory/composables/useInventoryLookups';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
-import { formatQty } from '@/features/inventory/inventory.meta';
+import { formatDate, formatQty } from '@/features/inventory/inventory.meta';
+import { formatIdr } from '@/features/invoicing/invoicing.meta';
 
 const route = useRoute();
+const auth = useAuthStore();
 const { openProduct } = useMasterDataNavigation();
 const lookups = useInventoryLookups();
 
+const canManage = computed(() => auth.hasPermission('inventory.adjustments.manage'));
+
 const q = (key: string) => (route.query[key] as string) || null;
 const search = ref('');
-const statusFilter = ref<ScrapStatus | 'ALL'>('ALL');
+const statusFilter = ref<'ALL' | ScrapStatus>('ALL');
 const productId = ref<string | null>(q('productId'));
 const locationId = ref<string | null>(q('locationId'));
 const page = ref(1);
 const limit = ref(25);
+const actionError = ref<string | null>(null);
 
 // New Scrap Dialog
 const isNewModalOpen = ref(false);
@@ -34,12 +42,11 @@ const form = ref({
   sourceLocationId: '',
   quantity: 1,
   uomId: '',
-  reason: 'Barang Rusak Saat Pengiriman',
+  reason: 'Damaged during handling / transit',
   origin: '',
   autoValidate: true,
 });
 
-// Available lots for selected product
 const availableLots = ref<LotSerialDto[]>([]);
 const lotsLoading = ref(false);
 const selectedProductStock = ref<ProductStockSummaryDto | null>(null);
@@ -57,6 +64,10 @@ const isCancelConfirmOpen = ref(false);
 const isCancelling = ref(false);
 const orderToCancel = ref<ScrapOrderDto | null>(null);
 
+const isDeleteConfirmOpen = ref(false);
+const isDeleting = ref(false);
+const orderToDelete = ref<ScrapOrderDto | null>(null);
+
 const list = useRequest(() =>
   inventoryApi.getScraps({
     search: search.value.trim() || undefined,
@@ -71,34 +82,30 @@ const list = useRequest(() =>
 const items = computed(() => list.data.value?.items ?? []);
 const total = computed(() => list.data.value?.total ?? 0);
 
-// Status summary counters
-const statusCounts = computed(() => {
-  const all = items.value;
-  return {
-    total: total.value,
-    validated: all.filter((s) => s.status === 'VALIDATED').length,
-    draft: all.filter((s) => s.status === 'DRAFT').length,
-  };
-});
-
 const selectedProduct = computed(() =>
   lookups.products.value.find((p) => p.id === form.value.productId),
 );
 
 const isTracked = computed(() =>
-  selectedProduct.value && selectedProduct.value.productType === 'GOODS',
+  Boolean(selectedProduct.value && selectedProduct.value.trackingMethod && selectedProduct.value.trackingMethod !== 'NONE'),
 );
 
+const statusOptions: FilterOption[] = [
+  { id: 'ALL', label: 'All' },
+  { id: 'DRAFT', label: 'Draft' },
+  { id: 'VALIDATED', label: 'Validated' },
+  { id: 'CANCELLED', label: 'Cancelled' },
+];
+
 const columns: DataTableColumn[] = [
-  { key: 'scrapNumber', label: 'Nomor Scrap', sortable: true },
-  { key: 'productName', label: 'Produk', sortable: true },
-  { key: 'quantity', label: 'Jumlah Discard', align: 'right' },
-  { key: 'lotNumber', label: 'Lot / Serial' },
-  { key: 'sourceLocationName', label: 'Lokasi Asal' },
-  { key: 'totalCost', label: 'Total Biaya', align: 'right' },
-  { key: 'status', label: 'Status', align: 'center' },
-  { key: 'createdAt', label: 'Tanggal', align: 'right' },
-  { key: 'actions', label: '', align: 'right', width: '120px' },
+  { key: 'scrapNumber', label: 'Scrap Number', width: '160px' },
+  { key: 'productName', label: 'Product' },
+  { key: 'quantity', label: 'Quantity', width: '130px' },
+  { key: 'lotNumber', label: 'Lot / Serial', width: '150px' },
+  { key: 'sourceLocationName', label: 'Source → Scrap', width: '210px' },
+  { key: 'totalCost', label: 'Total Cost', width: '150px' },
+  { key: 'status', label: 'Status', width: '120px' },
+  { key: 'createdAt', label: 'Date', width: '150px' },
 ];
 
 function statusColor(status: ScrapStatus): string {
@@ -106,34 +113,21 @@ function statusColor(status: ScrapStatus): string {
     case 'VALIDATED':
       return 'success';
     case 'DRAFT':
-      return 'amber-darken-2';
+      return 'warning';
     case 'CANCELLED':
-      return 'grey';
+      return 'secondary';
   }
 }
 
 function statusLabel(status: ScrapStatus): string {
   switch (status) {
     case 'VALIDATED':
-      return 'Divalidasi';
+      return 'Validated';
     case 'DRAFT':
       return 'Draft';
     case 'CANCELLED':
-      return 'Dibatalkan';
+      return 'Cancelled';
   }
-}
-
-function formatCurrency(val: string | number | null | undefined): string {
-  if (val === null || val === undefined) return 'Rp 0';
-  const num = typeof val === 'string' ? parseFloat(val) : val;
-  if (isNaN(num)) return 'Rp 0';
-  return 'Rp ' + num.toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-}
-
-function formatDate(iso: string): string {
-  if (!iso) return '-';
-  const d = new Date(iso);
-  return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 async function onProductSelected(prodId: string) {
@@ -148,17 +142,18 @@ async function onProductSelected(prodId: string) {
     form.value.uomId = prod.baseUomId;
   }
 
-  // Fetch lots if product has tracking
   lotsLoading.value = true;
   try {
     const [lotsRes, stockRes] = await Promise.all([
-      inventoryApi.getLots({ productId: prodId, limit: 100 }),
+      prod?.trackingMethod && prod.trackingMethod !== 'NONE'
+        ? inventoryApi.getLots({ productId: prodId, limit: 100 })
+        : Promise.resolve({ items: [] as LotSerialDto[] }),
       inventoryApi.getProductStockSummary(prodId).catch(() => null),
     ]);
     availableLots.value = lotsRes.items;
     selectedProductStock.value = stockRes;
-  } catch (err) {
-    console.error('Failed to load product lots/stock', err);
+  } catch {
+    availableLots.value = [];
   } finally {
     lotsLoading.value = false;
   }
@@ -172,7 +167,7 @@ function openCreateDialog() {
     sourceLocationId: lookups.ownedLocations.value[0]?.id || '',
     quantity: 1,
     uomId: '',
-    reason: 'Barang Rusak Saat Pengiriman',
+    reason: 'Damaged during handling / transit',
     origin: '',
     autoValidate: true,
   };
@@ -183,15 +178,19 @@ function openCreateDialog() {
 
 async function submitCreate() {
   if (!form.value.productId) {
-    modalError.value = 'Silakan pilih produk';
+    modalError.value = 'Please select a product.';
     return;
   }
   if (!form.value.sourceLocationId) {
-    modalError.value = 'Silakan pilih lokasi asal';
+    modalError.value = 'Please select a source location.';
     return;
   }
   if (!form.value.quantity || form.value.quantity <= 0) {
-    modalError.value = 'Jumlah harus lebih besar dari 0';
+    modalError.value = 'Quantity must be greater than zero.';
+    return;
+  }
+  if (isTracked.value && !form.value.lotId) {
+    modalError.value = 'Select a lot or serial number for this tracked product.';
     return;
   }
 
@@ -212,7 +211,7 @@ async function submitCreate() {
     isNewModalOpen.value = false;
     list.run();
   } catch (err: any) {
-    modalError.value = err?.message || 'Gagal membuat scrap order';
+    modalError.value = err?.message || 'Could not create scrap order.';
   } finally {
     modalLoading.value = false;
   }
@@ -231,15 +230,17 @@ function promptValidate(row: ScrapOrderDto) {
 async function confirmValidate() {
   if (!orderToValidate.value) return;
   isValidating.value = true;
+  actionError.value = null;
   try {
     await inventoryApi.validateScrap(orderToValidate.value.id);
     isValidateConfirmOpen.value = false;
-    if (detailOrder.value && detailOrder.value.id === orderToValidate.value.id) {
+    if (detailOrder.value?.id === orderToValidate.value.id) {
       isDetailOpen.value = false;
     }
     list.run();
   } catch (err: any) {
-    alert(err?.message || 'Gagal memvalidasi scrap order');
+    actionError.value = err?.message || 'Could not validate scrap order.';
+    isValidateConfirmOpen.value = false;
   } finally {
     isValidating.value = false;
   }
@@ -253,17 +254,43 @@ function promptCancel(row: ScrapOrderDto) {
 async function confirmCancel() {
   if (!orderToCancel.value) return;
   isCancelling.value = true;
+  actionError.value = null;
   try {
     await inventoryApi.cancelScrap(orderToCancel.value.id);
     isCancelConfirmOpen.value = false;
-    if (detailOrder.value && detailOrder.value.id === orderToCancel.value.id) {
+    if (detailOrder.value?.id === orderToCancel.value.id) {
       isDetailOpen.value = false;
     }
     list.run();
   } catch (err: any) {
-    alert(err?.message || 'Gagal membatalkan scrap order');
+    actionError.value = err?.message || 'Could not cancel scrap order.';
+    isCancelConfirmOpen.value = false;
   } finally {
     isCancelling.value = false;
+  }
+}
+
+function promptDelete(row: ScrapOrderDto) {
+  orderToDelete.value = row;
+  isDeleteConfirmOpen.value = true;
+}
+
+async function confirmDelete() {
+  if (!orderToDelete.value) return;
+  isDeleting.value = true;
+  actionError.value = null;
+  try {
+    await inventoryApi.deleteScrap(orderToDelete.value.id);
+    isDeleteConfirmOpen.value = false;
+    if (detailOrder.value?.id === orderToDelete.value.id) {
+      isDetailOpen.value = false;
+    }
+    list.run();
+  } catch (err: any) {
+    actionError.value = err?.message || 'Could not delete scrap order.';
+    isDeleteConfirmOpen.value = false;
+  } finally {
+    isDeleting.value = false;
   }
 }
 
@@ -272,228 +299,154 @@ onMounted(() => {
   list.run();
 });
 
-watch([statusFilter, productId, locationId, page, limit], () => {
-  list.run();
+watch([statusFilter, productId, locationId, search], () => {
+  page.value = 1;
 });
 
-watch(search, () => {
-  page.value = 1;
+watch([statusFilter, productId, locationId, search, page, limit], () => {
   list.run();
 });
 </script>
 
 <template>
-  <div class="scrap-orders-view pa-6">
+  <div class="inv-page pa-4 pa-md-6">
     <PageHeader
-      title="Pemusnahan & Scrap (Scrap Orders)"
-      subtitle="Pencatatan barang rusak, cacat, expired, atau hilang dengan penghapusan aset inventaris otomatis."
+      title="Scrap Orders"
+      subtitle="Record damaged, expired, or lost goods and automatically write off inventory valuation."
     >
       <template #actions>
         <v-btn
+          v-if="canManage"
           color="primary"
-          prepend-icon="mdi-delete-alert"
+          prepend-icon="mdi-delete-alert-outline"
+          class="text-none"
           elevation="0"
           @click="openCreateDialog"
         >
-          Buat Scrap Order
+          New Scrap Order
         </v-btn>
       </template>
     </PageHeader>
 
-    <!-- Top Status Cards -->
-    <v-row class="mb-4" dense>
-      <v-col cols="12" sm="4">
-        <v-card variant="outlined" class="pa-4 status-stat-card">
-          <div class="text-caption text-medium-emphasis text-uppercase font-weight-medium">Total Dokumen Scrap</div>
-          <div class="text-h5 font-weight-bold mt-1">{{ total }}</div>
-          <div class="text-caption text-medium-emphasis mt-1">Seluruh riwayat pemusnahan barang</div>
-        </v-card>
-      </v-col>
-      <v-col cols="12" sm="4">
-        <v-card variant="outlined" class="pa-4 status-stat-card">
-          <div class="text-caption text-success text-uppercase font-weight-medium">Sudah Divalidasi</div>
-          <div class="text-h5 font-weight-bold text-success mt-1">{{ statusCounts.validated }}</div>
-          <div class="text-caption text-medium-emphasis mt-1">Stok telah terpotong & jurnal tercatat</div>
-        </v-card>
-      </v-col>
-      <v-col cols="12" sm="4">
-        <v-card variant="outlined" class="pa-4 status-stat-card">
-          <div class="text-caption text-amber-darken-3 text-uppercase font-weight-medium">Draft (Menunggu Validasi)</div>
-          <div class="text-h5 font-weight-bold text-amber-darken-3 mt-1">{{ statusCounts.draft }}</div>
-          <div class="text-caption text-medium-emphasis mt-1">Perlu konfirmasi petugas gudang</div>
-        </v-card>
-      </v-col>
-    </v-row>
+    <FilterToolbar v-model="statusFilter" :options="statusOptions" class="mb-4">
+      <template #append>
+        <SearchField v-model="search" placeholder="Search scrap number, product, lot or reason…" />
+      </template>
+    </FilterToolbar>
 
-    <!-- Filters & Search Toolbar -->
-    <v-card variant="outlined" class="mb-4 pa-4 bg-surface">
-      <v-row dense align="center">
-        <v-col cols="12" sm="4">
-          <v-text-field
-            v-model="search"
-            prepend-inner-icon="mdi-magnify"
-            placeholder="Cari nomor scrap, produk, lot, alasan..."
-            density="compact"
-            variant="outlined"
-            hide-details
-            clearable
-          />
-        </v-col>
-        <v-col cols="12" sm="8" class="d-flex justify-sm-end align-center flex-wrap gap-2">
-          <v-btn-toggle
-            v-model="statusFilter"
-            density="compact"
-            color="primary"
-            variant="outlined"
-            mandatory
-          >
-            <v-btn value="ALL">Semua</v-btn>
-            <v-btn value="DRAFT">Draft</v-btn>
-            <v-btn value="VALIDATED">Divalidasi</v-btn>
-            <v-btn value="CANCELLED">Dibatalkan</v-btn>
-          </v-btn-toggle>
+    <v-alert v-if="list.error.value || actionError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="actionError = null">
+      {{ list.error.value || actionError }}
+    </v-alert>
 
+    <DataTable
+      :columns="columns"
+      :rows="items"
+      :loading="list.loading.value"
+      :total="total"
+      :page="page"
+      :limit="limit"
+      empty-icon="mdi-delete-alert-outline"
+      empty-title="No scrap orders yet"
+      empty-description="Record damaged, expired, or lost inventory here."
+      :empty-action-label="canManage ? 'New Scrap Order' : undefined"
+      @empty-action="openCreateDialog"
+      @update:page="page = $event"
+      @update:limit="limit = $event"
+      @row-click="openDetail"
+    >
+      <template #cell:scrapNumber="{ item }">
+        <span class="font-weight-semibold">{{ item.scrapNumber }}</span>
+        <div v-if="item.origin" class="text-caption text-medium-emphasis">Ref: {{ item.origin }}</div>
+      </template>
+
+      <template #cell:productName="{ item }">
+        <button type="button" class="link-btn font-weight-medium" @click.stop="openProduct(item.productId, item.productName)">
+          {{ item.productName }}
+        </button>
+        <div v-if="item.productSku" class="text-caption text-medium-emphasis">{{ item.productSku }}</div>
+      </template>
+
+      <template #cell:quantity="{ item }">
+        <span class="num font-weight-semibold text-error">-{{ formatQty(item.quantity) }}</span>
+        <span class="text-caption text-medium-emphasis ml-1">{{ item.uomSymbol }}</span>
+      </template>
+
+      <template #cell:lotNumber="{ item }">
+        <v-chip v-if="item.lotNumber" size="x-small" variant="tonal" color="primary">
+          {{ item.lotNumber }}
+        </v-chip>
+        <span v-else class="text-medium-emphasis">—</span>
+      </template>
+
+      <template #cell:sourceLocationName="{ item }">
+        <div>{{ item.sourceLocationCode }} → {{ item.scrapLocationCode }}</div>
+        <div class="text-caption text-medium-emphasis">{{ item.sourceLocationName }}</div>
+      </template>
+
+      <template #cell:totalCost="{ item }">
+        <span class="num font-weight-medium">{{ item.totalCost === null ? '—' : formatIdr(item.totalCost) }}</span>
+        <div v-if="item.unitCost !== null" class="text-caption text-medium-emphasis">@ {{ formatIdr(item.unitCost) }}</div>
+      </template>
+
+      <template #cell:status="{ item }">
+        <v-chip :color="statusColor(item.status)" size="small" variant="tonal" class="font-weight-medium">
+          {{ statusLabel(item.status) }}
+        </v-chip>
+      </template>
+
+      <template #cell:createdAt="{ item }">
+        <span class="num">{{ formatDate(item.createdAt, true) }}</span>
+      </template>
+
+      <template #actions="{ item }">
+        <div class="d-flex align-center gap-1">
           <v-btn
-            icon="mdi-refresh"
-            variant="text"
-            density="compact"
-            :loading="list.loading.value"
-            @click="list.run()"
-          />
-        </v-col>
-      </v-row>
-    </v-card>
-
-    <!-- Master Data Table -->
-    <v-card variant="outlined" class="table-card">
-      <DataTable
-        :columns="columns"
-        :rows="items"
-        :loading="list.loading.value"
-        item-key="id"
-      >
-        <template #cell-scrapNumber="{ item }">
-          <a
-            href="javascript:void(0)"
-            class="text-primary font-weight-medium text-decoration-none"
-            @click="openDetail(item)"
-          >
-            {{ item.scrapNumber }}
-          </a>
-          <div v-if="item.origin" class="text-caption text-medium-emphasis">
-            Ref: {{ item.origin }}
-          </div>
-        </template>
-
-        <template #cell-productName="{ item }">
-          <div class="d-flex align-center">
-            <span class="font-weight-medium">{{ item.productName }}</span>
-          </div>
-          <div v-if="item.productSku" class="text-caption text-medium-emphasis">
-            SKU: {{ item.productSku }}
-          </div>
-        </template>
-
-        <template #cell-quantity="{ item }">
-          <span class="font-weight-bold text-error">
-            -{{ formatQty(item.quantity) }}
-          </span>
-          <span class="text-caption text-medium-emphasis ml-1">{{ item.uomSymbol }}</span>
-        </template>
-
-        <template #cell-lotNumber="{ item }">
-          <v-chip
-            v-if="item.lotNumber"
-            size="x-small"
-            variant="tonal"
-            color="info"
-            prepend-icon="mdi-barcode-scan"
-          >
-            {{ item.lotNumber }}
-          </v-chip>
-          <span v-else class="text-medium-emphasis text-caption">-</span>
-        </template>
-
-        <template #cell-sourceLocationName="{ item }">
-          <div>{{ item.sourceLocationName }}</div>
-          <div class="text-caption text-medium-emphasis font-mono">
-            {{ item.sourceLocationCode }} → {{ item.scrapLocationCode }}
-          </div>
-        </template>
-
-        <template #cell-totalCost="{ item }">
-          <span class="font-weight-medium">{{ item.totalCost === null ? '—' : formatCurrency(item.totalCost) }}</span>
-          <div v-if="item.unitCost !== null" class="text-caption text-medium-emphasis">@ {{ formatCurrency(item.unitCost) }}</div>
-        </template>
-
-        <template #cell-status="{ item }">
-          <v-chip
-            :color="statusColor(item.status)"
+            v-if="canManage && item.status === 'DRAFT'"
             size="small"
-            variant="tonal"
-            class="font-weight-medium"
-          >
-            {{ statusLabel(item.status) }}
-          </v-chip>
-        </template>
-
-        <template #cell-createdAt="{ item }">
-          <div class="text-body-2">{{ formatDate(item.createdAt) }}</div>
-        </template>
-
-        <template #cell-actions="{ item }">
-          <div class="d-flex align-center justify-end">
-            <v-btn
-              v-if="item.status === 'DRAFT'"
-              size="small"
-              variant="text"
-              color="success"
-              icon="mdi-check-circle-outline"
-              title="Validasi Scrap"
-              @click="promptValidate(item)"
-            />
-            <v-btn
-              v-if="item.status === 'DRAFT'"
-              size="small"
-              variant="text"
-              color="error"
-              icon="mdi-close-circle-outline"
-              title="Batalkan"
-              @click="promptCancel(item)"
-            />
-            <v-btn
-              size="small"
-              variant="text"
-              icon="mdi-eye-outline"
-              title="Lihat Detail"
-              @click="openDetail(item)"
-            />
-          </div>
-        </template>
-      </DataTable>
-    </v-card>
+            variant="text"
+            color="success"
+            icon="mdi-check-circle-outline"
+            aria-label="Validate scrap order"
+            title="Validate"
+            @click.stop="promptValidate(item)"
+          />
+          <v-btn
+            v-if="canManage && item.status === 'DRAFT'"
+            size="small"
+            variant="text"
+            color="warning"
+            icon="mdi-cancel"
+            aria-label="Cancel scrap order"
+            title="Cancel"
+            @click.stop="promptCancel(item)"
+          />
+          <v-btn
+            v-if="canManage && (item.status === 'DRAFT' || item.status === 'CANCELLED')"
+            size="small"
+            variant="text"
+            color="error"
+            icon="mdi-delete-outline"
+            aria-label="Delete scrap order"
+            title="Delete"
+            @click.stop="promptDelete(item)"
+          />
+        </div>
+      </template>
+    </DataTable>
 
     <!-- Create Scrap Dialog -->
-    <v-dialog v-model="isNewModalOpen" max-width="640px" persistent>
+    <v-dialog v-model="isNewModalOpen" max-width="620" persistent>
       <v-card class="pa-2">
         <v-card-title class="d-flex align-center justify-space-between pt-4 px-4">
           <div class="d-flex align-center">
-            <v-icon icon="mdi-delete-alert" color="error" class="mr-2" />
-            <span class="text-h6">Catat Pemusnahan Barang (Scrap)</span>
+            <v-icon icon="mdi-delete-alert-outline" color="error" class="mr-2" />
+            <span class="text-h6">New Scrap Order</span>
           </div>
-          <v-btn icon="mdi-close" variant="text" density="compact" @click="isNewModalOpen = false" />
+          <v-btn icon="mdi-close" variant="text" density="compact" aria-label="Close" @click="isNewModalOpen = false" />
         </v-card-title>
 
         <v-card-text class="px-4 py-2">
-          <v-alert
-            v-if="modalError"
-            type="error"
-            variant="tonal"
-            density="compact"
-            class="mb-4"
-            closable
-            @click:close="modalError = null"
-          >
+          <v-alert v-if="modalError" type="error" variant="tonal" density="compact" class="mb-4" closable @click:close="modalError = null">
             {{ modalError }}
           </v-alert>
 
@@ -504,10 +457,10 @@ watch(search, () => {
                 :items="lookups.products.value"
                 item-title="name"
                 item-value="id"
-                label="Produk yang Dibuang / Rusak *"
+                label="Product *"
                 variant="outlined"
                 density="comfortable"
-                placeholder="Ketik untuk mencari produk..."
+                placeholder="Search product…"
                 @update:model-value="onProductSelected"
               >
                 <template #item="{ props, item }">
@@ -516,32 +469,29 @@ watch(search, () => {
               </v-autocomplete>
             </v-col>
 
-            <!-- On Hand Stock Hint -->
             <v-col v-if="selectedProductStock" cols="12" class="mb-2">
               <v-alert density="compact" variant="tonal" color="info" icon="mdi-information-outline">
-                Stok saat ini di gudang:
-                <strong>{{ formatQty(selectedProductStock.onHand) }} {{ selectedProductStock.baseUomSymbol }}</strong>
-                (Tersedia: {{ formatQty(selectedProductStock.available) }})
+                On hand: <strong>{{ formatQty(selectedProductStock.onHand) }} {{ selectedProductStock.baseUomSymbol }}</strong>
+                (Available: {{ formatQty(selectedProductStock.available) }})
               </v-alert>
             </v-col>
 
-            <!-- Lot/Serial Selection (if tracked) -->
-            <v-col v-if="availableLots.length > 0" cols="12">
+            <v-col v-if="isTracked" cols="12">
               <v-autocomplete
                 v-model="form.lotId"
                 :items="availableLots"
                 item-title="lotNumber"
                 item-value="id"
-                label="Nomor Lot / Serial *"
+                label="Lot / Serial Number *"
                 variant="outlined"
                 density="comfortable"
                 :loading="lotsLoading"
-                placeholder="Pilih nomor batch / serial..."
+                placeholder="Select lot / serial…"
               >
                 <template #item="{ props, item }">
                   <v-list-item
                     v-bind="props"
-                    :subtitle="item.raw.expirationDate ? 'Kedaluwarsa: ' + formatDate(item.raw.expirationDate) : undefined"
+                    :subtitle="item.raw.expirationDate ? 'Expires: ' + formatDate(item.raw.expirationDate) : undefined"
                   />
                 </template>
               </v-autocomplete>
@@ -553,7 +503,7 @@ watch(search, () => {
                 :items="lookups.locationOptions.value"
                 item-title="title"
                 item-value="value"
-                label="Lokasi Asal (Stok Diambil) *"
+                label="Source Location *"
                 variant="outlined"
                 density="comfortable"
               />
@@ -562,7 +512,7 @@ watch(search, () => {
             <v-col cols="12" sm="6">
               <v-text-field
                 v-model.number="form.quantity"
-                label="Jumlah yang Dibuang *"
+                label="Quantity *"
                 type="number"
                 min="0.0001"
                 step="any"
@@ -576,14 +526,14 @@ watch(search, () => {
               <v-select
                 v-model="form.reason"
                 :items="[
-                  'Barang Rusak Saat Pengiriman',
-                  'Kedaluwarsa (Expired)',
-                  'Cacat Produksi / QC Reject',
-                  'Hilang / Kerusakan Fisik',
-                  'Sampel Uji Coba',
-                  'Lainnya',
+                  'Damaged during handling / transit',
+                  'Expired / past shelf life',
+                  'Quality control reject',
+                  'Physical loss / shrinkage',
+                  'Testing / sample consumption',
+                  'Other',
                 ]"
-                label="Alasan Pemusnahan (Reason) *"
+                label="Reason *"
                 variant="outlined"
                 density="comfortable"
               />
@@ -592,8 +542,8 @@ watch(search, () => {
             <v-col cols="12">
               <v-text-field
                 v-model="form.origin"
-                label="Referensi Dokumen Asal (Opsional)"
-                placeholder="Contoh: Surat Jalan / Nomor Penerimaan"
+                label="Source Document (Optional)"
+                placeholder="e.g. Delivery or Receipt number"
                 variant="outlined"
                 density="comfortable"
               />
@@ -602,42 +552,32 @@ watch(search, () => {
             <v-col cols="12">
               <v-checkbox
                 v-model="form.autoValidate"
-                label="Langsung Validasi & Potong Stok Sekarang"
+                label="Validate and post stock write-off immediately"
                 color="primary"
                 density="compact"
                 hide-details
               />
-              <div class="text-caption text-medium-emphasis ml-8">
-                Jika dicentang, stok barang langsung berkurang dan akun kerugian inventaris otomatis dicatat.
-              </div>
             </v-col>
           </v-row>
         </v-card-text>
 
         <v-card-actions class="px-4 pb-4">
           <v-spacer />
-          <v-btn variant="text" :disabled="modalLoading" @click="isNewModalOpen = false">
-            Batal
-          </v-btn>
-          <v-btn
-            color="primary"
-            variant="flat"
-            :loading="modalLoading"
-            @click="submitCreate"
-          >
-            {{ form.autoValidate ? 'Validasi & Potong Stok' : 'Simpan Draft' }}
+          <v-btn variant="text" class="text-none" :disabled="modalLoading" @click="isNewModalOpen = false">Cancel</v-btn>
+          <v-btn color="primary" variant="flat" class="text-none" :loading="modalLoading" @click="submitCreate">
+            {{ form.autoValidate ? 'Validate Scrap' : 'Save Draft' }}
           </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <!-- Detail Order Modal -->
-    <v-dialog v-model="isDetailOpen" max-width="600px">
+    <!-- Detail Modal -->
+    <v-dialog v-model="isDetailOpen" max-width="580">
       <v-card v-if="detailOrder" class="pa-2">
         <v-card-title class="d-flex align-center justify-space-between pt-4 px-4">
           <div>
             <div class="text-h6 font-weight-bold">{{ detailOrder.scrapNumber }}</div>
-            <div class="text-caption text-medium-emphasis">Detail Scrap Order</div>
+            <div class="text-caption text-medium-emphasis">Scrap Order Detail</div>
           </div>
           <v-chip :color="statusColor(detailOrder.status)" size="small" variant="tonal">
             {{ statusLabel(detailOrder.status) }}
@@ -647,139 +587,111 @@ watch(search, () => {
         <v-divider class="my-2" />
 
         <v-card-text class="px-4 py-2">
-          <v-list density="compact" class="bg-transparent">
-            <v-list-item>
-              <template #title><span class="text-medium-emphasis">Produk</span></template>
-              <template #subtitle>
-                <span class="font-weight-bold text-high-emphasis">{{ detailOrder.productName }}</span>
-                <span v-if="detailOrder.productSku" class="ml-1 text-caption">({{ detailOrder.productSku }})</span>
-              </template>
-            </v-list-item>
-
-            <v-list-item v-if="detailOrder.lotNumber">
-              <template #title><span class="text-medium-emphasis">Lot / Serial Number</span></template>
-              <template #subtitle>
-                <v-chip size="x-small" color="info" variant="tonal" class="mt-1">
-                  {{ detailOrder.lotNumber }}
-                </v-chip>
-              </template>
-            </v-list-item>
-
-            <v-list-item>
-              <template #title><span class="text-medium-emphasis">Jumlah yang Dibuang</span></template>
-              <template #subtitle>
-                <span class="font-weight-bold text-error">
-                  {{ formatQty(detailOrder.quantity) }} {{ detailOrder.uomSymbol }}
-                </span>
-              </template>
-            </v-list-item>
-
-            <v-list-item>
-              <template #title><span class="text-medium-emphasis">Nilai Kerugian (Cost Write-Off)</span></template>
-              <template #subtitle>
-                <span class="font-weight-bold text-high-emphasis">{{ detailOrder.totalCost === null ? '—' : formatCurrency(detailOrder.totalCost) }}</span>
-                <span v-if="detailOrder.unitCost !== null" class="text-caption text-medium-emphasis ml-1">(@ {{ formatCurrency(detailOrder.unitCost) }})</span>
-              </template>
-            </v-list-item>
-
-            <v-list-item>
-              <template #title><span class="text-medium-emphasis">Perpindahan Lokasi</span></template>
-              <template #subtitle>
-                <span class="font-weight-medium">{{ detailOrder.sourceLocationName }}</span>
-                <span class="text-medium-emphasis mx-1">→</span>
-                <span class="font-weight-medium">{{ detailOrder.scrapLocationName }}</span>
-              </template>
-            </v-list-item>
-
-            <v-list-item v-if="detailOrder.reason">
-              <template #title><span class="text-medium-emphasis">Alasan Pemusnahan</span></template>
-              <template #subtitle>{{ detailOrder.reason }}</template>
-            </v-list-item>
-
-            <v-list-item v-if="detailOrder.origin">
-              <template #title><span class="text-medium-emphasis">Referensi Asal</span></template>
-              <template #subtitle>{{ detailOrder.origin }}</template>
-            </v-list-item>
-
-            <v-list-item>
-              <template #title><span class="text-medium-emphasis">Waktu Dibuat</span></template>
-              <template #subtitle>{{ formatDate(detailOrder.createdAt) }}</template>
-            </v-list-item>
-
-            <v-list-item v-if="detailOrder.validatedAt">
-              <template #title><span class="text-medium-emphasis">Waktu Divalidasi</span></template>
-              <template #subtitle>{{ formatDate(detailOrder.validatedAt) }}</template>
-            </v-list-item>
-          </v-list>
+          <dl class="detail-grid">
+            <div><dt>Product</dt><dd>{{ detailOrder.productName }} <span v-if="detailOrder.productSku" class="text-medium-emphasis">({{ detailOrder.productSku }})</span></dd></div>
+            <div v-if="detailOrder.lotNumber"><dt>Lot / Serial</dt><dd>{{ detailOrder.lotNumber }}</dd></div>
+            <div><dt>Quantity</dt><dd class="text-error font-weight-semibold">{{ formatQty(detailOrder.quantity) }} {{ detailOrder.uomSymbol }}</dd></div>
+            <div>
+              <dt>Cost Write-Off</dt>
+              <dd>
+                {{ detailOrder.totalCost === null ? '—' : formatIdr(detailOrder.totalCost) }}
+                <span v-if="detailOrder.unitCost !== null" class="text-caption text-medium-emphasis">(@ {{ formatIdr(detailOrder.unitCost) }})</span>
+              </dd>
+            </div>
+            <div><dt>Route</dt><dd>{{ detailOrder.sourceLocationCode }} → {{ detailOrder.scrapLocationCode }}</dd></div>
+            <div v-if="detailOrder.reason"><dt>Reason</dt><dd>{{ detailOrder.reason }}</dd></div>
+            <div v-if="detailOrder.origin"><dt>Origin</dt><dd>{{ detailOrder.origin }}</dd></div>
+            <div><dt>Created</dt><dd>{{ formatDate(detailOrder.createdAt, true) }}</dd></div>
+            <div v-if="detailOrder.validatedAt"><dt>Validated</dt><dd>{{ formatDate(detailOrder.validatedAt, true) }}</dd></div>
+          </dl>
         </v-card-text>
 
         <v-card-actions class="px-4 pb-4">
-          <v-btn
-            v-if="detailOrder.status === 'DRAFT'"
-            color="error"
-            variant="outlined"
-            @click="promptCancel(detailOrder)"
-          >
-            Batalkan Scrap
+          <v-btn v-if="canManage && detailOrder.status === 'DRAFT'" color="error" variant="outlined" class="text-none" @click="promptCancel(detailOrder)">
+            Cancel Scrap
+          </v-btn>
+          <v-btn v-if="canManage && (detailOrder.status === 'DRAFT' || detailOrder.status === 'CANCELLED')" color="error" variant="text" class="text-none" @click="promptDelete(detailOrder)">
+            Delete
           </v-btn>
           <v-spacer />
-          <v-btn variant="text" @click="isDetailOpen = false">
-            Tutup
-          </v-btn>
-          <v-btn
-            v-if="detailOrder.status === 'DRAFT'"
-            color="success"
-            variant="flat"
-            @click="promptValidate(detailOrder)"
-          >
-            Validasi Scrap
+          <v-btn variant="text" class="text-none" @click="isDetailOpen = false">Close</v-btn>
+          <v-btn v-if="canManage && detailOrder.status === 'DRAFT'" color="primary" variant="flat" class="text-none" @click="promptValidate(detailOrder)">
+            Validate Scrap
           </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
-    <!-- Validate Confirm -->
     <ConfirmDialog
       v-model="isValidateConfirmOpen"
-      title="Validasi Pemusnahan Barang"
-      :message="`Apakah Anda yakin ingin memvalidasi scrap order ${orderToValidate?.scrapNumber}? Stok barang sebanyak ${orderToValidate?.quantity} ${orderToValidate?.uomSymbol} akan langsung dipotong dari gudang.`"
-      confirm-text="Validasi & Potong Stok"
-      confirm-color="success"
+      title="Validate scrap order?"
+      :message="`Validate ${orderToValidate?.scrapNumber}? ${orderToValidate?.quantity} ${orderToValidate?.uomSymbol} will be removed from stock and posted to inventory valuation.`"
+      confirm-text="Validate Scrap"
+      color="primary"
+      icon="mdi-check-circle-outline"
       :loading="isValidating"
       @confirm="confirmValidate"
     />
 
-    <!-- Cancel Confirm -->
     <ConfirmDialog
       v-model="isCancelConfirmOpen"
-      title="Batalkan Scrap Order"
-      :message="`Batalkan draft scrap order ${orderToCancel?.scrapNumber}? Dokumen yang dibatalkan tidak akan memotong stok gudang.`"
-      confirm-text="Batalkan Scrap"
-      confirm-color="error"
+      title="Cancel scrap order?"
+      :message="`Cancel draft scrap order ${orderToCancel?.scrapNumber}? No stock will be moved.`"
+      confirm-text="Cancel Scrap"
+      color="error"
+      icon="mdi-cancel"
       :loading="isCancelling"
       @confirm="confirmCancel"
+    />
+
+    <ConfirmDialog
+      v-model="isDeleteConfirmOpen"
+      title="Delete scrap order?"
+      :message="`Permanently delete ${orderToDelete?.scrapNumber}?`"
+      confirm-text="Delete"
+      color="error"
+      icon="mdi-delete-outline"
+      :loading="isDeleting"
+      @confirm="confirmDelete"
     />
   </div>
 </template>
 
 <style scoped>
-.scrap-orders-view {
-  max-width: 1400px;
-  margin: 0 auto;
+.inv-page {
+  background-color: var(--erp-background);
+  min-height: 100%;
 }
 
-.status-stat-card {
-  border-color: rgba(var(--v-border-color), 0.12);
-  background: var(--erp-card-bg, #ffffff);
+.num {
+  font-variant-numeric: tabular-nums;
 }
 
-.table-card {
-  border-color: rgba(var(--v-border-color), 0.12);
-  background: var(--erp-card-bg, #ffffff);
+.gap-1 {
+  gap: 4px;
 }
 
-.gap-2 {
-  gap: 8px;
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 16px;
+  margin: 0;
+}
+
+.detail-grid dt {
+  font-size: 12px;
+  color: var(--erp-text-secondary);
+  margin-bottom: 2px;
+}
+
+.detail-grid dd {
+  font-size: 14px;
+  color: var(--erp-text-primary);
+  margin: 0;
+}
+
+.link-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 2px;
 }
 </style>
-

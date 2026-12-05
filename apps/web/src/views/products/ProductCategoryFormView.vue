@@ -48,7 +48,7 @@ const leaveGuard = useLeaveGuard(isDirty, discardOpen);
 const parentOptions = computed(() =>
   productsStore.categories
     .filter((c) => c.id !== categoryId.value)
-    .map((c) => ({ id: c.id, title: c.code ? `${c.name} (${c.code})` : c.name })),
+    .map((c) => ({ id: c.id, title: c.code ? `${c.completeName || c.name} (${c.code})` : c.completeName || c.name })),
 );
 
 onMounted(async () => {
@@ -93,7 +93,7 @@ async function save() {
   const saved = isEdit.value
     ? await productsStore.updateCategory(categoryId.value!, {
         name: name.value.trim(),
-        code: code.value.trim() || undefined,
+        code: code.value.trim() || null,
         parentId: parentId.value || null,
         costingMethod: costingMethod.value,
         valuationMode: valuationMode.value,

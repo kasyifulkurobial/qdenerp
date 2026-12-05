@@ -13,7 +13,7 @@ import { inventoryApi } from '@/features/inventory/api/inventory.service';
 import { useRequest } from '@/composables/useRequest';
 import { useInventoryNavigation } from '@/features/inventory/composables/useInventoryNavigation';
 import { useMasterDataNavigation } from '@/composables/useMasterDataNavigation';
-import { OPERATION_TYPES, OPERATION_TYPE_META, STATUS_META, formatDate } from '@/features/inventory/inventory.meta';
+import { MANUAL_OPERATION_TYPES, OPERATION_TYPES, OPERATION_TYPE_META, STATUS_META, formatDate } from '@/features/inventory/inventory.meta';
 
 const route = useRoute();
 const router = useRouter();
@@ -103,7 +103,7 @@ const subtitle = computed(() => {
 });
 
 const creatableTypes = computed(() =>
-  (routeType.value ? [routeType.value] : OPERATION_TYPES).filter((t) => auth.hasPermission(OPERATION_TYPE_META[t].createPermission)),
+  (routeType.value ? [routeType.value] : MANUAL_OPERATION_TYPES).filter((t) => auth.hasPermission(OPERATION_TYPE_META[t].createPermission)),
 );
 
 const columns = computed<DataTableColumn[]>(() => [

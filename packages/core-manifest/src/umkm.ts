@@ -14,6 +14,7 @@ export interface ProductAttributeValueDto {
   name: string;
   code: string;
   sequence: number;
+  priceExtra?: string;
 }
 
 export interface ProductAttributeDto {
@@ -52,6 +53,9 @@ export interface ProductTemplateDetailDto extends ProductTemplateListItemDto {
   baseUomId: string;
   baseUomName: string;
   purchasePrice: string;
+  purchasePolicy?: 'ORDERED' | 'RECEIVED';
+  salesInvoicePolicy?: 'ORDERED' | 'DELIVERED';
+  trackingMethod?: 'NONE' | 'LOT' | 'SERIAL';
   attributes: ProductAttributeDto[];
   variants: VariantDto[];
 }
@@ -64,7 +68,34 @@ export interface CreateTemplatePayload {
   baseUomId: string;
   salePrice: number;
   purchasePrice: number;
+  purchasePolicy?: 'ORDERED' | 'RECEIVED';
+  salesInvoicePolicy?: 'ORDERED' | 'DELIVERED';
+  trackingMethod?: 'NONE' | 'LOT' | 'SERIAL';
   attributeIds: string[];
+}
+
+export interface UpdateTemplatePayload {
+  name?: string;
+  skuPrefix?: string;
+  categoryId?: string | null;
+  salePrice?: number;
+  purchasePrice?: number;
+  purchasePolicy?: 'ORDERED' | 'RECEIVED';
+  salesInvoicePolicy?: 'ORDERED' | 'DELIVERED';
+  trackingMethod?: 'NONE' | 'LOT' | 'SERIAL';
+  isActive?: boolean;
+}
+
+export interface UpdateAttributePayload {
+  name?: string;
+  sequence?: number;
+}
+
+export interface UpdateAttributeValuePayload {
+  name?: string;
+  code?: string;
+  sequence?: number;
+  priceExtra?: number;
 }
 
 export interface GenerateVariantsPayload {

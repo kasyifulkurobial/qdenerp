@@ -49,6 +49,7 @@ export class InventoryReportsService {
             type: true,
             status: true,
             warehouseId: true,
+            operationTypeId: true,
             scheduledDate: true,
             backorderOfId: true,
           },
@@ -123,6 +124,9 @@ export class InventoryReportsService {
         onHand: r.onHand.toString(),
         reserved: r.reserved.toString(),
         available: r.onHand.sub(r.reserved).toString(),
+        incoming: r.incoming.toString(),
+        outgoing: r.outgoing.toString(),
+        forecasted: r.onHand.add(r.incoming).sub(r.outgoing).toString(),
       })),
       total,
       page,
@@ -187,6 +191,7 @@ export class InventoryReportsService {
             },
           }
         : {}),
+      ...(q.categoryId ? { product: { categoryId: q.categoryId } } : {}),
       ...(q.warehouseId
         ? {
             OR: [
@@ -207,6 +212,8 @@ export class InventoryReportsService {
       orderBy: { effectiveAt: 'asc' },
     });
 
+    const isOwned = (t: string) => t === 'INTERNAL' || t === 'TRANSIT';
+
     let totalInQty = 0;
     let totalOutQty = 0;
     const monthlyMap = new Map<string, { inQty: number; outQty: number; netQty: number }>();
@@ -215,27 +222,16 @@ export class InventoryReportsService {
     const warehouseMap = new Map<string, { warehouseId: string; warehouseName: string; warehouseCode: string; totalMovements: number; inQty: number; outQty: number }>();
 
     for (const m of movements) {
-      if (q.categoryId && m.product.categoryId !== q.categoryId) continue;
-
-      const isInternalSource = m.sourceLocation.type === 'INTERNAL';
-      const isInternalDest = m.destinationLocation.type === 'INTERNAL';
+      const isOwnedSource = isOwned(m.sourceLocation.type);
+      const isOwnedDest = isOwned(m.destinationLocation.type);
       const qty = Number(m.baseQuantity);
 
-      let isIn = false;
-      let isOut = false;
-      if (isInternalDest && !isInternalSource) {
-        isIn = true;
-        totalInQty += qty;
-      } else if (isInternalSource && !isInternalDest) {
-        isOut = true;
-        totalOutQty += qty;
-      } else {
-        // internal movement
-        isIn = true;
-        isOut = true;
-      }
+      const isIn = isOwnedDest && !isOwnedSource;
+      const isOut = isOwnedSource && !isOwnedDest;
+      if (isIn) totalInQty += qty;
+      if (isOut) totalOutQty += qty;
 
-      // 1. Monthly
+      // 1. Monthly (boundary flows only so internal transfers do not inflate In/Out)
       const period = new Date(m.effectiveAt.getTime() + 7 * 3_600_000).toISOString().slice(0, 7); // YYYY-MM of the Jakarta day
       const mon = monthlyMap.get(period) ?? { inQty: 0, outQty: 0, netQty: 0 };
       if (isIn) mon.inQty += qty;
@@ -267,9 +263,10 @@ export class InventoryReportsService {
       prod.netQty = prod.inQty - prod.outQty;
       productMap.set(m.productId, prod);
 
-      // 4. Warehouse
-      const wh = m.destinationLocation.warehouse || m.sourceLocation.warehouse;
-      if (wh) {
+      // 4. Warehouse (for inter-warehouse transfers, credit destination inQty and source outQty)
+      const srcWh = m.sourceLocation.warehouse;
+      const dstWh = m.destinationLocation.warehouse;
+      const touchWh = (wh: { id: string; name: string; code: string }, dir: 'in' | 'out' | 'internal') => {
         const wEntry = warehouseMap.get(wh.id) ?? {
           warehouseId: wh.id,
           warehouseName: wh.name,
@@ -279,9 +276,20 @@ export class InventoryReportsService {
           outQty: 0,
         };
         wEntry.totalMovements += 1;
-        if (isIn) wEntry.inQty += qty;
-        if (isOut) wEntry.outQty += qty;
+        if (dir === 'in') wEntry.inQty += qty;
+        else if (dir === 'out') wEntry.outQty += qty;
         warehouseMap.set(wh.id, wEntry);
+      };
+
+      if (srcWh && dstWh && srcWh.id !== dstWh.id) {
+        touchWh(srcWh, 'out');
+        touchWh(dstWh, 'in');
+      } else if (dstWh && isIn) {
+        touchWh(dstWh, 'in');
+      } else if (srcWh && isOut) {
+        touchWh(srcWh, 'out');
+      } else if (dstWh || srcWh) {
+        touchWh((dstWh ?? srcWh)!, 'internal');
       }
     }
 

@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsBoolean, IsIn } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsBoolean, IsIn, IsUUID, ValidateIf } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { CostingMethod, ValuationMode } from '@nusa-erp/core-manifest';
 
@@ -14,8 +14,9 @@ export class CreateProductCategoryDto {
   code?: string;
 
   @IsOptional()
-  @IsString()
-  parentId?: string;
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID('all', { message: 'Parent category ID must be a valid UUID' })
+  parentId?: string | null;
 
   @IsOptional()
   @IsIn(['AVCO', 'FIFO', 'STANDARD'])
@@ -39,6 +40,8 @@ export class UpdateProductCategoryDto {
   code?: string | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID('all', { message: 'Parent category ID must be a valid UUID' })
   parentId?: string | null;
 
   @IsOptional()

@@ -27,12 +27,14 @@ import { InventoryIntegrationListener } from './inventory-integration.listener';
 import { InventoryReservationScheduler } from './inventory-reservation.scheduler';
 import { InventoryValuationService } from './inventory-valuation.service';
 import { InventoryRevaluationService } from './inventory-revaluation.service';
+import { InventoryPdfService } from './inventory-pdf.service';
+import { CompaniesModule } from '../../core/companies/companies.module';
 import { InvoicingModule } from '../invoicing/invoicing.module';
 import { PurchaseModule } from '../purchase/purchase.module';
 
 // PrismaModule, AuditModule and DomainEventsModule are global
 @Module({
-  imports: [InvoicingModule, PurchaseModule],
+  imports: [CompaniesModule, InvoicingModule, PurchaseModule],
   controllers: [InventoryController, LotsController, ReorderingRulesController, ScrapController, OperationTypesController, LandedCostsController, PutawayRulesController, StorageCategoriesController],
   providers: [
     InventoryActiveGuard,
@@ -53,6 +55,7 @@ import { PurchaseModule } from '../purchase/purchase.module';
     InventoryReportsService,
     InventoryValuationService,
     InventoryRevaluationService,
+    InventoryPdfService,
     InventoryIntegrationListener,
     InventoryReservationScheduler,
   ],
