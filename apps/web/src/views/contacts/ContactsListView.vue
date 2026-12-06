@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import { useViewModeSwitch } from '@/composables/useViewModeSwitch';
+import ViewSwitcher, { type ViewMode } from '@/components/common/ViewSwitcher.vue';
+import PaginationControl from '@/components/fragments/PaginationControl.vue';
 import type { ContactListItemDto, TagDto } from '@nusa-erp/core-manifest';
 import { commercialApi } from '@/features/commercial/api';
 import { useContactsStore, type ContactsQueryParams } from '@/stores/contacts';
@@ -149,6 +152,28 @@ function onLimit(limit: number) {
   loadData();
 }
 
+// View mode lives in the query (?view=grid) and switches inside the active tab.
+const switchMode = useViewModeSwitch();
+const viewMode = computed<ViewMode>(() => (route.query.view === 'grid' ? 'grid' : 'list'));
+function onViewChange(mode: ViewMode) {
+  const query = { ...route.query } as Record<string, string>;
+  if (mode === 'grid') query.view = 'grid';
+  else delete query.view;
+  const qs = new URLSearchParams(query).toString();
+  switchMode(qs ? `${route.path}?${qs}` : route.path);
+}
+const sortOptions = [
+  { title: 'Name', value: 'name' },
+  { title: 'Type', value: 'type' },
+  { title: 'Newest', value: 'createdAt' },
+];
+function onSortSelect(key: 'name' | 'createdAt' | 'type') {
+  sortBy.value = key;
+  sortOrder.value = key === 'createdAt' ? 'desc' : 'asc';
+  currentPage.value = 1;
+  void loadData();
+}
+
 const openCreate = () => openTab('/contacts/new', 'New Contact', 'mdi-account-plus-outline', 'contact-new');
 const openEdit = (c: ContactListItemDto) => openTab(`/contacts/${c.id}/edit`, `Edit ${c.name}`, 'mdi-account-edit-outline', 'contact-edit', c.id);
 const openContactDetail = (c: ContactListItemDto) =>
@@ -192,6 +217,17 @@ onMounted(() => {
     <FilterToolbar v-model="activePreset" :options="filterOptions" class="mb-4" @change="onFilterChange">
       <template #append>
         <v-select
+          v-if="viewMode === 'grid'"
+          :model-value="sortBy"
+          :items="sortOptions"
+          aria-label="Sort by"
+          hide-details
+          variant="outlined"
+          density="compact"
+          class="sort-select"
+          @update:model-value="onSortSelect"
+        />
+        <v-select
           v-model="tagFilter"
           :items="availableTags"
           item-value="id"
@@ -206,6 +242,7 @@ onMounted(() => {
           @update:model-value="onTagFilter"
         />
         <SearchField v-model="searchQuery" placeholder="Search name, email or phone…" :loading="contactsStore.isLoading" @search="onSearch" />
+        <ViewSwitcher :model-value="viewMode" :available-views="['list', 'grid']" @update:model-value="onViewChange" />
       </template>
     </FilterToolbar>
 
@@ -216,7 +253,87 @@ onMounted(() => {
       </div>
     </v-alert>
 
+    <template v-if="viewMode === 'grid'">
+      <div v-if="contactsStore.isLoading && contactsStore.contacts.length === 0" class="contact-grid" aria-busy="true">
+        <v-skeleton-loader v-for="n in 8" :key="n" type="article" class="contact-skeleton" />
+      </div>
+      <div v-else-if="contactsStore.contacts.length === 0" class="wp-empty contact-empty">
+        <v-icon icon="mdi-card-account-phone-outline" size="40" />
+        <div class="wp-strong">{{ isFiltered ? 'No matching contacts' : 'No contacts yet' }}</div>
+        <div class="wp-muted">{{ isFiltered ? 'Change the search or filter.' : 'Add your first customer or vendor.' }}</div>
+        <v-btn v-if="canCreate && !isFiltered" color="primary" elevation="0" class="text-none mt-2" @click="openCreate">New contact</v-btn>
+      </div>
+      <div v-else class="contact-grid" :class="{ 'is-loading': contactsStore.isLoading }">
+        <article
+          v-for="item in contactsStore.contacts"
+          :key="item.id"
+          class="contact-card"
+          :class="{ 'is-archived': !item.isActive }"
+          tabindex="0"
+          :aria-label="`Open ${item.name}`"
+          @click="openContactDetail(item)"
+          @keydown.enter.self="openContactDetail(item)"
+        >
+          <div class="contact-card-head">
+            <span class="contact-avatar" aria-hidden="true">
+              <v-icon :icon="item.type === 'PERSON' ? 'mdi-account-outline' : 'mdi-domain'" size="22" />
+            </span>
+            <div class="contact-heading">
+              <div class="contact-name wp-strong" :title="item.name">{{ item.name }}</div>
+              <div class="contact-sub wp-muted" :title="item.parentContactName || undefined">
+                {{ item.type === 'PERSON' ? 'Individual' : 'Company' }}<template v-if="item.parentContactName"> · {{ item.parentContactName }}</template>
+              </div>
+            </div>
+            <div v-if="canUpdate || canArchive" class="row-actions">
+              <v-btn v-if="canUpdate" icon="mdi-pencil-outline" size="small" variant="text" title="Edit" :aria-label="`Edit ${item.name}`" @click.stop="openEdit(item)" />
+              <v-btn
+                v-if="canArchive"
+                :icon="item.isActive ? 'mdi-archive-outline' : 'mdi-restore'"
+                size="small"
+                variant="text"
+                :title="item.isActive ? 'Archive' : 'Restore'"
+                :aria-label="`${item.isActive ? 'Archive' : 'Restore'} ${item.name}`"
+                @click.stop="openArchiveModal(item, item.isActive ? 'archive' : 'restore')"
+              />
+            </div>
+          </div>
+          <div class="contact-details">
+            <div class="contact-line" :title="item.email || undefined">
+              <v-icon icon="mdi-email-outline" size="16" aria-label="Email" />
+              <span class="ellipsis">{{ item.email || '—' }}</span>
+            </div>
+            <div class="contact-line">
+              <v-icon icon="mdi-phone-outline" size="16" aria-label="Phone" />
+              <span class="ellipsis wp-num">{{ item.mobile || item.phone || '—' }}</span>
+            </div>
+            <div class="contact-line" :title="item.primaryCity || undefined">
+              <v-icon icon="mdi-map-marker-outline" size="16" aria-label="City" />
+              <span class="ellipsis">{{ item.primaryCity || '—' }}</span>
+            </div>
+          </div>
+          <div class="contact-foot">
+            <div class="contact-tags">
+              <v-chip v-for="t in item.tags?.slice(0, 3)" :key="t.id" size="x-small" variant="tonal" :style="t.colorHex ? { color: t.colorHex } : undefined">{{ t.name }}</v-chip>
+              <span v-if="(item.tags?.length ?? 0) > 3" class="wp-muted text-caption" :title="item.tags?.slice(3).map((t) => t.name).join(', ')">+{{ (item.tags?.length ?? 0) - 3 }}</span>
+            </div>
+            <ErpStatusChip :status="item.isActive ? 'active' : 'archived'" />
+          </div>
+        </article>
+      </div>
+      <PaginationControl
+        v-if="contactsStore.total > 0"
+        class="mt-4"
+        :total="contactsStore.total"
+        :page="contactsStore.page"
+        :limit="contactsStore.limit"
+        :disabled="contactsStore.isLoading"
+        @update:page="onPage"
+        @update:limit="onLimit"
+      />
+    </template>
+
     <DataTable
+      v-else
       :columns="columns"
       :rows="contactsStore.contacts"
       :loading="contactsStore.isLoading"
@@ -320,5 +437,122 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+.sort-select {
+  min-width: 130px;
+  max-width: 160px;
+}
+
+.contact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+.contact-grid.is-loading {
+  opacity: 0.6;
+}
+
+.contact-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
+  border-radius: var(--erp-radius-md);
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.contact-card:hover {
+  border-color: var(--erp-action);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+.contact-card:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 1px;
+}
+.contact-card.is-archived .contact-heading {
+  opacity: 0.7;
+}
+
+.contact-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.contact-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background-color: var(--erp-primary-soft);
+  color: var(--erp-link);
+}
+.contact-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.contact-name,
+.contact-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contact-sub {
+  font-size: 12px;
+}
+
+.contact-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--erp-text-primary);
+}
+.contact-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.contact-line .v-icon {
+  flex: 0 0 auto;
+  color: var(--erp-text-secondary);
+}
+
+.contact-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+}
+.contact-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.contact-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--erp-text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contact-card {
+    transition: none;
+  }
 }
 </style>

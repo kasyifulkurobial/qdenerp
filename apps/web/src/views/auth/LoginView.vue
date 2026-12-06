@@ -218,7 +218,7 @@ function fillCredentials(fillEmail: string, fillPass: string) {
   background-color: var(--erp-surface);
   border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-lg);
-  box-shadow: 0 10px 30px rgba(31, 41, 38, 0.05);
+  box-shadow: 0 10px 30px rgba(14, 27, 51, 0.05);
 }
 
 .form-heading {

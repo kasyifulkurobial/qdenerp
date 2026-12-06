@@ -18,8 +18,8 @@ export function useOpportunitySalesButtons(opportunityId: Ref<string | undefined
     count: res ? res.meta.total : null,
     onClick: () => {
       if (res?.meta.total === 1) return openOrder(res.data[0]!);
-      const path = kind === 'quotations' ? `/sales/quotations?opportunityId=${id}` : `/sales/orders?opportunityId=${id}`;
-      open(path, kind === 'quotations' ? 'Quotations' : 'Sales Orders', 'mdi-file-document-outline', kind, `opportunityId=${id}`);
+      const path = kind === 'quotations' ? `/crm/quotations?opportunityId=${id}` : `/sales/orders?opportunityId=${id}`;
+      open(path, kind === 'quotations' ? 'Quotations' : 'Sales Orders', 'mdi-file-document-outline', kind === 'quotations' ? 'crm-quotations' : kind, `opportunityId=${id}`);
     },
   });
 

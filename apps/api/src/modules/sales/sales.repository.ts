@@ -163,6 +163,8 @@ export class SalesRepository {
 
     if (opportunityId) {
       where.opportunityId = opportunityId;
+    } else if (query.fromOpportunity === true) {
+      where.opportunityId = { not: null };
     }
 
     if (salespersonId) {

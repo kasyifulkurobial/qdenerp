@@ -137,7 +137,7 @@ onMounted(() => {
       <v-card-item class="modal-header">
         <template #prepend>
           <div class="header-icon-box">
-            <v-icon :icon="selectedType?.icon || 'mdi-calendar-clock-outline'" size="22" color="#2C5B42" />
+            <v-icon :icon="selectedType?.icon || 'mdi-calendar-clock-outline'" size="22" color="#0F4F9C" />
           </div>
         </template>
         <v-card-title class="text-h6 font-weight-bold">Schedule Activity</v-card-title>
@@ -169,7 +169,7 @@ onMounted(() => {
               <template #item="{ item, props: itemProps }">
                 <v-list-item v-bind="itemProps">
                   <template #prepend>
-                    <v-icon :icon="item.raw.icon" size="18" class="mr-2" color="#516E5F" />
+                    <v-icon :icon="item.raw.icon" size="18" class="mr-2" color="#0F4F9C" />
                   </template>
                   <template #append v-if="item.raw.defaultDelayDays">
                     <span class="text-caption text-medium-emphasis">+{{ item.raw.defaultDelayDays }}d</span>
@@ -285,7 +285,7 @@ onMounted(() => {
 }
 
 .action-btn-cancel {
-  border-color: #79A88B !important;
+  border-color: #BFC9DA !important;
   color: var(--erp-text-primary, #1A202C) !important;
   text-transform: none !important;
   font-weight: 600;

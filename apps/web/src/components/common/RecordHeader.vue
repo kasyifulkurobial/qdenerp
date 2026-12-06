@@ -160,8 +160,8 @@ function pickStep(key: string) {
   justify-content: space-between;
   gap: 12px 16px;
   padding: 10px 0;
-  border-top: 1.5px solid #79A88B;
-  border-bottom: 1.5px solid #79A88B;
+  border-top: 1.5px solid #BFC9DA;
+  border-bottom: 1.5px solid #BFC9DA;
 }
 
 .actions {
@@ -172,10 +172,10 @@ function pickStep(key: string) {
   min-width: 0;
 }
 
-/* Outlined action buttons with crisp Sage border */
+/* Outlined action buttons with strong neutral border */
 .actions :deep(.v-btn--variant-outlined) {
-  border: 1.5px solid #79A88B !important;
-  color: var(--erp-text-primary, #1F2926) !important;
+  border: 1.5px solid #BFC9DA !important;
+  color: var(--erp-text-primary, #0E1B33) !important;
   background-color: var(--erp-surface, #FFFFFF) !important;
   font-weight: 500;
 }
@@ -188,12 +188,12 @@ function pickStep(key: string) {
 }
 
 .actions :deep(.v-btn--variant-outlined:hover) {
-  background-color: var(--erp-primary-soft, #EFF4F1) !important;
-  border-color: #516E5F !important;
+  background-color: var(--erp-primary-soft, #E4EEFA) !important;
+  border-color: #0F4F9C !important;
   color: #344C40 !important;
 }
 
-/* Stage pipeline with crisp Sage border and high-contrast stages */
+/* Stage pipeline with strong neutral border and high-contrast stages */
 .steps {
   display: inline-flex;
   align-items: stretch;
@@ -201,14 +201,14 @@ function pickStep(key: string) {
   padding: 0;
   list-style: none;
   margin-left: auto;
-  border: 1.5px solid #79A88B;
+  border: 1.5px solid #BFC9DA;
   border-radius: var(--erp-radius-md, 6px);
   overflow-x: auto;
   max-width: 100%;
   scrollbar-width: none;
   -ms-overflow-style: none;
   background-color: var(--erp-surface, #FFFFFF);
-  box-shadow: 0 1px 2px rgba(31, 41, 38, 0.05);
+  box-shadow: 0 1px 2px rgba(14, 27, 51, 0.05);
 }
 
 .steps::-webkit-scrollbar {
@@ -223,7 +223,7 @@ function pickStep(key: string) {
 }
 
 .steps li + li {
-  border-left: 1.5px solid #79A88B;
+  border-left: 1.5px solid #BFC9DA;
 }
 
 .step {
@@ -243,7 +243,7 @@ function pickStep(key: string) {
 }
 
 .step.done {
-  background-color: #D5E4D9;
+  background-color: #D4E3F7;
   color: #142E20 !important;
   font-weight: 600;
 }
@@ -264,8 +264,8 @@ function pickStep(key: string) {
 }
 
 .step.clickable:hover:not(.current) {
-  background-color: #EFF4F1;
-  color: #1F2926;
+  background-color: #E4EEFA;
+  color: #0E1B33;
 }
 
 .step:focus-visible {
@@ -283,7 +283,7 @@ function pickStep(key: string) {
   height: 34px;
   padding: 0 14px;
   border-radius: var(--erp-radius-md, 6px);
-  border: 1.5px solid #79A88B;
+  border: 1.5px solid #BFC9DA;
   background-color: #344C40;
   color: #FFFFFF;
   font-size: var(--erp-fs-table, 13px);

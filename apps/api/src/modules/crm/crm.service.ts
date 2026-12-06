@@ -22,6 +22,7 @@ import {
   ChangeOpportunityStageDto,
   OpportunityLostDto,
   QueryCrmRecordDto,
+  QueryCrmCustomersDto,
   CreateActivityDto,
   UpdateActivityDto,
   QueryActivityDto,
@@ -191,6 +192,17 @@ export class CrmService {
     });
 
     return this.findLeadById(tenantId, companyId, lead.id);
+  }
+
+  async findCustomers(tenantId: string, companyId: string, query: QueryCrmCustomersDto) {
+    await this.assertModuleActive(tenantId);
+    return this.crmRepo.findCustomers(tenantId, companyId, {
+      search: query.search,
+      page: query.page ?? 1,
+      limit: Math.min(100, query.limit ?? 20),
+      sortBy: query.sortBy ?? 'name',
+      sortOrder: query.sortOrder ?? 'asc',
+    });
   }
 
   async findLeads(
@@ -1821,7 +1833,8 @@ export class CrmService {
     // The monthly load of a member is what was really assigned to them in the last 30 days. The stored counter was never
     // reset, so assignment stopped for good once a member reached the limit.
     const memberIds = Array.from(new Set(teams.flatMap((t) => t.members.map((m) => m.userId))));
-    const since = new Date(Date.now() - 30 * 86_400_000);
+    const setting = await this.prisma.crmSetting.findUnique({ where: { companyId }, select: { assignmentWindowDays: true } });
+    const since = new Date(Date.now() - (setting?.assignmentWindowDays ?? 30) * 86_400_000);
     const recent = memberIds.length
       ? await this.prisma.crmRecord.groupBy({
           by: ['ownerId'],

@@ -105,7 +105,7 @@ async function handleConfirm() {
   background-color: var(--erp-surface);
   border-radius: 8px;
   border: 1px solid var(--erp-border);
-  box-shadow: 0 10px 25px rgba(31, 41, 38, 0.08);
+  box-shadow: 0 10px 25px rgba(14, 27, 51, 0.08);
   color: var(--erp-text-primary);
 }
 

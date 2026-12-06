@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
+import type { CrmCustomerItemDto, PaginatedCrmCustomersResponse } from '@nusa-erp/core-manifest';
 
 export interface FindCrmRecordsOptions {
   where: Prisma.CrmRecordWhereInput;
@@ -16,9 +17,122 @@ export interface FindCrmActivitiesOptions {
   orderBy: Prisma.CrmActivityOrderByWithRelationInput;
 }
 
+type CustomerStats = { leads: number; opportunities: number; won: number; openRevenue: number; last: Date | null };
+
 @Injectable()
 export class CrmRepository {
   constructor(private readonly prisma: PrismaService) {}
+
+  // -------------------------------------------------------------
+  // CRM CUSTOMERS (contacts used by CRM records)
+  // -------------------------------------------------------------
+
+  /** Per-contact record counts in one grouped query (no N+1) */
+  private async customerStats(tenantId: string, companyId: string, contactIds: string[]): Promise<Map<string, CustomerStats>> {
+    const groups = await this.prisma.crmRecord.groupBy({
+      by: ['contactId', 'recordType', 'status'],
+      where: { tenantId, companyId, contactId: { in: contactIds } },
+      _count: { _all: true },
+      _sum: { expectedRevenue: true },
+      _max: { updatedAt: true },
+    });
+    const stats = new Map<string, CustomerStats>();
+    for (const g of groups) {
+      if (!g.contactId) continue;
+      const s = stats.get(g.contactId) ?? { leads: 0, opportunities: 0, won: 0, openRevenue: 0, last: null };
+      const n = g._count._all;
+      if (g.recordType === 'LEAD') s.leads += n;
+      else {
+        s.opportunities += n;
+        if (g.status === 'WON') s.won += n;
+        if (g.status === 'ACTIVE') s.openRevenue += Number(g._sum.expectedRevenue ?? 0);
+      }
+      const m = g._max.updatedAt;
+      if (m && (!s.last || m > s.last)) s.last = m;
+      stats.set(g.contactId, s);
+    }
+    return stats;
+  }
+
+  async findCustomers(
+    tenantId: string,
+    companyId: string,
+    opts: { search?: string; page: number; limit: number; sortBy: 'name' | 'opportunitiesCount' | 'expectedRevenue'; sortOrder: 'asc' | 'desc' },
+  ): Promise<PaginatedCrmCustomersResponse> {
+    const { search, page, limit, sortBy, sortOrder } = opts;
+    const where: Prisma.ContactWhereInput = {
+      tenantId,
+      companyId,
+      crmRecords: { some: { tenantId, companyId } },
+    };
+    const q = search?.trim();
+    if (q) {
+      where.OR = [
+        { name: { contains: q, mode: 'insensitive' } },
+        { email: { contains: q, mode: 'insensitive' } },
+        { phone: { contains: q, mode: 'insensitive' } },
+        { mobile: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+    const select = {
+      id: true,
+      name: true,
+      type: true,
+      email: true,
+      phone: true,
+      mobile: true,
+      isActive: true,
+      addresses: { select: { city: true }, orderBy: [{ isPrimary: 'desc' as const }, { createdAt: 'asc' as const }], take: 1 },
+    };
+
+    let contacts: Array<Prisma.ContactGetPayload<{ select: typeof select }>>;
+    let stats: Map<string, CustomerStats>;
+    const total = await this.prisma.contact.count({ where });
+
+    if (sortBy === 'name') {
+      contacts = await this.prisma.contact.findMany({
+        where,
+        select,
+        orderBy: [{ name: sortOrder }, { id: 'asc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      });
+      stats = await this.customerStats(tenantId, companyId, contacts.map((c) => c.id));
+    } else {
+      // Sorting by an aggregate needs the aggregates of every matching contact (still one grouped query)
+      const all = (await this.prisma.contact.findMany({ where, select: { id: true, name: true } })).sort((a, b) => a.name.localeCompare(b.name));
+      stats = await this.customerStats(tenantId, companyId, all.map((c) => c.id));
+      const dir = sortOrder === 'asc' ? 1 : -1;
+      const metric = (id: string) => (sortBy === 'opportunitiesCount' ? stats.get(id)?.opportunities ?? 0 : stats.get(id)?.openRevenue ?? 0);
+      const pageIds = all
+        .map((c, i) => ({ id: c.id, i }))
+        .sort((a, b) => (metric(a.id) - metric(b.id)) * dir || a.i - b.i)
+        .slice((page - 1) * limit, page * limit)
+        .map((c) => c.id);
+      const rows = await this.prisma.contact.findMany({ where: { id: { in: pageIds } }, select });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      contacts = pageIds.map((id) => byId.get(id)!).filter(Boolean);
+    }
+
+    const data: CrmCustomerItemDto[] = contacts.map((c) => {
+      const s = stats.get(c.id);
+      return {
+        id: c.id,
+        name: c.name,
+        type: c.type,
+        email: c.email,
+        phone: c.phone ?? c.mobile ?? null,
+        city: c.addresses[0]?.city ?? null,
+        leadsCount: s?.leads ?? 0,
+        opportunitiesCount: s?.opportunities ?? 0,
+        wonCount: s?.won ?? 0,
+        openExpectedRevenue: s?.openRevenue ?? 0,
+        lastRecordAt: s?.last ? s.last.toISOString() : null,
+        isActive: c.isActive,
+      };
+    });
+    return { data, meta: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) } };
+  }
 
   // -------------------------------------------------------------
   // CRM STAGES

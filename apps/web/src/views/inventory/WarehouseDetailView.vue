@@ -255,7 +255,7 @@ const actions = computed<RecordAction[]>(() => {
 a:focus-visible,
 button:focus-visible,
 .router-link:focus-visible {
-  outline: 2px solid var(--erp-primary, #567564);
+  outline: 2px solid var(--erp-primary, #1664C0);
   outline-offset: 2px;
 }
 </style>

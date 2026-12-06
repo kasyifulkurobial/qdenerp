@@ -1047,7 +1047,7 @@ const backToErp = () => router.push('/pos/overview');
   padding: 0 6px;
 }
 .lot-select:focus-visible {
-  outline: 2px solid var(--erp-link, #2f5d50);
+  outline: 2px solid var(--erp-link, #0F4F9C);
   outline-offset: 1px;
 }
 .disc {

@@ -16,7 +16,7 @@ import {
   IsBoolean,
   ArrayMaxSize,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { SalesOrderStatus } from '@prisma/client';
 import { SALES_SORT } from '../sales-sort';
 
@@ -327,6 +327,12 @@ export class QuerySalesOrderDto {
   @IsOptional()
   @IsUUID('all', { message: 'Invalid CRM opportunity ID' })
   opportunityId?: string;
+
+  /** Only documents that came from a CRM opportunity ('true'/'false' in the query string; anything else is rejected) */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => (value === 'true' ? true : value === 'false' ? false : value))
+  @IsBoolean({ message: 'fromOpportunity must be true or false' })
+  fromOpportunity?: boolean;
 
   @IsOptional()
   @IsUUID('all', { message: 'Invalid salesperson ID' })

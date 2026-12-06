@@ -135,7 +135,7 @@ function handleClick(btn: SmartButtonItem) {
   height: 44px;
   min-width: 112px;
   padding: 0 12px 0 10px;
-  border: 1.5px solid #79A88B;
+  border: 1.5px solid #BFC9DA;
   border-radius: var(--erp-radius-md);
   background-color: var(--erp-surface);
   text-align: left;
@@ -143,7 +143,7 @@ function handleClick(btn: SmartButtonItem) {
 }
 
 .smart-btn:hover:not(:disabled) {
-  border-color: #516E5F;
+  border-color: #0F4F9C;
   background-color: var(--erp-hover);
 }
 

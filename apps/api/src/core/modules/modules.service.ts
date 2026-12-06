@@ -461,16 +461,18 @@ export class ModulesService implements OnModuleInit {
 
       const allowed = (nav: NavigationItem) =>
         isSystemAdmin || !nav.permissions || nav.permissions.length === 0 || nav.permissions.some((p) => userPermissions.includes(p));
+      // Children carry their own permissions (any depth); a group whose children are all hidden disappears
+      const prune = (nav: NavigationItem): NavigationItem | null => {
+        if (!allowed(nav)) return null;
+        if (!nav.children?.length) return nav;
+        const children = nav.children.map(prune).filter((c): c is NavigationItem => c !== null);
+        if (children.length === 0) return null;
+        const unchanged = children.length === nav.children.length && children.every((c, i) => c === nav.children![i]);
+        return unchanged ? nav : { ...nav, children };
+      };
       for (const nav of manifest.navigation) {
-        if (!allowed(nav)) continue;
-        if (nav.children?.length) {
-          // Children carry their own permissions; a group whose children are all hidden disappears
-          const children = nav.children.filter(allowed);
-          if (children.length === 0) continue;
-          items.push(children.length === nav.children.length ? nav : { ...nav, children });
-          continue;
-        }
-        items.push(nav);
+        const pruned = prune(nav);
+        if (pruned) items.push(pruned);
       }
     }
 

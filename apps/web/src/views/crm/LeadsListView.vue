@@ -1,21 +1,35 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import type { CrmRecordListItemDto } from '@nusa-erp/core-manifest';
 import { useCrmStore } from '@/stores/crm';
 import { useAuthStore } from '@/stores/auth';
 import { useTabNavigation } from '@/composables/useTabNavigation';
+import { useViewModeSwitch } from '@/composables/useViewModeSwitch';
 import type { CrmQueryParams } from '@/features/crm/api/crm.service';
 import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
+import ViewSwitcher, { type ViewMode } from '@/components/common/ViewSwitcher.vue';
+import PaginationControl from '@/components/fragments/PaginationControl.vue';
+import EmptyState from '@/components/common/EmptyState.vue';
 import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import SearchField from '@/components/fragments/SearchField.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
 import ConvertLeadModal from './ConvertLeadModal.vue';
+import LeadCards from './LeadCards.vue';
 
 const crmStore = useCrmStore();
 const authStore = useAuthStore();
 const open = useTabNavigation('crm');
+const route = useRoute();
+const switchMode = useViewModeSwitch();
+
+// View mode lives in the query (?view=grid) and switches inside the active tab.
+const viewMode = computed<ViewMode>(() => (route.query.view === 'grid' ? 'grid' : 'list'));
+function onViewChange(mode: ViewMode) {
+  switchMode(mode === 'grid' ? `${route.path}?view=grid` : route.path);
+}
 
 type FilterPreset = 'all' | 'high_priority' | 'archived';
 const activePreset = ref<FilterPreset>('all');
@@ -177,12 +191,47 @@ const formatDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { 
             :disabled="activePreset === 'high_priority'"
           />
           <v-select v-model="selectedSource" :items="SOURCE_ITEMS" label="Source" density="compact" hide-details clearable />
-          <SearchField v-model="searchQuery" class="wp-grow" placeholder="Search leads, contacts, email, phone…" @search="handleSearch" />
+          <SearchField v-model="searchQuery" class="wp-grow" placeholder="Search leads, contacts…" @search="handleSearch" />
+          <ViewSwitcher :model-value="viewMode" :available-views="['list', 'grid']" @update:model-value="onViewChange" />
         </div>
       </template>
     </FilterToolbar>
 
+    <template v-if="viewMode === 'grid'">
+      <EmptyState
+        v-if="!crmStore.isLoading && crmStore.leads.length === 0"
+        icon="mdi-account-filter-outline"
+        :title="activePreset === 'archived' ? 'No archived leads' : 'No leads yet'"
+        description="Leads that match the filter appear here."
+        :action-label="canCreate && activePreset === 'all' && !searchQuery ? 'New lead' : undefined"
+        @action="openNew"
+      />
+      <LeadCards
+        v-else
+        :leads="crmStore.leads"
+        :loading="crmStore.isLoading"
+        :can-convert="canConvertRow"
+        :can-edit="canUpdate"
+        :can-archive="canArchiveRow"
+        @open="openDetail"
+        @convert="askConvert"
+        @edit="openEdit"
+        @archive="askArchive"
+      />
+      <PaginationControl
+        v-if="crmStore.leadsMeta.total > 0"
+        class="mt-4"
+        :total="crmStore.leadsMeta.total"
+        :page="crmStore.leadsMeta.page"
+        :limit="crmStore.leadsMeta.limit"
+        :disabled="crmStore.isLoading"
+        @update:page="handlePageChange"
+        @update:limit="handleLimitChange"
+      />
+    </template>
+
     <DataTable
+      v-else
       :columns="columns"
       :rows="crmStore.leads"
       :total="crmStore.leadsMeta.total"

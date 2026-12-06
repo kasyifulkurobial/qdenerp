@@ -1,5 +1,5 @@
 <script setup lang="ts">
-export type ViewMode = 'list' | 'kanban' | 'grid' | 'bar' | 'line' | 'pie' | 'table';
+export type ViewMode = 'list' | 'kanban' | 'grid' | 'bar' | 'line' | 'pie' | 'table' | 'graph' | 'pivot';
 
 const props = withDefaults(
   defineProps<{
@@ -25,6 +25,8 @@ const viewConfig: Record<ViewMode, { label: string; icon: string }> = {
   line: { label: 'Line', icon: 'mdi-chart-line' },
   pie: { label: 'Donut', icon: 'mdi-chart-donut' },
   table: { label: 'Table', icon: 'mdi-table' },
+  graph: { label: 'Graph', icon: 'mdi-chart-bar' },
+  pivot: { label: 'Pivot', icon: 'mdi-table-large' },
 };
 </script>
 
@@ -117,11 +119,11 @@ const viewConfig: Record<ViewMode, { label: string; icon: string }> = {
 
 .view-btn.is-active .view-btn-icon {
   opacity: 1;
-  color: var(--erp-action, #567564);
+  color: var(--erp-action, #1664C0);
 }
 
 .view-btn:focus-visible {
-  outline: 2px solid var(--erp-focus-ring, #5E7F6D);
+  outline: 2px solid var(--erp-focus-ring, #3D8BE0);
   outline-offset: 1px;
 }
 </style>

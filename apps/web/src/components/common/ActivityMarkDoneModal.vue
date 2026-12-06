@@ -62,7 +62,7 @@ async function handleDone(scheduleNext = false) {
       <v-card-item class="modal-header">
         <template #prepend>
           <div class="header-icon-box">
-            <v-icon :icon="activity?.activityTypeIcon || 'mdi-check-circle-outline'" size="22" color="#2C5B42" />
+            <v-icon :icon="activity?.activityTypeIcon || 'mdi-check-circle-outline'" size="22" color="#0F4F9C" />
           </div>
         </template>
         <v-card-title class="text-h6 font-weight-bold">Mark Activity Done</v-card-title>
@@ -162,7 +162,7 @@ async function handleDone(scheduleNext = false) {
 }
 
 .action-btn-cancel {
-  border-color: #79A88B !important;
+  border-color: #BFC9DA !important;
   color: var(--erp-text-primary, #1A202C) !important;
   text-transform: none !important;
   font-weight: 600;

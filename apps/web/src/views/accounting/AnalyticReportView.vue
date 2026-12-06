@@ -201,11 +201,11 @@ const tone = (n: number) => (n < 0 ? 'neg' : 'pos');
 }
 
 .inc {
-  background: #567564;
+  background: #1664C0;
 }
 
 .exp {
-  background: #8a6420;
+  background: #8A5A00;
 }
 
 .bar-row {

@@ -192,7 +192,13 @@ export class ActivitiesService {
     // A type that another type follows (next activity) is not removed from under it either
     const followed = await this.prisma.activityType.count({ where: { tenantId: actor.tenantId, companyId: actor.companyId, nextActivityTypeId: id } });
     if (followed > 0) throw new ConflictException('Another activity type follows this one. Change it first.');
-    await this.prisma.activityType.delete({ where: { id } });
+    try {
+      await this.prisma.activityType.delete({ where: { id } });
+    } catch (e) {
+      // A plan template still points at it (foreign key): archive instead of a server error
+      if ((e as { code?: string }).code === 'P2003') throw new ConflictException('An activity plan uses this type. Archive the type instead of deleting it.');
+      throw e;
+    }
     return { success: true };
   }
 

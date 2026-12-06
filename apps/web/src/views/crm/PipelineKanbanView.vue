@@ -525,7 +525,7 @@ const formatClosing = (iso: string | null | undefined) =>
 
 .kanban-column.is-drop-target {
   background-color: var(--erp-primary-soft, #f0fdf4);
-  border-color: var(--erp-primary, #0f766e);
+  border-color: var(--erp-primary, #1664C0);
 }
 
 /* Folded Column */
@@ -547,7 +547,7 @@ const formatClosing = (iso: string | null | undefined) =>
 
 .kanban-column.is-folded:hover {
   background-color: var(--erp-primary-soft, #f0fdf4);
-  border-color: var(--erp-primary, #0f766e);
+  border-color: var(--erp-primary, #1664C0);
 }
 
 .folded-head {

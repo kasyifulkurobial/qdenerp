@@ -776,3 +776,30 @@ export class CheckDuplicatesDto {
   excludeRecordId?: string;
 }
 
+
+export class QueryCrmCustomersDto {
+  @IsString()
+  @IsOptional()
+  search?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number = 1;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number = 20;
+
+  @IsOptional()
+  @IsIn(['name', 'opportunitiesCount', 'expectedRevenue'], { message: 'Cannot sort by this column' })
+  sortBy?: 'name' | 'opportunitiesCount' | 'expectedRevenue' = 'name';
+
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  sortOrder?: 'asc' | 'desc' = 'asc';
+}

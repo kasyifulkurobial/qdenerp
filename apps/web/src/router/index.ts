@@ -16,6 +16,12 @@ import OrdersToInvoiceView from '@/views/sales/OrdersToInvoiceView.vue';
 import QuotationTemplatesListView from '@/views/sales/QuotationTemplatesListView.vue';
 import QuotationTemplateFormView from '@/views/sales/QuotationTemplateFormView.vue';
 import CrmOverviewView from '@/views/crm/CrmOverviewView.vue';
+import ForecastView from '@/views/crm/reporting/ForecastView.vue';
+import PipelineAnalysisView from '@/views/crm/reporting/PipelineAnalysisView.vue';
+import LeadAnalysisView from '@/views/crm/reporting/LeadAnalysisView.vue';
+import ActivityAnalysisView from '@/views/crm/reporting/ActivityAnalysisView.vue';
+import CrmQuotationsView from '@/views/crm/CrmQuotationsView.vue';
+import CrmCustomersView from '@/views/crm/CrmCustomersView.vue';
 import LeadsListView from '@/views/crm/LeadsListView.vue';
 import OpportunitiesListView from '@/views/crm/OpportunitiesListView.vue';
 import PipelineKanbanView from '@/views/crm/PipelineKanbanView.vue';
@@ -39,6 +45,10 @@ import UomListView from '@/views/products/UomListView.vue';
 import ContactFormView from '@/views/contacts/ContactFormView.vue';
 import ProductFormView from '@/views/products/ProductFormView.vue';
 import CrmRecordFormView from '@/views/crm/CrmRecordFormView.vue';
+import CrmRecurringPlansView from '@/views/crm/CrmRecurringPlansView.vue';
+import CrmActivityPlansView from '@/views/crm/CrmActivityPlansView.vue';
+import CrmActivityPlanFormView from '@/views/crm/CrmActivityPlanFormView.vue';
+import CrmSettingsView from '@/views/crm/CrmSettingsView.vue';
 import PurchaseOverviewView from '@/views/purchase/PurchaseOverviewView.vue';
 import PurchaseOrdersListView from '@/views/purchase/PurchaseOrdersListView.vue';
 import PurchaseOrderDetailView from '@/views/purchase/PurchaseOrderDetailView.vue';
@@ -838,16 +848,47 @@ const router = createRouter({
       meta: { moduleId: 'crm', permission: 'crm.read', tab: { viewId: 'crm-activities', title: 'My Activities', icon: 'mdi-clock-check-outline' } },
     },
     {
+      path: '/crm/quotations',
+      name: 'crm-quotations',
+      component: CrmQuotationsView,
+      meta: { moduleId: 'crm', permission: 'sales.read', tab: { viewId: 'crm-quotations', title: 'My Quotations', icon: 'mdi-file-document-outline' } },
+    },
+    {
+      path: '/crm/customers',
+      name: 'crm-customers',
+      component: CrmCustomersView,
+      meta: { moduleId: 'crm', permission: 'crm.read', tab: { viewId: 'crm-customers', title: 'Customers', icon: 'mdi-account-group-outline' } },
+    },
+    {
       path: '/crm/activity-types',
       name: 'crm-activity-types',
       component: ActivityTypesView,
       meta: { moduleId: 'crm', permission: 'crm.manage', tab: { viewId: 'crm-activity-types', title: 'Activity Types', icon: 'mdi-format-list-checks' } },
     },
+    { path: '/crm/reporting', redirect: '/crm/reporting/forecast' },
     {
-      path: '/crm/reporting',
-      name: 'crm-reporting',
-      component: CrmOverviewView,
-      meta: { moduleId: 'crm', permission: 'crm.reports.read', tab: { viewId: 'reporting', title: 'Reporting', icon: 'mdi-chart-box-outline' } },
+      path: '/crm/reporting/forecast',
+      name: 'crm-reporting-forecast',
+      component: ForecastView,
+      meta: { moduleId: 'crm', permission: 'crm.reports.read', tab: { viewId: 'crm-reporting-forecast', title: 'Forecast', icon: 'mdi-calendar-month-outline' } },
+    },
+    {
+      path: '/crm/reporting/pipeline',
+      name: 'crm-reporting-pipeline',
+      component: PipelineAnalysisView,
+      meta: { moduleId: 'crm', permission: 'crm.reports.read', tab: { viewId: 'crm-reporting-pipeline', title: 'Pipeline Analysis', icon: 'mdi-chart-bar' } },
+    },
+    {
+      path: '/crm/reporting/leads',
+      name: 'crm-reporting-leads',
+      component: LeadAnalysisView,
+      meta: { moduleId: 'crm', permission: 'crm.reports.read', tab: { viewId: 'crm-reporting-leads', title: 'Lead Analysis', icon: 'mdi-account-filter-outline' } },
+    },
+    {
+      path: '/crm/reporting/activities',
+      name: 'crm-reporting-activities',
+      component: ActivityAnalysisView,
+      meta: { moduleId: 'crm', permission: 'crm.reports.read', tab: { viewId: 'crm-reporting-activities', title: 'Activities', icon: 'mdi-clock-check-outline' } },
     },
     {
       path: '/crm/stages',
@@ -902,6 +943,36 @@ const router = createRouter({
       name: 'crm-lost-reasons',
       component: CrmLostReasonsView,
       meta: { moduleId: 'crm', permission: 'crm.stages.manage', tab: { viewId: 'crm-lost-reasons', title: 'Lost Reasons', icon: 'mdi-close-circle-outline' } },
+    },
+    {
+      path: '/crm/recurring-plans',
+      name: 'crm-recurring-plans',
+      component: CrmRecurringPlansView,
+      meta: { moduleId: 'crm', permission: 'crm.read', tab: { viewId: 'crm-recurring-plans', title: 'Recurring Plans', icon: 'mdi-calendar-sync-outline' } },
+    },
+    {
+      path: '/crm/activity-plans',
+      name: 'crm-activity-plans',
+      component: CrmActivityPlansView,
+      meta: { moduleId: 'crm', permission: 'crm.read', tab: { viewId: 'crm-activity-plans', title: 'Activity Plans', icon: 'mdi-clipboard-list-outline' } },
+    },
+    {
+      path: '/crm/activity-plans/new',
+      name: 'crm-activity-plan-new',
+      component: CrmActivityPlanFormView,
+      meta: { moduleId: 'crm', permission: 'crm.manage', tab: { viewId: 'crm-activity-plan-new', title: 'New activity plan', icon: 'mdi-plus-box-outline' } },
+    },
+    {
+      path: '/crm/activity-plans/:id/edit',
+      name: 'crm-activity-plan-edit',
+      component: CrmActivityPlanFormView,
+      meta: { moduleId: 'crm', permission: 'crm.manage', tab: { viewId: 'crm-activity-plan-edit', title: 'Edit activity plan', icon: 'mdi-pencil-outline' } },
+    },
+    {
+      path: '/crm/settings',
+      name: 'crm-settings',
+      component: CrmSettingsView,
+      meta: { moduleId: 'crm', permission: 'crm.manage', tab: { viewId: 'crm-settings', title: 'Settings', icon: 'mdi-cog-outline' } },
     },
     {
       path: '/crm/utm',
@@ -1770,7 +1841,8 @@ router.afterEach((to, from, failure) => {
     // In-page navigation already moved the active tab here (record, smart button, New/Edit), or a menu/tab switch
     // focused it: its app stays
     if (active.path === to.fullPath && to.path !== '/') {
-      const targetApp = routeModuleId || active.appId;
+      // The app belongs to the tab: a quotation or contact opened from a CRM page stays in CRM (docs/ui-overhaul-design-system.md)
+      const targetApp = active.appId && active.appId !== 'workspace' ? active.appId : routeModuleId || active.appId;
       active.appId = targetApp;
       active.moduleId = targetApp;
       moduleRegistry.setActiveModule(targetApp);

@@ -410,7 +410,7 @@ onMounted(() => {
     <!-- PLANNED ACTIVITIES STRIP -->
     <div v-if="plannedActivities.length > 0" class="planned-activities-strip">
       <div class="strip-header">
-        <v-icon icon="mdi-calendar-clock" size="16" class="mr-1" color="#516E5F" />
+        <v-icon icon="mdi-calendar-clock" size="16" class="mr-1" color="#0F4F9C" />
         <span class="text-caption font-weight-bold">Planned Activities</span>
       </div>
 
@@ -595,7 +595,7 @@ onMounted(() => {
       <div v-else class="attachments-grid">
         <div v-for="att in feed.attachments" :key="att.id" class="attachment-card">
           <div class="att-icon-box">
-            <v-icon :icon="getFileIcon(att.mimeType)" size="26" color="#2C5B42" />
+            <v-icon :icon="getFileIcon(att.mimeType)" size="26" color="#0F4F9C" />
           </div>
 
           <div class="att-info-box">
@@ -680,7 +680,7 @@ onMounted(() => {
   align-items: center;
   height: 36px;
   padding: 0 14px;
-  border: 1.5px solid #79A88B;
+  border: 1.5px solid #BFC9DA;
   border-radius: var(--erp-radius-md, 8px);
   background-color: var(--erp-surface, #FFFFFF);
   font-size: 13px;
@@ -692,13 +692,13 @@ onMounted(() => {
 
 .chatter-action-btn:hover {
   background-color: #EBF3EE;
-  border-color: #516E5F;
+  border-color: #0F4F9C;
 }
 
 .chatter-action-btn.active {
   background-color: #EBF3EE;
-  border-color: #2C5B42;
-  color: #2C5B42;
+  border-color: #0F4F9C;
+  color: #0F4F9C;
 }
 
 .chatter-action-btn.note-btn.active {
@@ -735,12 +735,12 @@ onMounted(() => {
 
 .urgency-badge.upcoming {
   background-color: #EBF3EE;
-  color: #2C5B42;
+  color: #0F4F9C;
 }
 
 /* COMPOSER */
 .chatter-composer {
-  border: 1.5px solid #79A88B;
+  border: 1.5px solid #BFC9DA;
   border-radius: var(--erp-radius-md, 8px);
   background-color: var(--erp-surface, #FFFFFF);
   margin-bottom: 16px;
@@ -969,7 +969,7 @@ onMounted(() => {
 
 .tab-btn.active {
   background-color: #EBF3EE;
-  color: #2C5B42;
+  color: #0F4F9C;
 }
 
 .tabs-spacer {
@@ -980,12 +980,12 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   padding: 5px 12px;
-  border: 1.5px solid #79A88B;
+  border: 1.5px solid #BFC9DA;
   border-radius: 6px;
   background-color: #FFFFFF;
   font-size: 12px;
   font-weight: 600;
-  color: #2C5B42;
+  color: #0F4F9C;
   cursor: pointer;
 }
 
@@ -1042,7 +1042,7 @@ onMounted(() => {
 }
 
 .avatar-message {
-  background-color: #2C5B42;
+  background-color: #0F4F9C;
 }
 
 .avatar-tracking {
@@ -1099,7 +1099,7 @@ onMounted(() => {
 
 .pill-message {
   background-color: #EBF3EE;
-  color: #2C5B42;
+  color: #0F4F9C;
 }
 
 .pill-tracking {

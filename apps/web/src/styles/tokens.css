@@ -1,47 +1,46 @@
 /* avoid-ai-design-ignore-file: SD1, T1, SD4w */
-/* Nusa ERP: Sage and Charcoal design tokens (Qdencraft palette: #1F2926, #8FAF9D, #C6D8CB, #F5F7F3, #FFFFFF) — the single source of truth (see docs/ui-overhaul-design-system.md) */
+/* Nusa ERP: Azure & Navy design tokens — one action colour for every module; the single source of truth (see docs/ui-overhaul-design-system.md) */
 
 :root {
-  /* Brand */
-  --erp-primary: #8FAF9D; /* Brand Sage (Qdencraft palette): brand mark, indicators, active lines. 2.4:1 on white: never text, never behind white text. */
-  --erp-primary-hover: #516E5F;
-  --erp-primary-active: #4A6658;
-  --erp-primary-soft: #EFF4F1; /* Sage tint (14%): selection, active menu item, table headers */
+  /* Brand and action: a single azure for all modules */
+  --erp-primary: #1664C0; /* Azure: brand mark, indicators, active lines (5.8:1 on white) */
+  --erp-primary-hover: #0F4F9C;
+  --erp-primary-active: #0C4285;
+  --erp-primary-soft: #E4EEFA; /* Azure tint: selection, active menu item */
 
-  /* Accessible action colours derived from the brand */
-  --erp-action: #567564; /* Deep sage from #5E7F6D: filled primary actions, white text 5.1:1 */
-  --erp-action-hover: #4A6658;
-  --erp-link: #567564; /* links, text buttons: 5.1:1 on white, 4.7:1 on the canvas */
+  --erp-action: #1664C0; /* filled primary actions, white text 5.8:1 */
+  --erp-action-hover: #0F4F9C;
+  --erp-link: #1664C0; /* links, text buttons: 5.8:1 on white, 5.4:1 on the canvas */
 
   /* Surfaces */
-  --erp-background: #F5F7F3; /* Off-White canvas */
+  --erp-background: #F5F7FB; /* cool canvas */
   --erp-surface: #FFFFFF;
-  --erp-surface-raised: #F5F7F3; /* toolbars, table headers on white */
+  --erp-surface-raised: #EEF2F8; /* toolbars, table headers */
 
-  /* Text (all ≥ 4.5:1 on white and ivory) */
-  --erp-text-primary: #1F2926; /* Charcoal */
-  --erp-text-secondary: #4C5451; /* Charcoal 80% */
-  --erp-text-muted: #676D6B; /* Charcoal 68%: 5.3:1 on white, 4.9:1 on the canvas */
+  /* Text (all >= 5:1 on white and the canvas) */
+  --erp-text-primary: #0E1B33; /* Navy ink */
+  --erp-text-secondary: #3D4B66;
+  --erp-text-muted: #5B6985; /* 5.2:1 on the canvas */
 
   /* Lines and states */
-  --erp-border: #DDE7E0; /* Soft Sage #C6D8CB, lightened */
-  --erp-border-strong: #79A88B; /* Crisp Sage */
-  --erp-border-sage: #79A88B;
-  --erp-divider: #EBF1ED;
-  --erp-hover: #F4F7F5;
-  --erp-disabled-bg: #EFF2EF;
+  --erp-border: #DDE3EE;
+  --erp-border-strong: #BFC9DA;
+  --erp-border-sage: #BFC9DA; /* legacy name, kept so existing selectors keep working */
+  --erp-divider: #E8EDF5;
+  --erp-hover: #F0F3F9;
+  --erp-disabled-bg: #EDF0F5;
 
-  /* Semantic status: text/icon colour on its -bg tint (≥ 4.98:1) */
-  --erp-status-success: #2F7050;
-  --erp-status-success-bg: #EAF5EE;
-  --erp-status-warning: #8A6420;
-  --erp-status-warning-bg: #FDF6E9;
-  --erp-status-error: #A84848;
-  --erp-status-error-bg: #FAEEEE;
-  --erp-status-info: #3A6E8C;
-  --erp-status-info-bg: #ECF4F8;
+  /* Semantic status: text/icon colour on its -bg tint (>= 4.5:1). Info is neutral slate so it never competes with the action colour. */
+  --erp-status-success: #1B7048;
+  --erp-status-success-bg: #E8F5EE;
+  --erp-status-warning: #8A5A00;
+  --erp-status-warning-bg: #FFF3D6;
+  --erp-status-error: #B3261E;
+  --erp-status-error-bg: #FDECEA;
+  --erp-status-info: #475569;
+  --erp-status-info-bg: #EEF1F6;
 
-  --erp-focus-ring: #5E7F6D; /* Sage-deep: 4.4:1, visible on white and the canvas */
+  --erp-focus-ring: #3D8BE0; /* visible on white and the canvas (3.5:1) */
 
   /* Radius: controls 6, surfaces 8 */
   --erp-radius-sm: 4px;
@@ -50,9 +49,9 @@
   --erp-radius-xl: 10px;
 
   /* Elevation: overlays only (menus, dialogs, popovers) */
-  --erp-shadow-sm: 0 1px 2px rgba(31, 41, 38, 0.06);
-  --erp-shadow-md: 0 4px 12px rgba(31, 41, 38, 0.1);
-  --erp-shadow-lg: 0 12px 28px rgba(31, 41, 38, 0.14);
+  --erp-shadow-sm: 0 1px 2px rgba(14, 27, 51, 0.06);
+  --erp-shadow-md: 0 4px 12px rgba(14, 27, 51, 0.1);
+  --erp-shadow-lg: 0 12px 28px rgba(14, 27, 51, 0.14);
 
   /* Type scale (Inter) */
   --erp-fs-title: 22px;
@@ -186,7 +185,7 @@ body {
   font-size: var(--erp-fs-meta);
 }
 
-/* Tooltips: Deep Sage, compact, readable */
+/* Tooltips: navy ink, compact, readable */
 :root .v-tooltip > .v-overlay__content {
   background-color: var(--erp-text-primary);
   color: #FFFFFF;
@@ -233,35 +232,35 @@ body {
 }
 
 .wp-btn--primary {
-  background-color: var(--erp-action, #567564);
+  background-color: var(--erp-action, #1664C0);
   color: #FFFFFF;
-  border-color: var(--erp-action, #567564);
+  border-color: var(--erp-action, #1664C0);
 }
 
 .wp-btn--primary:not(:disabled):hover {
-  background-color: var(--erp-action-hover, #4A6658);
-  border-color: var(--erp-action-hover, #4A6658);
+  background-color: var(--erp-action-hover, #0F4F9C);
+  border-color: var(--erp-action-hover, #0F4F9C);
 }
 
 .wp-btn--secondary {
   background-color: var(--erp-surface, #FFFFFF);
-  color: var(--erp-text-primary, #1F2926);
-  border-color: var(--erp-border-strong, #C6D8CB);
+  color: var(--erp-text-primary, #0E1B33);
+  border-color: var(--erp-border-strong, #BFC9DA);
 }
 
 .wp-btn--secondary:not(:disabled):hover {
-  background-color: var(--erp-hover, #F4F7F5);
-  border-color: var(--erp-focus-ring, #5E7F6D);
+  background-color: var(--erp-hover, #F0F3F9);
+  border-color: var(--erp-focus-ring, #3D8BE0);
 }
 
 .wp-btn--ghost {
   background-color: transparent;
-  color: var(--erp-text-secondary, #4C5451);
+  color: var(--erp-text-secondary, #3D4B66);
   border-color: transparent;
 }
 
 .wp-btn--ghost:not(:disabled):hover {
-  background-color: var(--erp-hover, #F4F7F5);
+  background-color: var(--erp-hover, #F0F3F9);
 }
 
 .wp-btn--icon {

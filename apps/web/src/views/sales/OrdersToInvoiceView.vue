@@ -419,7 +419,7 @@ onMounted(loadData);
 }
 .wp-page :deep(button:focus-visible),
 .wp-page :deep(a:focus-visible) {
-  outline: 2px solid var(--erp-focus-ring, #5E7F6D);
+  outline: 2px solid var(--erp-focus-ring, #3D8BE0);
   outline-offset: 2px;
 }
 </style>

@@ -7,11 +7,15 @@ import { AuditModule } from '../../core/audit/audit.module';
 import { ContactsModule } from '../contacts/contacts.module';
 import { CrmIntegrationListener } from './crm-integration.listener';
 import { CrmAssignmentScheduler } from './crm-assignment.scheduler';
+import { CrmReportsController } from './crm-reports.controller';
+import { CrmReportsService } from './crm-reports.service';
+import { CrmConfigController } from './crm-config.controller';
+import { CrmConfigService } from './crm-config.service';
 
 @Module({
   imports: [PrismaModule, AuditModule, ContactsModule],
-  controllers: [CrmController],
-  providers: [CrmService, CrmRepository, CrmIntegrationListener, CrmAssignmentScheduler],
+  controllers: [CrmController, CrmReportsController, CrmConfigController],
+  providers: [CrmService, CrmRepository, CrmReportsService, CrmConfigService, CrmIntegrationListener, CrmAssignmentScheduler],
   exports: [CrmService, CrmRepository],
 })
 export class CrmModule {}

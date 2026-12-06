@@ -14,7 +14,7 @@ import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import PriorityStars from '@/components/erp/PriorityStars.vue';
 import { useModuleRegistryStore } from '@/stores/moduleRegistry';
 import { useOpportunitySalesButtons } from '@/features/sales/composables/useSalesSmartButtons';
-import { crmApiService } from '@/features/crm/api/crm.service';
+import { crmApiService, type CrmActivityPlan } from '@/features/crm/api/crm.service';
 import ConvertLeadModal from './ConvertLeadModal.vue';
 import OpportunityLostModal from './OpportunityLostModal.vue';
 import RecordChatter from '@/components/common/RecordChatter.vue';
@@ -95,6 +95,7 @@ const actions = computed<RecordAction[]>(() => {
       list.push({ id: 'reopen', label: 'Reopen', icon: 'mdi-refresh', onClick: handleReopen });
     }
   }
+  if (canUpdate.value && r.status === 'ACTIVE') list.push({ id: 'launch-plan', label: 'Launch plan', icon: 'mdi-clipboard-play-outline', secondary: true, onClick: openLaunchPlan });
   if (canUpdate.value) list.push({ id: 'edit', label: 'Edit', icon: 'mdi-pencil-outline', onClick: handleEditRecord });
   return list;
 });
@@ -181,6 +182,41 @@ async function handleReopen() {
   if (!record.value) return;
   await crmStore.reopenOpportunity(record.value.id, isLead.value ? 'leads' : 'opportunities');
   await loadRecord();
+}
+
+// Launch an activity plan: schedules the plan's activities on this record
+const isPlanOpen = ref(false);
+const activityPlans = ref<CrmActivityPlan[]>([]);
+const planId = ref<string | null>(null);
+const planDate = ref(new Date().toISOString().slice(0, 10));
+const planError = ref<string | null>(null);
+const isLaunching = ref(false);
+
+async function openLaunchPlan() {
+  planError.value = null;
+  planId.value = null;
+  planDate.value = new Date().toISOString().slice(0, 10);
+  isPlanOpen.value = true;
+  try {
+    activityPlans.value = (await crmApiService.listActivityPlans({ isActive: true, limit: 100 })).data;
+  } catch (err) {
+    planError.value = err instanceof Error ? err.message : 'Could not load activity plans.';
+  }
+}
+
+async function launchPlan() {
+  if (!record.value || !planId.value) return;
+  isLaunching.value = true;
+  planError.value = null;
+  try {
+    await crmApiService.launchActivityPlan(isLead.value ? 'leads' : 'opportunities', record.value.id, { planId: planId.value, date: planDate.value || undefined });
+    isPlanOpen.value = false;
+    await loadRecord();
+  } catch (err) {
+    planError.value = err instanceof Error ? err.message : 'Could not launch the activity plan.';
+  } finally {
+    isLaunching.value = false;
+  }
 }
 
 const isAutoAssigning = ref(false);
@@ -412,6 +448,20 @@ const OVERDUE_TONE = { label: 'Overdue', color: 'var(--erp-status-error)', bg: '
 
     <ConvertLeadModal v-model="isConvertModalOpen" :lead="record" @converted="loadRecord" />
     <OpportunityLostModal v-model="isLostModalOpen" :opportunity="record" @confirmed="loadRecord" />
+
+    <v-dialog v-model="isPlanOpen" max-width="440">
+      <v-card class="pa-4">
+        <h3 class="text-subtitle-1 font-weight-bold mb-1">Launch activity plan</h3>
+        <p class="text-body-2 text-medium-emphasis mb-3">Schedules the plan's activities on this {{ isLead ? 'lead' : 'opportunity' }}.</p>
+        <v-alert v-if="planError" type="error" variant="tonal" density="compact" class="mb-3">{{ planError }}</v-alert>
+        <v-select v-model="planId" :items="activityPlans" item-title="name" item-value="id" label="Activity plan *" variant="outlined" density="compact" class="mb-3" no-data-text="No active activity plans" />
+        <v-text-field v-model="planDate" type="date" label="Plan date" variant="outlined" density="compact" class="mb-3" />
+        <div class="d-flex justify-end gap-2">
+          <v-btn variant="outlined" :disabled="isLaunching" @click="isPlanOpen = false">Cancel</v-btn>
+          <v-btn color="primary" variant="flat" :loading="isLaunching" :disabled="!planId" @click="launchPlan">Launch plan</v-btn>
+        </div>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 

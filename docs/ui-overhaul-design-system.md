@@ -1,31 +1,31 @@
 # Nusa ERP — Design System (UI overhaul standard)
 
-Direction: **Business Desktop** — a calm, dense, precise work surface. Sage & Charcoal identity (Qdencraft palette), one sans family, borders instead of
+Direction: **Business Desktop** — a calm, dense, precise work surface. Azure & Navy identity (one action colour for every module, like Odoo), one sans family, borders instead of
 shadows, colour reserved for state and action. Source of truth: `apps/web/src/styles/tokens.css` (CSS variables) and
 `apps/web/src/plugins/vuetify.ts` (Vuetify theme and component defaults). Page classes: `styles/workspace-pages.css` (`wp-*`).
 Project skill: `.claude/skills/nusa-erp-design-quality/SKILL.md`.
 
 ## Colour
 
-Palette (from Qdencraft, colours only): Charcoal `#1F2926`, Sage `#8FAF9D`, Soft Sage `#C6D8CB`, Off-White `#F5F7F3`,
-White `#FFFFFF`. Text-safe sage tones are derived from Sage-deep `#5E7F6D`. Sage itself is 2.4:1 on white: never text.
+Palette: Azure `#1664C0` is the only action colour; neutrals are cool slate on a white surface; Navy `#0E1B33` is the ink. Every module
+uses the same colours (no per-module hues). Info status is neutral slate so it never competes with the action colour.
 
 | Token | Value | Use |
 |---|---|---|
-| `--erp-primary` | `#8FAF9D` Sage | brand mark, selected/active indicators, progress — never as text on white |
-| `--erp-action` | `#567564` deep sage | filled primary buttons (white text 5.1:1), Vuetify `primary` |
-| `--erp-link` | `#567564` | links and text buttons (5.1:1 on white, 4.7:1 on the canvas) |
-| `--erp-focus-ring` | `#5E7F6D` Sage-deep | focus outlines (4.4:1) |
-| `--erp-primary-soft` | `#EFF4F1` sage tint | selected rows/tabs, active menu item background, table headers |
-| `--erp-background` | `#F5F7F3` Off-White | app background, toolbars |
-| `--erp-surface` | `#FFFFFF` | content surfaces |
-| `--erp-border` / `-strong` | `#DDE7E0` / `#C6D8CB` Soft Sage | borders |
-| `--erp-text-primary` | `#1F2926` Charcoal | body text, titles (15:1) |
-| `--erp-text-secondary` | `#4C5451` Charcoal 80% | labels, secondary text (7.8:1) |
-| `--erp-text-muted` | `#676D6B` Charcoal 68% | metadata, placeholders (≥4.9:1 on the canvas) |
-| `--erp-status-{success,warning,error,info}` | `#2F7050`, `#8A6420`, `#A84848`, `#3A6E8C` | status text/icons on their `-bg` tints (≥4.98:1) |
+| `--erp-primary` / `--erp-action` | `#1664C0` Azure | brand mark, filled primary buttons (white text 5.8:1), active indicators, Vuetify `primary` |
+| `--erp-action-hover` | `#0F4F9C` | hover and pressed states |
+| `--erp-link` | `#1664C0` | links and text buttons (5.8:1 on white, 5.4:1 on the canvas) |
+| `--erp-focus-ring` | `#3D8BE0` | focus outlines (3.5:1) |
+| `--erp-primary-soft` | `#E4EEFA` Azure tint | selected rows/tabs, active menu item background |
+| `--erp-background` | `#F5F7FB` cool canvas | app background |
+| `--erp-surface` / `-raised` | `#FFFFFF` / `#EEF2F8` | content surfaces / toolbars and table headers |
+| `--erp-border` / `-strong` / divider | `#DDE3EE` / `#BFC9DA` / `#E8EDF5` | borders and row dividers |
+| `--erp-text-primary` | `#0E1B33` Navy | body text, titles (≥14:1) |
+| `--erp-text-secondary` | `#3D4B66` | labels, secondary text (7.6:1) |
+| `--erp-text-muted` | `#5B6985` | metadata, placeholders (5.2:1 on the canvas) |
+| `--erp-status-{success,warning,error,info}` | `#1B7048`, `#8A5A00`, `#B3261E`, `#475569` | status text/icons on their `-bg` tints (≥ 4.5:1) |
 
-Status is never colour alone: chips carry a text label (and, in status bars, a step icon). Use secondary text, not muted, on sage tints.
+Status is never colour alone: chips carry a text label (and, in status bars, a step icon). Use secondary text, not muted, on tinted backgrounds.
 
 ## Typography (Inter, existing stack)
 
@@ -57,7 +57,7 @@ density (48px) in forms, `compact` (40px) in toolbars. Required fields marked wi
 
 - **All header and body text is left-aligned, in every table**, including numbers and money (enforced globally in `tokens.css`).
 - One `<table>` per grid (header and body share columns). Header 36px, rows ≥ 40px, cell padding 8px 12px, 13px text.
-- Header background ivory, 1px row dividers, hover tint on clickable rows, rows focusable with Enter to open.
+- Header background raised surface, 1px row dividers, hover tint on clickable rows, rows focusable with Enter to open.
 - Sortable headers are buttons with an arrow indicator; page sizes 10 / 20 / 50; result count beside pagination.
 - Long text truncates with ellipsis inside a column with a set width; document numbers never truncate.
 - Row actions: at most two visible (icon + tooltip + `aria-label`); more go into a `mdi-dots-vertical` menu.

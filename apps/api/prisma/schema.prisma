@@ -38,6 +38,10 @@ model Tenant {
   crmStages            CrmStage[]
   crmRecords           CrmRecord[]
   crmActivities        CrmActivity[]
+  crmRecurringPlans    CrmRecurringPlan[]
+  crmActivityPlans     CrmActivityPlan[]
+  crmActivityPlanTemplates CrmActivityPlanTemplate[]
+  crmSettings          CrmSetting[]
   salesOrders          SalesOrder[]
   salesOrderLines      SalesOrderLine[]
   quotationTemplates   QuotationTemplate[]
@@ -173,6 +177,10 @@ model Company {
   crmStages            CrmStage[]
   crmRecords           CrmRecord[]
   crmActivities        CrmActivity[]
+  crmRecurringPlans    CrmRecurringPlan[]
+  crmActivityPlans     CrmActivityPlan[]
+  crmActivityPlanTemplates CrmActivityPlanTemplate[]
+  crmSettings          CrmSetting[]
   salesOrders          SalesOrder[]
   salesOrderLines      SalesOrderLine[]
   quotationTemplates   QuotationTemplate[]
@@ -372,6 +380,7 @@ model User {
   auditLogs                AuditLog[]
   crmRecordsOwned          CrmRecord[]         @relation("CrmRecordOwner")
   crmActivitiesAssigned    CrmActivity[]       @relation("CrmActivityAssignee")
+  crmPlanTemplates         CrmActivityPlanTemplate[] @relation("CrmPlanTemplateUser")
   salesOrdersCreated       SalesOrder[]        @relation("SalesOrderCreator")
   salesOrdersUpdated       SalesOrder[]        @relation("SalesOrderUpdater")
   salesOrdersAssigned      SalesOrder[]        @relation("SalesOrderSalesperson")
@@ -4157,6 +4166,7 @@ model ActivityType {
   nextActivityType ActivityType?    @relation("ActivityTypeChaining", fields: [nextActivityTypeId], references: [id], onDelete: SetNull)
   chainedFrom      ActivityType[]   @relation("ActivityTypeChaining")
   activities       RecordActivity[]
+  crmPlanTemplates CrmActivityPlanTemplate[]
 
   @@unique([companyId, name])
   @@index([tenantId, companyId, sequence])
@@ -4948,4 +4958,115 @@ model MrpBomSubcontractor {
   @@unique([bomId, partnerId])
   @@index([partnerId])
   @@map("mod_mrp_bom_subcontractors")
+}
+
+// -------------------------------------------------------------
+// CRM CONFIGURATION: recurring plans, activity plans, settings (Odoo 19 crm.recurring.plan / mail.activity.plan)
+// -------------------------------------------------------------
+
+enum CrmPlanResponsibleType {
+  SALESPERSON
+  OTHER
+}
+
+enum CrmPlanDelayUnit {
+  DAYS
+  WEEKS
+  MONTHS
+}
+
+enum CrmPlanDelayFrom {
+  PLAN_DATE
+  PREVIOUS_ACTIVITY
+}
+
+model CrmRecurringPlan {
+  id             String   @id @default(uuid())
+  tenantId       String
+  companyId      String
+  name           String   @db.VarChar(120)
+  numberOfMonths Int
+  sequence       Int      @default(10)
+  isActive       Boolean  @default(true)
+  version        Int      @default(1)
+  createdById    String?
+  updatedById    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, name])
+  @@index([tenantId, companyId, isActive])
+  @@map("mod_crm_recurring_plans")
+}
+
+model CrmActivityPlan {
+  id          String   @id @default(uuid())
+  tenantId    String
+  companyId   String
+  name        String   @db.VarChar(120)
+  isActive    Boolean  @default(true)
+  version     Int      @default(1)
+  createdById String?
+  updatedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tenant    Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company   Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  templates CrmActivityPlanTemplate[]
+
+  @@unique([companyId, name])
+  @@index([tenantId, companyId, isActive])
+  @@map("mod_crm_activity_plans")
+}
+
+model CrmActivityPlanTemplate {
+  id                String                 @id @default(uuid())
+  tenantId          String
+  companyId         String
+  planId            String
+  sequence          Int                    @default(10)
+  activityTypeId    String
+  summary           String?                @db.VarChar(255)
+  note              String?                @db.Text
+  responsibleType   CrmPlanResponsibleType @default(SALESPERSON)
+  responsibleUserId String?
+  delayCount        Int                    @default(0)
+  delayUnit         CrmPlanDelayUnit       @default(DAYS)
+  delayFrom         CrmPlanDelayFrom       @default(PLAN_DATE)
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  plan            CrmActivityPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  activityType    ActivityType    @relation(fields: [activityTypeId], references: [id], onDelete: Restrict)
+  responsibleUser User?           @relation("CrmPlanTemplateUser", fields: [responsibleUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, companyId])
+  @@index([planId, sequence])
+  @@map("mod_crm_activity_plan_templates")
+}
+
+model CrmSetting {
+  id                         String   @id @default(uuid())
+  tenantId                   String
+  companyId                  String   @unique
+  // Scheduled lead assignment (CrmAssignmentScheduler) processes this company; the manual assign action is not affected
+  scheduledAssignmentEnabled Boolean  @default(true)
+  // Window in days over which the leads assigned to a salesperson count against their assignmentMax in autoAssignLeads
+  assignmentWindowDays       Int      @default(30)
+  version                    Int      @default(1)
+  updatedById                String?
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, companyId])
+  @@map("mod_crm_settings")
 }

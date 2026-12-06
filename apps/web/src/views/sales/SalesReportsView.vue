@@ -32,16 +32,16 @@ const containerWidth = ref(
 );
 const CHART_HEIGHT = 580; // Expanded, prominent vertical dimension (hero visualization)
 
-// Sage & Charcoal Business Desktop palette (Qdencraft)
+// Azure & Navy palette
 const CHART_PALETTE = [
-  '#567564', // Deep Sage (primary action tone)
-  '#3A6E8C', // Steel / Muted Slate Blue
-  '#8A6420', // Warm Ochre
-  '#2F7050', // Forest Green
-  '#7A5C80', // Muted Plum
-  '#5E7F6D', // Sage-deep
-  '#676D6B', // Charcoal Mute
-  '#8FAF9D', // Brand Sage
+  '#1664C0', // Azure (action colour)
+  '#B45F06', // Ochre
+  '#1B7048', // Green
+  '#0E7C86', // Teal
+  '#A8385F', // Rose
+  '#5B6985', // Slate
+  '#6FA3E6', // Light azure
+  '#8A5A00', // Brown
 ];
 
 function determineActiveTab(): ReportTab {
@@ -166,7 +166,7 @@ const barChartGeometry = computed(() => {
       value: val,
       relativePct,
       sharePct,
-      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#567564',
+      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#1664C0',
       center,
       x,
       y,
@@ -210,7 +210,7 @@ const donutSlices = computed<DonutSlice[]>(() => {
       name: item.name || item.month,
       value: val,
       percent: Math.round(fraction * 100),
-      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#567564',
+      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#1664C0',
       dashLength,
       dashOffset,
     };
@@ -248,7 +248,7 @@ const lineChartData = computed(() => {
         y,
         val,
         label: item.name || item.month,
-        color: CHART_PALETTE[0] || '#567564',
+        color: CHART_PALETTE[0] || '#1664C0',
       }],
       isSingle: true,
       width,
@@ -270,7 +270,7 @@ const lineChartData = computed(() => {
       y,
       val,
       label: item.name || item.month,
-      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#567564',
+      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#1664C0',
     };
   });
 
@@ -732,7 +732,7 @@ watch(() => route.path, loadTabData);
                   :y="barChartGeometry.padTop"
                   :width="item.barW + 16"
                   :height="barChartGeometry.maxBarH"
-                  fill="rgba(86, 117, 100, 0.05)"
+                  fill="rgba(22, 100, 192, 0.05)"
                   rx="6"
                 />
 
@@ -826,8 +826,8 @@ watch(() => route.path, loadTabData);
             >
               <defs>
                 <linearGradient id="lineAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#567564" stop-opacity="0.22" />
-                  <stop offset="100%" stop-color="#567564" stop-opacity="0.02" />
+                  <stop offset="0%" stop-color="#1664C0" stop-opacity="0.22" />
+                  <stop offset="100%" stop-color="#1664C0" stop-opacity="0.02" />
                 </linearGradient>
               </defs>
 
@@ -938,7 +938,7 @@ watch(() => route.path, loadTabData);
               <path
                 :d="lineChartData.lineD"
                 fill="none"
-                stroke="#567564"
+                stroke="#1664C0"
                 stroke-width="4"
                 stroke-linecap="round"
                 stroke-linejoin="round"
@@ -959,7 +959,7 @@ watch(() => route.path, loadTabData);
                   :y1="lineChartData.padTop"
                   :x2="p.x"
                   :y2="lineChartData.baseline"
-                  stroke="#567564"
+                  stroke="#1664C0"
                   stroke-width="1.5"
                   stroke-dasharray="4"
                   opacity="0.6"
@@ -970,14 +970,14 @@ watch(() => route.path, loadTabData);
                   :cx="p.x"
                   :cy="p.y"
                   r="18"
-                  fill="rgba(86, 117, 100, 0.15)"
+                  fill="rgba(22, 100, 192, 0.15)"
                 />
                 <circle
                   :cx="p.x"
                   :cy="p.y"
                   :r="hoveredIdx === idx ? 8 : 6"
                   fill="#FFFFFF"
-                  stroke="#567564"
+                  stroke="#1664C0"
                   stroke-width="3"
                 />
                 <!-- Value badge above -->
@@ -1308,7 +1308,7 @@ watch(() => route.path, loadTabData);
   border: none;
   font-size: 12px;
   font-weight: 500;
-  color: var(--erp-link, #567564);
+  color: var(--erp-link, #1664C0);
   cursor: pointer;
   padding: 4px 8px;
 }
@@ -1316,7 +1316,7 @@ watch(() => route.path, loadTabData);
   text-decoration: underline;
 }
 .wp-btn-text:focus-visible {
-  outline: 2px solid var(--erp-focus-ring, #5E7F6D);
+  outline: 2px solid var(--erp-focus-ring, #3D8BE0);
   outline-offset: 2px;
 }
 .chart-header {
@@ -1400,7 +1400,7 @@ watch(() => route.path, loadTabData);
   min-width: 0;
 }
 .donut-breakdown-table .row-hovered {
-  background-color: var(--erp-primary-soft, #EFF4F1);
+  background-color: var(--erp-primary-soft, #E4EEFA);
 }
 .color-badge {
   display: inline-block;
@@ -1410,7 +1410,7 @@ watch(() => route.path, loadTabData);
 }
 .mini-progress-track {
   height: 8px;
-  background-color: var(--erp-primary-soft, #EFF4F1);
+  background-color: var(--erp-primary-soft, #E4EEFA);
   border-radius: 4px;
   overflow: hidden;
 }

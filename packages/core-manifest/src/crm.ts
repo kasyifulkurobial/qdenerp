@@ -257,3 +257,172 @@ export interface CrmForecastReportDto {
   trajectory: CrmForecastTrajectoryPoint[];
   stageBreakdown: CrmForecastStageBreakdown[];
 }
+
+/** A contact used by CRM records (GET /crm/customers), with the counts of its leads and opportunities */
+export interface CrmCustomerItemDto {
+  id: string;
+  name: string;
+  type: 'PERSON' | 'COMPANY';
+  email: string | null;
+  phone: string | null;
+  city: string | null;
+  leadsCount: number;
+  opportunitiesCount: number;
+  wonCount: number;
+  /** Sum of the expected revenue of its ACTIVE opportunities */
+  openExpectedRevenue: number;
+  lastRecordAt: string | null;
+  isActive: boolean;
+}
+
+export type CrmCustomerSortBy = 'name' | 'opportunitiesCount' | 'expectedRevenue';
+
+export interface PaginatedCrmCustomersResponse {
+  data: CrmCustomerItemDto[];
+  meta: { total: number; page: number; limit: number; totalPages: number };
+}
+
+// -------------------------------------------------------------
+// Reporting analysis (GET /crm/reports/analysis, /crm/reports/activities-analysis)
+// -------------------------------------------------------------
+
+export type CrmAnalysisDataset = 'pipeline' | 'leads' | 'forecast';
+export type CrmAnalysisGroupBy =
+  | 'stage' | 'salesperson' | 'team' | 'source' | 'campaign' | 'tag'
+  | 'lostReason' | 'month' | 'quarter' | 'year' | 'status' | 'priority';
+
+export interface CrmAnalysisGroupDto {
+  rowKey: string;
+  rowLabel: string;
+  colKey: string | null;
+  colLabel: string | null;
+  count: number;
+  expectedRevenue: number;
+  /** expectedRevenue x probability / 100, summed per record */
+  weightedRevenue: number;
+  wonCount: number;
+  lostCount: number;
+}
+
+export interface CrmAnalysisReportDto {
+  dataset: CrmAnalysisDataset;
+  rowBy: CrmAnalysisGroupBy;
+  colBy: CrmAnalysisGroupBy | null;
+  groups: CrmAnalysisGroupDto[];
+}
+
+export type CrmActivitiesAnalysisGroupBy = 'type' | 'user' | 'state' | 'month';
+
+export interface CrmActivitiesAnalysisGroupDto {
+  rowKey: string;
+  rowLabel: string;
+  colKey: string | null;
+  colLabel: string | null;
+  count: number;
+  doneCount: number;
+  overdueCount: number;
+}
+
+export interface CrmActivitiesAnalysisReportDto {
+  rowBy: CrmActivitiesAnalysisGroupBy;
+  colBy: CrmActivitiesAnalysisGroupBy | null;
+  groups: CrmActivitiesAnalysisGroupDto[];
+}
+
+// -------------------------------------------------------------
+// Configuration: recurring plans, activity plans, settings
+// -------------------------------------------------------------
+
+export interface CrmRecurringPlanDto {
+  id: string;
+  companyId: string;
+  name: string;
+  numberOfMonths: number;
+  sequence: number;
+  isActive: boolean;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateCrmRecurringPlanDto {
+  name: string;
+  numberOfMonths: number;
+  sequence?: number;
+  isActive?: boolean;
+}
+
+export type UpdateCrmRecurringPlanDto = Partial<CreateCrmRecurringPlanDto>;
+
+export type CrmPlanResponsibleType = 'SALESPERSON' | 'OTHER';
+export type CrmPlanDelayUnit = 'DAYS' | 'WEEKS' | 'MONTHS';
+export type CrmPlanDelayFrom = 'PLAN_DATE' | 'PREVIOUS_ACTIVITY';
+
+export interface CrmActivityPlanTemplateDto {
+  id: string;
+  sequence: number;
+  activityTypeId: string;
+  activityTypeName: string;
+  summary: string | null;
+  note: string | null;
+  responsibleType: CrmPlanResponsibleType;
+  responsibleUserId: string | null;
+  responsibleUserName: string | null;
+  delayCount: number;
+  delayUnit: CrmPlanDelayUnit;
+  delayFrom: CrmPlanDelayFrom;
+}
+
+export interface CrmActivityPlanDto {
+  id: string;
+  companyId: string;
+  name: string;
+  isActive: boolean;
+  version: number;
+  templates: CrmActivityPlanTemplateDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CrmActivityPlanTemplateInput {
+  sequence?: number;
+  activityTypeId: string;
+  summary?: string | null;
+  note?: string | null;
+  responsibleType?: CrmPlanResponsibleType;
+  responsibleUserId?: string | null;
+  delayCount?: number;
+  delayUnit?: CrmPlanDelayUnit;
+  delayFrom?: CrmPlanDelayFrom;
+}
+
+export interface CreateCrmActivityPlanDto {
+  name: string;
+  isActive?: boolean;
+  templates?: CrmActivityPlanTemplateInput[];
+}
+
+/** templates, when sent, replace the whole list */
+export type UpdateCrmActivityPlanDto = Partial<CreateCrmActivityPlanDto>;
+
+export interface LaunchCrmActivityPlanDto {
+  planId: string;
+  /** Plan date (ISO); defaults to today */
+  date?: string;
+}
+
+export interface CrmSettingsDto {
+  /** The scheduled lead assignment (every schedulerIntervalMinutes) processes this company */
+  scheduledAssignmentEnabled: boolean;
+  /** Days over which assigned leads count against a salesperson's monthly limit */
+  assignmentWindowDays: number;
+  /** Read only: server-wide interval of the scheduler (CRM_ASSIGNMENT_INTERVAL_MINUTES, 0 = off) */
+  schedulerIntervalMinutes: number;
+  version: number;
+  updatedAt: string | null;
+}
+
+export interface UpdateCrmSettingsDto {
+  scheduledAssignmentEnabled?: boolean;
+  assignmentWindowDays?: number;
+}

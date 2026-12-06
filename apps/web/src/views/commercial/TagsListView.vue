@@ -8,8 +8,8 @@ import SearchField from '@/components/fragments/SearchField.vue';
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue';
 
 const TAG_COLOR_PALETTE = [
-  { name: 'Sage', hex: '#5B7B6D' },
-  { name: 'Soft Sage', hex: '#8FAF9D' },
+  { name: 'Azure', hex: '#1664C0' },
+  { name: 'Light azure', hex: '#6FA3E6' },
   { name: 'Emerald', hex: '#10B981' },
   { name: 'Teal', hex: '#0D9488' },
   { name: 'Sky Blue', hex: '#0284C7' },
@@ -32,7 +32,7 @@ const dialogOpen = ref(false);
 const isEdit = ref(false);
 const editId = ref('');
 const tagName = ref('');
-const tagColor = ref('#5B7B6D');
+const tagColor = ref('#1664C0');
 const saving = ref(false);
 const error = ref<string | null>(null);
 
@@ -64,7 +64,7 @@ function openCreate() {
   isEdit.value = false;
   editId.value = '';
   tagName.value = '';
-  tagColor.value = '#5B7B6D';
+  tagColor.value = '#1664C0';
   error.value = null;
   dialogOpen.value = true;
 }
@@ -73,7 +73,7 @@ function openEdit(tag: TagDto) {
   isEdit.value = true;
   editId.value = tag.id;
   tagName.value = tag.name;
-  tagColor.value = tag.colorHex || '#5B7B6D';
+  tagColor.value = tag.colorHex || '#1664C0';
   error.value = null;
   dialogOpen.value = true;
 }
@@ -142,9 +142,9 @@ onMounted(loadData);
         <div class="d-flex align-center gap-2">
           <span
             class="tag-badge"
-            :style="{ backgroundColor: item.colorHex || '#5B7B6D' }"
+            :style="{ backgroundColor: item.colorHex || '#1664C0' }"
           />
-          <span class="text-caption text-muted">{{ item.colorHex || 'Default Sage' }}</span>
+          <span class="text-caption text-muted">{{ item.colorHex || 'Default azure' }}</span>
         </div>
       </template>
       <template #cell:actions="{ item }">
@@ -268,7 +268,7 @@ onMounted(loadData);
 }
 .color-swatch-circle.is-selected {
   border-color: #ffffff;
-  box-shadow: 0 0 0 2px var(--erp-primary, #5B7B6D), 0 2px 6px rgba(0,0,0,0.25);
+  box-shadow: 0 0 0 2px var(--erp-primary, #1664C0), 0 2px 6px rgba(0,0,0,0.25);
 }
 .color-picker-custom {
   background-color: var(--erp-bg-subtle, #f1f5f9);

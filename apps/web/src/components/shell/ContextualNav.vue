@@ -31,6 +31,27 @@ function flattenItems(list: ContextualMenuItem[]): ContextualMenuItem[] {
   return result;
 }
 
+interface MenuRow {
+  item: ContextualMenuItem;
+  /** Section title: not clickable, its children follow indented */
+  heading: boolean;
+  depth: number;
+}
+
+/** A dropdown's rows in display order; a child that only groups others (no path) becomes a section title. */
+function menuRows(list: ContextualMenuItem[] | undefined, depth = 0): MenuRow[] {
+  const rows: MenuRow[] = [];
+  for (const item of list ?? []) {
+    if (item.children?.length && !item.path) {
+      rows.push({ item, heading: true, depth });
+      rows.push(...menuRows(item.children, depth + 1));
+    } else {
+      rows.push({ item, heading: false, depth });
+    }
+  }
+  return rows;
+}
+
 /**
  * Longest matching menu path wins; items with a query only match that exact query. A tab that drilled into other
  * records (breadcrumb) keeps the menu item it started from.
@@ -132,16 +153,19 @@ function go(item: ContextualMenuItem) {
           </button>
         </template>
         <v-list density="compact" class="py-1" min-width="190">
-          <v-list-item
-            v-for="child in item.children"
-            :key="child.id"
-            :active="activeId === child.id"
-            :prepend-icon="child.icon"
-            color="primary"
-            @click="go(child)"
-          >
-            <v-list-item-title>{{ child.label }}</v-list-item-title>
-          </v-list-item>
+          <template v-for="row in menuRows(item.children)" :key="row.item.id">
+            <v-list-subheader v-if="row.heading" class="menu-section">{{ row.item.label }}</v-list-subheader>
+            <v-list-item
+              v-else
+              :active="activeId === row.item.id"
+              :prepend-icon="row.item.icon"
+              :class="{ 'menu-indented': row.depth > 0 }"
+              color="primary"
+              @click="go(row.item)"
+            >
+              <v-list-item-title>{{ row.item.label }}</v-list-item-title>
+            </v-list-item>
+          </template>
         </v-list>
       </v-menu>
 
@@ -172,16 +196,19 @@ function go(item: ContextualMenuItem) {
             <v-list-subheader class="text-uppercase text-caption font-weight-bold px-3 pt-2">
               {{ item.label }}
             </v-list-subheader>
-            <v-list-item
-              v-for="child in item.children"
-              :key="child.id"
-              :active="activeId === child.id"
-              :prepend-icon="child.icon"
-              color="primary"
-              @click="go(child)"
-            >
-              <v-list-item-title>{{ child.label }}</v-list-item-title>
-            </v-list-item>
+            <template v-for="row in menuRows(item.children)" :key="row.item.id">
+              <v-list-subheader v-if="row.heading" class="menu-section">{{ row.item.label }}</v-list-subheader>
+              <v-list-item
+                v-else
+                :active="activeId === row.item.id"
+                :prepend-icon="row.item.icon"
+                :class="{ 'menu-indented': row.depth > 0 }"
+                color="primary"
+                @click="go(row.item)"
+              >
+                <v-list-item-title>{{ row.item.label }}</v-list-item-title>
+              </v-list-item>
+            </template>
           </template>
           <v-list-item
             v-else
@@ -259,6 +286,18 @@ function go(item: ContextualMenuItem) {
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.menu-section {
+  min-height: 28px;
+  padding-inline: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--erp-text-secondary);
+}
+
+.menu-indented {
+  padding-inline-start: 28px !important;
 }
 
 .nav-item:focus-visible {

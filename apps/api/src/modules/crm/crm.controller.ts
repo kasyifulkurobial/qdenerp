@@ -22,6 +22,7 @@ import {
   ChangeOpportunityStageDto,
   OpportunityLostDto,
   QueryCrmRecordDto,
+  QueryCrmCustomersDto,
   CreateActivityDto,
   UpdateActivityDto,
   QueryActivityDto,
@@ -99,6 +100,20 @@ export class CrmController {
   ) {
     const companyId = this.getActiveCompanyId(user);
     return this.crmService.checkDuplicates(user.tenantId, companyId, dto);
+  }
+
+  // -------------------------------------------------------------
+  // CUSTOMERS (contacts used by CRM records)
+  // -------------------------------------------------------------
+
+  @Get('customers')
+  @RequirePermissions('crm.read')
+  async findCustomers(
+    @CurrentUser() user: TenantContext,
+    @Query() query: QueryCrmCustomersDto,
+  ) {
+    const companyId = this.getActiveCompanyId(user);
+    return this.crmService.findCustomers(user.tenantId, companyId, query);
   }
 
   // -------------------------------------------------------------

@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
+import { useViewModeSwitch } from '@/composables/useViewModeSwitch';
+import ViewSwitcher, { type ViewMode } from '@/components/common/ViewSwitcher.vue';
+import KanbanBoard from '@/components/common/KanbanBoard.vue';
 import { collaborationApi } from '@/features/collaboration/api';
 import { useWorkspaceStore } from '@/stores/workspace';
+import ErpStatusChip from '@/components/erp/ErpStatusChip.vue';
 import PageHeader from '@/components/common/PageHeader.vue';
 import DataTable, { type DataTableColumn } from '@/components/common/DataTable.vue';
 import FilterToolbar, { type FilterOption } from '@/components/fragments/FilterToolbar.vue';
@@ -11,6 +15,8 @@ import ActivityMarkDoneModal from '@/components/common/ActivityMarkDoneModal.vue
 import type { RecordActivityDto, ActivitySummaryDto, ActivityTypeDto } from '@nusa-erp/core-manifest';
 
 const router = useRouter();
+const route = useRoute();
+const switchMode = useViewModeSwitch();
 const workspace = useWorkspaceStore();
 
 const loading = ref(false);
@@ -106,6 +112,28 @@ const filteredActivities = computed(() => {
 
   return list;
 });
+
+// View mode lives in the query (?view=kanban) and switches inside the active tab.
+const viewMode = computed<ViewMode>(() => (route.query.view === 'kanban' ? 'kanban' : 'list'));
+function onViewChange(mode: ViewMode) {
+  const query = { ...route.query } as Record<string, string>;
+  if (mode === 'kanban') query.view = 'kanban';
+  else delete query.view;
+  const qs = new URLSearchParams(query).toString();
+  switchMode(qs ? `${route.path}?${qs}` : route.path);
+}
+
+// Kanban groups use the same urgency classification as the list status column.
+const kanbanColumns = computed(() => {
+  const cols = [
+    { key: 'OVERDUE', label: 'Overdue', tone: 'var(--erp-status-error)' },
+    { key: 'TODAY', label: 'Today', tone: 'var(--erp-status-warning)' },
+    { key: 'PLANNED', label: 'Planned' },
+  ];
+  if (filteredActivities.value.some((a) => a.status !== 'PLANNED')) cols.push({ key: 'DONE', label: 'Done / cancelled' });
+  return cols;
+});
+const columnOf = (a: RecordActivityDto) => (a.status === 'PLANNED' ? a.urgency : 'DONE');
 
 function openMarkDone(act: RecordActivityDto) {
   selectedActivity.value = act;
@@ -237,6 +265,8 @@ onMounted(() => {
           <v-btn :value="false" class="scope-btn">All Team</v-btn>
         </v-btn-toggle>
 
+        <ViewSwitcher class="view-switch" :model-value="viewMode" :available-views="['list', 'kanban']" @update:model-value="onViewChange" />
+
         <!-- Search Field -->
         <v-text-field
           v-model="searchQuery"
@@ -251,8 +281,53 @@ onMounted(() => {
       </div>
     </div>
 
+    <KanbanBoard
+      v-if="viewMode === 'kanban'"
+      :columns="kanbanColumns"
+      :items="filteredActivities"
+      :column-of="columnOf"
+      disabled
+      class="activities-kanban"
+      :aria-busy="loading"
+    >
+      <template #card="{ item }">
+        <div class="k-card">
+          <div class="k-head">
+            <v-icon :icon="item.activityTypeIcon" size="16" class="k-icon" />
+            <span class="type-name k-type">{{ item.activityTypeName }}</span>
+            <v-spacer />
+            <span
+              class="due-date-text"
+              :class="{ overdue: item.status === 'PLANNED' && item.urgency === 'OVERDUE', today: item.status === 'PLANNED' && item.urgency === 'TODAY' }"
+            >{{ item.dueDate }}</span>
+          </div>
+          <div class="summary-title k-summary" :title="item.summary">{{ item.summary }}</div>
+          <div v-if="item.feedback" class="feedback-text k-clamp" :title="item.feedback">Outcome: {{ item.feedback }}</div>
+          <div v-else-if="item.note" class="note-text k-clamp" :title="item.note">{{ item.note }}</div>
+          <button type="button" class="doc-link-btn k-doc" title="Open document in workspace tab" @click.stop="openDocument(item)">
+            <span class="doc-badge">{{ getDocumentTypeLabel(item.documentType) }}</span>
+            <span class="doc-num k-doc-num">{{ item.documentNumber || 'View Record' }}</span>
+            <v-icon icon="mdi-arrow-top-right" size="14" />
+          </button>
+          <div class="k-foot">
+            <span class="assignee-text k-assignee" :title="item.assignedToName">
+              <v-icon icon="mdi-account-outline" size="14" class="mr-1" />{{ item.assignedToName }}
+            </span>
+            <div v-if="item.status === 'PLANNED'" class="actions-cell">
+              <v-btn size="x-small" variant="flat" color="primary" class="action-done-btn mr-1" title="Mark Done" aria-label="Mark done" @click.stop="openMarkDone(item)">
+                <v-icon icon="mdi-check" size="14" />
+              </v-btn>
+              <v-btn size="x-small" variant="text" color="error" icon="mdi-close" title="Cancel Activity" aria-label="Cancel activity" @click.stop="handleCancel(item)" />
+            </div>
+            <ErpStatusChip v-else :status="item.status" />
+          </div>
+        </div>
+      </template>
+    </KanbanBoard>
+
     <!-- Data Table -->
     <DataTable
+      v-else
       :columns="columns"
       :rows="filteredActivities"
       :loading="loading"
@@ -292,7 +367,7 @@ onMounted(() => {
       <!-- Activity Type -->
       <template #cell:activityType="{ item }">
         <div class="type-cell">
-          <v-icon :icon="item.activityTypeIcon" size="16" class="mr-2" color="#2C5B42" />
+          <v-icon :icon="item.activityTypeIcon" size="16" class="mr-2" color="var(--erp-link)" />
           <span class="type-name">{{ item.activityTypeName }}</span>
         </div>
       </template>
@@ -302,7 +377,7 @@ onMounted(() => {
         <div class="summary-cell">
           <div class="summary-title">{{ item.summary }}</div>
           <div v-if="item.feedback" class="feedback-text">
-            <v-icon icon="mdi-comment-check-outline" size="12" class="mr-1" color="#059669" />
+            <v-icon icon="mdi-comment-check-outline" size="12" class="mr-1" color="var(--erp-status-success)" />
             Outcome: {{ item.feedback }}
           </div>
           <div v-else-if="item.note" class="note-text text-truncate">
@@ -423,7 +498,7 @@ onMounted(() => {
 .scope-toggle {
   height: 40px;
   border-radius: var(--erp-radius-md, 8px);
-  border-color: #79A88B;
+  border-color: var(--erp-border-strong);
 }
 
 .scope-btn {
@@ -447,28 +522,28 @@ onMounted(() => {
 }
 
 .urgency-chip.overdue {
-  background-color: #FEE2E2;
-  color: #B91C1C;
+  background-color: var(--erp-status-error-bg);
+  color: var(--erp-status-error);
 }
 
 .urgency-chip.today {
-  background-color: #FEF3C7;
-  color: #B45309;
+  background-color: var(--erp-status-warning-bg);
+  color: var(--erp-status-warning);
 }
 
 .urgency-chip.planned {
-  background-color: #EBF3EE;
-  color: #2C5B42;
+  background-color: var(--erp-primary-soft);
+  color: var(--erp-link);
 }
 
 .urgency-chip.done {
-  background-color: #D1FAE5;
-  color: #065F46;
+  background-color: var(--erp-status-success-bg);
+  color: var(--erp-status-success);
 }
 
 .urgency-chip.cancelled {
-  background-color: #F3F4F6;
-  color: #6B7280;
+  background-color: var(--erp-disabled-bg);
+  color: var(--erp-text-secondary);
 }
 
 .type-cell {
@@ -479,7 +554,7 @@ onMounted(() => {
 .type-name {
   font-weight: 600;
   font-size: 13px;
-  color: #1E293B;
+  color: var(--erp-text-primary);
 }
 
 .summary-cell {
@@ -491,18 +566,18 @@ onMounted(() => {
 .summary-title {
   font-weight: 600;
   font-size: 13px;
-  color: #1E293B;
+  color: var(--erp-text-primary);
 }
 
 .note-text {
   font-size: 12px;
-  color: #64748B;
+  color: var(--erp-text-secondary);
   max-width: 320px;
 }
 
 .feedback-text {
   font-size: 12px;
-  color: #059669;
+  color: var(--erp-status-success);
   font-style: italic;
 }
 
@@ -511,57 +586,107 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   padding: 3px 8px;
-  background-color: #F8FAFC;
-  border: 1px solid #CBD5E1;
+  background-color: var(--erp-surface);
+  border: 1px solid var(--erp-border);
   border-radius: 6px;
   font-size: 12px;
   cursor: pointer;
-  color: #2C5B42;
+  color: var(--erp-link);
   transition: all 0.15s ease;
 }
 
+.doc-link-btn:focus-visible {
+  outline: 2px solid var(--erp-focus-ring);
+  outline-offset: 1px;
+}
+
 .doc-link-btn:hover {
-  background-color: #EBF3EE;
-  border-color: #79A88B;
+  background-color: var(--erp-primary-soft);
+  border-color: var(--erp-border-strong);
 }
 
 .doc-badge {
   font-size: 10px;
   font-weight: 700;
-  color: #64748B;
+  color: var(--erp-text-secondary);
   text-transform: uppercase;
 }
 
 .doc-num {
   font-weight: 600;
-  color: #1E293B;
+  color: var(--erp-text-primary);
 }
 
 .due-date-text {
   font-size: 12px;
   font-weight: 500;
-  color: #475569;
+  color: var(--erp-text-secondary);
 }
 
 .due-date-text.overdue {
-  color: #DC2626;
+  color: var(--erp-status-error);
   font-weight: 700;
 }
 
 .due-date-text.today {
-  color: #D97706;
+  color: var(--erp-status-warning);
   font-weight: 700;
 }
 
 .assignee-text {
   font-size: 13px;
-  color: #334155;
+  color: var(--erp-text-primary);
 }
 
 .actions-cell {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+}
+
+.k-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.k-head,
+.k-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.k-icon {
+  color: var(--erp-link);
+  flex: 0 0 auto;
+}
+.k-type,
+.k-assignee,
+.k-doc-num {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.k-summary,
+.k-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.k-doc {
+  align-self: flex-start;
+  max-width: 100%;
+}
+.k-foot {
+  justify-content: space-between;
+}
+.k-assignee {
+  display: inline-flex;
+  align-items: center;
 }
 
 .action-done-btn {

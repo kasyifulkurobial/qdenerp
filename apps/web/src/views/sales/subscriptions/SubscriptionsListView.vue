@@ -572,7 +572,7 @@ onMounted(loadData);
 
 .doc-number {
   font-weight: 600;
-  color: var(--erp-primary, #0f766e);
+  color: var(--erp-primary, #1664C0);
 }
 
 .customer-name {
@@ -679,7 +679,7 @@ onMounted(loadData);
 
 .mrr-val {
   font-weight: 700;
-  color: var(--erp-primary, #0f766e);
+  color: var(--erp-primary, #1664C0);
 }
 
 .date-val {

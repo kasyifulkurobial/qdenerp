@@ -20,16 +20,16 @@ const error = ref<string | null>(null);
 const reportData = ref<StockMovesAnalysisDto | null>(null);
 const selectedCompareIds = ref<string[]>([]);
 
-// Sage & Charcoal Business Desktop palette (Qdencraft)
+// Azure & Navy palette
 const CHART_PALETTE = [
-  '#567564', // Deep Sage (primary action tone)
-  '#3A6E8C', // Steel / Muted Slate Blue
-  '#8A6420', // Warm Ochre
-  '#2F7050', // Forest Green
-  '#7A5C80', // Muted Plum
-  '#5E7F6D', // Sage-deep
-  '#676D6B', // Charcoal Mute
-  '#8FAF9D', // Brand Sage
+  '#1664C0', // Azure (action colour)
+  '#B45F06', // Ochre
+  '#1B7048', // Green
+  '#0E7C86', // Teal
+  '#A8385F', // Rose
+  '#5B6985', // Slate
+  '#6FA3E6', // Light azure
+  '#8A5A00', // Brown
 ];
 
 function determineActiveTab(): InventoryReportTab {
@@ -175,7 +175,7 @@ const barChartGeometry = computed(() => {
       outQty: item.outQty,
       relativePct,
       sharePct,
-      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#567564',
+      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#1664C0',
       center,
       x,
       y,
@@ -221,7 +221,7 @@ const donutSlices = computed<DonutSlice[]>(() => {
       name: item.name,
       value: val,
       percent: Math.round(fraction * 100),
-      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#567564',
+      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#1664C0',
       dashLength,
       dashOffset,
     };
@@ -262,7 +262,7 @@ const lineChartData = computed(() => {
         inQty: (item as any).inQty || 0,
         outQty: (item as any).outQty || 0,
         label: item.name,
-        color: CHART_PALETTE[0] || '#567564',
+        color: CHART_PALETTE[0] || '#1664C0',
       }],
       isSingle: true,
     };
@@ -279,7 +279,7 @@ const lineChartData = computed(() => {
       inQty: item.inQty,
       outQty: item.outQty,
       label: item.name,
-      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#567564',
+      color: CHART_PALETTE[i % CHART_PALETTE.length] || '#1664C0',
     };
   });
 
@@ -619,7 +619,7 @@ onMounted(loadData);
             <path
               v-if="lineChartData.inAreaD"
               :d="lineChartData.inAreaD"
-              fill="rgba(86, 117, 100, 0.08)"
+              fill="rgba(22, 100, 192, 0.08)"
             />
 
             <!-- Line Path -->
@@ -627,7 +627,7 @@ onMounted(loadData);
               v-if="lineChartData.inLineD"
               :d="lineChartData.inLineD"
               fill="none"
-              stroke="#567564"
+              stroke="#1664C0"
               stroke-width="2.5"
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -640,7 +640,7 @@ onMounted(loadData);
                 :cy="p.y"
                 r="5"
                 fill="var(--erp-surface)"
-                stroke="#567564"
+                stroke="#1664C0"
                 stroke-width="2.5"
                 class="chart-point"
               >
@@ -982,7 +982,7 @@ button:focus-visible,
 .wp-btn-text:focus-visible,
 .chart-bar:focus-visible,
 .donut-segment:focus-visible {
-  outline: 2px solid var(--erp-primary, #567564);
+  outline: 2px solid var(--erp-primary, #1664C0);
   outline-offset: 2px;
 }
 </style>

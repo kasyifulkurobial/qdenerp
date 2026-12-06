@@ -41,6 +41,9 @@ export class CrmAssignmentScheduler implements OnModuleInit, OnModuleDestroy {
         select: { tenantId: true, companyId: true },
       });
       for (const scope of scopes) {
+        // A company that switched the scheduled assignment off in CRM settings is skipped (no row = on)
+        const setting = await this.prisma.crmSetting.findUnique({ where: { companyId: scope.companyId }, select: { scheduledAssignmentEnabled: true } });
+        if (setting && !setting.scheduledAssignmentEnabled) continue;
         try {
           const result = await this.crm.autoAssignLeads(scope.tenantId, scope.companyId);
           assigned += result.totalAssigned;

@@ -23,6 +23,8 @@ export interface SalesQueryParams {
   status?: string;
   customerId?: string;
   opportunityId?: string;
+  /** Quotations created from a CRM opportunity only (quotations list). */
+  fromOpportunity?: boolean;
   startDate?: string;
   endDate?: string;
   page?: number;
@@ -49,6 +51,7 @@ export const salesApiService = {
       if (params.status) query.append('status', params.status);
       if (params.customerId) query.append('customerId', params.customerId);
       if (params.opportunityId) query.append('opportunityId', params.opportunityId);
+      if (params.fromOpportunity) query.append('fromOpportunity', 'true');
       if (params.startDate) query.append('startDate', params.startDate);
       if (params.endDate) query.append('endDate', params.endDate);
       if (params.page) query.append('page', String(params.page));

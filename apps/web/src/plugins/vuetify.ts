@@ -3,31 +3,31 @@ import '@mdi/font/css/materialdesignicons.css';
 import { createVuetify, type ThemeDefinition } from 'vuetify';
 
 /**
- * Sage & Charcoal theme (Qdencraft palette). `primary` is the accessible deep sage (white text 5.1:1); the brand Sage #8FAF9D is
- * exposed as `brand` for marks and indicators. Status colours are the darkened, AA-compliant values from tokens.css.
+ * Azure & Navy theme: one action colour (`primary`, white text 5.8:1) for every module. Status colours are the AA-compliant
+ * values from tokens.css; `info` is neutral slate so it never competes with the action colour.
  */
-const sageIvoryTheme: ThemeDefinition = {
+const azureNavyTheme: ThemeDefinition = {
   dark: false,
   colors: {
-    background: '#F5F7F3',
+    background: '#F5F7FB',
     surface: '#FFFFFF',
-    'surface-variant': '#F4F7F5',
-    'on-surface-variant': '#1F2926',
-    'on-surface': '#1F2926',
-    'on-background': '#1F2926',
-    primary: '#567564',
-    'primary-darken-1': '#4A6658',
-    brand: '#8FAF9D',
-    secondary: '#1F2926',
-    'secondary-darken-1': '#141B19',
-    accent: '#8A6420',
-    error: '#A84848',
-    info: '#3A6E8C',
-    success: '#2F7050',
-    warning: '#8A6420',
+    'surface-variant': '#F0F3F9',
+    'on-surface-variant': '#0E1B33',
+    'on-surface': '#0E1B33',
+    'on-background': '#0E1B33',
+    primary: '#1664C0',
+    'primary-darken-1': '#0F4F9C',
+    brand: '#1664C0',
+    secondary: '#0E1B33',
+    'secondary-darken-1': '#0A1224',
+    accent: '#8A5A00',
+    error: '#B3261E',
+    info: '#475569',
+    success: '#1B7048',
+    warning: '#8A5A00',
   },
   variables: {
-    'border-color': '#79A88B',
+    'border-color': '#BFC9DA',
     'high-emphasis-opacity': 1,
     'medium-emphasis-opacity': 0.78,
   },
@@ -37,9 +37,9 @@ const field = { variant: 'outlined', density: 'comfortable', color: 'primary' } 
 
 export default createVuetify({
   theme: {
-    defaultTheme: 'sageIvoryTheme',
+    defaultTheme: 'azureNavyTheme',
     themes: {
-      sageIvoryTheme,
+      azureNavyTheme,
     },
   },
   defaults: {

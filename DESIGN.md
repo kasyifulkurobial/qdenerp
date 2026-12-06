@@ -1,17 +1,17 @@
 ---
 version: alpha
-name: Nusa ERP — Sage & Charcoal Design System
+name: Nusa ERP — Azure & Navy Design System
 description: Independent modular ERP platform for Indonesian SMEs and enterprises, conveying visual calm, crisp legibility, and professional operational efficiency.
 colors:
-  ground: "#F5F7F3"        # Off-White canvas (main application background)
-  surface: "#FFFFFF"       # White Surface (cards, tables, forms, active tabs)
-  ink: "#1F2926"           # Charcoal (primary text, titles, headings)
-  muted: "#676D6B"         # Charcoal 68% (metadata, placeholders)
-  signal: "#8FAF9D"        # Brand Sage (brand accent, active indicators; buttons use deep sage #567564)
-  signal-soft: "#EFF4F1"   # Sage tint (active navigation pills, subtle highlights)
-  border: "#DDE7E0"        # Soft Sage #C6D8CB, lightened (cards, inputs, tabs)
-  divider: "#EBF1ED"       # Subtle divider lines
-  hover: "#F4F7F5"         # Hover state for rows, tabs, and menu buttons
+  ground: "#F5F7FB"        # cool canvas (main application background)
+  surface: "#FFFFFF"       # White Surface (cards, tables, forms, topbar)
+  ink: "#0E1B33"           # Navy (primary text, titles, headings)
+  muted: "#5B6985"         # metadata, placeholders (5.2:1 on the canvas)
+  signal: "#1664C0"        # Azure: the one action colour for every module (buttons, links, active indicators)
+  signal-soft: "#E4EEFA"   # Azure tint (active navigation pills, selection)
+  border: "#DDE3EE"        # cards, inputs, tabs
+  divider: "#E8EDF5"       # row dividers
+  hover: "#F0F3F9"         # hover state for rows, tabs, and menu buttons
 typography:
   display:
     fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
@@ -53,15 +53,16 @@ components:
 ## Overview
 Nusa ERP is a modular business management system tailored for Indonesian businesses (SMEs/UMKM to mid-market).
 The visual direction departs entirely from typical saturated dark dashboards, purple SaaS templates, and Odoo copies.
-Instead, it utilizes a tranquil **Sage & Charcoal** palette (Qdencraft brand colours: Charcoal #1F2926, Sage #8FAF9D, Soft Sage #C6D8CB, Off-White #F5F7F3, White).
+Instead, it uses a clean **Azure & Navy** palette: one azure action colour shared by every module (as in Odoo), cool slate neutrals and navy ink.
 
 ## Colors
-- **Ground (`#FAFAF6`):** Calming, warm ivory that reduces eye strain during 8-hour workday operations.
-- **Surface (`#FFFFFF`):** High-clarity white for data tables, transaction forms, and active workspace cards.
-- **Ink (`#344C40`):** Deep botanical sage, delivering 7.8:1 contrast on ground and 9.4:1 on white surface (exceeding WCAG AAA).
-- **Muted (`#63776B`):** Supporting secondary tone for column headers and subtitles (5.1:1 contrast on white).
-- **Signal (`#8FAF9D`):** Brand sage for active indicators and app launcher identity; filled actions use the text-safe deep sage `#567564`.
-- **Soft Sage (`#EAF3EB`):** Subtle pill highlight for current contextual navigation and soft status chips.
+- **Ground (`#F5F7FB`):** Cool, neutral canvas that keeps long workdays comfortable without a colour cast.
+- **Surface (`#FFFFFF`):** High-clarity white for data tables, transaction forms, the topbar and active workspace cards.
+- **Ink (`#0E1B33`):** Navy, 14:1 contrast on the canvas.
+- **Muted (`#5B6985`):** Secondary tone for column headers and metadata (5.2:1 on the canvas).
+- **Signal (`#1664C0`):** The single action colour: filled buttons (white text 5.8:1), links, active indicators. Never differs per module.
+- **Soft azure (`#E4EEFA`):** Current contextual navigation, selected rows and soft highlights.
+- **Status:** success `#1B7048`, warning `#8A5A00`, error `#B3261E`, info/draft slate `#475569`, each on its own light tint.
 
 ## Typography
 - System font stack prioritizing Inter with modern OS native fallbacks (`-apple-system`, `BlinkMacSystemFont`, `Segoe UI`, `Roboto`).
@@ -79,7 +80,7 @@ Instead, it utilizes a tranquil **Sage & Charcoal** palette (Qdencraft brand col
 - Minimal, diffused shadow only for floating dropdowns and modals (`0 8px 24px rgba(52, 76, 64, 0.08)`).
 
 ## Do's and Don'ts
-- Do use the exact Sage & Charcoal design tokens across all views and components.
+- Do use the exact Azure & Navy design tokens across all views and components.
 - Do ensure all interactive controls declare explicit `:focus-visible` styling (`outline: 2px solid var(--erp-focus-ring)`).
 - Don't use dark navigation bars or dark page backgrounds.
 - Don't use purple gradients, neon accents, or glassmorphism.

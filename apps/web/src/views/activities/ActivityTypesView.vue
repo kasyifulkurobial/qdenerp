@@ -201,7 +201,7 @@ onMounted(() => {
     >
       <template #cell:name="{ item }">
         <div class="name-cell">
-          <v-icon :icon="item.icon || 'mdi-checkbox-marked-circle-outline'" size="18" class="mr-2" color="#2C5B42" />
+          <v-icon :icon="item.icon || 'mdi-checkbox-marked-circle-outline'" size="18" class="mr-2" color="#0F4F9C" />
           <span class="font-weight-bold">{{ item.name }}</span>
         </div>
       </template>
@@ -256,7 +256,7 @@ onMounted(() => {
         <v-card-item class="modal-header">
           <template #prepend>
             <div class="header-icon-box">
-              <v-icon :icon="typeIcon" size="22" color="#2C5B42" />
+              <v-icon :icon="typeIcon" size="22" color="#0F4F9C" />
             </div>
           </template>
           <v-card-title class="text-h6 font-weight-bold">
@@ -445,7 +445,7 @@ onMounted(() => {
   border-radius: 4px;
   font-size: 12px;
   font-weight: 600;
-  color: #2C5B42;
+  color: #0F4F9C;
 }
 
 .actions-cell {
@@ -505,18 +505,18 @@ onMounted(() => {
 
 .icon-pick-btn:hover {
   background-color: #F1F5F9;
-  border-color: #79A88B;
+  border-color: #BFC9DA;
 }
 
 .icon-pick-btn.active {
   background-color: #EBF3EE;
-  border-color: #2C5B42;
-  color: #2C5B42;
-  box-shadow: 0 0 0 1px #2C5B42;
+  border-color: #0F4F9C;
+  color: #0F4F9C;
+  box-shadow: 0 0 0 1px #0F4F9C;
 }
 
 .action-btn-cancel {
-  border-color: #79A88B !important;
+  border-color: #BFC9DA !important;
   color: var(--erp-text-primary, #1A202C) !important;
   text-transform: none !important;
   font-weight: 600;

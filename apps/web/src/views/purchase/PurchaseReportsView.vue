@@ -12,8 +12,8 @@ type Tab = 'purchase' | 'vendors' | 'products' | 'buyers';
 const TAB_GROUP: Record<Tab, PurchaseAnalysisGroupBy> = { purchase: 'purchase', vendors: 'vendor', products: 'product', buyers: 'buyer' };
 const TAB_LABEL: Record<Tab, string> = { purchase: 'Purchase analysis', vendors: 'Vendors', products: 'Products', buyers: 'Buyers' };
 
-// Sage & Charcoal chart palette (docs/ui-overhaul-design-system.md)
-const PALETTE = ['#567564', '#3A6E8C', '#8A6420', '#2F7050', '#7A5C80', '#5E7F6D', '#676D6B', '#8FAF9D'];
+// Azure & Navy chart palette (docs/ui-overhaul-design-system.md)
+const PALETTE = ['#1664C0', '#B45F06', '#1B7048', '#0E7C86', '#A8385F', '#5B6985', '#6FA3E6', '#8A5A00'];
 
 const route = useRoute();
 const router = useRouter();
@@ -147,9 +147,9 @@ const linePath = computed(() => linePoints.value.map((p) => `${p.x},${p.y}`).joi
 
         <svg v-else-if="chartType === 'line'" viewBox="0 0 1000 420" class="line-svg" role="img" :aria-label="`${TAB_LABEL[activeTab]} trend`">
           <line x1="40" y1="380" x2="960" y2="380" stroke="var(--erp-border)" />
-          <polyline :points="linePath" fill="none" stroke="#567564" stroke-width="3" stroke-linejoin="round" />
+          <polyline :points="linePath" fill="none" stroke="#1664C0" stroke-width="3" stroke-linejoin="round" />
           <g v-for="p in linePoints" :key="p.label">
-            <circle :cx="p.x" :cy="p.y" r="5" fill="#567564"><title>{{ p.label }}: {{ fmt(p.value) }}</title></circle>
+            <circle :cx="p.x" :cy="p.y" r="5" fill="#1664C0"><title>{{ p.label }}: {{ fmt(p.value) }}</title></circle>
             <text :x="p.x" y="406" text-anchor="middle" font-size="16" fill="var(--erp-text-secondary)">{{ p.label.length > 10 ? p.label.slice(0, 9) + '…' : p.label }}</text>
           </g>
         </svg>
